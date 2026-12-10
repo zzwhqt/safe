@@ -456,6 +456,10 @@ function ramPermissionScope(form,metadata){
  const prefix=metadata[2]==='bucket'&&metadata[0]!=='oss:ListObjects'?'':form.elements.ramScopePrefix.value.trim();
  return {bucket,prefix};
 }
+function hasValidRamScope(form){
+ if(form.elements.product.value==='oss')return /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(form.elements.ramScopeBucket.value.trim());
+ return Boolean(form.elements.ramScopeResource.value.trim());
+}
 function describeRamPermissionScope(scope){
  return scope.bucket?'Bucket '+scope.bucket+(scope.prefix?' · 前缀 '+scope.prefix:' · 全桶范围'):scope.resource;
 }
@@ -489,16 +493,15 @@ function renderRamPermissionDiff(form){
  const actions=form.querySelector('[data-actions]');
  form.querySelector('[data-scopes]').innerHTML='';
  const hint=form.querySelector('[data-permission-hint]');
- hint.textContent=isGrant?'只显示该子账号在指定范围内尚未拥有的操作。前缀留空表示全桶范围。':'只显示子账号实际已有的授权记录，按原资源范围撤销。';
+ const scoped=hasValidRamScope(form);
+ hint.textContent=isGrant
+  ?scoped?'已按所填资源范围筛选，列表只显示尚未拥有的权限。':'可以先勾选权限，再填写资源范围。填写后会筛掉该范围内已拥有的权限。'
+  :'只显示子账号实际已有的授权记录，按原资源范围撤销。';
  if(!account){actions.innerHTML='<p class="muted meta permission-empty">请先选择目标子账号。</p>';return;}
  const catalog=activePermissionCatalog(form);
- const bucket=form.elements.ramScopeBucket.value.trim(),resource=form.elements.ramScopeResource.value.trim();
- if(isGrant&&(isStorage?!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket):!resource)){
-  actions.innerHTML='<p class="muted meta permission-empty">'+(isStorage?'请输入有效的 Bucket 名称。':'请输入资源范围。')+'</p>';return;
- }
  const lookup=new Map(catalog.actions.map(action=>[action[0],action[1]]));
- const rows=isGrant?catalog.actions.filter(metadata=>!existingRamGrant(account.id,product,metadata[0],ramPermissionScope(form,metadata))).map(metadata=>({
-  value:metadata[0],label:metadata[1],action:metadata[0],note:describeRamPermissionScope(ramPermissionScope(form,metadata))
+ const rows=isGrant?catalog.actions.filter(metadata=>!scoped||!existingRamGrant(account.id,product,metadata[0],ramPermissionScope(form,metadata))).map(metadata=>({
+  value:metadata[0],label:metadata[1],action:metadata[0],note:scoped?describeRamPermissionScope(ramPermissionScope(form,metadata)):''
  })):ramPermissionBindings.filter(binding=>binding.account===account.id&&binding.product===product).map(binding=>({
   value:binding.id,label:lookup.get(binding.action)||binding.action,action:binding.action,note:describeRamPermissionScope(binding.scope)
  }));
@@ -513,6 +516,7 @@ function submitRamPermissionDiff(form,record){
  const selected=new Set(new FormData(form).getAll('permission'));
  const result=form.querySelector('.form-result');
  if(!account||!reason||!['grant','revoke'].includes(direction)){result.textContent='请选择子账号和变更方向，并填写原因。';return;}
+ if(direction==='grant'&&!hasValidRamScope(form)){result.textContent=product==='oss'?'请输入有效的 Bucket 名称。':'请输入资源范围。';return;}
  const productCatalog=activePermissionCatalog(form);
  const changes=direction==='grant'?productCatalog.actions.filter(metadata=>selected.has(metadata[0])).map(metadata=>({
   account:account.id,product,action:metadata[0],scope:ramPermissionScope(form,metadata)
@@ -548,7 +552,7 @@ function permissionChoiceForm(){
  '<label>申请原因<input name="ramReason" maxlength="140" placeholder="描述项目用途或注销原因"></label>'+
  '<p data-ram-close hidden class="warning">注销需要 CTO 审批。处理前应确认该账号的密钥、任务和依赖已交接。</p></fieldset>';
  openDialog(state.role==='developer'?'申请资源权限':'设置平台权限','<form class="rule" data-form="grant"><p class="muted meta">授权对象 '+people[state.person].name+'。</p><label>平台<select name="provider">'+options+'</select></label>'+ramFields+
- '<div data-permission-fields class="rule"><label>权限所属产品<select name="product"></select></label><label data-ram-direction hidden>变更方向<select name="ramDirection"><option value="grant">新增权限</option><option value="revoke">撤销权限</option></select></label><fieldset data-ram-scope hidden class="rule"><legend>新增授权的资源范围</legend><label>指定 Bucket<input name="ramScopeBucket" maxlength="63" placeholder="例如 training-video"></label><label>对象或列举前缀（可选）<input name="ramScopePrefix" maxlength="160" placeholder="例如 project-b/"></label><label>资源范围<input name="ramScopeResource" maxlength="160" placeholder="例如 cn-hangzhou / i-delivery-02"></label></fieldset><label>筛选权限<input name="permissionQuery" placeholder="输入操作名称或供应商标识"></label><div class="permission-actions" data-actions></div><div data-scopes class="rule"></div><p class="muted meta" data-permission-hint>权限目录为官方文档样例。对象操作按 Bucket、对象范围授权。</p><label>工作台申请有效期<select name="duration"><option>7 天</option><option>30 天</option><option>90 天</option></select></label></div><p class="form-result" role="status"></p><div class="between"><a target="_blank" rel="noopener noreferrer" data-catalog-source>查看官方权限说明</a><button class="primary">提交给 CTO</button></div></form>');
+ '<div data-permission-fields class="rule"><label>权限所属产品<select name="product"></select></label><label data-ram-direction hidden>变更方向<select name="ramDirection"><option value="grant">新增权限</option><option value="revoke">撤销权限</option></select></label><label>筛选权限<input name="permissionQuery" placeholder="输入操作名称或供应商标识"></label><section class="rule"><h3>可选权限</h3><div class="permission-actions" data-actions></div></section><fieldset data-ram-scope hidden class="rule"><legend>新增授权的资源范围</legend><label>指定 Bucket<input name="ramScopeBucket" maxlength="63" placeholder="例如 training-video"></label><label>对象或列举前缀（可选）<input name="ramScopePrefix" maxlength="160" placeholder="例如 project-b/"></label><label>资源范围<input name="ramScopeResource" maxlength="160" placeholder="例如 cn-hangzhou / i-delivery-02"></label></fieldset><div data-scopes class="rule"></div><p class="muted meta" data-permission-hint>权限目录为官方文档样例。对象操作按 Bucket、对象范围授权。</p><label>工作台申请有效期<select name="duration"><option>7 天</option><option>30 天</option><option>90 天</option></select></label></div><p class="form-result" role="status"></p><div class="between"><a target="_blank" rel="noopener noreferrer" data-catalog-source>查看官方权限说明</a><button class="primary">提交给 CTO</button></div></form>');
  const form=dialog.querySelector('form');
  refreshPermissionProducts(form);
 }
@@ -972,7 +976,7 @@ dialog.addEventListener('change',event=>{
 });
 dialog.addEventListener('input',event=>{
  if(event.target.form?.dataset.form==='delivery-approval'){showTransferEstimate(event.target.form,projects[state.project]);return;}
- if(['ramScopeBucket','ramScopePrefix','ramScopeResource'].includes(event.target.name)){if(usesRamPermissionDiff(event.target.form)){event.target.form.querySelector('[data-actions]').innerHTML='';renderRamPermissionDiff(event.target.form);}return;}
+ if(['ramScopeBucket','ramScopePrefix','ramScopeResource'].includes(event.target.name)){if(usesRamPermissionDiff(event.target.form))renderRamPermissionDiff(event.target.form);return;}
  if(event.target.name!=='permissionQuery')return;
  filterPermissionRows(event.target.form);
 });

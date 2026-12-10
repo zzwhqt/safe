@@ -79,8 +79,8 @@ function peopleList(){
 function delivery(){
  const p=projects[state.project];
  return intro(state.role==='developer'?'我的项目交付':'项目交付','按项目绑定运维清单，跟踪审批、传输和客户目标。','<div class="actions"><button class="secondary" data-action="project-directory">项目管理</button>'+(state.role==='developer'?'<button class="primary" data-action="new-delivery">提交交付申请</button>':'')+'</div>')+
- '<div class="split"><section class="panel"><div class="head"><h2>交付批次</h2></div><div class="list">'+visibleProjects().map(({project:item,index:i})=>'<button data-project="'+i+'" aria-pressed="'+(i===state.project)+'" class="pick"><span class="avatar" aria-hidden="true">▤</span><span><strong>'+escapeHtml(item.title)+'</strong><small>'+item.name+' · '+item.status+'</small></span></button>').join('')+'</div></section>'+
- '<section class="panel"><div class="head"><h2 class="delivery-title">'+escapeHtml(p.title)+'</h2>'+chip(p.status,p.status==='待审批'?'warn':p.status==='已对账'?'good':'')+'</div>'+facts([['项目',p.name],['项目负责人',p.owner],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['截止日期',escapeHtml(p.due)],['交付批次',escapeHtml(p.batch)],['申报数据量',(p.declared??p.max)+' GB'],['客户接收位置',escapeHtml(p.target)]])+ (state.role==='cto'&&state.project<2?'<button class="secondary" data-action="delivery-duties">查看项目成员职责</button>':'')+
+ '<div class="split"><section class="panel"><div class="head"><h2>交付批次</h2></div><div class="list">'+visibleProjects().map(({project:item,index:i})=>'<button data-project="'+i+'" aria-pressed="'+(i===state.project)+'" class="pick"><span class="avatar" aria-hidden="true">▤</span><span><strong>'+escapeHtml(item.title)+'</strong><small>'+escapeHtml(item.name)+' · '+item.status+'</small></span></button>').join('')+'</div></section>'+
+ '<section class="panel"><div class="head"><h2 class="delivery-title">'+escapeHtml(p.title)+'</h2>'+chip(p.status,p.status==='待审批'?'warn':p.status==='已对账'?'good':'')+'</div>'+facts([['项目',escapeHtml(p.name)],['项目负责人',p.owner],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['截止日期',escapeHtml(p.due)],['交付批次',escapeHtml(p.batch)],['申报数据量',(p.declared??p.max)+' GB'],['客户接收位置',escapeHtml(p.target)]])+ (state.role==='cto'&&getProject(p.projectId)?'<button class="secondary" data-action="delivery-duties">查看项目成员职责</button>':'')+
  '<div class="row"><div class="between"><h3>文件传输</h3><strong>'+p.sent+' / '+p.total+'</strong></div>'+progress(p.sent,p.total)+'<div class="between"><small>'+p.gb+' / '+p.max+' GB · '+p.failed+' 个失败待重试</small><small>公司平台写入客户位置</small></div></div>'+
  deliveryEvidence(p)+
  (p.authorization?'<section class="row"><h3>批次传输授权</h3>'+facts(transferAuthorizationFacts(p))+'</section>':'')+
@@ -121,12 +121,12 @@ const memberState={index:0,mode:'person',project:'vision',history:[],serial:8,as
 const demoDate='2026-12-10';
 const getProject=id=>memberProjects.find(project=>project.id===id);
 const statusOf=assignment=>assignment.revoked?'已撤回':assignment.until<demoDate?'已到期':'生效中';
-const projectOptions=selected=>memberProjects.map(project=>'<option value="'+project.id+'" '+(project.id===selected?'selected':'')+'>'+project.name+'</option>').join('');
+const projectOptions=selected=>memberProjects.map(project=>'<option value="'+project.id+'" '+(project.id===selected?'selected':'')+'>'+escapeHtml(project.name)+'</option>').join('');
 const batchOptions=project=>'<option value="">整个项目</option>'+project.batches.map(batch=>'<option>'+batch+'</option>').join('');
 const describeActions=duty=>Object.values(duty.actions).join('、');
 function assignmentCard(assignment,showMember,editable=true){
  const project=getProject(assignment.project),duty=duties[assignment.duty],status=statusOf(assignment);
- return '<article class="duty-card"><div class="between"><div><h3>'+(showMember?members[assignment.member].name+' · ':project.name+' · ')+duty.name+'</h3><small>'+ (showMember?members[assignment.member].job:project.name)+'</small></div>'+chip(status,status==='生效中'?'good':'')+'</div>'+
+ return '<article class="duty-card"><div class="between"><div><h3>'+(showMember?members[assignment.member].name+' · ':escapeHtml(project.name)+' · ')+duty.name+'</h3><small>'+ (showMember?members[assignment.member].job:escapeHtml(project.name))+'</small></div>'+chip(status,status==='生效中'?'good':'')+'</div>'+
  '<div class="duty-scope"><strong>'+describeActions(duty)+'</strong><span>'+ (assignment.batch?'仅 '+assignment.batch:'整个项目')+'</span></div>'+
  '<details class="branch"><summary>分配记录</summary><div class="branch-body">'+facts([['分配人',assignment.by],['有效至',assignment.until],['分配原因',escapeHtml(assignment.reason)],['撤回原因',escapeHtml(assignment.revokeReason||'—')]])+'</div></details>'+
  (editable&&status==='生效中'?'<button class="duty-revoke" data-revoke-duty="'+assignment.id+'">撤回职责</button>':'')+'</article>';
@@ -135,13 +135,13 @@ function membersView(){
  const person=members[memberState.index], byPerson=memberState.mode==='person';
  const records=memberState.assignments.filter(item=>byPerson?item.member===memberState.index:item.project===memberState.project);
  const history=memberState.history.filter(item=>byPerson?item.member===memberState.index:item.project===memberState.project);
- return intro('成员职责','一个公司账号，可以在不同项目承担不同职责。','<button class="primary" data-action="assign-duty">分配职责</button>')+
+ return intro('成员职责','一个公司账号，可以在不同项目承担不同职责。','<div class="actions"><button class="secondary" data-action="new-project">新建项目</button><button class="primary" data-action="assign-duty">分配职责</button></div>')+
  '<div class="member-tools"><div role="group" aria-label="查看方式" class="segments"><button data-member-mode="person" aria-pressed="'+byPerson+'">按成员</button><button data-member-mode="project" aria-pressed="'+!byPerson+'">按项目</button></div><small>演示操作身份 CTO · 2026-12-10</small></div>'+
- '<div class="split"><section class="panel"><div class="head"><h2>'+(byPerson?'公司成员':'项目')+'</h2></div><div class="list">'+(byPerson?members.map((item,i)=>'<button class="pick" data-member-index="'+i+'" aria-pressed="'+(i===memberState.index)+'"><span class="avatar" aria-hidden="true">'+item.name[0]+'</span><span><strong>'+item.name+'</strong><small>'+item.job+' · 开发成员</small></span></button>').join(''):memberProjects.map(project=>'<button class="pick" data-member-project="'+project.id+'" aria-pressed="'+(project.id===memberState.project)+'"><span class="avatar" aria-hidden="true">▤</span><span><strong>'+project.name+'</strong><small>'+(project.kind==='system'?'内部系统':'客户交付')+'</small></span></button>').join(''))+'</div></section>'+
- '<div class="stack"><section class="panel"><div class="head"><div><h2>'+(byPerson?person.name:getProject(memberState.project).name)+'</h2><small>'+(byPerson?person.job+' · 公司账号 '+person.account:'该项目当前和历史职责')+'</small></div>'+(byPerson?chip('开发成员'):'')+'</div>'+
+ '<div class="split"><section class="panel"><div class="head"><h2>'+(byPerson?'公司成员':'项目')+'</h2></div><div class="list">'+(byPerson?members.map((item,i)=>'<button class="pick" data-member-index="'+i+'" aria-pressed="'+(i===memberState.index)+'"><span class="avatar" aria-hidden="true">'+item.name[0]+'</span><span><strong>'+item.name+'</strong><small>'+item.job+' · 开发成员</small></span></button>').join(''):memberProjects.map(project=>'<button class="pick" data-member-project="'+project.id+'" aria-pressed="'+(project.id===memberState.project)+'"><span class="avatar" aria-hidden="true">▤</span><span><strong>'+escapeHtml(project.name)+'</strong><small>'+(project.kind==='system'?'内部系统':'客户交付')+'</small></span></button>').join(''))+'</div></section>'+
+ '<div class="stack"><section class="panel"><div class="head"><div><h2>'+(byPerson?person.name:escapeHtml(getProject(memberState.project).name))+'</h2><small>'+(byPerson?person.job+' · 公司账号 '+person.account:'负责人 '+escapeHtml(getProject(memberState.project).owner||'未设置')+' · 当前与历史职责')+'</small></div>'+(byPerson?chip('开发成员'):'')+'</div>'+
  '<div class="duty-list">'+(records.length?records.map(item=>assignmentCard(item,!byPerson)).join(''):'<p class="muted">暂无可显示的职责。</p>')+'</div></section>'+
  '<section class="panel"><div class="head"><h2>权限试算</h2><button class="secondary" data-action="check-duty">检查可执行操作</button></div><p class="muted">选择成员、项目、动作和批次，查看命中的职责与限制。</p></section>'+
- (history.length?'<section class="panel"><h2>变更记录</h2>'+history.map(entry=>'<div class="row"><strong>'+entry.label+'</strong><p class="muted">CTO · '+members[entry.member].name+' · '+getProject(entry.project).name+'</p><small>'+escapeHtml(entry.reason)+'</small></div>').join('')+'</section>':'')+'</div></div>';
+ (history.length?'<section class="panel"><h2>变更记录</h2>'+history.map(entry=>'<div class="row"><strong>'+entry.label+'</strong><p class="muted">CTO · '+members[entry.member].name+' · ' +escapeHtml(getProject(entry.project).name)+'</p><small>'+escapeHtml(entry.reason)+'</small></div>').join('')+'</section>':'')+'</div></div>';
 }
 function memberDialog(type){
  const selected=memberState.mode==='project'?memberState.project:'vision';
@@ -205,7 +205,7 @@ function allowedPage(page){return accounts[state.role].pages.includes(page);}
 function visibleProjects(){return projects.map((project,index)=>({project,index})).filter(({project})=>state.role!=='developer'||[project.owner,project.sender,project.requester].includes(demoDeveloper.name));}
 function formatPlannedAt(value){return value?value.replace('T',' '):'—';}
 function deliveryRows(rows){
- return rows.map(({project,index})=>'<div class="row"><div class="between"><div><strong class="delivery-title">'+escapeHtml(project.title)+'</strong><p class="muted">'+project.name+' · '+escapeHtml(project.batch)+' · '+project.customer+' · '+project.max+' GB</p><small>传输负责人 '+escapeHtml(project.sender)+' · 预计 '+escapeHtml(formatPlannedAt(project.plannedAt))+' · 截止 '+escapeHtml(project.due)+'</small></div>'+chip(project.status,project.status==='待审批'?'warn':'')+'</div><button class="secondary" data-open-project="'+index+'">查看批次</button></div>').join('')||'<p class="muted">暂无批次。</p>';
+ return rows.map(({project,index})=>'<div class="row"><div class="between"><div><strong class="delivery-title">'+escapeHtml(project.title)+'</strong><p class="muted">'+escapeHtml(project.name)+' · '+escapeHtml(project.batch)+' · '+escapeHtml(project.customer)+' · '+project.max+' GB</p><small>传输负责人 '+escapeHtml(project.sender)+' · 预计 '+escapeHtml(formatPlannedAt(project.plannedAt))+' · 截止 '+escapeHtml(project.due)+'</small></div>'+chip(project.status,project.status==='待审批'?'warn':'')+'</div><button class="secondary" data-open-project="'+index+'">查看批次</button></div>').join('')||'<p class="muted">暂无批次。</p>';
 }
 function ceoHome(){
  const entries=visibleProjects(), pending=entries.filter(({project})=>project.status==='待审批');
@@ -249,16 +249,19 @@ function switchDemoAccount(role){
  memberState.mode='person';
  setDemoRoute(accounts[role].home);
 }
-const projectRegistry=projects.map((batch,index)=>{
+projects.forEach((batch,index)=>{
  const id=['vision','road','devices'][index];
  batch.projectId=id;
- return {id,name:batch.name,customer:batch.customer,owner:batch.owner,candidates:[...batch.transferCandidates],target:batch.target,boardKey:['OPS-VISION','OPS-ROAD','OPS-DEVICE'][index]};
+ const details={id,kind:'delivery',name:batch.name,customer:batch.customer,owner:batch.owner,candidates:[...batch.transferCandidates],target:batch.target,boardKey:['OPS-VISION','OPS-ROAD','OPS-DEVICE'][index]};
+ const existing=getProject(id);
+ if(existing)Object.assign(existing,details);
+ else memberProjects.push({...details,batches:[batch.batch]});
 });
 let nextProjectId=1;
 const boardFormSnapshots=new WeakMap();
 function canCreateProject(){return ['cto','developer'].includes(state.role);}
 function deliveryApplicationProjects(){
- return projectRegistry.filter(project=>state.role!=='developer'||project.owner===demoDeveloper.name||project.candidates.includes(demoDeveloper.name));
+ return memberProjects.filter(project=>project.kind==='delivery'&&(state.role!=='developer'||project.owner===demoDeveloper.name||project.candidates.includes(demoDeveloper.name)));
 }
 function demoBoardRecords(project){
  const base=project.boardKey;
@@ -278,29 +281,56 @@ function projectDirectory(){
    (state.role==='developer'?'<button class="secondary" data-submit-project="'+project.id+'">为该项目申请交付</button>':'')+'</div>').join('')+
   (canCreateProject()?'<button class="primary section-space" data-action="new-project">新建项目</button>':''));
 }
+function creatingProjectFromMembers(){return state.role==='cto'&&state.page==='members';}
 function openProjectForm(){
  if(!canCreateProject())return;
+ const fromMembers=creatingProjectFromMembers();
  const names=members.map(member=>member.name);
  const ownerOptions=state.role==='developer'?'<option>'+demoDeveloper.name+'</option>':names.map(name=>'<option>'+name+'</option>').join('');
- openDialog('新建交付项目','<form class="rule" data-form="new-project"><label>项目名称<input name="name" maxlength="80" required></label>'+
- '<label>客户名称<input name="customer" maxlength="60" required></label><label>项目负责人<select name="owner">'+ownerOptions+'</select></label>'+
+ openDialog(fromMembers?'新建项目':'新建交付项目','<form class="rule" data-form="new-project"><label>项目名称<input name="name" maxlength="80" required></label>'+
+ (fromMembers?'<label>项目类型<select name="kind"><option value="system">内部系统</option><option value="delivery">客户交付</option></select></label>':'')+
+ '<label>项目负责人<select name="owner">'+ownerOptions+'</select></label>'+
+ '<fieldset class="rule" data-project-delivery><legend>交付配置</legend><label>客户名称<input name="customer" maxlength="60" required></label>'+
  '<label>运维看板项目编号<input name="boardKey" maxlength="48" pattern="[A-Za-z0-9_\\-]+" placeholder="例如 OPS-ROAD-2026" required></label>'+
  '<label>默认客户接收位置<input name="target" maxlength="140" placeholder="客户账号 / Bucket / 前缀" required></label>'+
- '<fieldset class="rule"><legend>可指派的传输负责人</legend>'+names.map(name=>'<label class="permission-action"><input type="checkbox" name="candidate" value="'+name+'" '+(name===demoDeveloper.name?'checked':'')+'><span>'+name+'</span></label>').join('')+'</fieldset>'+
+ '<fieldset class="rule"><legend>可指派的传输负责人</legend>'+names.map(name=>'<label class="permission-action"><input type="checkbox" name="candidate" value="'+name+'" '+(name===demoDeveloper.name?'checked':'')+'><span>'+name+'</span></label>').join('')+'</fieldset></fieldset>'+
  '<p class="form-result" role="status"></p><button class="primary">创建项目</button></form>');
+ updateProjectKind(dialog.querySelector('form'));
+}
+function updateProjectKind(form){
+ const fieldset=form.querySelector('[data-project-delivery]');
+ const internal=form.elements.kind?.value==='system';
+ fieldset.hidden=internal;fieldset.disabled=internal;
 }
 function submitProjectForm(form,record){
  if(!canCreateProject())return;
- const name=record.name.trim(),customer=record.customer.trim(),boardKey=record.boardKey.trim().toUpperCase(),target=record.target.trim();
- const candidates=new FormData(form).getAll('candidate').filter(name=>members.some(member=>member.name===name));
+ const fromMembers=creatingProjectFromMembers();
+ const kind=fromMembers?record.kind:'delivery',name=record.name.trim();
  const owner=state.role==='developer'?demoDeveloper.name:record.owner;
  const result=form.querySelector('.form-result');
- if(!name||!customer||!target||!boardKey||!candidates.length||!members.some(member=>member.name===owner)){result.textContent='请填写项目资料并选择至少一名可指派的传输负责人。';return;}
- if(projectRegistry.some(project=>project.boardKey===boardKey)){result.textContent='这个运维看板项目编号已关联。';return;}
- projectRegistry.push({id:'project-'+nextProjectId++,name,customer,owner,boardKey,target,candidates});
+ if(!['system','delivery'].includes(kind)||!name||!members.some(member=>member.name===owner)){
+  result.textContent='请填写项目名称、类型和负责人。';return;
+ }
+ const project={id:'project-'+nextProjectId,kind,name,owner,batches:[]};
+ if(kind==='delivery'){
+  const customer=record.customer.trim(),boardKey=record.boardKey.trim().toUpperCase(),target=record.target.trim();
+  const candidates=new FormData(form).getAll('candidate').filter(name=>members.some(member=>member.name===name));
+  if(!customer||!target||!boardKey||!candidates.length){result.textContent='请填写交付配置并选择至少一名可指派的传输负责人。';return;}
+  if(memberProjects.some(item=>item.boardKey===boardKey)){result.textContent='这个运维看板项目编号已关联。';return;}
+  Object.assign(project,{customer,boardKey,target,candidates});
+ }
+ nextProjectId++;
+ memberProjects.push(project);
  dialog.close();
- if(allowedPage('delivery'))setDemoRoute('delivery');
- projectDirectory();
+ if(fromMembers){
+  memberState.mode='project';
+  memberState.project=project.id;
+  memberState.index=members.findIndex(member=>member.name===project.owner);
+  setDemoRoute('members');
+ }else{
+  setDemoRoute('delivery');
+  projectDirectory();
+ }
  notify('项目已创建');
 }
 function updateDeliveryAssignees(form){
@@ -357,8 +387,10 @@ function submitDeliveryForm(form,record){
  if(!record.plannedAt||!record.due||record.plannedAt.slice(0,10)>record.due){result.textContent='预计开始传输时间不能晚于交付截止日期。';return;}
  const {name,customer,owner}=original;
  const gigabytes=manifest.bytes/1e9;
+ const batch='REQ-'+String(projects.length+1).padStart(3,'0');
  projects.push({name,title,customer,owner,projectId:original.id,sourceManifest:{...manifest},sender:record.sender,plannedAt:record.plannedAt,due:record.due,target,
-  batch:'REQ-'+String(projects.length+1).padStart(3,'0'),total:manifest.total,sent:0,failed:0,gb:0,max:gigabytes,declared:gigabytes,status:'待审批',requester:demoDeveloper.name});
+  batch,total:manifest.total,sent:0,failed:0,gb:0,max:gigabytes,declared:gigabytes,status:'待审批',requester:demoDeveloper.name});
+ original.batches.push(batch);
  state.project=projects.length-1;
  initializeBatch(projects[state.project]);
  dialog.close();setDemoRoute('delivery');notify('交付申请已绑定清单并提交给袁日正');
@@ -799,7 +831,7 @@ function processDeliveryAction(type,project){
  if(type==='manifest'){openDialog('文件清单',manifestPreview(project));return true;}
  if(type==='revise-batch'){
   if(!canReviseDelivery(project))return true;
-  const origin=projectRegistry.find(item=>item.id===project.projectId);
+  const origin=getProject(project.projectId);
   const sourceOptions=project.sourceManifest&&origin?demoBoardRecords(origin).map(item=>'<option value="'+escapeHtml(item.key)+'" '+(item.key===project.sourceManifest.key?'selected':'')+'>'+escapeHtml(item.name+' · '+item.key)+'</option>').join(''):'';
   openDialog('变更清单或客户目标','<p class="warning">提交新版本后，原审批和临时授权失效，批次回到待审批。</p>'+
    '<form class="rule section-space" data-form="revise-delivery"><label>客户接收位置<input name="target" value="'+escapeHtml(project.target)+'" required maxlength="140"></label>'+
@@ -846,7 +878,7 @@ function submitDeliveryChange(form,record){
  if(!reason){notify('请填写原因');return;}
  if(form.dataset.form==='revise-delivery'){
   const target=record.target.trim();
-  const origin=projectRegistry.find(item=>item.id===project.projectId);
+  const origin=getProject(project.projectId);
   const source=project.sourceManifest&&origin?demoBoardRecords(origin).find(item=>item.key===record.sourceVersion):null;
   const size=source?source.bytes/1e9:Number(record.size);
   if(!canReviseDelivery(project)||!target||(project.sourceManifest&&!source)||!Number.isFinite(size)||size<=0||size>100000)return;
@@ -915,7 +947,7 @@ function action(button){
   openDeliveryForm();
   return;
  }
- if(type==='delivery-duties'){memberState.mode='project';memberState.project=state.project===0?'vision':'road';state.page='members';history.replaceState(null,'','#members');render();window.scrollTo(0,0);return;}
+ if(type==='delivery-duties'){const project=getProject(projects[state.project].projectId);if(project){memberState.mode='project';memberState.project=project.id;setDemoRoute('members');}return;}
  if(type==='assign-duty'||type==='check-duty'){memberDialog(type);return;}
  if(type==='diff'){showInvestigation(currentInvestigationPeriod());return;}
  if(type==='investigation-batch'){state.project=0;dialog.close();setDemoRoute('delivery');return;}
@@ -952,7 +984,7 @@ document.addEventListener('click',event=>{
  else if(button.dataset.memberProject){memberState.project=button.dataset.memberProject;render();app.querySelector('[data-member-project="'+memberState.project+'"]').focus();}
  else if(button.dataset.revokeDuty){
   const assignment=memberState.assignments.find(item=>item.id===Number(button.dataset.revokeDuty));
-  openDialog('撤回职责','<form class="rule" data-form="duty-revoke"><p>'+members[assignment.member].name+' · '+getProject(assignment.project).name+' · '+duties[assignment.duty].name+'</p><input name="id" type="hidden" value="'+assignment.id+'"><label>撤回原因<input name="reason" maxlength="120" required></label><p class="form-result" role="status"></p><button class="primary">确认撤回</button></form>');
+  openDialog('撤回职责','<form class="rule" data-form="duty-revoke"><p>'+members[assignment.member].name+' · ' +escapeHtml(getProject(assignment.project).name)+' · '+duties[assignment.duty].name+'</p><input name="id" type="hidden" value="'+assignment.id+'"><label>撤回原因<input name="reason" maxlength="120" required></label><p class="form-result" role="status"></p><button class="primary">确认撤回</button></form>');
  }
  else if(button.dataset.page&&allowedPage(button.dataset.page)){setDemoRoute(button.dataset.page);}
  else if(button.dataset.person!==undefined&&state.role==='cto'){state.person=Number(button.dataset.person);render();app.querySelector('[aria-pressed=true]').focus();}
@@ -965,6 +997,7 @@ app.addEventListener('change',event=>{if(event.target.id==='period'){state.perio
 dialog.addEventListener('change',event=>{const form=event.target.form;if(form&&form.dataset.form.startsWith('duty')&&['project','duty'].includes(event.target.name))updateDutyForm(form);});
 dialog.addEventListener('change',event=>{
  const form=event.target.form;
+ if(form?.dataset.form==='new-project'&&event.target.name==='kind'){updateProjectKind(form);return;}
  if(form?.dataset.form==='new-delivery'&&event.target.name==='project'){updateDeliveryAssignees(form);return;}
  if(form?.dataset.form==='new-delivery'&&event.target.name==='manifest'){showBoardManifestSummary(form);return;}
  if(form?.dataset.form!=='grant')return;

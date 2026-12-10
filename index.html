@@ -16,7 +16,7 @@
 .permission-actions{max-height:165px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px}.rule .permission-action{display:flex;align-items:center;gap:10px;min-height:44px;padding:5px 8px;border-radius:8px}.rule .permission-action[hidden],.rule label[hidden]{display:none}.permission-action:hover{background:var(--wash)}.permission-action input{width:18px;min-height:18px;height:18px;flex:none;accent-color:var(--blue)}.permission-action small{display:block;overflow-wrap:anywhere}.rule a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}dialog{max-height:calc(100dvh - 32px);overflow:auto}
 [hidden]{display:none!important}.account-control{display:flex;align-items:center;gap:8px}.account-control select{width:auto;max-width:55vw}.nav-link[hidden]{display:none!important}@media(max-width:720px){nav{grid-template-columns:repeat(auto-fit,minmax(52px,1fr))}.account-control .chip{display:none}}
 .delivery-title{overflow-wrap:anywhere}.permission-empty{padding:8px}.table-scroll{overflow:auto;margin-block:8px 14px}.manifest-table{width:100%;border-collapse:collapse;font-size:.875rem}.manifest-table th,.manifest-table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.manifest-table th{color:var(--muted);font-weight:650}.form-result{overflow-wrap:anywhere}
-.access-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:12px;align-items:start}.access-card{padding:0}.access-card summary{display:flex;align-items:center;gap:12px;padding:14px;min-height:70px;cursor:pointer;list-style:none;border-radius:inherit}.access-card summary::-webkit-details-marker{display:none}.access-card summary:hover{background:var(--wash)}.access-card-heading{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere;flex:1}.access-icon{flex:none;width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:var(--wash);color:var(--accent);font-size:.75rem;font-weight:700}.access-icon.green{background:var(--good-bg);color:var(--good)}.access-icon.orange{background:var(--warn-bg);color:var(--warn)}.access-chevron{color:var(--muted);line-height:1}.access-card[open] .access-chevron{transform:rotate(180deg)}.access-card-body{padding:0 14px;border-top:1px solid var(--line)}.access-card-body .facts{grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr))}
+.access-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:12px;align-items:start}.access-card{display:flex;align-items:center;gap:12px;padding:14px;min-height:74px;width:100%;text-align:left}.access-card-heading{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere;flex:1}.access-icon{flex:none;width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:var(--wash);color:var(--accent);font-size:.75rem;font-weight:700}.access-icon.green{background:var(--good-bg);color:var(--good)}.access-icon.orange{background:var(--warn-bg);color:var(--warn)}.access-chevron{color:var(--muted);font-size:1.4rem;line-height:1}.credential-row{display:flex;justify-content:space-between;align-items:center;gap:10px}.eye-button{flex:none;width:44px;text-align:center}.access-expiry{margin:8px 0}.access-json{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8125rem}dialog::backdrop{background:#0a1325a8}
 </style>
 </head>
 <body>
@@ -409,6 +409,7 @@ function openDialog(title,body){
  dialog.innerHTML='<div class="head"><h2 id="dialog-title">'+title+'</h2><button data-action="close" aria-label="关闭对话框">关闭</button></div>'+body;
  if(!dialog.open)dialog.showModal();
 }
+const demoCtoAccount='cto.chenming';
 const accountRequestTypes={create:'创建账号',change:'权限变更',close:'注销账号'};
 const ramPolicies=[
  {name:'AdministratorAccess',type:'System',service:'ram',description:'管理所有阿里云资源',scope:'阿里云账号范围',highRisk:true},
@@ -420,52 +421,124 @@ const ramPolicies=[
  {name:'CustomerDeliveryProjectBWrite',type:'Custom',service:'oss',title:'上传指定目录',description:'oss:PutObject · 上传对象',scope:'customer-delivery / project-b/*'}
 ];
 const ramAccounts=[
- {id:'ram-zhao-yu',name:'zhao-yu',person:1,active:true,grantedBy:'CTO',maskedKey:'LTAI••••66F2',
+ {id:'ram-zhao-yu',name:'zhao-yu',person:1,active:true,grantedBy:demoCtoAccount,maskedKey:'LTAI••••66F2',
   policies:['AliyunECSReadOnlyAccess','TrainingVideoProjectBReadOnly'],
-  policyGrants:{AliyunECSReadOnlyAccess:{by:'CTO',until:'2027-01-31'},TrainingVideoProjectBReadOnly:{by:'CTO',until:'2027-01-15'}}},
- {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',person:1,active:true,grantedBy:'CTO',maskedKey:'LTAI••••3D18',
-  policies:['CustomerDeliveryProjectBWrite'],policyGrants:{CustomerDeliveryProjectBWrite:{by:'CTO',until:'2027-01-31'}}}
+  policyGrants:{AliyunECSReadOnlyAccess:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-31'},TrainingVideoProjectBReadOnly:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-15'}}},
+ {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',person:1,active:true,grantedBy:demoCtoAccount,maskedKey:'LTAI••••3D18',
+  policies:['CustomerDeliveryProjectBWrite'],policyGrants:{CustomerDeliveryProjectBWrite:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-31'}}}
 ];
 const accessServices={
  ram:{name:'阿里云 RAM',icon:'RAM',tone:'blue'},
- ecs:{name:'阿里云 ECS',icon:'ECS',tone:'blue'},
  oss:{name:'阿里云 OSS',icon:'OSS',tone:'green'},
  autodl:{name:'AutoDL',icon:'GPU',tone:'orange'}
 };
-const demoAutoDLAccess={
- account:'zhao-yu',service:'autodl',summary:'研发容器使用权',identity:'AutoDL 子账号 · zhao-yu',
- permission:'使用容器实例，查看项目分配的实例',scope:'项目研发实例',
- until:'2027-01-31',grantedBy:'平台运维 · 周明',source:'AutoDL 主账号授权'
-};
+const demoAutoDLAccess={id:'autodl-zhao-yu',account:'zhao-yu',service:'autodl',summary:'研发容器使用权',
+ login:'zhao-yu-demo',password:'DEMO-AutoDL-Only!',
+ permission:'使用容器实例并查看已分配的实例',scope:'项目研发实例',
+ from:'2026-12-01',until:'2027-01-31',grantedBy:'zhou.ming',source:'AutoDL 主账号授权'};
+let visibleAccessDetail=null;
 function developerAccessCards(){
  const cards=ownedRamAccounts({person:demoDeveloper.person}).flatMap(account=>[
-  {service:'ram',account:account.name,summary:'阿里云子账号',identity:'RAM 用户 · '+account.name,
-   permission:account.policies.length+' 条已绑定策略',scope:'公司阿里云演示账号',
-   until:account.accountUntil,grantedBy:account.grantedBy,source:'RAM 用户'},
-  ...account.policies.map(name=>{
-   const policy=ramPolicies.find(item=>item.name===name),grant=account.policyGrants?.[name];
-   return {service:policy.service,account:account.name,summary:policy.title||policy.description,identity:'RAM 用户 · '+account.name,
-    permission:policy.description,policy:policy.name,scope:policy.scope,key:policy.service==='oss'?account.maskedKey:undefined,
-    grantedBy:grant?.by,until:grant?.until,source:(policy.type==='Custom'?'自定义策略':'系统策略')+' · 直接绑定'};
+  {id:account.id,service:'ram',account:account.name,summary:'子账号 · '+account.policies.length+' 条策略',identity:account},
+  ...account.policies.filter(name=>ramPolicies.find(policy=>policy.name===name)?.service==='oss').map(name=>{
+   const policy=ramPolicies.find(item=>item.name===name);
+   return {id:account.id+'-'+name,service:'oss',account:account.name,summary:policy.title||policy.description,identity:account,policy};
   })
  ]);
  return [...cards,demoAutoDLAccess];
 }
 function developerAccessCard(card){
  const display=accessServices[card.service];
- const entries=[['身份 / 账号',card.identity],['具体权限',card.permission],['资源范围',card.scope],
-  ['授权期限',card.until?'至 '+card.until:'未设置到期'],['权限下发人',card.grantedBy||'待同步'],['授权来源',card.source]];
- if(card.policy)entries.push(['策略名称',card.policy]);
- if(card.key)entries.push(['AccessKey ID（脱敏）',card.key]);
- return '<details class="access-card panel"><summary><span class="access-icon '+display.tone+'" aria-hidden="true">'+display.icon+'</span>'+
-  '<span class="access-card-heading"><strong>'+display.name+' · '+escapeHtml(card.account)+'</strong><small>'+escapeHtml(card.summary)+'</small></span><span class="access-chevron" aria-hidden="true">⌄</span></summary>'+
-  '<div class="access-card-body">'+facts(entries.map(([label,value])=>[label,escapeHtml(value)]))+'</div></details>';
+ return '<button class="access-card panel" data-access-card="'+escapeHtml(card.id)+'" aria-haspopup="dialog"><span class="access-icon '+display.tone+'" aria-hidden="true">'+display.icon+'</span>'+
+  '<span class="access-card-heading"><strong>'+display.name+' · '+escapeHtml(card.account)+'</strong><small>'+escapeHtml(card.summary)+'</small></span><span class="access-chevron" aria-hidden="true">›</span></button>';
 }
 function developerAccess(){
  const cards=developerAccessCards(),requests=state.grants.filter(request=>request.person===demoDeveloper.person);
- return intro('我的权限与密钥','按账号和服务查看已分配的访问权限。','<button class="primary" data-action="grant">提交账号或权限申请</button>')+
+ return intro('我的权限与密钥','按账号和服务查看权限、凭据及授权期限。','<button class="primary" data-action="grant">提交账号或权限申请</button>')+
  '<section aria-label="我的账号与授权"><div class="access-grid">'+cards.map(developerAccessCard).join('')+'</div></section>'+
  '<section class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>';
+}
+function demoRamPolicyApi(card){
+ const {identity,policy}=card,names=policy?[policy.name]:identity.policies;
+ return {Policies:{Policy:names.map(name=>{
+  const item=ramPolicies.find(option=>option.name===name);
+  return {PolicyName:name,PolicyType:item.type,DefaultVersion:'v1',Description:item.description,AttachDate:identity.policyGrants[name]?.attachedAt||'2026-12-01T02:00:00Z'};
+ })},RequestId:'demo-ram-'+identity.id};
+}
+function accessExpiry(from,until){
+ if(!until)return '';
+ const start=Date.parse(from||demoDate),end=Date.parse(until),now=Date.parse(demoDate);
+ if(!Number.isFinite(end))return '';
+ const percent=end>start?Math.max(0,Math.min(100,Math.round((now-start)/(end-start)*100))):100;
+ const days=Math.max(0,Math.ceil((end-now)/86400000));
+ return '<div class="access-expiry"><div class="between"><strong>授权期限</strong><small>到期 '+escapeHtml(until)+'</small></div>'+
+  '<div class="track" role="progressbar" aria-label="授权期限已使用" aria-valuenow="'+percent+'" aria-valuemin="0" aria-valuemax="100"><i style="width:'+percent+'%"></i></div>'+
+  '<small>'+(days?'剩余 '+days+' 天':'已到期')+'</small></div>';
+}
+function accessPolicyDetails(card,payload){
+ return payload.Policies.Policy.map(result=>{
+  const policy=ramPolicies.find(item=>item.name===result.PolicyName),grant=card.identity.policyGrants[result.PolicyName];
+  return '<section class="row"><h3>'+escapeHtml((policy.service==='ecs'?'ECS · ':policy.service==='oss'?'OSS · ':'')+result.PolicyName)+'</h3>'+
+   facts([['具体权限',escapeHtml(result.Description)],['策略类型',result.PolicyType==='System'?'系统策略':'自定义策略'],
+    ['适用范围',escapeHtml(policy.scope)],['权限下发账号',escapeHtml(grant?.by||'待同步')]])+
+   accessExpiry(grant?.from,grant?.until)+'</section>';
+ }).join('')||'<p class="muted">当前 RAM 用户没有直接绑定策略。</p>';
+}
+function accessCredentials(card){
+ if(card.service==='autodl')return {login:{label:'登录账号',value:card.login},password:{label:'登录密码',value:card.password}};
+ if(card.service==='ram')return {login:{label:'登录账号',value:card.identity.name+'@demo-company.onaliyun.com'},
+  password:{label:'登录密码',value:'DEMO-Cloud-'+card.identity.name+'!'}};
+ return card.identity.maskedKey?{key:{label:'AccessKey ID',value:'DEMO-AK-'+card.identity.maskedKey.slice(-4)},
+  secret:{label:'AccessKey Secret',value:'DEMO-Secret-'+card.identity.maskedKey.slice(-4)+'-Only!'}}:{};
+}
+function maskedAccessCredential(field,key){return ['password','secret'].includes(key)?'••••••••••••':field.value.slice(0,3)+'••••••'+field.value.slice(-4);}
+function openAccessDetail(id){
+ if(state.role!=='developer')return;
+ const card=developerAccessCards().find(item=>item.id===id);
+ if(!card)return;
+ const credentials=accessCredentials(card);
+ visibleAccessDetail={id,credentials,revealed:new Set()};
+ const fields=Object.entries(credentials).map(([key,field])=>'<div class="row credential-row"><div><strong>'+field.label+'</strong><div class="mono" data-credential-value="'+key+'">'+escapeHtml(maskedAccessCredential(field,key))+'</div></div>'+
+  '<button class="secondary eye-button" data-access-reveal="'+key+'" aria-label="显示'+field.label+'" aria-pressed="false"><span aria-hidden="true">👁</span></button></div>').join('');
+ const ram=card.service!=='autodl';
+ const data=ram?demoRamPolicyApi(card):{accountId:card.id,permission:card.permission,resourceScope:card.scope,source:card.source};
+ const permissions=ram?accessPolicyDetails(card,data):'<section class="row">'+facts([['具体权限',escapeHtml(data.permission)],['适用范围',escapeHtml(data.resourceScope)],
+  ['权限下发账号',escapeHtml(card.grantedBy)]])+accessExpiry(card.from,card.until)+'</section>';
+ openDialog(accessServices[card.service].name+' · '+escapeHtml(card.account),
+  '<section aria-label="凭据"><h3>'+ (card.service==='oss'?'API 凭据':'登录凭据')+'</h3>'+fields+
+  (fields?'':'<p class="muted">当前未配置访问密钥。</p>')+'<div data-access-verify></div></section>'+
+  '<section class="section-space"><h3>具体权限</h3>'+
+  (ram?'<p class="muted meta">所属身份 · RAM 用户 '+escapeHtml(card.identity.name)+(card.service==='ram'?' · 账号开通人 '+escapeHtml(card.identity.grantedBy||'待同步'):'')+'</p>':'')+
+  permissions+'<details class="branch"><summary>'+ (ram?'模拟 API 返回 · ListPoliciesForUser':'模拟 API 返回 · 工作台适配层')+
+  '</summary><div class="branch-body"><pre class="access-json">'+escapeHtml(JSON.stringify(data,null,2))+'</pre></div></details></section>');
+}
+function toggleAccessCredential(key){
+ const detail=visibleAccessDetail,field=detail?.credentials[key];
+ if(state.role!=='developer'||!field||!dialog.open)return;
+ if(detail.revealed.has(key)){setAccessCredential(key,false);return;}
+ const verify=dialog.querySelector('[data-access-verify]');
+ verify.innerHTML='<form class="rule section-space" data-form="access-verify"><input type="hidden" name="key" value="'+key+'"><label>输入你自己的登录密码<input name="password" type="password" autocomplete="off" required></label>'+
+  '<p class="muted meta">演示密码 123456</p><p class="form-result" role="status"></p><button class="primary">验证并显示</button></form>';
+ verify.querySelector('input[type=password]').focus();
+}
+function setAccessCredential(key,reveal){
+ const detail=visibleAccessDetail,field=detail.credentials[key];
+ if(reveal)detail.revealed.add(key);else detail.revealed.delete(key);
+ const value=dialog.querySelector('[data-credential-value="'+key+'"]'),button=dialog.querySelector('[data-access-reveal="'+key+'"]');
+ value.textContent=reveal?field.value:maskedAccessCredential(field,key);
+ button.setAttribute('aria-pressed',String(reveal));
+ button.setAttribute('aria-label',(reveal?'隐藏':'显示')+field.label);
+ button.focus();
+}
+function verifyAccessCredential(form,record){
+ if(state.role!=='developer'||!visibleAccessDetail||!Object.hasOwn(visibleAccessDetail.credentials,record.key))return;
+ if(record.password!=='123456'){
+  form.elements.password.value='';
+  form.querySelector('.form-result').textContent='登录密码不正确。';
+  form.elements.password.focus();return;
+ }
+ dialog.querySelector('[data-access-verify]').innerHTML='';
+ setAccessCredential(record.key,true);
 }
 
 function openAccountRequest(){
@@ -488,7 +561,7 @@ function renderAccountRequest(request,index){
  const review=request.review;
  return '<article class="row"><div class="between"><div><h3>'+escapeHtml(accountRequestTypes[request.operation])+'</h3><small>申请人 '+escapeHtml(people[request.person].name)+'</small></div>'+chip(request.status,request.status==='待 CTO 审批'?'warn':'')+'</div>'+
   '<p class="request-note">'+escapeHtml(request.content)+'</p>'+
-  (review?facts([['处理人','CTO'],['处理意见',escapeHtml(review.note)],...(review.account?[['目标账号',escapeHtml(review.account)]]:[]),
+  (review?facts([['处理账号',demoCtoAccount],['处理意见',escapeHtml(review.note)],...(review.account?[['目标账号',escapeHtml(review.account)]]:[]),
    ...(review.policies.length?[['策略变更',escapeHtml((review.direction==='detach'?'解除绑定：':'绑定：')+review.policies.join('、'))]]:[])]):'')+
   (state.role==='cto'&&request.status==='待 CTO 审批'?'<button class="secondary" data-review-grant="'+index+'">处理申请</button>':'')+'</article>';
 }
@@ -552,7 +625,7 @@ function submitAccountReview(form,record){
    if(!/^[A-Za-z0-9_.@-]{1,64}$/.test(newName)||ramAccounts.some(account=>account.name===newName)){
     fail('请输入有效且尚未使用的 RAM 用户名。');return;
    }
-   ramAccounts.push({id:'ram-demo-'+ramAccounts.length,name:newName,person:request.person,active:true,grantedBy:'CTO',policies,policyGrants:Object.fromEntries(policies.map(name=>[name,{by:'CTO'}]))});
+   ramAccounts.push({id:'ram-demo-'+ramAccounts.length,name:newName,person:request.person,active:true,grantedBy:demoCtoAccount,policies,policyGrants:Object.fromEntries(policies.map(name=>[name,{by:demoCtoAccount,attachedAt:new Date().toISOString()}]))});
    accountName=newName;
   }else{
    const account=ownedRamAccounts(request).find(item=>item.id===record.account);
@@ -564,7 +637,7 @@ function submitAccountReview(form,record){
     account.policies=direction==='detach'?account.policies.filter(name=>!policies.includes(name)):[...account.policies,...policies];
     for(const name of policies){
      if(direction==='detach')delete account.policyGrants[name];
-     else account.policyGrants[name]={by:'CTO'};
+     else account.policyGrants[name]={by:demoCtoAccount,attachedAt:new Date().toISOString()};
     }
    }
   }
@@ -830,6 +903,8 @@ function action(button){
 document.addEventListener('click',event=>{
  const button=event.target.closest('button');
  if(!button)return;
+ if(button.dataset.accessCard){openAccessDetail(button.dataset.accessCard);return;}
+ if(button.dataset.accessReveal){toggleAccessCredential(button.dataset.accessReveal);return;}
  if(button.dataset.submitProject&&state.role==='developer'){dialog.close();openDeliveryForm(button.dataset.submitProject);return;}
  if(button.dataset.openProject!==undefined){const index=Number(button.dataset.openProject);if(visibleProjects().some(item=>item.index===index)){state.project=index;setDemoRoute('delivery');}return;}
  if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
@@ -864,9 +939,15 @@ dialog.addEventListener('input',event=>{
  if(form?.dataset.form==='account-review'&&event.target.name==='policyQuery')filterRamReviewPolicies(form);
 });
 
+dialog.addEventListener('close',()=>{
+ if(dialog.open||!dialog.querySelector('[data-access-verify]'))return;
+ visibleAccessDetail=null;
+ dialog.replaceChildren();
+});
 dialog.addEventListener('submit',event=>{
  event.preventDefault();
  const record=Object.fromEntries(new FormData(event.target));
+ if(event.target.dataset.form==='access-verify'){verifyAccessCredential(event.target,record);return;}
  if(event.target.dataset.form==='investigation'){saveInvestigation(record);return;}
  if(['revise-delivery','stop-delivery'].includes(event.target.dataset.form)){submitDeliveryChange(event.target,record);return;}
  if(event.target.dataset.form==='delivery-approval'){approveDelivery(event.target,record);return;}

@@ -1,0 +1,1018 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据安全工作台</title>
+<style>
+:root{color-scheme:light dark;--bg-grouped:#f3f5f9;--panel:#fff;--label:#152239;--muted:#546279;--line:#e0e6ef;--accent:#1451aa;--wash:#e9f1ff;--warn:#914008;--warn-bg:#fff2e4;--good:#14614d;--good-bg:#e5f5ef;--blue:#3574db;--white:#fff}
+@media(prefers-color-scheme:dark){:root{--bg-grouped:#111722;--panel:#1b2331;--label:#eef4ff;--muted:#aab9ce;--line:#374359;--accent:#adc9ff;--wash:#273c61;--warn:#ffbd85;--warn-bg:#422e23;--good:#9ce1c6;--good-bg:#253c37;--blue:#79aaff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg-grouped);color:var(--label);font:1rem/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:3px}button{min-height:44px;border:0;background:none;border-radius:10px;padding:8px 12px;text-align:left}button:hover{background:var(--wash)}button.primary{background:#1451aa;color:var(--white);text-align:center;padding-inline:16px}button.primary:hover{background:#103f85}button.secondary{background:var(--wash);color:var(--accent);font-weight:650}input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:8px 12px}input::placeholder{color:var(--muted)}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.15;letter-spacing:-.045em}h2{font-size:1.15rem}h3{font-size:1rem}.muted,small{color:var(--muted)}small,.meta{font-size:.8125rem}.mono{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.shell{min-height:100vh;display:grid;grid-template-columns:219px minmax(0,1fr)}aside{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);padding:27px 15px;display:flex;flex-direction:column;gap:32px;background:var(--panel)}.brand{display:flex;align-items:center;gap:10px;padding:0 7px;font-weight:750;white-space:nowrap}.brand-mark{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#1451aa;color:var(--white);font-size:1.1rem}nav{display:grid;gap:5px}nav button{display:flex;align-items:center;gap:11px;color:var(--muted);font-weight:650;white-space:nowrap}nav button[aria-current=page]{background:var(--wash);color:var(--accent)}nav .symbol{width:20px;text-align:center;font-size:1.15rem}aside .foot{margin-top:auto;padding-inline:8px}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px;border-bottom:1px solid var(--line);padding:8px clamp(16px,4vw,48px);background:var(--panel)}main{max-width:1440px;margin:auto;padding:34px clamp(16px,4vw,48px) 44px}.intro{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:24px}.intro p{margin-top:8px}.chip{display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;background:var(--wash);color:var(--accent);font-size:.8125rem;font-weight:650;white-space:nowrap}.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.good{background:var(--good-bg);color:var(--good)}.panel,.metric{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:17px}.panel{padding:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}.metric{padding:17px 19px;min-height:136px}.metric strong{display:block;margin:3px 0;font-size:2.2rem;line-height:1.15;letter-spacing:-.055em;font-variant-numeric:tabular-nums}.metric strong span{font-size:1rem;letter-spacing:0}.metric.signal{background:var(--warn-bg);color:var(--warn)}.metric.signal small{color:var(--warn)}.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(255px,1fr);gap:15px}.stack{display:grid;gap:15px;align-content:start}.head,.between{display:flex;align-items:center;justify-content:space-between;gap:12px}.head{margin-bottom:16px}.split{display:grid;grid-template-columns:minmax(215px,.7fr) minmax(0,1.65fr);gap:15px}.list{display:grid;gap:5px}.pick{width:100%;display:flex;align-items:center;gap:10px}.pick[aria-pressed=true]{background:var(--wash);color:var(--accent)}.avatar{width:35px;height:35px;flex:none;display:grid;place-items:center;background:var(--wash);color:var(--accent);border-radius:10px;font-weight:750}.pick span:last-child{min-width:0}.pick small{display:block}.row{padding:12px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.row p{margin:3px 0}.track{height:9px;border-radius:9px;background:var(--line);overflow:hidden;margin:9px 0 6px}.track i{display:block;height:100%;background:var(--blue);border-radius:9px}.comparison{display:flex;height:18px;border-radius:6px;overflow:hidden;margin:16px 0 7px;background:#d87a31}.comparison i{background:var(--blue);height:100%;display:block}.trend{height:157px;margin:10px 0 3px;display:flex;gap:10px;align-items:end;border-bottom:1px solid var(--line);padding-bottom:5px}.col{height:100%;min-width:0;flex:1;display:flex;align-items:end}.col i{display:block;width:100%;border-radius:6px 6px 0 0;background:var(--wash);border:1px solid var(--line);border-bottom:0}.col:last-child i{background:var(--blue)}.axis{display:flex;justify-content:space-between;gap:5px}.warning{border-left:3px solid #d87a31;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:0 9px 9px 0}.actions{display:flex;gap:8px;flex-wrap:wrap}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.facts dt{font-size:.8125rem;color:var(--muted)}.facts dd{margin:2px 0 0;overflow-wrap:anywhere}.branch{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}.branch summary{cursor:pointer;min-height:44px;padding:10px 12px}.branch-body{padding:0 12px 12px}.rule{display:grid;gap:12px}.rule label{display:grid;gap:4px}.section-space{margin-top:15px}dialog{max-width:min(520px,calc(100vw - 24px));width:100%;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--label);padding:22px}dialog::backdrop{background:#11182766}.toast{position:fixed;bottom:24px;right:24px;padding:12px 16px;border-radius:12px;background:var(--panel);color:var(--label);border:1px solid var(--line);z-index:4}.toast:empty{display:none}
+@media(max-width:920px){.shell{grid-template-columns:175px minmax(0,1fr)}.grid{grid-template-columns:1fr}aside{padding-inline:10px}}
+@media(max-width:720px){.shell{display:block}aside{position:fixed;inset:auto 0 0;width:100%;height:auto;border:0;border-top:1px solid var(--line);z-index:3;padding:4px 5px max(5px,env(safe-area-inset-bottom))}aside .brand,aside .foot{display:none}nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:1px}nav button{justify-content:center;font-size:.8125rem;gap:3px;flex-direction:column;padding:3px;min-width:0;text-align:center}nav .symbol{font-size:1rem}main{padding-bottom:95px;padding-top:24px}.split{grid-template-columns:1fr}.toast{bottom:76px;left:12px;right:12px}.metric{padding:11px;min-height:110px}.metric strong{font-size:1.65rem}.metric h3{font-size:.8rem}.metric small{font-size:.75rem}.panel{padding:15px}.intro{align-items:start;flex-direction:column}.toolbar{min-height:54px}.metrics{gap:6px}.axis small:nth-child(even){display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+.member-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}.segments{padding:3px;display:flex;gap:3px;border:1px solid var(--line);background:var(--panel);border-radius:13px}.segments button[aria-pressed=true]{background:var(--wash);color:var(--accent);font-weight:700}.duty-list{display:grid;gap:10px}.duty-card{border:1px solid var(--line);border-radius:13px;padding:13px}.duty-scope{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--wash);color:var(--accent);border-radius:9px;padding:9px 11px;margin-top:12px;font-size:.9rem}.duty-revoke{color:var(--warn);margin-top:4px}.form-result:empty{display:none}.form-result{background:var(--wash);color:var(--accent);border-radius:9px;padding:9px}.duty-card .branch{margin-top:8px}@media(max-width:720px){nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{font-size:.75rem}}
+.permission-selectors{margin:0}textarea{width:100%;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;resize:vertical}textarea:focus-visible{outline:3px solid var(--blue);outline-offset:3px}.request-note{white-space:pre-wrap;overflow-wrap:anywhere}
+.permission-actions{max-height:165px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px}.rule .permission-action{display:flex;align-items:center;gap:10px;min-height:44px;padding:5px 8px;border-radius:8px}.rule .permission-action[hidden],.rule label[hidden]{display:none}.permission-action:hover{background:var(--wash)}.permission-action input{width:18px;min-height:18px;height:18px;flex:none;accent-color:var(--blue)}.permission-action small{display:block;overflow-wrap:anywhere}.rule a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}dialog{max-height:calc(100dvh - 32px);overflow:auto}
+[hidden]{display:none!important}.account-control{display:flex;align-items:center;gap:8px}.account-control select{width:auto;max-width:55vw}.nav-link[hidden]{display:none!important}@media(max-width:720px){nav{grid-template-columns:repeat(auto-fit,minmax(52px,1fr))}.account-control .chip{display:none}}
+.delivery-title{overflow-wrap:anywhere}.permission-empty{padding:8px}.table-scroll{overflow:auto;margin-block:8px 14px}.manifest-table{width:100%;border-collapse:collapse;font-size:.875rem}.manifest-table th,.manifest-table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.manifest-table th{color:var(--muted);font-weight:650}.form-result{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div class="shell">
+<aside><div class="brand"><span class="brand-mark" aria-hidden="true">◇</span>数据安全工作台</div>
+<nav aria-label="主导航">
+<button data-page="ceo-home"><span class="symbol" aria-hidden="true">◫</span>交付工作台</button>
+<button data-page="developer-home"><span class="symbol" aria-hidden="true">◫</span>我的工作台</button>
+<button data-page="overview"><span class="symbol" aria-hidden="true">◫</span>安全概览</button>
+<button data-page="members"><span class="symbol" aria-hidden="true">♙</span>成员职责</button>
+<button data-page="permission-review"><span class="symbol" aria-hidden="true">✓</span>权限审批</button>
+<button data-page="access"><span class="symbol" aria-hidden="true">⌘</span>权限与密钥</button>
+<button data-page="delivery"><span class="symbol" aria-hidden="true">▤</span>项目交付</button>
+<button data-page="alerts"><span class="symbol" aria-hidden="true">◉</span>告警与通知</button>
+</nav><div class="foot"><small>演示环境</small></div></aside>
+<div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 赵雨</option></select></div></header><main id="app"></main></div>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" class="toast" role="status"></div>
+<script>
+const people = [
+ {name:'林晓', team:'算法研发', cloud:'阿里云 OSS', identity:'ram/lin-xiao', key:'LTAI••••72K9', grant:'周明', approval:'陈琪', scope:'training-video/project-a/', read:28, write:1.4},
+ {name:'赵雨', team:'数据研发', cloud:'阿里云 OSS', identity:'ram/zhao-yu', key:'LTAI••••66F2', grant:'周明', approval:'陈琪', scope:'training-video/project-b/', read:16, write:2.1},
+ {name:'周明', team:'平台运维', cloud:'腾讯云 COS', identity:'cam/zhou-ming', key:'AKID••••08C3', grant:'陈琪', approval:'林晓', scope:'delivery-archive/project-c/', read:3, write:6.2},
+ {name:'交付服务', team:'业务身份', cloud:'阿里云 OSS', identity:'role/delivery-worker', key:'STS••••91D8', grant:'周明', approval:'袁日正', scope:'customer-delivery/vision/batch-03/', read:52, write:52}
+];
+const projects = [
+ {name:'视觉训练数据交付', title:'视觉训练视频与标注 · 第三批', plannedAt:'2026-12-10T19:00', transferCandidates:['周明','陈琪'], customer:'客户 A', owner:'陈琪', sender:'周明', due:'12 月 15 日', target:'客户 A / OSS / vision / batch-03', batch:'VIS-003', total:800, sent:620, failed:2, gb:52, max:68, status:'传输中',authorization:{id:'STS••••91D8',rate:50,hours:2,simulated:true}},
+ {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨', due:'12 月 18 日', target:'客户 B / COS / road / batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,status:'待审批'},
+ {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'12 月 20 日', target:'客户 C / OSS / devices / batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,status:'已对账'}
+];
+const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',members:'成员职责',access:'权限与密钥',delivery:'项目交付',alerts:'告警与通知'};
+const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
+const initialPage=location.hash.slice(1);
+const requestedRole=new URLSearchParams(location.search).get('role');
+const state={role:['cto','ceo','developer'].includes(requestedRole)?requestedRole:'cto',page:Object.hasOwn(titles,initialPage)?initialPage:'overview',person:0,project:0,period:'today',query:'',grants:[],rules:[]};
+const days={today:{total:100,known:96,trend:[12,9,14,24,18,23]},yesterday:{total:88,known:87,trend:[10,8,15,20,15,20]}};
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const chip=(label,tone='')=>'<span class="chip '+tone+'">'+label+'</span>';
+const intro=(title,description,action='')=>'<div class="intro"><div><h1>'+title+'</h1><p class="muted">'+description+'</p></div>'+action+'</div>';
+const facts=entries=>'<dl class="facts">'+entries.map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
+const progress=(value,total)=>'<div class="track" role="progressbar" aria-label="交付进度" aria-valuenow="'+value+'" aria-valuemax="'+total+'"><i style="width:'+value/total*100+'%"></i></div>';
+function overview(){
+ const recent=projects[0],day=days[state.period], delta=day.total-day.known, percent=(100*delta/day.total).toFixed(state.period==='today'?0:1);
+ return intro('安全概览','核对公网出流量，追踪权限使用和交付进度。','<label class="meta">统计日期 <select id="period"><option value="today" '+(state.period==='today'?'selected':'')+'>12 月 10 日</option><option value="yesterday" '+(state.period==='yesterday'?'selected':'')+'>12 月 9 日</option></select></label>')+
+ '<div class="metrics">'+[['公网出流量',day.total,'OSS 公网出口'],['已归属流量',day.known,'个人 AK 与业务身份'],['待核查差额',delta,'占公网出流量 '+percent+'%']].map(([label,num,note],i)=>'<div class="metric '+(i===2?'signal':'')+'"><h3>'+label+'</h3><strong>'+num+' <span>GB</span></strong><small>'+note+'</small></div>').join('')+'</div>'+
+ '<div class="grid"><section class="panel"><div class="head"><h2>公网流量对账</h2>'+chip('阿里云 OSS')+'</div><div class="muted meta">相同 Bucket 范围 · 北京时间 · 响应字节</div><div class="comparison" aria-hidden="true"><i style="width:'+day.known/day.total*100+'%"></i></div><div class="between meta"><span>已归属 '+day.known+' GB</span><span>待核查 '+delta+' GB</span></div><div class="trend" role="img" aria-label="分时段公网流量 '+day.trend.join('、')+' GB">'+day.trend.map(value=>'<div class="col" title="'+value+' GB"><i style="height:'+value/26*100+'%"></i></div>').join('')+'</div><div class="axis">'+['00:00','04:00','08:00','12:00','16:00','20:00'].map(label=>'<small>'+label+'</small>').join('')+'</div></section>'+
+ '<div class="stack"><section class="panel"><div class="head"><h2>差额调查</h2>'+chip(investigations[state.period].status,'warn')+'</div><p class="warning">'+delta+' GB 尚未关联到账号或交付任务。</p><div class="row"><h3>training-video / 公网</h3><small>负责人 周明 · 模拟采集截至 23:58</small></div><button class="secondary" data-action="diff">查看差额明细</button></section><section class="panel"><div class="head"><h2>最近交付</h2>'+chip(recent.status)+'</div><strong>'+escapeHtml(recent.title)+'</strong>'+progress(recent.sent,recent.total)+'<div class="between"><small>'+recent.sent+' / '+recent.total+' 个文件</small><button data-page="delivery">查看项目</button></div></section></div></div>';
+}
+function access(){
+ const own=state.role==='developer',p=people[state.person];
+ return intro(own?'我的权限与密钥':'权限与密钥',own?'查看我的云身份、访问范围和申请结果。':'按人员追查云身份、授权来源与拉取、上传活动。','<button class="primary" data-action="grant">'+(own?'申请资源权限':'设置权限')+'</button>')+
+ '<div class="'+(own?'stack':'split')+'">'+(own?'':'<section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>')+
+ '<section class="panel"><div class="head"><div><h2>'+p.name+'</h2><small>'+p.team+' · '+p.cloud+'</small></div>'+chip('已同步','good')+'</div>'+facts([['云身份','<span class="mono">'+p.identity+'</span>'],['AK 标识','<span class="mono">'+p.key+'</span>'],['权限开通人',p.grant],['审批人',p.approval]])+
+ ['拉取权限','上传权限'].map((label,i)=>'<details class="branch" '+(i===0?'open':'')+'><summary><strong>'+label+'</strong>　<small>今日 '+(i?p.write:p.read)+' GB</small></summary><div class="branch-body">'+facts([['资源范围','<span class="mono">'+p.scope+'</span>'],['授权来源',i?'项目角色':'直接授权'],['最近请求',i?'14:16':'14:28'],['监控状态','模拟采集 · 14:30']])+(own?'':'<button class="secondary" data-action="rule" data-scope="'+label+'">设置'+label.slice(0,2)+'告警</button>')+'</div></details>').join('')+
+ state.grants.filter(grant=>grant.person===state.person).map(grant=>'<div class="row"><strong>'+escapeHtml(grant.action)+'</strong> '+chip(escapeHtml(grant.status))+'<p class="mono">'+escapeHtml(grant.scope)+'</p><small>'+escapeHtml(grant.product+' · '+grant.account)+' · 申请有效期 '+escapeHtml(grant.duration)+'</small></div>').join('')+'</section></div>';
+}
+function peopleList(){
+ const matches=people.map((p,i)=>({p,i})).filter(({p})=>[p.name,p.cloud,p.identity,p.key].join(' ').toLowerCase().includes(state.query.toLowerCase()));
+ return matches.map(({p,i})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+p.name[0]+'</span><span><strong>'+p.name+'</strong><small>'+p.cloud+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
+}
+function delivery(){
+ const p=projects[state.project];
+ return intro(state.role==='developer'?'我的项目交付':'项目交付','按项目绑定运维清单，跟踪审批、传输和客户目标。','<div class="actions"><button class="secondary" data-action="project-directory">项目管理</button>'+(state.role==='developer'?'<button class="primary" data-action="new-delivery">提交交付申请</button>':'')+'</div>')+
+ '<div class="split"><section class="panel"><div class="head"><h2>交付批次</h2></div><div class="list">'+visibleProjects().map(({project:item,index:i})=>'<button data-project="'+i+'" aria-pressed="'+(i===state.project)+'" class="pick"><span class="avatar" aria-hidden="true">▤</span><span><strong>'+escapeHtml(item.title)+'</strong><small>'+item.name+' · '+item.status+'</small></span></button>').join('')+'</div></section>'+
+ '<section class="panel"><div class="head"><h2 class="delivery-title">'+escapeHtml(p.title)+'</h2>'+chip(p.status,p.status==='待审批'?'warn':p.status==='已对账'?'good':'')+'</div>'+facts([['项目',p.name],['项目负责人',p.owner],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['截止日期',escapeHtml(p.due)],['交付批次',escapeHtml(p.batch)],['申报数据量',(p.declared??p.max)+' GB'],['客户接收位置',escapeHtml(p.target)]])+ (state.role==='cto'&&state.project<2?'<button class="secondary" data-action="delivery-duties">查看项目成员职责</button>':'')+
+ '<div class="row"><div class="between"><h3>文件传输</h3><strong>'+p.sent+' / '+p.total+'</strong></div>'+progress(p.sent,p.total)+'<div class="between"><small>'+p.gb+' / '+p.max+' GB · '+p.failed+' 个失败待重试</small><small>公司平台写入客户位置</small></div></div>'+
+ deliveryEvidence(p)+
+ (p.authorization?'<section class="row"><h3>批次传输授权</h3>'+facts(transferAuthorizationFacts(p))+'</section>':'')+
+ deliveryActions(p)+'</section></div>';
+}
+function alerts(){
+ return intro('告警与通知','配置阈值、负责人与通知渠道。','<button class="primary" data-action="rule">新增告警规则</button>')+
+ '<div class="grid"><section class="panel"><div class="head"><h2>待核查事件</h2>'+chip(investigations.today.status,'warn')+'</div><div class="row"><h3>公网流量相差 4 GB</h3><p class="muted">12 月 10 日 · training-video · 100 GB 出网 / 96 GB 已归属</p><small>负责人 周明</small></div><button class="secondary section-space" data-action="diff">查看差额明细</button></section>'+
+ '<section class="panel"><h2>告警规则</h2><div class="row"><h3>公网差额持续超阈值</h3><p class="muted">差额超过 2 GB · 钉钉通知周明</p></div>'+state.rules.map(rule=>'<div class="row"><strong>'+escapeHtml(rule.name)+'</strong><p class="muted">超过 '+escapeHtml(rule.limit)+' GB · '+escapeHtml(rule.channel)+'通知 '+escapeHtml(rule.owner)+'</p></div>').join('')+'</section></div>';
+}
+const memberProjects=[
+ {id:'platform',name:'交付系统',kind:'system',batches:[]},
+ {id:'vision',name:'视觉训练数据交付',kind:'delivery',batches:['VIS-003','VIS-004']},
+ {id:'road',name:'道路场景标注交付',kind:'delivery',batches:['ROAD-001','ROAD-002']}
+];
+const duties={
+ owner:{name:'项目负责人',kinds:['system','delivery'],actions:{schedule:'管理项目排期'}},
+ maintain:{name:'系统维护',kinds:['system'],actions:{maintain:'维护系统配置'}},
+ delivery:{name:'交付负责人',kinds:['delivery'],actions:{request:'提交交付申请'}},
+ transfer:{name:'执行传输',kinds:['delivery'],actions:{transfer:'启动批次传输'}}
+};
+const members=[
+ {name:'张浩',job:'后端开发',account:'zhang.hao'},
+ {name:'林晓',job:'算法研发',account:'lin.xiao'},
+ {name:'赵雨',job:'数据研发',account:'zhao.yu'},
+ {name:'陈琪',job:'后端开发',account:'chen.qi'},
+ {name:'周明',job:'平台运维',account:'zhou.ming'}
+];
+const memberState={index:0,mode:'person',project:'vision',history:[],serial:8,assignments:[
+ {id:1,member:0,project:'platform',duty:'maintain',batch:'',until:'2027-01-31',reason:'负责交付系统开发维护',by:'CTO',revoked:false},
+ {id:2,member:0,project:'vision',duty:'delivery',batch:'',until:'2027-01-31',reason:'负责客户交付申请和对账',by:'CTO',revoked:false},
+ {id:3,member:0,project:'road',duty:'transfer',batch:'ROAD-002',until:'2027-01-31',reason:'负责第二批次传输',by:'CTO',revoked:false},
+ {id:4,member:3,project:'vision',duty:'owner',batch:'',until:'2027-01-31',reason:'负责视觉数据项目排期',by:'CTO',revoked:false},
+ {id:5,member:4,project:'vision',duty:'transfer',batch:'VIS-003',until:'2027-01-31',reason:'负责第三批次传输',by:'CTO',revoked:false},
+ {id:6,member:1,project:'road',duty:'owner',batch:'',until:'2027-01-31',reason:'负责道路场景项目排期',by:'CTO',revoked:false},
+ {id:7,member:2,project:'road',duty:'transfer',batch:'ROAD-001',until:'2027-01-31',reason:'负责第一批次传输',by:'CTO',revoked:false}
+]};
+const demoDate='2026-12-10';
+const getProject=id=>memberProjects.find(project=>project.id===id);
+const statusOf=assignment=>assignment.revoked?'已撤回':assignment.until<demoDate?'已到期':'生效中';
+const projectOptions=selected=>memberProjects.map(project=>'<option value="'+project.id+'" '+(project.id===selected?'selected':'')+'>'+project.name+'</option>').join('');
+const batchOptions=project=>'<option value="">整个项目</option>'+project.batches.map(batch=>'<option>'+batch+'</option>').join('');
+const describeActions=duty=>Object.values(duty.actions).join('、');
+function assignmentCard(assignment,showMember,editable=true){
+ const project=getProject(assignment.project),duty=duties[assignment.duty],status=statusOf(assignment);
+ return '<article class="duty-card"><div class="between"><div><h3>'+(showMember?members[assignment.member].name+' · ':project.name+' · ')+duty.name+'</h3><small>'+ (showMember?members[assignment.member].job:project.name)+'</small></div>'+chip(status,status==='生效中'?'good':'')+'</div>'+
+ '<div class="duty-scope"><strong>'+describeActions(duty)+'</strong><span>'+ (assignment.batch?'仅 '+assignment.batch:'整个项目')+'</span></div>'+
+ '<details class="branch"><summary>分配记录</summary><div class="branch-body">'+facts([['分配人',assignment.by],['有效至',assignment.until],['分配原因',escapeHtml(assignment.reason)],['撤回原因',escapeHtml(assignment.revokeReason||'—')]])+'</div></details>'+
+ (editable&&status==='生效中'?'<button class="duty-revoke" data-revoke-duty="'+assignment.id+'">撤回职责</button>':'')+'</article>';
+}
+function membersView(){
+ const person=members[memberState.index], byPerson=memberState.mode==='person';
+ const records=memberState.assignments.filter(item=>byPerson?item.member===memberState.index:item.project===memberState.project);
+ const history=memberState.history.filter(item=>byPerson?item.member===memberState.index:item.project===memberState.project);
+ return intro('成员职责','一个公司账号，可以在不同项目承担不同职责。','<button class="primary" data-action="assign-duty">分配职责</button>')+
+ '<div class="member-tools"><div role="group" aria-label="查看方式" class="segments"><button data-member-mode="person" aria-pressed="'+byPerson+'">按成员</button><button data-member-mode="project" aria-pressed="'+!byPerson+'">按项目</button></div><small>演示操作身份 CTO · 2026-12-10</small></div>'+
+ '<div class="split"><section class="panel"><div class="head"><h2>'+(byPerson?'公司成员':'项目')+'</h2></div><div class="list">'+(byPerson?members.map((item,i)=>'<button class="pick" data-member-index="'+i+'" aria-pressed="'+(i===memberState.index)+'"><span class="avatar" aria-hidden="true">'+item.name[0]+'</span><span><strong>'+item.name+'</strong><small>'+item.job+' · 开发成员</small></span></button>').join(''):memberProjects.map(project=>'<button class="pick" data-member-project="'+project.id+'" aria-pressed="'+(project.id===memberState.project)+'"><span class="avatar" aria-hidden="true">▤</span><span><strong>'+project.name+'</strong><small>'+(project.kind==='system'?'内部系统':'客户交付')+'</small></span></button>').join(''))+'</div></section>'+
+ '<div class="stack"><section class="panel"><div class="head"><div><h2>'+(byPerson?person.name:getProject(memberState.project).name)+'</h2><small>'+(byPerson?person.job+' · 公司账号 '+person.account:'该项目当前和历史职责')+'</small></div>'+(byPerson?chip('开发成员'):'')+'</div>'+
+ '<div class="duty-list">'+(records.length?records.map(item=>assignmentCard(item,!byPerson)).join(''):'<p class="muted">暂无可显示的职责。</p>')+'</div></section>'+
+ '<section class="panel"><div class="head"><h2>权限试算</h2><button class="secondary" data-action="check-duty">检查可执行操作</button></div><p class="muted">选择成员、项目、动作和批次，查看命中的职责与限制。</p></section>'+
+ (history.length?'<section class="panel"><h2>变更记录</h2>'+history.map(entry=>'<div class="row"><strong>'+entry.label+'</strong><p class="muted">CTO · '+members[entry.member].name+' · '+getProject(entry.project).name+'</p><small>'+escapeHtml(entry.reason)+'</small></div>').join('')+'</section>':'')+'</div></div>';
+}
+function memberDialog(type){
+ const selected=memberState.mode==='project'?memberState.project:'vision';
+ const memberSelect='<label>成员<select name="member">'+members.map((member,index)=>'<option value="'+index+'" '+(index===memberState.index?'selected':'')+'>'+member.name+' · '+member.job+'</option>').join('')+'</select></label>';
+ const projectSelect='<label>项目<select name="project">'+projectOptions(selected)+'</select></label>';
+ if(type==='assign-duty'){
+  openDialog('分配职责','<form class="rule" data-form="duty">'+memberSelect+projectSelect+'<label>职责<select name="duty"></select></label><label>授权范围<select name="batch"></select></label><label>有效至（含当日）<input type="date" name="until" min="'+demoDate+'" value="2027-01-31" required></label><label>分配原因<input name="reason" maxlength="120" required></label><p class="muted meta" data-duty-help></p><p class="form-result" role="status"></p><button class="primary">确认分配</button></form>');
+ }else{
+  const choices=Object.values(duties).flatMap(duty=>Object.entries(duty.actions));
+  openDialog('检查可执行操作','<form class="rule" data-form="duty-check">'+memberSelect+projectSelect+'<label>操作<select name="operation">'+choices.map(([key,name])=>'<option value="'+key+'">'+name+'</option>').join('')+'</select></label><label>检查范围<select name="batch"></select></label><p class="form-result" role="status"></p><button class="primary">检查权限</button></form>');
+ }
+ updateDutyForm(dialog.querySelector('form'));
+}
+function updateDutyForm(form){
+ const project=getProject(form.elements.project.value),dutyField=form.elements.duty;
+ if(dutyField){
+  const selected=dutyField.value;
+  dutyField.innerHTML=Object.entries(duties).filter(([,duty])=>duty.kinds.includes(project.kind)).map(([key,duty])=>'<option value="'+key+'" '+(key===selected?'selected':'')+'>'+duty.name+'</option>').join('');
+  form.querySelector('[data-duty-help]').textContent='该职责允许'+describeActions(duties[dutyField.value])+'。';
+ }
+ const batchField=form.elements.batch, selectedBatch=batchField.value;
+ batchField.innerHTML=!dutyField||dutyField.value==='transfer'?batchOptions(project):'<option value="">整个项目</option>';
+ if(Array.from(batchField.options).some(option=>option.value===selectedBatch))batchField.value=selectedBatch;
+ form.querySelector('.form-result').textContent='';
+}
+function checkDuty(member,project,operation,batch){
+ return memberState.assignments.find(item=>item.member===member&&item.project===project&&statusOf(item)==='生效中'&&Object.hasOwn(duties[item.duty].actions,operation)&&(!item.batch||item.batch===batch));
+}
+function submitMemberForm(form,record){
+ const result=form.querySelector('.form-result'),member=Number(record.member);
+ if(form.dataset.form==='duty-check'){
+  const hit=checkDuty(member,record.project,record.operation,record.batch);
+  result.textContent=hit?'职责范围通过 · '+duties[hit.duty].name+(record.operation==='transfer'?'。实际启动还需该批已审批，并指定此人为传输人。':'。'):'职责范围未通过 · 当前成员在所选范围缺少此操作权限。';
+  return;
+ }
+ const reason=record.reason.trim();
+ if(!reason){result.textContent='请输入原因。';return;}
+ if(form.dataset.form==='duty'){
+  const duplicate=memberState.assignments.some(item=>item.member===member&&item.project===record.project&&item.duty===record.duty&&item.batch===record.batch&&statusOf(item)==='生效中');
+  if(duplicate){result.textContent='已有同范围的生效职责。';return;}
+  memberState.assignments.push({id:memberState.serial++,member,project:record.project,duty:record.duty,batch:record.batch,until:record.until,reason,by:'CTO',revoked:false});
+  memberState.history.unshift({member,project:record.project,label:'已分配 '+duties[record.duty].name,reason});
+  memberState.index=member;
+  memberState.project=record.project;
+ }else{
+  const assignment=memberState.assignments.find(item=>item.id===Number(record.id));
+  assignment.revoked=true;
+  assignment.revokeReason=reason;
+  memberState.history.unshift({member:assignment.member,project:assignment.project,label:'已撤回 '+duties[assignment.duty].name,reason});
+ }
+ dialog.close();render();notify('模拟变更已记录');
+}
+
+const accounts={
+ cto:{label:'CTO · 技术负责人',home:'overview',pages:['overview','members','access','delivery','alerts','permission-review']},
+ ceo:{label:'CEO · 袁日正',home:'ceo-home',pages:['ceo-home','delivery']},
+ developer:{label:'开发成员 · 赵雨',home:'developer-home',pages:['developer-home','members','access','delivery']}
+};
+const demoDeveloper={name:'赵雨',person:1,member:2};
+function allowedPage(page){return accounts[state.role].pages.includes(page);}
+function visibleProjects(){return projects.map((project,index)=>({project,index})).filter(({project})=>state.role!=='developer'||[project.owner,project.sender,project.requester].includes(demoDeveloper.name));}
+function formatPlannedAt(value){return value?value.replace('T',' '):'—';}
+function deliveryRows(rows){
+ return rows.map(({project,index})=>'<div class="row"><div class="between"><div><strong class="delivery-title">'+escapeHtml(project.title)+'</strong><p class="muted">'+project.name+' · '+escapeHtml(project.batch)+' · '+project.customer+' · '+project.max+' GB</p><small>传输负责人 '+escapeHtml(project.sender)+' · 预计 '+escapeHtml(formatPlannedAt(project.plannedAt))+' · 截止 '+escapeHtml(project.due)+'</small></div>'+chip(project.status,project.status==='待审批'?'warn':'')+'</div><button class="secondary" data-open-project="'+index+'">查看批次</button></div>').join('')||'<p class="muted">暂无批次。</p>';
+}
+function ceoHome(){
+ const entries=visibleProjects(), pending=entries.filter(({project})=>project.status==='待审批');
+ return intro('交付审批工作台','袁日正 · 查看待审批批次、客户交付进度与截止日期。')+
+ '<div class="metrics">'+[['待审批',pending.length],['传输中',entries.filter(({project})=>project.status==='传输中').length],['已对账',entries.filter(({project})=>project.status==='已对账').length]].map(([name,count])=>'<div class="metric"><h3>'+name+'</h3><strong>'+count+' <span>批</span></strong></div>').join('')+'</div>'+
+ '<div class="grid"><section class="panel"><div class="head"><h2>待我审批</h2></div>'+deliveryRows(pending)+'</section><section class="panel"><div class="head"><h2>所有交付</h2></div>'+deliveryRows(entries)+'</section></div>';
+}
+function developerHome(){
+ const grants=state.grants.filter(grant=>grant.person===demoDeveloper.person);
+ return intro('我的工作台','赵雨 · 数据研发 · 从这里提交资源权限或项目交付申请。')+
+ '<div class="grid"><section class="panel"><div class="head"><h2>我的权限申请</h2><button class="primary" data-action="grant">申请资源权限</button></div>'+
+ (grants.map(grant=>'<div class="row"><strong>'+escapeHtml(grant.product)+'</strong> '+chip(grant.status)+'<p class="mono">'+escapeHtml(grant.scope)+'</p></div>').join('')||'<p class="muted">暂无权限申请。可以指定 Bucket、对象前缀和具体操作。</p>')+
+ '</section><section class="panel"><div class="head"><h2>我的交付</h2><button class="secondary" data-action="new-delivery">提交交付申请</button></div>'+deliveryRows(visibleProjects())+'</section></div>';
+}
+function myResponsibilities(){
+ const person=members[demoDeveloper.member];
+ return intro('我的项目职责',person.name+' · '+person.job+' · 开发成员')+
+ '<section class="panel"><div class="duty-list">'+memberState.assignments.filter(item=>item.member===demoDeveloper.member).map(item=>assignmentCard(item,false,false)).join('')+'</div></section>';
+}
+function permissionReview(){
+ return intro('权限审批','确认申请人的云身份、操作及资源范围。')+
+ '<section class="panel">'+(state.grants.map((grant,index)=>'<div class="row"><div class="between"><div><h3>'+people[grant.person].name+' · '+escapeHtml(grant.product)+'</h3><small>'+escapeHtml(grant.account)+' · '+escapeHtml(grant.duration)+'</small></div>'+chip(grant.status,grant.status==='待 CTO 审批'?'warn':'good')+'</div><p class="mono">'+escapeHtml(grant.action)+'</p><p>'+escapeHtml(grant.scope)+'</p>'+
+ (grant.status==='待 CTO 审批'?'<button class="secondary" data-review-grant="'+index+'">审批申请</button>':'')+'</div>').join('')||'<p class="muted">暂无申请。切换为开发成员提交后，可以在这里审批。</p>')+'</section>';
+}
+function setDemoRoute(page){
+ state.page=page;
+ const url=new URL(location.href);
+ url.searchParams.set('role',state.role);
+ url.hash=page;
+ history.replaceState(null,'',url);
+ render();window.scrollTo(0,0);
+}
+function switchDemoAccount(role){
+ if(!Object.hasOwn(accounts,role))return;
+ if(dialog.open)dialog.close();
+ state.role=role;
+ state.person=role==='developer'?demoDeveloper.person:0;
+ state.project=role==='cto'?0:1;
+ state.query='';
+ memberState.index=role==='developer'?demoDeveloper.member:0;
+ memberState.mode='person';
+ setDemoRoute(accounts[role].home);
+}
+const projectRegistry=projects.map((batch,index)=>{
+ const id=['vision','road','devices'][index];
+ batch.projectId=id;
+ return {id,name:batch.name,customer:batch.customer,owner:batch.owner,candidates:[...batch.transferCandidates],target:batch.target,boardKey:['OPS-VISION','OPS-ROAD','OPS-DEVICE'][index]};
+});
+let nextProjectId=1;
+const boardFormSnapshots=new WeakMap();
+function canCreateProject(){return ['cto','developer'].includes(state.role);}
+function deliveryApplicationProjects(){
+ return projectRegistry.filter(project=>state.role!=='developer'||project.owner===demoDeveloper.name||project.candidates.includes(demoDeveloper.name));
+}
+function demoBoardRecords(project){
+ const base=project.boardKey;
+ return [
+  {id:base+'-PKG-01',version:'v2',name:'正式交付包',total:1240,bytes:245600000000,updated:'2026-12-10 14:30'},
+  {id:base+'-PKG-01',version:'v1',name:'正式交付包',total:1200,bytes:238400000000,updated:'2026-12-09 18:20'},
+  {id:base+'-SAMPLE-02',version:'v1',name:'验收样本包',total:60,bytes:12900000000,updated:'2026-12-10 10:15'}
+ ].map(item=>({...item,projectKey:base,key:item.id+'@'+item.version}));
+}
+async function fetchDemoBoardManifests(project){
+ return demoBoardRecords(project);
+}
+function projectDirectory(){
+ const list=deliveryApplicationProjects();
+ openDialog('交付项目','<p class="muted">项目可单独建立，再按批次绑定运维看板清单。</p>'+
+  list.map(project=>'<div class="row"><div class="between"><div><h3>'+escapeHtml(project.name)+'</h3><small>'+escapeHtml(project.customer+' · '+project.boardKey+' · 负责人 '+project.owner)+'</small></div>'+chip(projects.filter(batch=>batch.projectId===project.id).length+' 个批次')+'</div>'+
+   (state.role==='developer'?'<button class="secondary" data-submit-project="'+project.id+'">为该项目申请交付</button>':'')+'</div>').join('')+
+  (canCreateProject()?'<button class="primary section-space" data-action="new-project">新建项目</button>':''));
+}
+function openProjectForm(){
+ if(!canCreateProject())return;
+ const names=members.map(member=>member.name);
+ const ownerOptions=state.role==='developer'?'<option>'+demoDeveloper.name+'</option>':names.map(name=>'<option>'+name+'</option>').join('');
+ openDialog('新建交付项目','<form class="rule" data-form="new-project"><label>项目名称<input name="name" maxlength="80" required></label>'+
+ '<label>客户名称<input name="customer" maxlength="60" required></label><label>项目负责人<select name="owner">'+ownerOptions+'</select></label>'+
+ '<label>运维看板项目编号<input name="boardKey" maxlength="48" pattern="[A-Za-z0-9_\\-]+" placeholder="例如 OPS-ROAD-2026" required></label>'+
+ '<label>默认客户接收位置<input name="target" maxlength="140" placeholder="客户账号 / Bucket / 前缀" required></label>'+
+ '<fieldset class="rule"><legend>可指派的传输负责人</legend>'+names.map(name=>'<label class="permission-action"><input type="checkbox" name="candidate" value="'+name+'" '+(name===demoDeveloper.name?'checked':'')+'><span>'+name+'</span></label>').join('')+'</fieldset>'+
+ '<p class="form-result" role="status"></p><button class="primary">创建项目</button></form>');
+}
+function submitProjectForm(form,record){
+ if(!canCreateProject())return;
+ const name=record.name.trim(),customer=record.customer.trim(),boardKey=record.boardKey.trim().toUpperCase(),target=record.target.trim();
+ const candidates=new FormData(form).getAll('candidate').filter(name=>members.some(member=>member.name===name));
+ const owner=state.role==='developer'?demoDeveloper.name:record.owner;
+ const result=form.querySelector('.form-result');
+ if(!name||!customer||!target||!boardKey||!candidates.length||!members.some(member=>member.name===owner)){result.textContent='请填写项目资料并选择至少一名可指派的传输负责人。';return;}
+ if(projectRegistry.some(project=>project.boardKey===boardKey)){result.textContent='这个运维看板项目编号已关联。';return;}
+ projectRegistry.push({id:'project-'+nextProjectId++,name,customer,owner,boardKey,target,candidates});
+ dialog.close();
+ if(allowedPage('delivery'))setDemoRoute('delivery');
+ projectDirectory();
+ notify('项目已创建');
+}
+function updateDeliveryAssignees(form){
+ const selected=deliveryApplicationProjects().find(project=>project.id===form.elements.project.value);
+ form.elements.sender.innerHTML='<option value="">请选择传输负责人</option>'+(selected?.candidates||[]).map(name=>'<option>'+escapeHtml(name)+'</option>').join('');
+ form.elements.target.value=selected?.target||'';
+ form.elements.manifest.disabled=true;
+ form.elements.manifest.innerHTML='<option value="">请先获取传输清单</option>';
+ form.querySelector('[data-manifest-summary]').textContent='选择清单后自动显示文件数和数据量。';
+ form.querySelector('.form-result').textContent='';
+ boardFormSnapshots.delete(form);
+}
+function selectedBoardManifest(form){
+ return boardFormSnapshots.get(form)?.find(item=>item.key===form.elements.manifest.value);
+}
+function showBoardManifestSummary(form){
+ const item=selectedBoardManifest(form);
+ form.querySelector('[data-manifest-summary]').textContent=item?item.total.toLocaleString('zh-CN')+' 个文件 · '+formatGb(item.bytes)+' · 更新于 '+item.updated:'请选择要绑定的版本。';
+}
+async function loadBoardManifests(form,button){
+ const project=deliveryApplicationProjects().find(item=>item.id===form.elements.project.value);
+ if(!project)return;
+ button.disabled=true;
+ form.querySelector('[data-manifest-summary]').textContent='正在读取运维看板清单…';
+ try{
+  const items=await fetchDemoBoardManifests(project);
+  if(!form.isConnected||form.elements.project.value!==project.id)return;
+  boardFormSnapshots.set(form,items);
+  form.elements.manifest.disabled=false;
+  form.elements.manifest.innerHTML='<option value="">请选择清单版本</option>'+items.map(item=>'<option value="'+escapeHtml(item.key)+'">'+escapeHtml(item.name+' · '+item.id+' · '+item.version)+'</option>').join('');
+  showBoardManifestSummary(form);
+ }finally{button.disabled=false;}
+}
+function openDeliveryForm(projectId=''){
+ const options=deliveryApplicationProjects().map(project=>'<option value="'+project.id+'" '+(project.id===projectId?'selected':'')+'>'+escapeHtml(project.name)+'</option>').join('');
+ if(!options){projectDirectory();return;}
+ openDialog('提交交付申请','<form class="rule" data-form="new-delivery"><label>交付标题<input name="title" maxlength="80" required placeholder="例如 道路场景标注 · 客户验收批次"></label>'+
+  '<label>所属项目<select name="project" required>'+options+'</select></label><label>传输负责人<select name="sender" required></select></label>'+
+  '<div class="facts permission-selectors"><label>预计开始传输时间（北京时间）<input name="plannedAt" type="datetime-local" required></label><label>交付截止日期<input name="due" type="date" required></label></div>'+
+  '<label>客户接收位置<input name="target" maxlength="140" required placeholder="客户账号 / Bucket / 前缀"></label>'+
+  '<fieldset class="rule"><legend>绑定传输清单</legend><button type="button" class="secondary" data-action="fetch-board-manifests">从运维看板获取清单</button>'+
+  '<label>清单版本<select name="manifest" required disabled></select></label><p class="muted meta" data-manifest-summary aria-live="polite"></p></fieldset>'+
+  '<p class="form-result" role="status"></p><button class="primary">提交给袁日正</button></form>');
+ updateDeliveryAssignees(dialog.querySelector('form'));
+}
+function submitDeliveryForm(form,record){
+ if(state.role!=='developer')return;
+ const original=deliveryApplicationProjects().find(project=>project.id===record.project);
+ const manifest=selectedBoardManifest(form),title=record.title.trim(),target=record.target.trim();
+ const result=form.querySelector('.form-result');
+ if(!original||!title||!target){result.textContent='请填写有效的交付标题、项目和目标。';return;}
+ if(!manifest||manifest.projectKey!==original.boardKey){result.textContent='请先从运维看板获取并绑定当前项目的传输清单。';return;}
+ if(!original.candidates.includes(record.sender)){result.textContent='请选择该项目的传输负责人。';return;}
+ if(!record.plannedAt||!record.due||record.plannedAt.slice(0,10)>record.due){result.textContent='预计开始传输时间不能晚于交付截止日期。';return;}
+ const {name,customer,owner}=original;
+ const gigabytes=manifest.bytes/1e9;
+ projects.push({name,title,customer,owner,projectId:original.id,sourceManifest:{...manifest},sender:record.sender,plannedAt:record.plannedAt,due:record.due,target,
+  batch:'REQ-'+String(projects.length+1).padStart(3,'0'),total:manifest.total,sent:0,failed:0,gb:0,max:gigabytes,declared:gigabytes,status:'待审批',requester:demoDeveloper.name});
+ state.project=projects.length-1;
+ initializeBatch(projects[state.project]);
+ dialog.close();setDemoRoute('delivery');notify('交付申请已绑定清单并提交给袁日正');
+}
+
+
+function render(){
+ if(!allowedPage(state.page))state.page=accounts[state.role].home;
+ if(state.role==='developer'){state.person=demoDeveloper.person;if(!visibleProjects().some(({index})=>index===state.project))state.project=visibleProjects()[0].index;}
+ document.querySelector('#demo-account').value=state.role;
+ const views={overview,members:state.role==='developer'?myResponsibilities:membersView,access,delivery,alerts,'ceo-home':ceoHome,'developer-home':developerHome,'permission-review':permissionReview};
+ document.querySelector('#crumb').textContent=titles[state.page];
+ document.querySelectorAll('nav button').forEach(button=>{button.hidden=!allowedPage(button.dataset.page);if(button.dataset.page===state.page)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
+ app.innerHTML=views[state.page]();
+}
+let toastTimer;
+function notify(message){
+ const toast=document.querySelector('#toast');
+ toast.textContent=message;
+ clearTimeout(toastTimer);
+ toastTimer=setTimeout(()=>{toast.textContent='';},4000);
+}
+function openDialog(title,body){
+ dialog.innerHTML='<div class="head"><h2 id="dialog-title">'+title+'</h2><button data-action="close" aria-label="关闭对话框">关闭</button></div>'+body;
+ if(!dialog.open)dialog.showModal();
+}
+const platformPermissionCatalog={
+ aliyun:{name:'阿里云',products:{
+  oss:{name:'OSS',source:'https://help.aliyun.com/zh/oss/user-guide/ram-policy/',actions:[
+   ['oss:GetObject','下载对象','object'],['oss:GetObjectVersion','下载指定版本','object'],
+   ['oss:PutObject','上传对象','object'],['oss:DeleteObject','删除对象','object'],
+   ['oss:ListObjects','列出对象','bucket'],['oss:DeleteBucket','删除存储桶','bucket','此操作作用于整个 Bucket。']
+  ]},
+  ecs:{name:'ECS',source:'https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-runinstances',actions:[
+   ['ecs:DescribeInstances','查询实例','region'],['ecs:StartInstance','启动实例','instances'],
+   ['ecs:RunInstances','创建实例','placement','需核验实例、镜像、网络等资源和依赖权限。']
+  ]},
+  ram:{name:'RAM',source:'https://help.aliyun.com/zh/actiontrail/product-overview/auditable-events-of-ram',actions:[
+   ['ram:CreateUser','创建 RAM 用户','cloudAccount'],['ram:CreateAccessKey','创建访问密钥','identity'],['ram:AttachPolicyToUser','为用户绑定权限策略','identity']
+  ]}
+ }},
+ tencent:{name:'腾讯云',products:{
+  cos:{name:'COS（标准桶）',source:'https://cloud.tencent.com/document/practice/436/31923',actions:[
+   ['name/cos:GetObject','下载对象','object'],['name/cos:PutObject','上传对象','object'],
+   ['name/cos:DeleteObject','删除对象','object'],['name/cos:GetBucket','列出对象','bucket','对应标准桶列出对象操作。'],
+   ['name/cos:InitiateMultipartUpload','初始化分块上传','object'],['name/cos:CompleteMultipartUpload','完成分块上传','object']
+  ]},
+  cam:{name:'CAM',source:'https://cloud.tencent.com/document/product/598/69872',actions:[
+   ['cam:AddUser','创建子用户','cloudAccount'],['cam:CreateAccessKey','创建访问密钥','identity'],['cam:AttachUserPolicy','给用户绑定策略','identity']
+  ]}
+ }},
+ autodl:{name:'AutoDL',manual:true,products:{
+  subaccount:{name:'子账号权限',source:'https://www.autodl.com/docs/c_user/',actions:[
+   ['实例可见性','容器实例','instanceVisibility'],['弹性部署','弹性部署','manualToggle'],['镜像','镜像','manualToggle'],
+   ['文件存储','文件存储','manualToggle'],['费用账单','费用账单','manualToggle'],
+   ['共享主账号余额','共享主账号余额','manualToggle'],['限制子账号的消费','限制子账号的消费','budget']
+  ]}
+ }}
+};
+const catalogScopes={
+ object:['对象范围','Bucket / 对象键或前缀，例如 training-video/project-a/'],
+ bucket:['Bucket 范围','Bucket 名称；列举范围按平台支持的条件进一步约束'],
+ region:['部署范围','地域或账号范围，按对应 Action 的授权级别校验'],
+ instances:['实例范围','地域及实例 ID'],
+ placement:['部署资源','地域、VPC、交换机、镜像和安全组'],
+ cloudAccount:['目标云账号','云账号标识'],
+ identity:['目标云身份','RAM 用户或 CAM 子用户标识'],
+ instanceVisibility:['实例可见性设置','关闭，或开启并填写可见实例范围'],
+ budget:['消费限制设置','额度、币种、余额来源和余额不足时的行为']
+};
+const linkedDemoAccounts=[
+ {aliyun:'RAM / lin-xiao',tencent:'CAM / lin-xiao',autodl:'子账号 / lin-xiao'},
+ {aliyun:'RAM / zhao-yu',autodl:'子账号 / zhao-yu'},
+ {tencent:'CAM / zhou-ming',aliyun:'RAM / zhou-ming'},
+ {aliyun:'RAM 角色 / delivery-worker'}
+];
+const developerRamAccounts=[
+ {id:'ram-zhao-yu',name:'zhao-yu',purpose:'日常研发',active:true},
+ {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',purpose:'交付系统',active:true}
+];
+const ramRequestLabels={change:'变更子账号权限',add:'添加 RAM 子账号',close:'注销 RAM 子账号'};
+function activeRamAccounts(){return developerRamAccounts.filter(account=>account.active);}
+function isDeveloperRam(form){return state.role==='developer'&&form.elements.provider.value==='aliyun';}
+const ramPermissionBindings=[
+ {id:'ram-binding-1',account:'ram-zhao-yu',product:'oss',action:'oss:GetObject',scope:{bucket:'training-video',prefix:'project-b/'}},
+ {id:'ram-binding-2',account:'ram-zhao-yu',product:'oss',action:'oss:ListObjects',scope:{bucket:'training-video',prefix:'project-b/'}},
+ {id:'ram-binding-3',account:'ram-zhao-yu-delivery',product:'oss',action:'oss:PutObject',scope:{bucket:'customer-delivery',prefix:'project-b/'}},
+ {id:'ram-binding-4',account:'ram-zhao-yu-delivery',product:'ecs',action:'ecs:StartInstance',scope:{resource:'cn-hangzhou / i-delivery-02'}}
+];
+let ramBindingSerial=5;
+function usesRamPermissionDiff(form){return isDeveloperRam(form)&&form.elements.ramOperation.value==='change';}
+function ramPermissionScope(form,metadata){
+ if(form.elements.product.value!=='oss')return {resource:form.elements.ramScopeResource.value.trim()};
+ const bucket=form.elements.ramScopeBucket.value.trim();
+ const prefix=metadata[2]==='bucket'&&metadata[0]!=='oss:ListObjects'?'':form.elements.ramScopePrefix.value.trim();
+ return {bucket,prefix};
+}
+function describeRamPermissionScope(scope){
+ return scope.bucket?'Bucket '+scope.bucket+(scope.prefix?' · 前缀 '+scope.prefix:' · 全桶范围'):scope.resource;
+}
+function matchesRamScope(owned,requested){
+ if(requested.bucket)return owned.bucket===requested.bucket&&(!owned.prefix||requested.prefix.startsWith(owned.prefix));
+ return owned.resource===requested.resource;
+}
+function existingRamGrant(account,product,action,scope){
+ return ramPermissionBindings.some(binding=>binding.account===account&&binding.product===product&&binding.action===action&&matchesRamScope(binding.scope,scope));
+}
+function ramSelectionRow({value,label,action,note}){
+ return '<label class="permission-action"><input type="checkbox" name="permission" value="'+escapeHtml(value)+'"><span><strong>'+escapeHtml(label)+'</strong><small>'+escapeHtml(action+(note?' · '+note:''))+'</small></span></label>';
+}
+function filterPermissionRows(form){
+ const query=form.elements.permissionQuery.value.trim().toLowerCase();
+ form.querySelectorAll('.permission-action').forEach(label=>{label.hidden=!label.textContent.toLowerCase().includes(query);});
+}
+function renderRamPermissionDiff(form){
+ const diff=usesRamPermissionDiff(form), account=activeRamAccounts().find(item=>item.id===form.elements.ramAccount.value);
+ const isGrant=form.elements.ramDirection.value==='grant',product=form.elements.product.value;
+ const group=form.querySelector('[data-ram-scope]');
+ const isStorage=product==='oss';
+ group.hidden=!diff||!isGrant||!account;
+ for(const [name,visible] of [['ramScopeBucket',isStorage],['ramScopePrefix',isStorage],['ramScopeResource',!isStorage]]){
+  const field=form.elements[name];
+  field.closest('label').hidden=!visible;
+  field.disabled=group.hidden||!visible;
+  field.required=!field.disabled&&name!=='ramScopePrefix';
+ }
+ if(!diff)return;
+ const actions=form.querySelector('[data-actions]');
+ form.querySelector('[data-scopes]').innerHTML='';
+ const hint=form.querySelector('[data-permission-hint]');
+ hint.textContent=isGrant?'只显示该子账号在指定范围内尚未拥有的操作。前缀留空表示全桶范围。':'只显示子账号实际已有的授权记录，按原资源范围撤销。';
+ if(!account){actions.innerHTML='<p class="muted meta permission-empty">请先选择目标子账号。</p>';return;}
+ const catalog=activePermissionCatalog(form);
+ const bucket=form.elements.ramScopeBucket.value.trim(),resource=form.elements.ramScopeResource.value.trim();
+ if(isGrant&&(isStorage?!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket):!resource)){
+  actions.innerHTML='<p class="muted meta permission-empty">'+(isStorage?'请输入有效的 Bucket 名称。':'请输入资源范围。')+'</p>';return;
+ }
+ const lookup=new Map(catalog.actions.map(action=>[action[0],action[1]]));
+ const rows=isGrant?catalog.actions.filter(metadata=>!existingRamGrant(account.id,product,metadata[0],ramPermissionScope(form,metadata))).map(metadata=>({
+  value:metadata[0],label:metadata[1],action:metadata[0],note:describeRamPermissionScope(ramPermissionScope(form,metadata))
+ })):ramPermissionBindings.filter(binding=>binding.account===account.id&&binding.product===product).map(binding=>({
+  value:binding.id,label:lookup.get(binding.action)||binding.action,action:binding.action,note:describeRamPermissionScope(binding.scope)
+ }));
+ const checked=new Set(Array.from(actions.querySelectorAll('input:checked'),input=>input.value));
+ actions.innerHTML=rows.map(ramSelectionRow).join('')||'<p class="muted meta permission-empty">'+(isGrant?'该范围内的示例权限均已拥有。':'该账号在此产品下没有可撤销的授权。')+'</p>';
+ actions.querySelectorAll('input').forEach(input=>{input.checked=checked.has(input.value);});
+ filterPermissionRows(form);
+}
+function submitRamPermissionDiff(form,record){
+ const account=activeRamAccounts().find(item=>item.id===record.ramAccount),product=record.product;
+ const reason=record.ramReason.trim(),direction=record.ramDirection;
+ const selected=new Set(new FormData(form).getAll('permission'));
+ const result=form.querySelector('.form-result');
+ if(!account||!reason||!['grant','revoke'].includes(direction)){result.textContent='请选择子账号和变更方向，并填写原因。';return;}
+ const productCatalog=activePermissionCatalog(form);
+ const changes=direction==='grant'?productCatalog.actions.filter(metadata=>selected.has(metadata[0])).map(metadata=>({
+  account:account.id,product,action:metadata[0],scope:ramPermissionScope(form,metadata)
+ })).filter(item=>!existingRamGrant(account.id,product,item.action,item.scope)):
+ ramPermissionBindings.filter(binding=>selected.has(binding.id)&&binding.account===account.id&&binding.product===product).map(binding=>({...binding,scope:{...binding.scope}}));
+ if(!changes.length||changes.length!==selected.size){result.textContent='请选择当前可以变更的权限。';return;}
+ state.grants.push({person:state.person,action:(direction==='grant'?'新增权限':'撤销权限')+' · '+changes.map(item=>item.action).join(' · '),
+  scope:changes.map(item=>item.action+' · '+describeRamPermissionScope(item.scope)).join('；'),duration:direction==='revoke'?'—':record.duration,
+  account:'RAM / '+account.name,product:'阿里云 RAM / '+productCatalog.name,manual:false,status:'待 CTO 审批',
+  ramRequest:{operation:'change',accountId:account.id,reason,direction,changes}});
+ dialog.close();render();notify('权限申请已提交给 CTO');
+}
+function applyRamPermissionDiff(request){
+ if(!request.changes?.length)return true;
+ if(request.direction==='grant'){
+  if(request.changes.some(item=>existingRamGrant(item.account,item.product,item.action,item.scope)))return false;
+  request.changes.forEach(item=>ramPermissionBindings.push({...item,id:'ram-binding-'+ramBindingSerial++}));
+ }else{
+  if(request.changes.some(item=>!ramPermissionBindings.some(current=>current.id===item.id&&current.account===item.account)))return false;
+  const removed=new Set(request.changes.map(item=>item.id));
+  for(let i=ramPermissionBindings.length-1;i>=0;i--)if(removed.has(ramPermissionBindings[i].id))ramPermissionBindings.splice(i,1);
+ }
+ return true;
+}
+
+function permissionChoiceForm(){
+ const accounts=linkedDemoAccounts[state.person];
+ const options=Object.keys(accounts).map(key=>'<option value="'+key+'">'+(state.role==='developer'&&key==='aliyun'?'阿里云 RAM':platformPermissionCatalog[key].name)+'</option>').join('');
+ const ramFields='<fieldset data-ram-fields hidden class="rule"><legend>我的 RAM 子账号</legend>'+
+ '<label data-ram-account>目标子账号<select name="ramAccount"></select></label>'+
+ '<label>申请类型<select name="ramOperation"><option value="change">变更子账号权限</option><option value="add">添加 RAM 子账号</option><option value="close">注销 RAM 子账号</option></select></label>'+
+ '<label data-ram-new hidden>拟添加的子账号名<input name="ramName" maxlength="64" pattern="[A-Za-z0-9_.@\\-]{1,64}" placeholder="例如 zhao-yu-data"></label>'+
+ '<label>申请原因<input name="ramReason" maxlength="140" placeholder="描述项目用途或注销原因"></label>'+
+ '<p data-ram-close hidden class="warning">注销需要 CTO 审批。处理前应确认该账号的密钥、任务和依赖已交接。</p></fieldset>';
+ openDialog(state.role==='developer'?'申请资源权限':'设置平台权限','<form class="rule" data-form="grant"><p class="muted meta">授权对象 '+people[state.person].name+'。</p><label>平台<select name="provider">'+options+'</select></label>'+ramFields+
+ '<div data-permission-fields class="rule"><label>权限所属产品<select name="product"></select></label><label data-ram-direction hidden>变更方向<select name="ramDirection"><option value="grant">新增权限</option><option value="revoke">撤销权限</option></select></label><fieldset data-ram-scope hidden class="rule"><legend>新增授权的资源范围</legend><label>指定 Bucket<input name="ramScopeBucket" maxlength="63" placeholder="例如 training-video"></label><label>对象或列举前缀（可选）<input name="ramScopePrefix" maxlength="160" placeholder="例如 project-b/"></label><label>资源范围<input name="ramScopeResource" maxlength="160" placeholder="例如 cn-hangzhou / i-delivery-02"></label></fieldset><label>筛选权限<input name="permissionQuery" placeholder="输入操作名称或供应商标识"></label><div class="permission-actions" data-actions></div><div data-scopes class="rule"></div><p class="muted meta" data-permission-hint>权限目录为官方文档样例。对象操作按 Bucket、对象范围授权。</p><label>工作台申请有效期<select name="duration"><option>7 天</option><option>30 天</option><option>90 天</option></select></label></div><p class="form-result" role="status"></p><div class="between"><a target="_blank" rel="noopener noreferrer" data-catalog-source>查看官方权限说明</a><button class="primary">提交给 CTO</button></div></form>');
+ const form=dialog.querySelector('form');
+ refreshPermissionProducts(form);
+}
+function updateRamApplication(form){
+ const enabled=isDeveloperRam(form), operation=form.elements.ramOperation.value;
+ const ramFields=form.querySelector('[data-ram-fields]'), permissionFields=form.querySelector('[data-permission-fields]');
+ const adding=enabled&&operation==='add',closing=enabled&&operation==='close';
+ ramFields.hidden=!enabled;ramFields.disabled=!enabled;
+ form.querySelector('[data-ram-account]').hidden=adding;
+ form.elements.ramAccount.disabled=!enabled||adding;
+ form.elements.ramAccount.required=enabled&&!adding;
+ form.querySelector('[data-ram-new]').hidden=!adding;
+ form.elements.ramName.disabled=!adding;
+ form.elements.ramName.required=adding;
+ form.elements.ramReason.required=enabled;
+ form.querySelector('[data-ram-close]').hidden=!closing;
+ permissionFields.hidden=closing;
+ permissionFields.querySelectorAll('input,select').forEach(field=>{field.disabled=closing;});
+ form.querySelector('[data-ram-direction]').hidden=!enabled||adding||closing;
+ form.elements.ramDirection.disabled=!enabled||adding||closing;
+ form.querySelector('[data-catalog-source]').hidden=closing;
+ if(!closing)updateObjectPrefix(form);
+ renderRamPermissionDiff(form);
+}
+function activePermissionCatalog(form){
+ const provider=platformPermissionCatalog[form.elements.provider.value];
+ return provider.products[form.elements.product.value];
+}
+function refreshPermissionProducts(form){
+ const provider=platformPermissionCatalog[form.elements.provider.value];
+ const ram=isDeveloperRam(form);
+ form.elements.product.innerHTML=Object.entries(provider.products).filter(([key])=>!ram||key!=='ram').map(([key,product])=>'<option value="'+key+'">'+product.name+'</option>').join('');
+ if(ram){
+  form.elements.ramAccount.innerHTML='<option value="">请选择本人子账号</option>'+activeRamAccounts().map(account=>'<option value="'+account.id+'">'+escapeHtml(account.name+' · '+account.purpose)+'</option>').join('');
+ }
+ resetPermissionActions(form);
+ updateRamApplication(form);
+}
+function resetPermissionActions(form){
+ const product=activePermissionCatalog(form);
+ form.elements.permissionQuery.value='';
+ form.querySelector('[data-catalog-source]').href=product.source;
+ form.querySelector('[data-permission-hint]').textContent='权限目录为官方文档样例。对象操作按 Bucket、对象范围授权。';
+ if(usesRamPermissionDiff(form)){form.querySelector('[data-actions]').innerHTML='';renderRamPermissionDiff(form);return;}
+ form.querySelector('[data-actions]').innerHTML=product.actions.map(([id,label,scope,note])=>'<label class="permission-action"><input type="checkbox" name="permission" value="'+id+'"><span><strong>'+label+'</strong><small>'+id+(note?' · '+note:'')+'</small></span></label>').join('');
+ refreshPermissionScopes(form);
+}
+function refreshPermissionScopes(form){
+ const checked=new Set(new FormData(form).getAll('permission'));
+ const requirements=new Map();
+ activePermissionCatalog(form).actions.filter(([id])=>checked.has(id)).forEach(([id,label,scope])=>{
+  if(scope==='manualToggle')requirements.set(id,{id,scope,label});
+  else requirements.set(scope,{id:scope,scope,label});
+ });
+ const provider=form.elements.provider.value, product=form.elements.product.value;
+ const isStorage=product==='oss'||product==='cos';
+ if(isStorage&&requirements.has('object')){
+  requirements.set('object_scope',{id:'object_scope',scope:'object_scope'});
+  requirements.set('object_prefix',{id:'object_prefix',scope:'object_prefix'});
+ }
+ if(isStorage&&(requirements.delete('object')||requirements.has('bucket')))requirements.set('bucket_name',{id:'bucket_name',scope:'bucket_name'});
+ if(isStorage&&requirements.has('bucket'))requirements.delete('bucket');
+ if(provider==='aliyun'&&product==='oss'&&checked.has('oss:ListObjects')){
+  requirements.set('list_prefix',{id:'list_prefix',scope:'list_prefix'});
+ }
+ const region=form.querySelector('[data-scopes]');
+ const oldValues=Object.fromEntries(Array.from(region.querySelectorAll('input,select'),input=>[input.name,input.value]));
+ const order=['bucket_name','object_scope','object_prefix','list_prefix'];
+ const items=[...requirements.values()].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):order.length)-(order.includes(b.id)?order.indexOf(b.id):order.length));
+ region.innerHTML=items.map(({id,scope,label})=>{
+  const name='resource_'+id;
+  if(scope==='bucket_name')return '<label>指定 Bucket<input required name="'+name+'" pattern="[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]" placeholder="例如 training-video"></label>';
+  if(scope==='object_scope')return '<label>对象访问范围<select name="'+name+'"><option value="prefix">指定前缀</option><option value="bucket">桶内全部对象</option></select></label>';
+  if(scope==='object_prefix')return '<label data-object-prefix>对象前缀<input name="'+name+'" placeholder="例如 project-a/"></label>';
+  if(scope==='list_prefix')return '<label>列举前缀条件（可选）<input name="'+name+'" placeholder="例如 project-a/"></label>';
+  if(scope==='manualToggle')return '<label>'+label+'<select name="'+name+'"><option>开启</option><option>关闭</option></select></label>';
+  const [title,hint]=catalogScopes[scope];
+  return '<label>'+title+'<input required name="'+name+'" placeholder="'+hint+'"></label>';
+ }).join('');
+ region.querySelectorAll('input,select').forEach(input=>{if(Object.hasOwn(oldValues,input.name))input.value=oldValues[input.name];});
+ updateObjectPrefix(form);
+ form.querySelector('.form-result').textContent='';
+}
+function updateObjectPrefix(form){
+ const prefix=form.elements.resource_object_prefix;
+ if(!prefix)return;
+ const limited=form.elements.resource_object_scope.value==='prefix';
+ prefix.closest('label').hidden=!limited;
+ prefix.disabled=!limited;
+ prefix.required=limited;
+}
+function submitPermissionGrant(form,record){
+ if(usesRamPermissionDiff(form)){submitRamPermissionDiff(form,record);return;}
+ const ram=isDeveloperRam(form),operation=ram?record.ramOperation:'change';
+ const reason=ram?record.ramReason?.trim():'';
+ const fail=message=>{form.querySelector('.form-result').textContent=message;};
+ if(ram&&(!Object.hasOwn(ramRequestLabels,operation)||!reason)){fail('请选择申请类型并填写原因。');return;}
+ const owned=ram&&operation!=='add'?activeRamAccounts().find(account=>account.id===record.ramAccount):null;
+ const newName=ram&&operation==='add'?record.ramName?.trim():'';
+ if(ram&&operation!=='add'&&!owned){fail('请选择本人名下有效的 RAM 子账号。');return;}
+ if(ram&&operation==='add'&&(!newName||developerRamAccounts.some(account=>account.name===newName)||state.grants.some(grant=>grant.ramRequest?.newName===newName&&grant.status==='待 CTO 审批'))){
+  fail('请填写尚未使用且未在审批中的子账号名。');return;
+ }
+ const selected=new Set(new FormData(form).getAll('permission')),product=activePermissionCatalog(form);
+ const actions=operation==='close'?[]:product.actions.filter(([id])=>selected.has(id));
+ if(operation==='change'&&!actions.length){fail('请至少选择一个具体权限。');return;}
+ if(ram&&operation==='change'&&!['grant','revoke'].includes(record.ramDirection)){fail('请选择新增或撤销权限。');return;}
+ const provider=platformPermissionCatalog[record.provider];
+ const account=ram?'RAM / '+(owned?.name||newName):linkedDemoAccounts[state.person][record.provider];
+ const scopeLabels={bucket_name:'Bucket',object_scope:'对象访问范围',object_prefix:'对象前缀',list_prefix:'列举前缀条件'};
+ const scopes=Object.entries(record).filter(([name,value])=>name.startsWith('resource_')&&value.trim()).map(([name,value])=>{
+  const key=name.slice('resource_'.length);
+  return (scopeLabels[key]||catalogScopes[key]?.[0]||key)+' '+(key==='object_scope'?(value==='prefix'?'指定前缀':'桶内全部对象'):value.trim());
+ });
+ if(record.resource_object_scope==='prefix'&&!record.resource_object_prefix?.trim()){
+  form.querySelector('.form-result').textContent='请输入具体对象前缀。';return;
+ }
+ const direction=ram&&operation==='change'?(record.ramDirection==='revoke'?'撤销权限':'新增权限'):'';
+ const description=actions.length?actions.map(([id])=>id).join(' · '):'';
+ const actionLabel=ram?[ramRequestLabels[operation],direction,description].filter(Boolean).join(' · '):description;
+ state.grants.push({person:state.person,action:actionLabel,scope:scopes.join('；'),duration:operation==='close'?'—':record.duration,account,
+  product:ram?'阿里云 RAM'+(actions.length?' / '+product.name:''):provider.name+' / '+product.name,
+  manual:!!provider.manual,status:'待 CTO 审批',
+  ramRequest:ram?{operation,accountId:owned?.id,newName,reason,direction,initial:operation==='add'?actions.map(([action,,kind])=>({
+   product:record.product,action,scope:record.product==='oss'?{bucket:record.resource_bucket_name.trim(),prefix:kind==='object'?(record.resource_object_prefix||'').trim():action==='oss:ListObjects'?(record.resource_list_prefix||'').trim():''}:{resource:(record['resource_'+kind]||'').trim()}
+  })):[]}:null});
+ dialog.close();render();notify('权限申请已提交给 CTO');
+}
+
+
+function transferAuthorizationFacts(project){
+ const authorization=project.authorization;
+ if(!authorization)return [['临时 AK','尚未生成']];
+ const entries=[['临时 AK（脱敏）',escapeHtml(authorization.id)],['批次限速',authorization.rate+' MB/s'],
+  ['凭证有效期',authorization.hours+' 小时'],['授权状态',authorization.revoked?'已撤销':'已签发（模拟）'],['写入范围',escapeHtml(authorization.target||project.target)]];
+ if(authorization.expiresAt){
+  const expires=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(authorization.expiresAt);
+  entries.push(['到期时间（北京时间）',expires]);
+ }
+ return entries;
+}
+function showTransferEstimate(form,project){
+ const rate=Number(form.elements.rate.value),hours=Number(form.elements.hours.value);
+ const seconds=rate>0?Math.ceil(project.manifest.bytes/1e6/rate):Infinity;
+ const output=form.querySelector('[data-transfer-estimate]');
+ if(!Number.isFinite(seconds)){output.textContent='填写限速后可查看理论最短传输时间。';return;}
+ const minutes=Math.max(1,Math.ceil(seconds/60));
+ const duration=minutes>=60?Math.floor(minutes/60)+' 小时 '+minutes%60+' 分钟':minutes+' 分钟';
+ output.textContent='按 '+rate+' MB/s 计算，理论最短约 '+duration+'。'+(seconds>hours*3600?'当前有效期无法覆盖理论最短耗时，请调整限速或有效期。':'实际时间可能受网络和重试影响。');
+}
+function openDeliveryApproval(project){
+ openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['截止日期',escapeHtml(project.due)],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['批准清单',project.manifest.id],...(project.manifest.source?[['运维看板清单',escapeHtml(project.manifest.source.key)]]:[]),['清单实际量',formatGb(project.manifest.bytes)],['客户接收位置',escapeHtml(project.target)]])+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
+ '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'"><label>批次传输限速（MB/s）<input name="rate" type="number" min="1" max="10000" step="1" value="50" required></label>'+
+ '<label>临时 AK 有效期<select name="hours"><option value="1">1 小时</option><option value="2" selected>2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
+ '<p class="muted meta" data-transfer-estimate aria-live="polite"></p><p class="meta">批准后生成该批次的模拟临时 AK，由交付服务写入批准的客户位置。</p><p class="form-result" role="status"></p><button class="primary">批准并生成临时 AK</button></form>');
+ showTransferEstimate(dialog.querySelector('form'),project);
+}
+function approveDelivery(form,record){
+ const project=projects[state.project],rate=Number(record.rate),hours=Number(record.hours);
+ if(state.role!=='ceo'||project.status!=='待审批'||record.batch!==project.batch||record.manifest!==project.manifest.id)return;
+ if(!Number.isInteger(rate)||rate<1||rate>10000||![1,2,4,8,12].includes(hours))return;
+ if(Math.ceil(project.manifest.bytes/1e6/rate)>hours*3600){
+  form.querySelector('.form-result').textContent='有效期不足，请调整限速或有效期后再批准。';return;
+ }
+ const suffix=project.batch.replace(/[^A-Z0-9]/gi,'').slice(-6);
+ project.authorization={id:'DEMO-STS••••'+suffix+'-V'+project.manifest.version,rate,hours,expiresAt:Date.now()+hours*3600000,simulated:true,manifestId:project.manifest.id,target:project.target};
+ project.status='等待传输';
+ trackBatch(project,'批准并签发模拟临时凭证',project.manifest.id+' · '+rate+' MB/s','袁日正');
+ dialog.close();render();notify('已批准并生成批次专用的模拟临时 AK');
+}
+const batchStatusHint={
+ '待审批':'当前文件清单和客户目标等待袁日正审批。',
+ '等待传输':'批准范围已锁定，传输负责人可以开始传输。',
+ '传输中':'传输服务正在按当前批次授权写入客户位置。',
+ '已请求停止':'停止请求已记录，等待传输侧确认。',
+ '已确认停止':'传输侧已确认停止，当前授权已撤销。',
+ '待对账':'传输已结束，等待核对批准清单和目标写入结果。',
+ '已对账':'已记录批准清单与目标写入结果的核对结论。'
+};
+function demoTime(){
+ return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(new Date());
+}
+function formatGb(bytes){return (bytes/1e9).toLocaleString('zh-CN',{maximumFractionDigits:4})+' GB';}
+function makeManifest(project,version=1){
+ const source=project.sourceManifest;
+ return {id:project.batch+' / v'+version,version,total:source?.total??project.total,bytes:source?.bytes??Math.round(project.max*1e9),target:project.target,source:source?{...source}:null};
+}
+function initializeBatch(project){
+ project.declared=project.declared??project.max;
+ project.manifest=makeManifest(project);
+ project.timeline=[{when:'演示记录',actor:'交付负责人',label:'提交文件清单',note:project.manifest.id}];
+ if(project.authorization){
+  project.authorization.manifestId=project.manifest.id;
+  project.authorization.target=project.target;
+  project.timeline.push({when:'演示记录',actor:'袁日正',label:'批准批次',note:project.manifest.id});
+ }
+ if(project.status==='已对账'){
+  project.receipt={files:project.sent,bytes:project.manifest.bytes,result:'已核对一致',by:'交付服务'};
+  project.timeline.push({when:'演示记录',actor:'交付服务',label:'完成对账',note:'目标文件与批准清单一致'});
+ }
+}
+function trackBatch(project,label,note,actor=accounts[state.role].label){
+ project.timeline.push({label,note,actor,when:demoTime()});
+}
+function manifestPreview(project){
+ const manifest=project.manifest;
+ const base=Math.floor(manifest.bytes/manifest.total), remainder=manifest.bytes%manifest.total;
+ const descriptions=Array.from({length:Math.min(manifest.total,6)},(_,i)=>{
+  const file=String(i+1).padStart(4,'0');
+  return '<tr><td>objects/sample-'+file+'.mp4</td><td>v'+manifest.version+'-'+file+'</td><td>'+(base+(i<remainder?1:0)).toLocaleString('zh-CN')+'</td></tr>';
+ }).join('');
+ return facts([['清单版本',manifest.id],...(manifest.source?[['来源','运维看板 API（模拟）'],['来源项目',escapeHtml(manifest.source.projectKey)],['来源清单版本',escapeHtml(manifest.source.key)]]:[]),['文件总数',manifest.total+' 个'],['清单总量',formatGb(manifest.bytes)],['客户接收位置',escapeHtml(manifest.target)]])+
+ '<p class="muted meta">模拟清单，预览前 '+Math.min(manifest.total,6)+' 个文件。</p><div class="table-scroll"><table class="manifest-table"><thead><tr><th>文件路径</th><th>对象版本</th><th>字节数</th></tr></thead><tbody>'+descriptions+'</tbody></table></div>';
+}
+function canOperateDelivery(project){return state.role==='cto'||state.role==='developer'&&project.sender===demoDeveloper.name;}
+function canReviseDelivery(project){
+ return ['待审批','等待传输','已确认停止'].includes(project.status)&&
+  (state.role==='cto'||state.role==='developer'&&project.requester===demoDeveloper.name);
+}
+function activeBatchAuthorization(project){
+ const approval=project.authorization;
+ return approval&&!approval.revoked&&(!approval.expiresAt||approval.expiresAt>Date.now())&&approval.manifestId===project.manifest.id&&approval.target===project.target;
+}
+function deliveryActions(project){
+ const actions=['<button class="secondary" data-action="manifest">查看文件清单</button>'];
+ if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="primary" data-action="approve">审批交付</button>');
+ if(canReviseDelivery(project))actions.push('<button data-action="revise-batch">变更清单或目标</button>');
+ if(state.role!=='developer'&&['等待传输','传输中'].includes(project.status))actions.push('<button class="duty-revoke" data-action="stop-batch">撤销并请求停传</button>');
+ if(canOperateDelivery(project)){
+  if(project.status==='等待传输')actions.unshift('<button class="primary" data-action="start-batch">模拟启动传输</button>');
+  if(project.status==='传输中')actions.unshift('<button class="primary" data-action="finish-batch">模拟完成传输</button>');
+  if(project.status==='已请求停止')actions.unshift('<button class="primary" data-action="confirm-stop">模拟传输侧确认</button>');
+  if(project.status==='待对账')actions.unshift('<button class="primary" data-action="reconcile-batch">核对交付结果</button>');
+ }
+ actions.push('<button data-action="batch">查看批次记录</button>');
+ return '<div class="actions section-space">'+actions.join('')+'</div>';
+}
+function deliveryEvidence(project){
+ return '<section class="row"><h3>清单与客户目标</h3>'+facts([['清单版本',project.manifest.id],...(project.manifest.source?[['运维看板清单',escapeHtml(project.manifest.source.key)]]:[]),['清单总量',formatGb(project.manifest.bytes)],['文件数量',project.manifest.total+' 个'],['批准依据',project.authorization&&!project.authorization.revoked?'已锁定 '+escapeHtml(project.authorization.manifestId):'等待有效批准']])+'</section>'+
+ '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.status]+'</p><details class="branch"><summary>批次时间线（'+project.timeline.length+' 条）</summary><div class="branch-body">'+project.timeline.map(item=>'<div class="row"><strong>'+escapeHtml(item.label)+'</strong><p class="muted">'+escapeHtml(item.actor)+' · '+escapeHtml(item.when)+'</p><small>'+escapeHtml(item.note)+'</small></div>').join('')+'</div></details>'+
+ (project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'')+'</section>';
+}
+function processDeliveryAction(type,project){
+ if(type==='manifest'){openDialog('文件清单',manifestPreview(project));return true;}
+ if(type==='revise-batch'){
+  if(!canReviseDelivery(project))return true;
+  const origin=projectRegistry.find(item=>item.id===project.projectId);
+  const sourceOptions=project.sourceManifest&&origin?demoBoardRecords(origin).map(item=>'<option value="'+escapeHtml(item.key)+'" '+(item.key===project.sourceManifest.key?'selected':'')+'>'+escapeHtml(item.name+' · '+item.key)+'</option>').join(''):'';
+  openDialog('变更清单或客户目标','<p class="warning">提交新版本后，原审批和临时授权失效，批次回到待审批。</p>'+
+   '<form class="rule section-space" data-form="revise-delivery"><label>客户接收位置<input name="target" value="'+escapeHtml(project.target)+'" required maxlength="140"></label>'+
+   (sourceOptions?'<label>运维看板清单版本<select name="sourceVersion">'+sourceOptions+'</select></label>':'<label>模拟清单总量（GB）<input name="size" value="'+project.max+'" type="number" min="0.01" max="100000" step="0.01" required></label>')+
+   '<label>原因<input name="reason" maxlength="120" required placeholder="例如重新打包，文件内容更新"></label><button class="primary">提交新版本</button></form>');
+  return true;
+ }
+ if(type==='stop-batch'){
+  if(state.role==='developer'||!['等待传输','传输中'].includes(project.status))return true;
+  openDialog('撤销并请求停传','<p class="warning">撤销后将等待传输侧确认停止。已写入客户位置的文件另行核对。</p>'+
+   '<form class="rule section-space" data-form="stop-delivery"><label>撤销原因<input name="reason" required maxlength="120"></label><button class="primary">提交停止请求</button></form>');
+  return true;
+ }
+ if(['start-batch','finish-batch','confirm-stop','reconcile-batch'].includes(type)){
+  if(!canOperateDelivery(project))return true;
+  if(type==='start-batch'&&project.status==='等待传输'){
+   if(!activeBatchAuthorization(project)){notify('当前清单或授权未生效，无法启动');return true;}
+   project.status='传输中';
+   trackBatch(project,'启动模拟传输','按 '+project.authorization.rate+' MB/s 执行');
+  }else if(type==='finish-batch'&&project.status==='传输中'){
+   if(!activeBatchAuthorization(project)){notify('授权已失效，无法继续模拟传输');return true;}
+   project.sent=project.manifest.total;project.failed=0;project.gb=project.manifest.bytes/1e9;
+   project.status='待对账';
+   trackBatch(project,'传输结束',project.sent+' 个文件，等待对账','模拟传输服务');
+  }else if(type==='confirm-stop'&&project.status==='已请求停止'){
+   project.status='已确认停止';
+   trackBatch(project,'确认停止','已发送 '+project.sent+' 个文件 / '+project.gb+' GB','模拟传输服务');
+  }else if(type==='reconcile-batch'&&project.status==='待对账'){
+   project.receipt={files:project.sent,bytes:Math.round(project.gb*1e9),result:'已核对一致',by:'模拟传输服务'};
+   if(project.receipt.files!==project.manifest.total||project.receipt.bytes!==project.manifest.bytes){
+    project.receipt.result='存在差异';
+    trackBatch(project,'对账发现差异','待补充目标文件记录','模拟传输服务');
+   }else{
+    project.status='已对账';
+    trackBatch(project,'完成对账','批准清单与模拟写入记录一致','模拟传输服务');
+   }
+  }else return true;
+  render();return true;
+ }
+ return false;
+}
+function submitDeliveryChange(form,record){
+ const project=projects[state.project], reason=record.reason?.trim();
+ if(!reason){notify('请填写原因');return;}
+ if(form.dataset.form==='revise-delivery'){
+  const target=record.target.trim();
+  const origin=projectRegistry.find(item=>item.id===project.projectId);
+  const source=project.sourceManifest&&origin?demoBoardRecords(origin).find(item=>item.key===record.sourceVersion):null;
+  const size=source?source.bytes/1e9:Number(record.size);
+  if(!canReviseDelivery(project)||!target||(project.sourceManifest&&!source)||!Number.isFinite(size)||size<=0||size>100000)return;
+  const previous=project.manifest.id;
+  if(project.authorization)trackBatch(project,'原授权失效',project.authorization.id+' · '+previous+' · 旧版本已发送 '+project.sent+' 个 / '+project.gb+' GB');
+  project.authorization=null;
+  project.target=target;project.max=size;
+  if(source){project.sourceManifest={...source};project.total=source.total;}
+  project.sent=0;project.failed=0;project.gb=0;project.receipt=null;
+  project.manifest=makeManifest(project,project.manifest.version+1);
+  project.status='待审批';
+  trackBatch(project,'提交新版本',previous+' → '+project.manifest.id+' · '+reason);
+ }else{
+  if(state.role==='developer'||!['等待传输','传输中'].includes(project.status))return;
+  if(project.authorization)project.authorization.revoked=true;
+  project.status='已请求停止';
+  trackBatch(project,'撤销授权并请求停传',reason);
+ }
+ dialog.close();render();
+}
+const investigations={
+ today:{id:'EG-1210',status:'待分派',owner:'周明',finding:null,entries:[]},
+ yesterday:{id:'EG-1209',status:'待分派',owner:'周明',finding:null,entries:[]}
+};
+const conclusionChoices=['归属未知，继续调查','采集延迟或统计口径差异','疑似非预期外传，升级调查','已找到归属，待修正记录'];
+function currentInvestigationPeriod(){return state.page==='alerts'?'today':state.period;}
+function showInvestigation(period){
+ const day=days[period],record=investigations[period],today=period==='today';
+ const evidence=today?'<tr><td>OSS 日志 · AK ••••72K9</td><td>林晓</td><td>28 GB</td></tr><tr><td>OSS 日志 · AK ••••66F2</td><td>赵雨</td><td>16 GB</td></tr><tr><td>交付服务 · VIS-003</td><td>任务已关联</td><td>52 GB</td></tr>':
+  '<tr><td>OSS 日志 · 已归属汇总</td><td>个人及业务身份</td><td>87 GB</td></tr>';
+ openDialog('公网差额调查 · '+record.id,facts([['资源','training-video / OSS'],['对账窗口（北京时间）',today?'12 月 10 日 00:00–24:00':'12 月 9 日 00:00–24:00'],['总量来源','OSS 公网出口监控 · '+day.total+' GB'],['已归属来源','OSS 访问日志 · '+day.known+' GB'],['待核查差额',(day.total-day.known)+' GB'],['负责人 / 状态',record.owner+' · '+record.status]])+
+ '<p class="warning">当前差额仍未归属，样例记录将业务身份和交付批次合并计量。</p><div class="table-scroll"><table class="manifest-table"><thead><tr><th>模拟证据</th><th>归属</th><th>流量</th></tr></thead><tbody>'+evidence+'</tbody></table></div>'+
+ (today?'<button class="secondary" data-action="investigation-batch">查看关联交付 VIS-003</button>':'')+
+ (record.finding?'<div class="row"><strong>'+escapeHtml(record.finding.conclusion)+'</strong><p class="muted">'+escapeHtml(record.finding.note)+'</p><small>'+escapeHtml(record.finding.reference||'未填写证据编号')+' · '+escapeHtml(record.finding.when)+'</small></div>':'')+
+ '<div class="actions section-space">'+(record.status==='待分派'?'<button class="primary" data-action="assign">分派给周明</button>':'<button class="primary" data-action="investigation-finding">记录核查结论</button>')+'</div>'+
+ (record.entries.length?'<details class="branch"><summary>处理记录（'+record.entries.length+' 条）</summary><div class="branch-body">'+record.entries.map(entry=>'<div class="row"><strong>'+escapeHtml(entry.label)+'</strong><p class="muted">'+escapeHtml(entry.note)+'</p><small>'+escapeHtml(entry.when)+'</small></div>').join('')+'</div></details>':''));
+}
+function openInvestigationFinding(){
+ const period=currentInvestigationPeriod();
+ openDialog('记录核查结论','<form class="rule" data-form="investigation"><input type="hidden" name="period" value="'+period+'"><label>核查结论<select name="conclusion">'+conclusionChoices.map(item=>'<option>'+item+'</option>').join('')+'</select></label><label>证据或工单编号<input name="reference" maxlength="100"></label><label>说明<textarea required name="note" rows="3" maxlength="300"></textarea></label><button class="primary">保存核查记录</button></form>');
+}
+function saveInvestigation(record){
+ const item=investigations[record.period],note=record.note?.trim();
+ if(state.role!=='cto'||!item||item.status==='待分派'||!note||!conclusionChoices.includes(record.conclusion))return;
+ item.finding={conclusion:record.conclusion,note,reference:record.reference.trim(),when:demoTime()};
+ item.entries.push({label:'CTO 记录核查结论',note:record.conclusion+' · '+note,when:item.finding.when});
+ item.status=record.conclusion.startsWith('疑似')?'已升级':record.conclusion.startsWith('归属未知')?'核查中':'已记录结论';
+ dialog.close();render();notify('已保存差额核查记录');
+}
+
+function action(button){
+ const type=button.dataset.action;
+ if(type==='close'){dialog.close();return;}
+ if(type==='project-directory'){projectDirectory();return;}
+ if(type==='new-project'){openProjectForm();return;}
+ if(type==='fetch-board-manifests'){
+  if(state.role==='developer'&&button.form?.dataset.form==='new-delivery')loadBoardManifests(button.form,button);
+  return;
+ }
+ if(processDeliveryAction(type,projects[state.project]))return;
+ if(['delivery-duties','assign-duty','check-duty','diff','linked-access','assign','rule','investigation-batch','investigation-finding'].includes(type)&&state.role!=='cto')return;
+ if(type==='approve'&&(state.role!=='ceo'||projects[state.project].status!=='待审批'))return;
+ if(type==='grant'&&!allowedPage('access'))return;
+ if(type==='new-delivery'){
+  if(state.role!=='developer')return;
+  openDeliveryForm();
+  return;
+ }
+ if(type==='delivery-duties'){memberState.mode='project';memberState.project=state.project===0?'vision':'road';state.page='members';history.replaceState(null,'','#members');render();window.scrollTo(0,0);return;}
+ if(type==='assign-duty'||type==='check-duty'){memberDialog(type);return;}
+ if(type==='diff'){showInvestigation(currentInvestigationPeriod());return;}
+ if(type==='investigation-batch'){state.project=0;dialog.close();setDemoRoute('delivery');return;}
+ if(type==='investigation-finding'){openInvestigationFinding();return;}
+ if(type==='linked-access'){state.person=3;state.query='';dialog.close();setDemoRoute('access');return;}
+ if(type==='assign'){
+  const period=currentInvestigationPeriod(),record=investigations[period];
+  if(record.status==='待分派'){record.status='核查中';record.entries.push({label:'CTO 分派调查',note:'负责人 周明',when:demoTime()});}
+  dialog.close();render();showInvestigation(period);return;
+ }
+ if(type==='grant'){permissionChoiceForm();return;}
+ if(type==='rule'){
+  const label=button.dataset.scope?people[state.person].name+' · '+button.dataset.scope:'公网流量差额';
+  openDialog('设置告警','<form class="rule" data-form="rule"><label>规则名称<input name="name" value="'+label+'" required></label><label>阈值（GB）<input name="limit" type="number" min=".1" step=".1" required value="2"></label><label>通知渠道<select name="channel"><option>钉钉</option><option>邮件</option><option>企业微信</option></select></label><label>接收人<input name="owner" value="周明" required></label><button class="primary">保存模拟规则</button></form>');
+ }
+ if(type==='approve'){openDeliveryApproval(projects[state.project]);return;}
+ if(type==='batch'){
+  const p=projects[state.project];
+  openDialog('批次记录',facts([['交付标题',escapeHtml(p.title)],['批次号',p.batch],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['截止日期',escapeHtml(p.due)],['审批人','袁日正'],['批准文件',p.total+' 个'],['传输结果',p.sent+' 个成功'],['接收位置',escapeHtml(p.target)],['负责人',p.sender],['申报数据量',(p.declared??p.max)+' GB'],...transferAuthorizationFacts(p)])+(state.role==='cto'&&state.project===0?'<button class="secondary" data-action="linked-access">查看传输凭据</button>':''));
+ }
+}
+document.addEventListener('click',event=>{
+ const button=event.target.closest('button');
+ if(!button)return;
+ if(button.dataset.submitProject&&state.role==='developer'){dialog.close();openDeliveryForm(button.dataset.submitProject);return;}
+ if(button.dataset.openProject!==undefined){const index=Number(button.dataset.openProject);if(visibleProjects().some(item=>item.index===index)){state.project=index;setDemoRoute('delivery');}return;}
+ if(button.dataset.reviewGrant!==undefined&&state.role==='cto'){
+  const index=Number(button.dataset.reviewGrant),grant=state.grants[index];
+  if(grant?.status==='待 CTO 审批')openDialog('审批权限申请',facts([['申请人',people[grant.person].name],['产品',escapeHtml(grant.product)],['目标账号',escapeHtml(grant.account)],['申请内容',escapeHtml(grant.action)],['范围',escapeHtml(grant.scope||'—')],['原因',escapeHtml(grant.ramRequest?.reason||'—')]])+'<form class="rule" data-form="review-grant"><input type="hidden" name="index" value="'+index+'"><label>审批结果<select name="decision"><option value="approve">批准</option><option value="reject">退回</option></select></label><button class="primary">确认审批</button></form>');
+  return;
+ }
+ if(button.dataset.memberMode){memberState.mode=button.dataset.memberMode;render();app.querySelector('[data-member-mode="'+memberState.mode+'"]').focus();}
+ else if(button.dataset.memberIndex!==undefined){memberState.index=Number(button.dataset.memberIndex);render();app.querySelector('[data-member-index="'+memberState.index+'"]').focus();}
+ else if(button.dataset.memberProject){memberState.project=button.dataset.memberProject;render();app.querySelector('[data-member-project="'+memberState.project+'"]').focus();}
+ else if(button.dataset.revokeDuty){
+  const assignment=memberState.assignments.find(item=>item.id===Number(button.dataset.revokeDuty));
+  openDialog('撤回职责','<form class="rule" data-form="duty-revoke"><p>'+members[assignment.member].name+' · '+getProject(assignment.project).name+' · '+duties[assignment.duty].name+'</p><input name="id" type="hidden" value="'+assignment.id+'"><label>撤回原因<input name="reason" maxlength="120" required></label><p class="form-result" role="status"></p><button class="primary">确认撤回</button></form>');
+ }
+ else if(button.dataset.page&&allowedPage(button.dataset.page)){setDemoRoute(button.dataset.page);}
+ else if(button.dataset.person!==undefined&&state.role==='cto'){state.person=Number(button.dataset.person);render();app.querySelector('[aria-pressed=true]').focus();}
+ else if(button.dataset.project!==undefined&&visibleProjects().some(({index})=>index===Number(button.dataset.project))){state.project=Number(button.dataset.project);render();app.querySelector('[aria-pressed=true]').focus();}
+ else if(button.dataset.action)action(button);
+});
+document.querySelector('#demo-account').addEventListener('change',event=>switchDemoAccount(event.target.value));
+app.addEventListener('input',event=>{if(event.target.id==='search'){state.query=event.target.value;document.querySelector('#people').innerHTML=peopleList();}});
+app.addEventListener('change',event=>{if(event.target.id==='period'){state.period=event.target.value;render();document.querySelector('#period').focus();}});
+dialog.addEventListener('change',event=>{const form=event.target.form;if(form&&form.dataset.form.startsWith('duty')&&['project','duty'].includes(event.target.name))updateDutyForm(form);});
+dialog.addEventListener('change',event=>{
+ const form=event.target.form;
+ if(form?.dataset.form==='new-delivery'&&event.target.name==='project'){updateDeliveryAssignees(form);return;}
+ if(form?.dataset.form==='new-delivery'&&event.target.name==='manifest'){showBoardManifestSummary(form);return;}
+ if(form?.dataset.form!=='grant')return;
+ if(event.target.name==='provider')refreshPermissionProducts(form);
+ if(event.target.name==='product'){resetPermissionActions(form);updateRamApplication(form);}
+ if(['ramOperation','ramAccount','ramDirection'].includes(event.target.name)){resetPermissionActions(form);updateRamApplication(form);}
+ if(event.target.name==='permission'&&!usesRamPermissionDiff(form))refreshPermissionScopes(form);
+ if(event.target.name==='resource_object_scope')updateObjectPrefix(form);
+});
+dialog.addEventListener('input',event=>{
+ if(event.target.form?.dataset.form==='delivery-approval'){showTransferEstimate(event.target.form,projects[state.project]);return;}
+ if(['ramScopeBucket','ramScopePrefix','ramScopeResource'].includes(event.target.name)){if(usesRamPermissionDiff(event.target.form)){event.target.form.querySelector('[data-actions]').innerHTML='';renderRamPermissionDiff(event.target.form);}return;}
+ if(event.target.name!=='permissionQuery')return;
+ filterPermissionRows(event.target.form);
+});
+dialog.addEventListener('submit',event=>{
+ event.preventDefault();
+ const record=Object.fromEntries(new FormData(event.target));
+ if(event.target.dataset.form==='investigation'){saveInvestigation(record);return;}
+ if(['revise-delivery','stop-delivery'].includes(event.target.dataset.form)){submitDeliveryChange(event.target,record);return;}
+ if(event.target.dataset.form==='delivery-approval'){approveDelivery(event.target,record);return;}
+ if(event.target.dataset.form==='new-project'){submitProjectForm(event.target,record);return;}
+ if(event.target.dataset.form==='new-delivery'){submitDeliveryForm(event.target,record);return;}
+ if(event.target.dataset.form==='review-grant'){
+  const grant=state.grants[Number(record.index)];
+  if(state.role==='cto'&&grant?.status==='待 CTO 审批'){
+   if(record.decision==='approve'&&grant.ramRequest){
+    const request=grant.ramRequest;
+    const account=developerRamAccounts.find(item=>item.id===request.accountId&&item.active);
+    if(request.operation!=='add'&&!account){grant.status='需复核 · 子账号不可用';dialog.close();render();return;}
+    if(request.operation==='add'){
+     const id='ram-new-'+developerRamAccounts.length;
+     developerRamAccounts.push({id,name:request.newName,purpose:'模拟已添加',active:true});
+     request.initial.forEach(item=>ramPermissionBindings.push({...item,account:id,id:'ram-binding-'+ramBindingSerial++}));
+    }
+    if(request.operation==='close')account.active=false;
+    if(request.operation==='change'&&!applyRamPermissionDiff(request)){grant.status='需复核 · 权限已变更';dialog.close();render();return;}
+   }
+   grant.status=record.decision==='reject'?'已退回':grant.manual?'已批准 · 待人工操作':'已批准 · 模拟下发';
+   dialog.close();render();notify('模拟审批结果已保存');
+  }
+  return;
+ }
+ if(event.target.dataset.form.startsWith('duty')){submitMemberForm(event.target,record);return;}
+ if(event.target.dataset.form==='grant'){submitPermissionGrant(event.target,record);return;}
+ state.rules.push(record);notify('模拟告警规则已保存');
+ dialog.close();render();
+});
+projects.forEach(initializeBatch);
+if(!initialPage)state.page=accounts[state.role].home;
+if(state.role==='ceo')state.project=1;
+render();
+</script>
+</body>
+</html>

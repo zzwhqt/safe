@@ -16,6 +16,7 @@
 .permission-actions{max-height:165px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px}.rule .permission-action{display:flex;align-items:center;gap:10px;min-height:44px;padding:5px 8px;border-radius:8px}.rule .permission-action[hidden],.rule label[hidden]{display:none}.permission-action:hover{background:var(--wash)}.permission-action input{width:18px;min-height:18px;height:18px;flex:none;accent-color:var(--blue)}.permission-action small{display:block;overflow-wrap:anywhere}.rule a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}dialog{max-height:calc(100dvh - 32px);overflow:auto}
 [hidden]{display:none!important}.account-control{display:flex;align-items:center;gap:8px}.account-control select{width:auto;max-width:55vw}.nav-link[hidden]{display:none!important}@media(max-width:720px){nav{grid-template-columns:repeat(auto-fit,minmax(52px,1fr))}.account-control .chip{display:none}}
 .delivery-title{overflow-wrap:anywhere}.permission-empty{padding:8px}.table-scroll{overflow:auto;margin-block:8px 14px}.manifest-table{width:100%;border-collapse:collapse;font-size:.875rem}.manifest-table th,.manifest-table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.manifest-table th{color:var(--muted);font-weight:650}.form-result{overflow-wrap:anywhere}
+.access-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:12px;align-items:start}.access-card{padding:0}.access-card summary{display:flex;align-items:center;gap:12px;padding:14px;min-height:70px;cursor:pointer;list-style:none;border-radius:inherit}.access-card summary::-webkit-details-marker{display:none}.access-card summary:hover{background:var(--wash)}.access-card-heading{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere;flex:1}.access-icon{flex:none;width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:var(--wash);color:var(--accent);font-size:.75rem;font-weight:700}.access-icon.green{background:var(--good-bg);color:var(--good)}.access-icon.orange{background:var(--warn-bg);color:var(--warn)}.access-chevron{color:var(--muted);line-height:1}.access-card[open] .access-chevron{transform:rotate(180deg)}.access-card-body{padding:0 14px;border-top:1px solid var(--line)}.access-card-body .facts{grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr))}
 </style>
 </head>
 <body>
@@ -65,11 +66,12 @@ function overview(){
  '<div class="stack"><section class="panel"><div class="head"><h2>差额调查</h2>'+chip(investigations[state.period].status,'warn')+'</div><p class="warning">'+delta+' GB 尚未关联到账号或交付任务。</p><div class="row"><h3>training-video / 公网</h3><small>负责人 周明 · 模拟采集截至 23:58</small></div><button class="secondary" data-action="diff">查看差额明细</button></section><section class="panel"><div class="head"><h2>最近交付</h2>'+chip(recent.status)+'</div><strong>'+escapeHtml(recent.title)+'</strong>'+progress(recent.sent,recent.total)+'<div class="between"><small>'+recent.sent+' / '+recent.total+' 个文件</small><button data-page="delivery">查看项目</button></div></section></div></div>';
 }
 function access(){
- const own=state.role==='developer',p=people[state.person];
- return intro(own?'我的权限与密钥':'权限与密钥',own?'查看我的云身份、访问范围和申请结果。':'按人员追查云身份、授权来源与拉取、上传活动。',(own?'<button class="primary" data-action="grant">提交账号或权限申请</button>':'<button class="primary" data-page="permission-review">查看权限审批</button>'))+
- '<div class="'+(own?'stack':'split')+'">'+(own?'':'<section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>')+
+ if(state.role==='developer')return developerAccess();
+ const p=people[state.person];
+ return intro('权限与密钥','按人员追查云身份、授权来源与拉取、上传活动。','<button class="primary" data-page="permission-review">查看权限审批</button>')+
+ '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>'+
  '<section class="panel"><div class="head"><div><h2>'+p.name+'</h2><small>'+p.team+' · '+p.cloud+'</small></div>'+chip('已同步','good')+'</div>'+facts([['云身份','<span class="mono">'+p.identity+'</span>'],['AK 标识','<span class="mono">'+p.key+'</span>'],['权限开通人',p.grant],['审批人',p.approval]])+
- ['拉取权限','上传权限'].map((label,i)=>'<details class="branch" '+(i===0?'open':'')+'><summary><strong>'+label+'</strong>　<small>今日 '+(i?p.write:p.read)+' GB</small></summary><div class="branch-body">'+facts([['资源范围','<span class="mono">'+p.scope+'</span>'],['授权来源',i?'项目角色':'直接授权'],['最近请求',i?'14:16':'14:28'],['监控状态','模拟采集 · 14:30']])+(own?'':'<button class="secondary" data-action="rule" data-scope="'+label+'">设置'+label.slice(0,2)+'告警</button>')+'</div></details>').join('')+
+ ['拉取权限','上传权限'].map((label,i)=>'<details class="branch" '+(i===0?'open':'')+'><summary><strong>'+label+'</strong>　<small>今日 '+(i?p.write:p.read)+' GB</small></summary><div class="branch-body">'+facts([['资源范围','<span class="mono">'+p.scope+'</span>'],['授权来源',i?'项目角色':'直接授权'],['最近请求',i?'14:16':'14:28'],['监控状态','模拟采集 · 14:30']])+'<button class="secondary" data-action="rule" data-scope="'+label+'">设置'+label.slice(0,2)+'告警</button></div></details>').join('')+
  state.grants.filter(request=>request.person===state.person).map(request=>renderAccountRequest(request)).join('')+'</section></div>';
 }
 function peopleList(){
@@ -409,18 +411,63 @@ function openDialog(title,body){
 }
 const accountRequestTypes={create:'创建账号',change:'权限变更',close:'注销账号'};
 const ramPolicies=[
- {name:'AdministratorAccess',type:'System',description:'管理所有阿里云资源',highRisk:true},
- {name:'AliyunOSSFullAccess',type:'System',description:'管理对象存储服务（OSS）'},
- {name:'AliyunOSSReadOnlyAccess',type:'System',description:'只读访问对象存储服务（OSS）'},
- {name:'AliyunECSFullAccess',type:'System',description:'管理云服务器服务（ECS）'},
- {name:'AliyunECSReadOnlyAccess',type:'System',description:'只读访问云服务器服务（ECS）'},
- {name:'TrainingVideoProjectBReadOnly',type:'Custom',description:'示例：下载 training-video 桶中 project-b/ 下的对象'},
- {name:'CustomerDeliveryProjectBWrite',type:'Custom',description:'示例：上传对象到 customer-delivery 桶下的 project-b/ 前缀'}
+ {name:'AdministratorAccess',type:'System',service:'ram',description:'管理所有阿里云资源',scope:'阿里云账号范围',highRisk:true},
+ {name:'AliyunOSSFullAccess',type:'System',service:'oss',description:'管理对象存储服务（OSS）',scope:'该阿里云账号下的 OSS 资源'},
+ {name:'AliyunOSSReadOnlyAccess',type:'System',service:'oss',description:'只读访问对象存储服务（OSS）',scope:'该阿里云账号下的 OSS 资源'},
+ {name:'AliyunECSFullAccess',type:'System',service:'ecs',description:'管理云服务器服务（ECS）',scope:'该阿里云账号下的 ECS 资源'},
+ {name:'AliyunECSReadOnlyAccess',type:'System',service:'ecs',title:'ECS 控制台及 API 只读权限',description:'查询 ECS 资源。主机登录另行授权。',scope:'该阿里云账号下的 ECS 资源'},
+ {name:'TrainingVideoProjectBReadOnly',type:'Custom',service:'oss',title:'下载训练视频',description:'oss:GetObject · 下载对象',scope:'training-video / project-b/*'},
+ {name:'CustomerDeliveryProjectBWrite',type:'Custom',service:'oss',title:'上传指定目录',description:'oss:PutObject · 上传对象',scope:'customer-delivery / project-b/*'}
 ];
 const ramAccounts=[
- {id:'ram-zhao-yu',name:'zhao-yu',person:1,active:true,policies:['TrainingVideoProjectBReadOnly']},
- {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',person:1,active:true,policies:['CustomerDeliveryProjectBWrite','AliyunECSReadOnlyAccess']}
+ {id:'ram-zhao-yu',name:'zhao-yu',person:1,active:true,grantedBy:'CTO',maskedKey:'LTAI••••66F2',
+  policies:['AliyunECSReadOnlyAccess','TrainingVideoProjectBReadOnly'],
+  policyGrants:{AliyunECSReadOnlyAccess:{by:'CTO',until:'2027-01-31'},TrainingVideoProjectBReadOnly:{by:'CTO',until:'2027-01-15'}}},
+ {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',person:1,active:true,grantedBy:'CTO',maskedKey:'LTAI••••3D18',
+  policies:['CustomerDeliveryProjectBWrite'],policyGrants:{CustomerDeliveryProjectBWrite:{by:'CTO',until:'2027-01-31'}}}
 ];
+const accessServices={
+ ram:{name:'阿里云 RAM',icon:'RAM',tone:'blue'},
+ ecs:{name:'阿里云 ECS',icon:'ECS',tone:'blue'},
+ oss:{name:'阿里云 OSS',icon:'OSS',tone:'green'},
+ autodl:{name:'AutoDL',icon:'GPU',tone:'orange'}
+};
+const demoAutoDLAccess={
+ account:'zhao-yu',service:'autodl',summary:'研发容器使用权',identity:'AutoDL 子账号 · zhao-yu',
+ permission:'使用容器实例，查看项目分配的实例',scope:'项目研发实例',
+ until:'2027-01-31',grantedBy:'平台运维 · 周明',source:'AutoDL 主账号授权'
+};
+function developerAccessCards(){
+ const cards=ownedRamAccounts({person:demoDeveloper.person}).flatMap(account=>[
+  {service:'ram',account:account.name,summary:'阿里云子账号',identity:'RAM 用户 · '+account.name,
+   permission:account.policies.length+' 条已绑定策略',scope:'公司阿里云演示账号',
+   until:account.accountUntil,grantedBy:account.grantedBy,source:'RAM 用户'},
+  ...account.policies.map(name=>{
+   const policy=ramPolicies.find(item=>item.name===name),grant=account.policyGrants?.[name];
+   return {service:policy.service,account:account.name,summary:policy.title||policy.description,identity:'RAM 用户 · '+account.name,
+    permission:policy.description,policy:policy.name,scope:policy.scope,key:policy.service==='oss'?account.maskedKey:undefined,
+    grantedBy:grant?.by,until:grant?.until,source:(policy.type==='Custom'?'自定义策略':'系统策略')+' · 直接绑定'};
+  })
+ ]);
+ return [...cards,demoAutoDLAccess];
+}
+function developerAccessCard(card){
+ const display=accessServices[card.service];
+ const entries=[['身份 / 账号',card.identity],['具体权限',card.permission],['资源范围',card.scope],
+  ['授权期限',card.until?'至 '+card.until:'未设置到期'],['权限下发人',card.grantedBy||'待同步'],['授权来源',card.source]];
+ if(card.policy)entries.push(['策略名称',card.policy]);
+ if(card.key)entries.push(['AccessKey ID（脱敏）',card.key]);
+ return '<details class="access-card panel"><summary><span class="access-icon '+display.tone+'" aria-hidden="true">'+display.icon+'</span>'+
+  '<span class="access-card-heading"><strong>'+display.name+' · '+escapeHtml(card.account)+'</strong><small>'+escapeHtml(card.summary)+'</small></span><span class="access-chevron" aria-hidden="true">⌄</span></summary>'+
+  '<div class="access-card-body">'+facts(entries.map(([label,value])=>[label,escapeHtml(value)]))+'</div></details>';
+}
+function developerAccess(){
+ const cards=developerAccessCards(),requests=state.grants.filter(request=>request.person===demoDeveloper.person);
+ return intro('我的权限与密钥','按账号和服务查看已分配的访问权限。','<button class="primary" data-action="grant">提交账号或权限申请</button>')+
+ '<section aria-label="我的账号与授权"><div class="access-grid">'+cards.map(developerAccessCard).join('')+'</div></section>'+
+ '<section class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>';
+}
+
 function openAccountRequest(){
  if(state.role!=='developer')return;
  openDialog('提交账号或权限申请','<form class="rule" data-form="account-request"><label>申请类型<select name="operation" required><option value="">请选择申请类型</option>'+
@@ -505,7 +552,7 @@ function submitAccountReview(form,record){
    if(!/^[A-Za-z0-9_.@-]{1,64}$/.test(newName)||ramAccounts.some(account=>account.name===newName)){
     fail('请输入有效且尚未使用的 RAM 用户名。');return;
    }
-   ramAccounts.push({id:'ram-demo-'+ramAccounts.length,name:newName,person:request.person,active:true,policies});
+   ramAccounts.push({id:'ram-demo-'+ramAccounts.length,name:newName,person:request.person,active:true,grantedBy:'CTO',policies,policyGrants:Object.fromEntries(policies.map(name=>[name,{by:'CTO'}]))});
    accountName=newName;
   }else{
    const account=ownedRamAccounts(request).find(item=>item.id===record.account);
@@ -515,6 +562,10 @@ function submitAccountReview(form,record){
    else{
     if(!['attach','detach'].includes(direction)||!policies.length){fail('请至少选择一项要变更的策略。');return;}
     account.policies=direction==='detach'?account.policies.filter(name=>!policies.includes(name)):[...account.policies,...policies];
+    for(const name of policies){
+     if(direction==='detach')delete account.policyGrants[name];
+     else account.policyGrants[name]={by:'CTO'};
+    }
    }
   }
  }

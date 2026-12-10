@@ -66,11 +66,11 @@ function overview(){
 }
 function access(){
  const own=state.role==='developer',p=people[state.person];
- return intro(own?'我的权限与密钥':'权限与密钥',own?'查看我的云身份、访问范围和申请结果。':'按人员追查云身份、授权来源与拉取、上传活动。','<button class="primary" data-action="grant">'+(own?'申请资源权限':'设置权限')+'</button>')+
+ return intro(own?'我的权限与密钥':'权限与密钥',own?'查看我的云身份、访问范围和申请结果。':'按人员追查云身份、授权来源与拉取、上传活动。',(own?'<button class="primary" data-action="grant">提交账号或权限申请</button>':'<button class="primary" data-page="permission-review">查看权限审批</button>'))+
  '<div class="'+(own?'stack':'split')+'">'+(own?'':'<section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>')+
  '<section class="panel"><div class="head"><div><h2>'+p.name+'</h2><small>'+p.team+' · '+p.cloud+'</small></div>'+chip('已同步','good')+'</div>'+facts([['云身份','<span class="mono">'+p.identity+'</span>'],['AK 标识','<span class="mono">'+p.key+'</span>'],['权限开通人',p.grant],['审批人',p.approval]])+
  ['拉取权限','上传权限'].map((label,i)=>'<details class="branch" '+(i===0?'open':'')+'><summary><strong>'+label+'</strong>　<small>今日 '+(i?p.write:p.read)+' GB</small></summary><div class="branch-body">'+facts([['资源范围','<span class="mono">'+p.scope+'</span>'],['授权来源',i?'项目角色':'直接授权'],['最近请求',i?'14:16':'14:28'],['监控状态','模拟采集 · 14:30']])+(own?'':'<button class="secondary" data-action="rule" data-scope="'+label+'">设置'+label.slice(0,2)+'告警</button>')+'</div></details>').join('')+
- state.grants.filter(grant=>grant.person===state.person).map(grant=>'<div class="row"><strong>'+escapeHtml(grant.action)+'</strong> '+chip(escapeHtml(grant.status))+'<p class="mono">'+escapeHtml(grant.scope)+'</p><small>'+escapeHtml(grant.product+' · '+grant.account)+' · 申请有效期 '+escapeHtml(grant.duration)+'</small></div>').join('')+'</section></div>';
+ state.grants.filter(request=>request.person===state.person).map(request=>renderAccountRequest(request)).join('')+'</section></div>';
 }
 function peopleList(){
  const matches=people.map((p,i)=>({p,i})).filter(({p})=>[p.name,p.cloud,p.identity,p.key].join(' ').toLowerCase().includes(state.query.toLowerCase()));
@@ -218,8 +218,8 @@ function ceoHome(){
 function developerHome(){
  const grants=state.grants.filter(grant=>grant.person===demoDeveloper.person);
  return intro('我的工作台','赵雨 · 数据研发 · 从这里提交资源权限或项目交付申请。')+
- '<div class="grid"><section class="panel"><div class="head"><h2>我的权限申请</h2><button class="primary" data-action="grant">申请资源权限</button></div>'+
- (grants.map(grant=>'<div class="row"><strong>'+escapeHtml(grant.product)+'</strong> '+chip(grant.status)+'<p class="mono">'+escapeHtml(grant.scope)+'</p></div>').join('')||'<p class="muted">暂无权限申请。可以指定 Bucket、对象前缀和具体操作。</p>')+
+ '<div class="grid"><section class="panel"><div class="head"><h2>我的权限申请</h2><button class="primary" data-action="grant">提交账号或权限申请</button></div>'+
+ (grants.map(request=>renderAccountRequest(request)).join('')||'<p class="muted">暂无申请。选择申请类型，说明业务需求即可。</p>')+
  '</section><section class="panel"><div class="head"><h2>我的交付</h2><button class="secondary" data-action="new-delivery">提交交付申请</button></div>'+deliveryRows(visibleProjects())+'</section></div>';
 }
 function myResponsibilities(){
@@ -228,9 +228,8 @@ function myResponsibilities(){
  '<section class="panel"><div class="duty-list">'+memberState.assignments.filter(item=>item.member===demoDeveloper.member).map(item=>assignmentCard(item,false,false)).join('')+'</div></section>';
 }
 function permissionReview(){
- return intro('权限审批','确认申请人的云身份、操作及资源范围。')+
- '<section class="panel">'+(state.grants.map((grant,index)=>'<div class="row"><div class="between"><div><h3>'+people[grant.person].name+' · '+escapeHtml(grant.product)+'</h3><small>'+escapeHtml(grant.account)+' · '+escapeHtml(grant.duration)+'</small></div>'+chip(grant.status,grant.status==='待 CTO 审批'?'warn':'good')+'</div><p class="mono">'+escapeHtml(grant.action)+'</p><p>'+escapeHtml(grant.scope)+'</p>'+
- (grant.status==='待 CTO 审批'?'<button class="secondary" data-review-grant="'+index+'">审批申请</button>':'')+'</div>').join('')||'<p class="muted">暂无申请。切换为开发成员提交后，可以在这里审批。</p>')+'</section>';
+ return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+
+ '<section class="panel">'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。切换为开发成员提交后，可以在这里处理。</p>')+'</section>';
 }
 function setDemoRoute(page){
  state.page=page;
@@ -408,303 +407,121 @@ function openDialog(title,body){
  dialog.innerHTML='<div class="head"><h2 id="dialog-title">'+title+'</h2><button data-action="close" aria-label="关闭对话框">关闭</button></div>'+body;
  if(!dialog.open)dialog.showModal();
 }
-const platformPermissionCatalog={
- aliyun:{name:'阿里云',products:{
-  oss:{name:'OSS',source:'https://help.aliyun.com/zh/oss/user-guide/ram-policy/',actions:[
-   ['oss:GetObject','下载对象','object'],['oss:GetObjectVersion','下载指定版本','object'],
-   ['oss:PutObject','上传对象','object'],['oss:DeleteObject','删除对象','object'],
-   ['oss:ListObjects','列出对象','bucket'],['oss:DeleteBucket','删除存储桶','bucket','此操作作用于整个 Bucket。']
-  ]},
-  ecs:{name:'ECS',source:'https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-runinstances',actions:[
-   ['ecs:DescribeInstances','查询实例','region'],['ecs:StartInstance','启动实例','instances'],
-   ['ecs:RunInstances','创建实例','placement','需核验实例、镜像、网络等资源和依赖权限。']
-  ]},
-  ram:{name:'RAM',source:'https://help.aliyun.com/zh/actiontrail/product-overview/auditable-events-of-ram',actions:[
-   ['ram:CreateUser','创建 RAM 用户','cloudAccount'],['ram:CreateAccessKey','创建访问密钥','identity'],['ram:AttachPolicyToUser','为用户绑定权限策略','identity']
-  ]}
- }},
- tencent:{name:'腾讯云',products:{
-  cos:{name:'COS（标准桶）',source:'https://cloud.tencent.com/document/practice/436/31923',actions:[
-   ['name/cos:GetObject','下载对象','object'],['name/cos:PutObject','上传对象','object'],
-   ['name/cos:DeleteObject','删除对象','object'],['name/cos:GetBucket','列出对象','bucket','对应标准桶列出对象操作。'],
-   ['name/cos:InitiateMultipartUpload','初始化分块上传','object'],['name/cos:CompleteMultipartUpload','完成分块上传','object']
-  ]},
-  cam:{name:'CAM',source:'https://cloud.tencent.com/document/product/598/69872',actions:[
-   ['cam:AddUser','创建子用户','cloudAccount'],['cam:CreateAccessKey','创建访问密钥','identity'],['cam:AttachUserPolicy','给用户绑定策略','identity']
-  ]}
- }},
- autodl:{name:'AutoDL',manual:true,products:{
-  subaccount:{name:'子账号权限',source:'https://www.autodl.com/docs/c_user/',actions:[
-   ['实例可见性','容器实例','instanceVisibility'],['弹性部署','弹性部署','manualToggle'],['镜像','镜像','manualToggle'],
-   ['文件存储','文件存储','manualToggle'],['费用账单','费用账单','manualToggle'],
-   ['共享主账号余额','共享主账号余额','manualToggle'],['限制子账号的消费','限制子账号的消费','budget']
-  ]}
- }}
-};
-const catalogScopes={
- object:['对象范围','Bucket / 对象键或前缀，例如 training-video/project-a/'],
- bucket:['Bucket 范围','Bucket 名称；列举范围按平台支持的条件进一步约束'],
- region:['部署范围','地域或账号范围，按对应 Action 的授权级别校验'],
- instances:['实例范围','地域及实例 ID'],
- placement:['部署资源','地域、VPC、交换机、镜像和安全组'],
- cloudAccount:['目标云账号','云账号标识'],
- identity:['目标云身份','RAM 用户或 CAM 子用户标识'],
- instanceVisibility:['实例可见性设置','关闭，或开启并填写可见实例范围'],
- budget:['消费限制设置','额度、币种、余额来源和余额不足时的行为']
-};
-const linkedDemoAccounts=[
- {aliyun:'RAM / lin-xiao',tencent:'CAM / lin-xiao',autodl:'子账号 / lin-xiao'},
- {aliyun:'RAM / zhao-yu',autodl:'子账号 / zhao-yu'},
- {tencent:'CAM / zhou-ming',aliyun:'RAM / zhou-ming'},
- {aliyun:'RAM 角色 / delivery-worker'}
+const accountRequestTypes={create:'创建账号',change:'权限变更',close:'注销账号'};
+const ramPolicies=[
+ {name:'AdministratorAccess',type:'System',description:'管理所有阿里云资源',highRisk:true},
+ {name:'AliyunOSSFullAccess',type:'System',description:'管理对象存储服务（OSS）'},
+ {name:'AliyunOSSReadOnlyAccess',type:'System',description:'只读访问对象存储服务（OSS）'},
+ {name:'AliyunECSFullAccess',type:'System',description:'管理云服务器服务（ECS）'},
+ {name:'AliyunECSReadOnlyAccess',type:'System',description:'只读访问云服务器服务（ECS）'},
+ {name:'TrainingVideoProjectBReadOnly',type:'Custom',description:'示例：下载 training-video 桶中 project-b/ 下的对象'},
+ {name:'CustomerDeliveryProjectBWrite',type:'Custom',description:'示例：上传对象到 customer-delivery 桶下的 project-b/ 前缀'}
 ];
-const developerRamAccounts=[
- {id:'ram-zhao-yu',name:'zhao-yu',purpose:'日常研发',active:true},
- {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',purpose:'交付系统',active:true}
+const ramAccounts=[
+ {id:'ram-zhao-yu',name:'zhao-yu',person:1,active:true,policies:['TrainingVideoProjectBReadOnly']},
+ {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',person:1,active:true,policies:['CustomerDeliveryProjectBWrite','AliyunECSReadOnlyAccess']}
 ];
-const ramRequestLabels={change:'变更子账号权限',add:'添加 RAM 子账号',close:'注销 RAM 子账号'};
-function activeRamAccounts(){return developerRamAccounts.filter(account=>account.active);}
-function isDeveloperRam(form){return state.role==='developer'&&form.elements.provider.value==='aliyun';}
-const ramPermissionBindings=[
- {id:'ram-binding-1',account:'ram-zhao-yu',product:'oss',action:'oss:GetObject',scope:{bucket:'training-video',prefix:'project-b/'}},
- {id:'ram-binding-2',account:'ram-zhao-yu',product:'oss',action:'oss:ListObjects',scope:{bucket:'training-video',prefix:'project-b/'}},
- {id:'ram-binding-3',account:'ram-zhao-yu-delivery',product:'oss',action:'oss:PutObject',scope:{bucket:'customer-delivery',prefix:'project-b/'}},
- {id:'ram-binding-4',account:'ram-zhao-yu-delivery',product:'ecs',action:'ecs:StartInstance',scope:{resource:'cn-hangzhou / i-delivery-02'}}
-];
-let ramBindingSerial=5;
-function usesRamPermissionDiff(form){return isDeveloperRam(form)&&form.elements.ramOperation.value==='change';}
-function ramPermissionScope(form,metadata){
- if(form.elements.product.value!=='oss')return {resource:form.elements.ramScopeResource.value.trim()};
- const bucket=form.elements.ramScopeBucket.value.trim();
- const prefix=metadata[2]==='bucket'&&metadata[0]!=='oss:ListObjects'?'':form.elements.ramScopePrefix.value.trim();
- return {bucket,prefix};
+function openAccountRequest(){
+ if(state.role!=='developer')return;
+ openDialog('提交账号或权限申请','<form class="rule" data-form="account-request"><label>申请类型<select name="operation" required><option value="">请选择申请类型</option>'+
+  Object.entries(accountRequestTypes).map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></label>'+
+  '<label>申请内容<textarea name="content" rows="5" maxlength="1000" required placeholder="说明业务用途；已有账号的相关信息可写在这里。"></textarea></label>'+
+  '<p class="form-result" role="status"></p><button class="primary">提交给 CTO</button></form>');
 }
-function hasValidRamScope(form){
- if(form.elements.product.value==='oss')return /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(form.elements.ramScopeBucket.value.trim());
- return Boolean(form.elements.ramScopeResource.value.trim());
-}
-function describeRamPermissionScope(scope){
- return scope.bucket?'Bucket '+scope.bucket+(scope.prefix?' · 前缀 '+scope.prefix:' · 全桶范围'):scope.resource;
-}
-function matchesRamScope(owned,requested){
- if(requested.bucket)return owned.bucket===requested.bucket&&(!owned.prefix||requested.prefix.startsWith(owned.prefix));
- return owned.resource===requested.resource;
-}
-function existingRamGrant(account,product,action,scope){
- return ramPermissionBindings.some(binding=>binding.account===account&&binding.product===product&&binding.action===action&&matchesRamScope(binding.scope,scope));
-}
-function ramSelectionRow({value,label,action,note}){
- return '<label class="permission-action"><input type="checkbox" name="permission" value="'+escapeHtml(value)+'"><span><strong>'+escapeHtml(label)+'</strong><small>'+escapeHtml(action+(note?' · '+note:''))+'</small></span></label>';
-}
-function filterPermissionRows(form){
- const query=form.elements.permissionQuery.value.trim().toLowerCase();
- form.querySelectorAll('.permission-action').forEach(label=>{label.hidden=!label.textContent.toLowerCase().includes(query);});
-}
-function renderRamPermissionDiff(form){
- const diff=usesRamPermissionDiff(form), account=activeRamAccounts().find(item=>item.id===form.elements.ramAccount.value);
- const isGrant=form.elements.ramDirection.value==='grant',product=form.elements.product.value;
- const group=form.querySelector('[data-ram-scope]');
- const isStorage=product==='oss';
- group.hidden=!diff||!isGrant||!account;
- for(const [name,visible] of [['ramScopeBucket',isStorage],['ramScopePrefix',isStorage],['ramScopeResource',!isStorage]]){
-  const field=form.elements[name];
-  field.closest('label').hidden=!visible;
-  field.disabled=group.hidden||!visible;
-  field.required=!field.disabled&&name!=='ramScopePrefix';
+function submitAccountRequest(form,record){
+ if(state.role!=='developer')return;
+ const content=record.content.trim();
+ if(!Object.hasOwn(accountRequestTypes,record.operation)||!content){
+  form.querySelector('.form-result').textContent='请选择申请类型，并填写申请内容。';return;
  }
- if(!diff)return;
- const actions=form.querySelector('[data-actions]');
- form.querySelector('[data-scopes]').innerHTML='';
- const hint=form.querySelector('[data-permission-hint]');
- const scoped=hasValidRamScope(form);
- hint.textContent=isGrant
-  ?scoped?'已按所填资源范围筛选，列表只显示尚未拥有的权限。':'可以先勾选权限，再填写资源范围。填写后会筛掉该范围内已拥有的权限。'
-  :'只显示子账号实际已有的授权记录，按原资源范围撤销。';
- if(!account){actions.innerHTML='<p class="muted meta permission-empty">请先选择目标子账号。</p>';return;}
- const catalog=activePermissionCatalog(form);
- const lookup=new Map(catalog.actions.map(action=>[action[0],action[1]]));
- const rows=isGrant?catalog.actions.filter(metadata=>!scoped||!existingRamGrant(account.id,product,metadata[0],ramPermissionScope(form,metadata))).map(metadata=>({
-  value:metadata[0],label:metadata[1],action:metadata[0],note:scoped?describeRamPermissionScope(ramPermissionScope(form,metadata)):''
- })):ramPermissionBindings.filter(binding=>binding.account===account.id&&binding.product===product).map(binding=>({
-  value:binding.id,label:lookup.get(binding.action)||binding.action,action:binding.action,note:describeRamPermissionScope(binding.scope)
- }));
- const checked=new Set(Array.from(actions.querySelectorAll('input:checked'),input=>input.value));
- actions.innerHTML=rows.map(ramSelectionRow).join('')||'<p class="muted meta permission-empty">'+(isGrant?'该范围内的示例权限均已拥有。':'该账号在此产品下没有可撤销的授权。')+'</p>';
- actions.querySelectorAll('input').forEach(input=>{input.checked=checked.has(input.value);});
- filterPermissionRows(form);
+ state.grants.push({person:demoDeveloper.person,operation:record.operation,content,status:'待 CTO 审批'});
+ dialog.close();render();notify('申请已提交给 CTO');
 }
-function submitRamPermissionDiff(form,record){
- const account=activeRamAccounts().find(item=>item.id===record.ramAccount),product=record.product;
- const reason=record.ramReason.trim(),direction=record.ramDirection;
- const selected=new Set(new FormData(form).getAll('permission'));
- const result=form.querySelector('.form-result');
- if(!account||!reason||!['grant','revoke'].includes(direction)){result.textContent='请选择子账号和变更方向，并填写原因。';return;}
- if(direction==='grant'&&!hasValidRamScope(form)){result.textContent=product==='oss'?'请输入有效的 Bucket 名称。':'请输入资源范围。';return;}
- const productCatalog=activePermissionCatalog(form);
- const changes=direction==='grant'?productCatalog.actions.filter(metadata=>selected.has(metadata[0])).map(metadata=>({
-  account:account.id,product,action:metadata[0],scope:ramPermissionScope(form,metadata)
- })).filter(item=>!existingRamGrant(account.id,product,item.action,item.scope)):
- ramPermissionBindings.filter(binding=>selected.has(binding.id)&&binding.account===account.id&&binding.product===product).map(binding=>({...binding,scope:{...binding.scope}}));
- if(!changes.length||changes.length!==selected.size){result.textContent='请选择当前可以变更的权限。';return;}
- state.grants.push({person:state.person,action:(direction==='grant'?'新增权限':'撤销权限')+' · '+changes.map(item=>item.action).join(' · '),
-  scope:changes.map(item=>item.action+' · '+describeRamPermissionScope(item.scope)).join('；'),duration:direction==='revoke'?'—':record.duration,
-  account:'RAM / '+account.name,product:'阿里云 RAM / '+productCatalog.name,manual:false,status:'待 CTO 审批',
-  ramRequest:{operation:'change',accountId:account.id,reason,direction,changes}});
- dialog.close();render();notify('权限申请已提交给 CTO');
+function renderAccountRequest(request,index){
+ const review=request.review;
+ return '<article class="row"><div class="between"><div><h3>'+escapeHtml(accountRequestTypes[request.operation])+'</h3><small>申请人 '+escapeHtml(people[request.person].name)+'</small></div>'+chip(request.status,request.status==='待 CTO 审批'?'warn':'')+'</div>'+
+  '<p class="request-note">'+escapeHtml(request.content)+'</p>'+
+  (review?facts([['处理人','CTO'],['处理意见',escapeHtml(review.note)],...(review.account?[['目标账号',escapeHtml(review.account)]]:[]),
+   ...(review.policies.length?[['策略变更',escapeHtml((review.direction==='detach'?'解除绑定：':'绑定：')+review.policies.join('、'))]]:[])]):'')+
+  (state.role==='cto'&&request.status==='待 CTO 审批'?'<button class="secondary" data-review-grant="'+index+'">处理申请</button>':'')+'</article>';
 }
-function applyRamPermissionDiff(request){
- if(!request.changes?.length)return true;
- if(request.direction==='grant'){
-  if(request.changes.some(item=>existingRamGrant(item.account,item.product,item.action,item.scope)))return false;
-  request.changes.forEach(item=>ramPermissionBindings.push({...item,id:'ram-binding-'+ramBindingSerial++}));
- }else{
-  if(request.changes.some(item=>!ramPermissionBindings.some(current=>current.id===item.id&&current.account===item.account)))return false;
-  const removed=new Set(request.changes.map(item=>item.id));
-  for(let i=ramPermissionBindings.length-1;i>=0;i--)if(removed.has(ramPermissionBindings[i].id))ramPermissionBindings.splice(i,1);
- }
- return true;
+function ownedRamAccounts(request){return ramAccounts.filter(account=>account.person===request.person&&account.active);}
+function ramPolicyChoices(request,accountId,direction){
+ if(request.operation==='create')return ramPolicies;
+ const account=ownedRamAccounts(request).find(item=>item.id===accountId);
+ if(!account)return [];
+ return ramPolicies.filter(policy=>direction==='detach'?account.policies.includes(policy.name):!account.policies.includes(policy.name));
 }
-
-function permissionChoiceForm(){
- const accounts=linkedDemoAccounts[state.person];
- const options=Object.keys(accounts).map(key=>'<option value="'+key+'">'+(state.role==='developer'&&key==='aliyun'?'阿里云 RAM':platformPermissionCatalog[key].name)+'</option>').join('');
- const ramFields='<fieldset data-ram-fields hidden class="rule"><legend>我的 RAM 子账号</legend>'+
- '<label data-ram-account>目标子账号<select name="ramAccount"></select></label>'+
- '<label>申请类型<select name="ramOperation"><option value="change">变更子账号权限</option><option value="add">添加 RAM 子账号</option><option value="close">注销 RAM 子账号</option></select></label>'+
- '<label data-ram-new hidden>拟添加的子账号名<input name="ramName" maxlength="64" pattern="[A-Za-z0-9_.@\\-]{1,64}" placeholder="例如 zhao-yu-data"></label>'+
- '<label>申请原因<input name="ramReason" maxlength="140" placeholder="描述项目用途或注销原因"></label>'+
- '<p data-ram-close hidden class="warning">注销需要 CTO 审批。处理前应确认该账号的密钥、任务和依赖已交接。</p></fieldset>';
- openDialog(state.role==='developer'?'申请资源权限':'设置平台权限','<form class="rule" data-form="grant"><p class="muted meta">授权对象 '+people[state.person].name+'。</p><label>平台<select name="provider">'+options+'</select></label>'+ramFields+
- '<div data-permission-fields class="rule"><label>权限所属产品<select name="product"></select></label><label data-ram-direction hidden>变更方向<select name="ramDirection"><option value="grant">新增权限</option><option value="revoke">撤销权限</option></select></label><label>筛选权限<input name="permissionQuery" placeholder="输入操作名称或供应商标识"></label><section class="rule"><h3>可选权限</h3><div class="permission-actions" data-actions></div></section><fieldset data-ram-scope hidden class="rule"><legend>新增授权的资源范围</legend><label>指定 Bucket<input name="ramScopeBucket" maxlength="63" placeholder="例如 training-video"></label><label>对象或列举前缀（可选）<input name="ramScopePrefix" maxlength="160" placeholder="例如 project-b/"></label><label>资源范围<input name="ramScopeResource" maxlength="160" placeholder="例如 cn-hangzhou / i-delivery-02"></label></fieldset><div data-scopes class="rule"></div><p class="muted meta" data-permission-hint>权限目录为官方文档样例。对象操作按 Bucket、对象范围授权。</p><label>工作台申请有效期<select name="duration"><option>7 天</option><option>30 天</option><option>90 天</option></select></label></div><p class="form-result" role="status"></p><div class="between"><a target="_blank" rel="noopener noreferrer" data-catalog-source>查看官方权限说明</a><button class="primary">提交给 CTO</button></div></form>');
+function filterRamReviewPolicies(form){
+ const query=form.elements.policyQuery.value.trim().toLowerCase(),type=form.elements.policyType.value;
+ const rows=[...form.querySelectorAll('[data-policy-type]')];
+ rows.forEach(row=>{row.hidden=!(type==='all'||row.dataset.policyType===type)||!row.textContent.toLowerCase().includes(query);});
+ form.querySelector('[data-policy-empty]').hidden=rows.some(row=>!row.hidden);
+}
+function renderRamReviewPolicies(form,request){
+ if(request.operation==='close')return;
+ const rows=ramPolicyChoices(request,form.elements.account?.value,form.elements.direction?.value);
+ form.querySelector('[data-ram-policies]').innerHTML=rows.map(policy=>
+  '<label class="permission-action" data-policy-type="'+policy.type+'"><input type="checkbox" name="policy" value="'+escapeHtml(policy.name)+'"><span><strong>'+escapeHtml(policy.name)+'</strong>'+
+  (policy.highRisk?' '+chip('高风险','warn'):'')+'<small>'+(policy.type==='System'?'系统策略':'自定义策略')+' · '+escapeHtml(policy.description)+'</small></span></label>').join('');
+ filterRamReviewPolicies(form);
+}
+function updateAccountReview(form){
+ const approved=form.elements.decision.value==='approve',settings=form.querySelector('[data-approval-settings]');
+ settings.hidden=!approved;settings.disabled=!approved;
+}
+function openAccountReview(index){
+ const request=state.grants[index];
+ if(state.role!=='cto'||request?.status!=='待 CTO 审批')return;
+ const options=ownedRamAccounts(request).map(account=>'<option value="'+escapeHtml(account.id)+'">'+escapeHtml(account.name)+'</option>').join('');
+ const accountField=request.operation==='create'?'<label>新 RAM 用户名<input name="newName" maxlength="64" required placeholder="例如 zhao-yu-project"></label>':
+  '<label>目标 RAM 子账号<select name="account" required><option value="">请选择本人名下的子账号</option>'+options+'</select></label>';
+ const direction=request.operation==='change'?'<label>变更方式<select name="direction"><option value="attach">绑定权限策略</option><option value="detach">解除策略绑定</option></select></label>':'';
+ const policyFields=request.operation==='close'?'<p class="warning">注销前请确认该账号的密钥和业务依赖已完成交接。</p>':
+  '<section class="rule"><h3>RAM 权限策略</h3><p class="muted meta">系统策略为阿里云官方名称，自定义策略和绑定状态为演示样例。</p>'+
+  '<div class="facts permission-selectors"><label>搜索策略<input name="policyQuery" placeholder="搜索名称或描述"></label><label>策略类型<select name="policyType"><option value="all">全部策略</option><option value="System">系统策略</option><option value="Custom">自定义策略</option></select></label></div>'+
+  '<div class="permission-actions" data-ram-policies></div><p class="muted meta" data-policy-empty>当前没有匹配的策略。权限变更时请先选目标账号。</p></section>';
+ openDialog('处理'+accountRequestTypes[request.operation],'<p class="muted">申请人 '+escapeHtml(people[request.person].name)+'</p><p class="request-note">'+escapeHtml(request.content)+'</p>'+
+  '<form class="rule section-space" data-form="account-review"><input type="hidden" name="index" value="'+index+'"><label>处理结果<select name="decision"><option value="approve">批准</option><option value="reject">退回</option></select></label>'+
+  '<fieldset class="rule" data-approval-settings><legend>阿里云 RAM 执行选项</legend>'+accountField+direction+policyFields+'</fieldset>'+
+  '<label>处理意见<textarea name="note" rows="2" maxlength="400" required></textarea></label>'+
+  '<p class="form-result" role="status"></p><button class="primary">确认处理</button></form>');
  const form=dialog.querySelector('form');
- refreshPermissionProducts(form);
+ renderRamReviewPolicies(form,request);
 }
-function updateRamApplication(form){
- const enabled=isDeveloperRam(form), operation=form.elements.ramOperation.value;
- const ramFields=form.querySelector('[data-ram-fields]'), permissionFields=form.querySelector('[data-permission-fields]');
- const adding=enabled&&operation==='add',closing=enabled&&operation==='close';
- ramFields.hidden=!enabled;ramFields.disabled=!enabled;
- form.querySelector('[data-ram-account]').hidden=adding;
- form.elements.ramAccount.disabled=!enabled||adding;
- form.elements.ramAccount.required=enabled&&!adding;
- form.querySelector('[data-ram-new]').hidden=!adding;
- form.elements.ramName.disabled=!adding;
- form.elements.ramName.required=adding;
- form.elements.ramReason.required=enabled;
- form.querySelector('[data-ram-close]').hidden=!closing;
- permissionFields.hidden=closing;
- permissionFields.querySelectorAll('input,select').forEach(field=>{field.disabled=closing;});
- form.querySelector('[data-ram-direction]').hidden=!enabled||adding||closing;
- form.elements.ramDirection.disabled=!enabled||adding||closing;
- form.querySelector('[data-catalog-source]').hidden=closing;
- if(!closing)updateObjectPrefix(form);
- renderRamPermissionDiff(form);
-}
-function activePermissionCatalog(form){
- const provider=platformPermissionCatalog[form.elements.provider.value];
- return provider.products[form.elements.product.value];
-}
-function refreshPermissionProducts(form){
- const provider=platformPermissionCatalog[form.elements.provider.value];
- const ram=isDeveloperRam(form);
- form.elements.product.innerHTML=Object.entries(provider.products).filter(([key])=>!ram||key!=='ram').map(([key,product])=>'<option value="'+key+'">'+product.name+'</option>').join('');
- if(ram){
-  form.elements.ramAccount.innerHTML='<option value="">请选择本人子账号</option>'+activeRamAccounts().map(account=>'<option value="'+account.id+'">'+escapeHtml(account.name+' · '+account.purpose)+'</option>').join('');
- }
- resetPermissionActions(form);
- updateRamApplication(form);
-}
-function resetPermissionActions(form){
- const product=activePermissionCatalog(form);
- form.elements.permissionQuery.value='';
- form.querySelector('[data-catalog-source]').href=product.source;
- form.querySelector('[data-permission-hint]').textContent='权限目录为官方文档样例。对象操作按 Bucket、对象范围授权。';
- if(usesRamPermissionDiff(form)){form.querySelector('[data-actions]').innerHTML='';renderRamPermissionDiff(form);return;}
- form.querySelector('[data-actions]').innerHTML=product.actions.map(([id,label,scope,note])=>'<label class="permission-action"><input type="checkbox" name="permission" value="'+id+'"><span><strong>'+label+'</strong><small>'+id+(note?' · '+note:'')+'</small></span></label>').join('');
- refreshPermissionScopes(form);
-}
-function refreshPermissionScopes(form){
- const checked=new Set(new FormData(form).getAll('permission'));
- const requirements=new Map();
- activePermissionCatalog(form).actions.filter(([id])=>checked.has(id)).forEach(([id,label,scope])=>{
-  if(scope==='manualToggle')requirements.set(id,{id,scope,label});
-  else requirements.set(scope,{id:scope,scope,label});
- });
- const provider=form.elements.provider.value, product=form.elements.product.value;
- const isStorage=product==='oss'||product==='cos';
- if(isStorage&&requirements.has('object')){
-  requirements.set('object_scope',{id:'object_scope',scope:'object_scope'});
-  requirements.set('object_prefix',{id:'object_prefix',scope:'object_prefix'});
- }
- if(isStorage&&(requirements.delete('object')||requirements.has('bucket')))requirements.set('bucket_name',{id:'bucket_name',scope:'bucket_name'});
- if(isStorage&&requirements.has('bucket'))requirements.delete('bucket');
- if(provider==='aliyun'&&product==='oss'&&checked.has('oss:ListObjects')){
-  requirements.set('list_prefix',{id:'list_prefix',scope:'list_prefix'});
- }
- const region=form.querySelector('[data-scopes]');
- const oldValues=Object.fromEntries(Array.from(region.querySelectorAll('input,select'),input=>[input.name,input.value]));
- const order=['bucket_name','object_scope','object_prefix','list_prefix'];
- const items=[...requirements.values()].sort((a,b)=>(order.includes(a.id)?order.indexOf(a.id):order.length)-(order.includes(b.id)?order.indexOf(b.id):order.length));
- region.innerHTML=items.map(({id,scope,label})=>{
-  const name='resource_'+id;
-  if(scope==='bucket_name')return '<label>指定 Bucket<input required name="'+name+'" pattern="[a-z0-9][a-z0-9\\-]{1,61}[a-z0-9]" placeholder="例如 training-video"></label>';
-  if(scope==='object_scope')return '<label>对象访问范围<select name="'+name+'"><option value="prefix">指定前缀</option><option value="bucket">桶内全部对象</option></select></label>';
-  if(scope==='object_prefix')return '<label data-object-prefix>对象前缀<input name="'+name+'" placeholder="例如 project-a/"></label>';
-  if(scope==='list_prefix')return '<label>列举前缀条件（可选）<input name="'+name+'" placeholder="例如 project-a/"></label>';
-  if(scope==='manualToggle')return '<label>'+label+'<select name="'+name+'"><option>开启</option><option>关闭</option></select></label>';
-  const [title,hint]=catalogScopes[scope];
-  return '<label>'+title+'<input required name="'+name+'" placeholder="'+hint+'"></label>';
- }).join('');
- region.querySelectorAll('input,select').forEach(input=>{if(Object.hasOwn(oldValues,input.name))input.value=oldValues[input.name];});
- updateObjectPrefix(form);
- form.querySelector('.form-result').textContent='';
-}
-function updateObjectPrefix(form){
- const prefix=form.elements.resource_object_prefix;
- if(!prefix)return;
- const limited=form.elements.resource_object_scope.value==='prefix';
- prefix.closest('label').hidden=!limited;
- prefix.disabled=!limited;
- prefix.required=limited;
-}
-function submitPermissionGrant(form,record){
- if(usesRamPermissionDiff(form)){submitRamPermissionDiff(form,record);return;}
- const ram=isDeveloperRam(form),operation=ram?record.ramOperation:'change';
- const reason=ram?record.ramReason?.trim():'';
+function submitAccountReview(form,record){
+ const request=state.grants[Number(record.index)],note=record.note.trim();
+ if(state.role!=='cto'||request?.status!=='待 CTO 审批'||!['approve','reject'].includes(record.decision))return;
  const fail=message=>{form.querySelector('.form-result').textContent=message;};
- if(ram&&(!Object.hasOwn(ramRequestLabels,operation)||!reason)){fail('请选择申请类型并填写原因。');return;}
- const owned=ram&&operation!=='add'?activeRamAccounts().find(account=>account.id===record.ramAccount):null;
- const newName=ram&&operation==='add'?record.ramName?.trim():'';
- if(ram&&operation!=='add'&&!owned){fail('请选择本人名下有效的 RAM 子账号。');return;}
- if(ram&&operation==='add'&&(!newName||developerRamAccounts.some(account=>account.name===newName)||state.grants.some(grant=>grant.ramRequest?.newName===newName&&grant.status==='待 CTO 审批'))){
-  fail('请填写尚未使用且未在审批中的子账号名。');return;
+ if(!note){fail('请填写处理意见。');return;}
+ const policies=[...new Set(new FormData(form).getAll('policy'))],direction=record.direction||'attach';
+ let accountName='';
+ if(record.decision==='approve'){
+  if(!policies.every(name=>ramPolicyChoices(request,record.account,direction).some(policy=>policy.name===name))){
+   fail('所选策略已变化，请重新选择。');return;
+  }
+  if(request.operation==='create'){
+   const newName=record.newName.trim();
+   if(!/^[A-Za-z0-9_.@-]{1,64}$/.test(newName)||ramAccounts.some(account=>account.name===newName)){
+    fail('请输入有效且尚未使用的 RAM 用户名。');return;
+   }
+   ramAccounts.push({id:'ram-demo-'+ramAccounts.length,name:newName,person:request.person,active:true,policies});
+   accountName=newName;
+  }else{
+   const account=ownedRamAccounts(request).find(item=>item.id===record.account);
+   if(!account){fail('请选择申请人名下有效的 RAM 子账号。');return;}
+   accountName=account.name;
+   if(request.operation==='close')account.active=false;
+   else{
+    if(!['attach','detach'].includes(direction)||!policies.length){fail('请至少选择一项要变更的策略。');return;}
+    account.policies=direction==='detach'?account.policies.filter(name=>!policies.includes(name)):[...account.policies,...policies];
+   }
+  }
  }
- const selected=new Set(new FormData(form).getAll('permission')),product=activePermissionCatalog(form);
- const actions=operation==='close'?[]:product.actions.filter(([id])=>selected.has(id));
- if(operation==='change'&&!actions.length){fail('请至少选择一个具体权限。');return;}
- if(ram&&operation==='change'&&!['grant','revoke'].includes(record.ramDirection)){fail('请选择新增或撤销权限。');return;}
- const provider=platformPermissionCatalog[record.provider];
- const account=ram?'RAM / '+(owned?.name||newName):linkedDemoAccounts[state.person][record.provider];
- const scopeLabels={bucket_name:'Bucket',object_scope:'对象访问范围',object_prefix:'对象前缀',list_prefix:'列举前缀条件'};
- const scopes=Object.entries(record).filter(([name,value])=>name.startsWith('resource_')&&value.trim()).map(([name,value])=>{
-  const key=name.slice('resource_'.length);
-  return (scopeLabels[key]||catalogScopes[key]?.[0]||key)+' '+(key==='object_scope'?(value==='prefix'?'指定前缀':'桶内全部对象'):value.trim());
- });
- if(record.resource_object_scope==='prefix'&&!record.resource_object_prefix?.trim()){
-  form.querySelector('.form-result').textContent='请输入具体对象前缀。';return;
- }
- const direction=ram&&operation==='change'?(record.ramDirection==='revoke'?'撤销权限':'新增权限'):'';
- const description=actions.length?actions.map(([id])=>id).join(' · '):'';
- const actionLabel=ram?[ramRequestLabels[operation],direction,description].filter(Boolean).join(' · '):description;
- state.grants.push({person:state.person,action:actionLabel,scope:scopes.join('；'),duration:operation==='close'?'—':record.duration,account,
-  product:ram?'阿里云 RAM'+(actions.length?' / '+product.name:''):provider.name+' / '+product.name,
-  manual:!!provider.manual,status:'待 CTO 审批',
-  ramRequest:ram?{operation,accountId:owned?.id,newName,reason,direction,initial:operation==='add'?actions.map(([action,,kind])=>({
-   product:record.product,action,scope:record.product==='oss'?{bucket:record.resource_bucket_name.trim(),prefix:kind==='object'?(record.resource_object_prefix||'').trim():action==='oss:ListObjects'?(record.resource_list_prefix||'').trim():''}:{resource:(record['resource_'+kind]||'').trim()}
-  })):[]}:null});
- dialog.close();render();notify('权限申请已提交给 CTO');
+ request.review={note,direction,account:accountName,policies};
+ request.status=record.decision==='reject'?'已退回':'已批准 · 模拟处理';
+ dialog.close();render();notify('处理结果已保存');
 }
-
 
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
@@ -932,7 +749,6 @@ function action(button){
  if(processDeliveryAction(type,projects[state.project]))return;
  if(['delivery-duties','assign-duty','check-duty','diff','linked-access','assign','rule','investigation-batch','investigation-finding'].includes(type)&&state.role!=='cto')return;
  if(type==='approve'&&(state.role!=='ceo'||projects[state.project].status!=='待审批'))return;
- if(type==='grant'&&!allowedPage('access'))return;
  if(type==='new-delivery'){
   if(state.role!=='developer')return;
   openDeliveryForm();
@@ -949,7 +765,7 @@ function action(button){
   if(record.status==='待分派'){record.status='核查中';record.entries.push({label:'CTO 分派调查',note:'负责人 周明',when:demoTime()});}
   dialog.close();render();showInvestigation(period);return;
  }
- if(type==='grant'){permissionChoiceForm();return;}
+ if(type==='grant'){openAccountRequest();return;}
  if(type==='rule'){
   const label=button.dataset.scope?people[state.person].name+' · '+button.dataset.scope:'公网流量差额';
   openDialog('设置告警','<form class="rule" data-form="rule"><label>规则名称<input name="name" value="'+label+'" required></label><label>阈值（GB）<input name="limit" type="number" min=".1" step=".1" required value="2"></label><label>通知渠道<select name="channel"><option>钉钉</option><option>邮件</option><option>企业微信</option></select></label><label>接收人<input name="owner" value="周明" required></label><button class="primary">保存模拟规则</button></form>');
@@ -965,11 +781,7 @@ document.addEventListener('click',event=>{
  if(!button)return;
  if(button.dataset.submitProject&&state.role==='developer'){dialog.close();openDeliveryForm(button.dataset.submitProject);return;}
  if(button.dataset.openProject!==undefined){const index=Number(button.dataset.openProject);if(visibleProjects().some(item=>item.index===index)){state.project=index;setDemoRoute('delivery');}return;}
- if(button.dataset.reviewGrant!==undefined&&state.role==='cto'){
-  const index=Number(button.dataset.reviewGrant),grant=state.grants[index];
-  if(grant?.status==='待 CTO 审批')openDialog('审批权限申请',facts([['申请人',people[grant.person].name],['产品',escapeHtml(grant.product)],['目标账号',escapeHtml(grant.account)],['申请内容',escapeHtml(grant.action)],['范围',escapeHtml(grant.scope||'—')],['原因',escapeHtml(grant.ramRequest?.reason||'—')]])+'<form class="rule" data-form="review-grant"><input type="hidden" name="index" value="'+index+'"><label>审批结果<select name="decision"><option value="approve">批准</option><option value="reject">退回</option></select></label><button class="primary">确认审批</button></form>');
-  return;
- }
+ if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
  if(button.dataset.memberMode){memberState.mode=button.dataset.memberMode;render();app.querySelector('[data-member-mode="'+memberState.mode+'"]').focus();}
  else if(button.dataset.memberIndex!==undefined){memberState.index=Number(button.dataset.memberIndex);render();app.querySelector('[data-member-index="'+memberState.index+'"]').focus();}
  else if(button.dataset.memberProject){memberState.project=button.dataset.memberProject;render();app.querySelector('[data-member-project="'+memberState.project+'"]').focus();}
@@ -990,19 +802,17 @@ dialog.addEventListener('change',event=>{
  const form=event.target.form;
  if(form?.dataset.form==='new-delivery'&&event.target.name==='project'){updateDeliveryAssignees(form);return;}
  if(form?.dataset.form==='new-delivery'&&event.target.name==='manifest'){showBoardManifestSummary(form);return;}
- if(form?.dataset.form!=='grant')return;
- if(event.target.name==='provider')refreshPermissionProducts(form);
- if(event.target.name==='product'){resetPermissionActions(form);updateRamApplication(form);}
- if(['ramOperation','ramAccount','ramDirection'].includes(event.target.name)){resetPermissionActions(form);updateRamApplication(form);}
- if(event.target.name==='permission'&&!usesRamPermissionDiff(form))refreshPermissionScopes(form);
- if(event.target.name==='resource_object_scope')updateObjectPrefix(form);
+ if(form?.dataset.form!=='account-review')return;
+ if(event.target.name==='decision')updateAccountReview(form);
+ else if(event.target.name==='policyType')filterRamReviewPolicies(form);
+ else if(['account','direction'].includes(event.target.name))renderRamReviewPolicies(form,state.grants[Number(form.elements.index.value)]);
 });
 dialog.addEventListener('input',event=>{
- if(event.target.form?.dataset.form==='delivery-approval'){showTransferEstimate(event.target.form,projects[state.project]);return;}
- if(['ramScopeBucket','ramScopePrefix','ramScopeResource'].includes(event.target.name)){if(usesRamPermissionDiff(event.target.form))renderRamPermissionDiff(event.target.form);return;}
- if(event.target.name!=='permissionQuery')return;
- filterPermissionRows(event.target.form);
+ const form=event.target.form;
+ if(form?.dataset.form==='delivery-approval')showTransferEstimate(form,projects[state.project]);
+ if(form?.dataset.form==='account-review'&&event.target.name==='policyQuery')filterRamReviewPolicies(form);
 });
+
 dialog.addEventListener('submit',event=>{
  event.preventDefault();
  const record=Object.fromEntries(new FormData(event.target));
@@ -1012,28 +822,9 @@ dialog.addEventListener('submit',event=>{
  if(event.target.dataset.form==='new-member-project'){submitMemberProject(event.target,record);return;}
  if(event.target.dataset.form==='new-project'){submitProjectForm(event.target,record);return;}
  if(event.target.dataset.form==='new-delivery'){submitDeliveryForm(event.target,record);return;}
- if(event.target.dataset.form==='review-grant'){
-  const grant=state.grants[Number(record.index)];
-  if(state.role==='cto'&&grant?.status==='待 CTO 审批'){
-   if(record.decision==='approve'&&grant.ramRequest){
-    const request=grant.ramRequest;
-    const account=developerRamAccounts.find(item=>item.id===request.accountId&&item.active);
-    if(request.operation!=='add'&&!account){grant.status='需复核 · 子账号不可用';dialog.close();render();return;}
-    if(request.operation==='add'){
-     const id='ram-new-'+developerRamAccounts.length;
-     developerRamAccounts.push({id,name:request.newName,purpose:'模拟已添加',active:true});
-     request.initial.forEach(item=>ramPermissionBindings.push({...item,account:id,id:'ram-binding-'+ramBindingSerial++}));
-    }
-    if(request.operation==='close')account.active=false;
-    if(request.operation==='change'&&!applyRamPermissionDiff(request)){grant.status='需复核 · 权限已变更';dialog.close();render();return;}
-   }
-   grant.status=record.decision==='reject'?'已退回':grant.manual?'已批准 · 待人工操作':'已批准 · 模拟下发';
-   dialog.close();render();notify('模拟审批结果已保存');
-  }
-  return;
- }
+ if(event.target.dataset.form==='account-request'){submitAccountRequest(event.target,record);return;}
+ if(event.target.dataset.form==='account-review'){submitAccountReview(event.target,record);return;}
  if(event.target.dataset.form.startsWith('duty')){submitMemberForm(event.target,record);return;}
- if(event.target.dataset.form==='grant'){submitPermissionGrant(event.target,record);return;}
  state.rules.push(record);notify('模拟告警规则已保存');
  dialog.close();render();
 });

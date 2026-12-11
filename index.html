@@ -57,7 +57,8 @@ dialog[open]{display:flex;flex-direction:column}dialog.dialog-wide{max-width:min
 .binding-line{display:block;margin:6px 0;font-size:.8125rem;overflow-wrap:anywhere}.binding-line strong{font-weight:600}
 .decision-approved-text,.toast[data-tone="good"]{color:var(--good)}
 .decision-rejected-text,.toast[data-tone="bad"],.work-filter[data-work-filter="rejected"]{color:var(--danger)}
-button.decision-approved-text,button.decision-rejected-text{border:1px solid var(--muted);padding-inline:16px;font-weight:650}
+button.decision-approved-text,button.decision-rejected-text{background:color-mix(in srgb,currentColor 12%,var(--panel));padding-inline:16px;font-weight:650}
+button.decision-approved-text:hover,button.decision-rejected-text:hover{background:color-mix(in srgb,currentColor 20%,var(--panel))}
 .delivery-status-text{font-size:.8125rem}
 .dashboard-metrics,.dashboard-grid{display:grid;gap:14px}
 .dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}

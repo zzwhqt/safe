@@ -872,7 +872,7 @@ const workFilters={
  projects:{buttons:[['all','全部'],['active','交付中'],['pending','待交付'],['approval','待审批'],['stopping','停止确认中'],['interrupted','已中断'],['complete','已完成'],['rejected','已拒绝']],placeholder:'搜索项目名称、客户或负责人'},
  delivery:{buttons:[['all','全部'],['active','传输中'],['approval','待审批'],['stopping','停止确认中'],['interrupted','已中断'],['complete','已完成'],['rejected','已拒绝']],placeholder:'搜索交付名称、批次、负责人或审批人'}
 };
-const workFilterState={projects:{status:'all',query:''},delivery:{status:'all',query:''}};
+const workFilterState={projects:{status:'active',query:''},delivery:{status:'active',query:''}};
 function matchWorkQuery(query,values){
  const tokens=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
  const searchable=values.filter(Boolean).join(' ').toLowerCase();

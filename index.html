@@ -69,7 +69,6 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-list-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px 5px}
 .dashboard-list-body:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:6px}
 .dashboard-section-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.dashboard-section-actions input{width:4.5rem;min-height:34px;padding:4px 7px;font-size:.8125rem}
 .dashboard-section-actions select{width:auto;min-height:34px;font-size:.8125rem}
 .dashboard-volume .progress-stat{justify-content:start}
 nav [data-page="notifications"]{position:relative}
@@ -224,6 +223,7 @@ function ceoHome(){
 }
 const dashboardFollowupDays=5;
 const dashboardDeadlineRanges={projects:5,delivery:5};
+const dashboardDeadlineOptions=[[2,'2日内'],[3,'三日内'],[5,'五日内'],[7,'一周内'],[30,'一月内']];
 function dashboardDate(date){
  return '<time datetime="'+escapeHtml(date)+'">'+escapeHtml(date.slice(5).replace('-',' 月 ')+' 日')+'</time>';
 }
@@ -334,8 +334,9 @@ function developerDashboardProjects(entries){
   .sort((a,b)=>Number(Boolean(a.project.completion))-Number(Boolean(b.project.completion))||a.project.deadline.localeCompare(b.project.deadline));
 }
 function deadlineRangeControl(key,label){
- return '<label class="dashboard-section-actions"><input type="number" min="1" max="365" step="1" value="'+dashboardDeadlineRanges[key]+
-  '" aria-label="'+label+'查看天数" data-dashboard-deadline="'+key+'"><span class="meta">天内</span></label>';
+ return '<div class="dashboard-section-actions"><select aria-label="'+label+'日期范围" data-dashboard-deadline="'+key+'">'+
+  dashboardDeadlineOptions.map(([days,text])=>'<option value="'+days+'" '+(days===dashboardDeadlineRanges[key]?'selected':'')+'>'+text+'</option>').join('')+
+  '</select></div>';
 }
 function developerHome(){
  const {name,job}=members[demoDeveloper.member];
@@ -1505,11 +1506,12 @@ app.addEventListener('input',event=>{
 app.addEventListener('change',event=>{
  const key=event.target.dataset.dashboardDeadline;
  if(!Object.hasOwn(dashboardDeadlineRanges,key))return;
- if(!event.target.value||!event.target.checkValidity()){
+ const days=Number(event.target.value);
+ if(!dashboardDeadlineOptions.some(([optionDays])=>optionDays===days)){
   event.target.value=dashboardDeadlineRanges[key];
   return;
  }
- dashboardDeadlineRanges[key]=Number(event.target.value);
+ dashboardDeadlineRanges[key]=days;
  render();app.querySelector('[data-dashboard-deadline="'+key+'"]').focus({preventScroll:true});
 });
 app.addEventListener('change',event=>{

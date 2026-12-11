@@ -36,7 +36,7 @@
 .split-track-segment:hover .segment-tooltip{visibility:visible}.delivered{background:var(--blue)}.inflight{background:#a6dbba}.unbound{background:#bac4d1}
 .progress-summary{display:flex;gap:6px;margin-top:8px}.progress-stat{display:grid;flex:1;gap:2px;min-width:0}
 .progress-stat-label{display:flex;align-items:center;gap:5px;white-space:nowrap}.progress-stat-label i{width:9px;height:9px;border-radius:2px;flex:none}.progress-stat strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.deadline-urgent strong,.deadline-urgent small,.over-plan{color:var(--danger)}.deadline-urgent .track i{background:var(--danger)}
+.over-plan{color:var(--danger)}
 :root{--danger:#b82137}@media(prefers-color-scheme:dark){:root{--danger:#ff8494}}
 .work-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;flex-wrap:wrap}
 .work-filter-buttons{display:flex;align-items:center;gap:6px;overflow-x:auto;min-width:0;flex:1 1 360px;padding:3px}.work-filter{flex:none;white-space:nowrap;background:var(--panel);border:1px solid var(--line);border-radius:999px;min-height:32px;padding:4px 11px;font-size:.8125rem;line-height:1.25}
@@ -82,7 +82,7 @@ nav [data-page="notifications"]{position:relative}
 .dashboard-row:last-child{border-bottom:0}.dashboard-row-main,.dashboard-row-end{display:grid;gap:2px;min-width:0}
 .dashboard-row-main strong,.dashboard-row-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dashboard-row-main .binding-line{margin:2px 0 0}.dashboard-row-end{justify-items:end;text-align:right}.dashboard-row-end small{white-space:nowrap}
-.dashboard-row .access-chevron{grid-column:3;grid-row:1}.dashboard-urgent{color:var(--danger)}
+.dashboard-row .access-chevron{grid-column:3;grid-row:1}
 .dashboard-project-progress{grid-column:1 / -1;display:grid;gap:3px}
 .dashboard-project-progress .track{height:6px}.dashboard-project-progress small{font-variant-numeric:tabular-nums}
 .dashboard-notice strong.urgent{color:var(--danger)}.dashboard-notice strong.pending{color:var(--warn)}
@@ -96,6 +96,24 @@ nav [data-page="notifications"]{position:relative}
 .credential-group .eye-button{display:grid;place-items:center;color:var(--label);border:1px solid var(--line);padding:0}
 select{appearance:none;-webkit-appearance:none;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23546279' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:34px}
 select option{background:var(--panel);color:var(--label)}
+ .deadline-summary{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 10px;font-size:.84rem}
+.deadline-summary time{font-weight:650}
+.deadline-soon{color:var(--deadline-yellow)}
+.deadline-urgent{color:var(--danger)}
+:root{--deadline-yellow:#826000;--deadline-yellow-bg:#fff5cf}
+@media(prefers-color-scheme:dark){:root{--deadline-yellow:#f5d26a;--deadline-yellow-bg:#3e351e}}
+.deadline-lane{margin-bottom:16px;min-width:0}
+.deadline-lane .head{margin-bottom:6px}
+.deadline-lane-controls{display:flex;gap:4px}
+.deadline-lane-controls button{min-width:44px;text-align:center}
+.deadline-lane-track{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(210px,23vw,290px);gap:12px;overflow-x:auto;padding:6px 5px 10px;overscroll-behavior-inline:contain}
+.deadline-lane-day{display:grid;gap:8px;align-content:start;min-width:0}
+.deadline-lane-day h3{font-size:.8125rem;color:var(--muted);padding:0 4px}
+.deadline-lane-entry{display:grid;gap:3px;width:100%;background:var(--bg-grouped);border-radius:10px;padding:9px 12px}
+.deadline-lane-entry strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--label)}
+.deadline-lane-entry.deadline-soon{background:var(--deadline-yellow-bg)}
+.deadline-lane-entry.deadline-urgent{background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
+.deadline-lane-entry:hover strong{text-decoration:underline}
 </style>
 </head>
 <body>
@@ -223,10 +241,10 @@ function dashboardDeliveryRow({project:batch,index},caption){
 function dashboardProjectRow(project,totals,today){
  const percent=Math.round(totals.sent/totals.total*100);
  const remaining=dashboardDaysLeft(project.deadline,today);
- const dateClass=!project.completion&&remaining<=deadlineWarningDays?'dashboard-urgent':'muted';
+ const dateClass=deadlineTone(remaining,project.completion);
  return '<button class="dashboard-row dashboard-project" data-project-card="'+escapeHtml(project.id)+'" aria-haspopup="dialog"><span class="dashboard-row-main">'+
   '<strong>'+escapeHtml(project.name)+'</strong><small>'+escapeHtml(project.customer)+' · 负责人 '+escapeHtml(project.owner)+'</small></span>'+
-  '<span class="dashboard-row-end"><strong>'+percent+'%</strong><small class="'+dateClass+'">'+dashboardDate(project.deadline)+'截止</small></span>'+
+  '<span class="dashboard-row-end"><strong>'+percent+'%</strong><small class="'+dateClass+'">'+dashboardDate(project.deadline)+' · '+dashboardDeadlineLabel(remaining)+'</small></span>'+
   '<span class="access-chevron" aria-hidden="true">›</span><span class="dashboard-project-progress">'+
   progress(Math.min(totals.sent,totals.total),totals.total)+'<small>已传 '+formatGb(totals.sent)+' / '+formatGb(totals.total)+'</small></span></button>';
 }
@@ -349,7 +367,7 @@ function developerHome(){
   '<p class="muted dashboard-note">含已逾期的未完成交付。</p><div class="dashboard-list-body" role="region" aria-label="临期交付列表" tabindex="0">'+
   (dueBatches.length?dueBatches.map(entry=>{
    const days=dashboardDaysLeft(entry.project.due,today);
-   return dashboardDeliveryRow(entry,'<small class="'+(days<=deadlineWarningDays?'dashboard-urgent':'muted')+'">'+dashboardDeadlineLabel(days)+'</small>');
+   return dashboardDeliveryRow(entry,'<small class="'+deadlineTone(days)+'">'+dashboardDate(entry.project.due)+' · '+dashboardDeadlineLabel(days)+'</small>');
   }).join(''):'<p class="muted">暂无临期交付。</p>')+'</div></section>'+dashboardNoticeList(currentDeveloperNotices())+'</div>';
 }
 function permissionReview(){
@@ -959,6 +977,7 @@ const deliveryHistoryFixtures={
 
 const deliveryTraffic=new Map();
 const deadlineWarningDays=3;
+const deadlineSoonDays=7;
 const calendarDay=86_400_000;
 function beijingDate(at=serverNow()){
  return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(at);
@@ -989,29 +1008,29 @@ function quantityProgress(total,segments,excess=0,title='目标交付量'){
   '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.bytes>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.bytes/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+formatGb(segment.bytes)+'</span></span>').join('')+'</span>'+
   (excess?'<small class="over-plan">绑定量超计划 '+formatGb(excess)+'</small>':'')+'</span>';
 }
-function deadlineProgress(start,end,complete){
- const today=Date.parse(beijingDate()),startDay=Date.parse(start),endDay=Date.parse(end);
- const days=Math.ceil((endDay-today)/calendarDay);
- const urgent=!complete&&days<=deadlineWarningDays;
- const percent=Math.max(0,Math.min(100,endDay<=startDay?100:Math.round((today-startDay)/(endDay-startDay)*100)));
- const description=complete?'已确认完成':days<0?'逾期 '+(-days)+' 天':days===0?'今天截止':'距截止 '+days+' 天';
- return '<span class="card-progress deadline-progress'+(urgent?' deadline-urgent':'')+'"><span class="between"><strong>截止日期</strong><small>'+escapeHtml(end)+'</small></span>'+
-  '<span class="track" role="progressbar" aria-label="截止日期进度" aria-valuenow="'+percent+'" aria-valuemin="0" aria-valuemax="100"><i style="width:'+percent+'%"></i></span>'+
-  '<small>'+description+'</small></span>';
+function deadlineTone(days,completed=false){
+ if(completed)return 'muted';
+ if(days<=deadlineWarningDays)return 'deadline-urgent';
+ return days<=deadlineSoonDays?'deadline-soon':'muted';
+}
+function deadlineSummary(date,completed){
+ const days=dashboardDaysLeft(date,beijingDate());
+ return '<span class="deadline-summary '+deadlineTone(days,completed)+'"><time datetime="'+escapeHtml(date)+'">'+escapeHtml(date)+
+  ' 截止</time><span>'+(completed?'已确认完成':dashboardDeadlineLabel(days))+'</span></span>';
 }
 function projectQuantityProgress({total,sent,pending,unbound,excess},title){
  return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:pending},{tone:'unbound',label:'待交付',bytes:unbound}],excess,title);
 }
 function projectProgress(project){
  const totals=projectDeliveryTotals(project);
- return projectQuantityProgress(totals)+deadlineProgress(project.createdOn,project.deadline,Boolean(project.completion));
+ return projectQuantityProgress(totals)+deadlineSummary(project.deadline,Boolean(project.completion));
 }
 function batchQuantityProgress(batch){
  const total=batch.manifest.bytes,sent=batchDeliveredBytes(batch);
  return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:total-sent}]);
 }
 function batchProgress(batch){
- return batchQuantityProgress(batch)+deadlineProgress(batch.createdOn,batch.due,Boolean(batch.completion));
+ return batchQuantityProgress(batch)+deadlineSummary(batch.due,Boolean(batch.completion));
 }
 function workCard({title,subtitle,badge,target,body,binding=''}){
  return '<button class="work-card panel" '+target+' aria-haspopup="dialog"><span class="work-card-top"><span class="access-icon" aria-hidden="true">▤</span>'+
@@ -1071,13 +1090,37 @@ function refreshWorkFilter(){
  app.querySelectorAll('[data-work-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.workFilter===workFilterState[page].status)));
  results.innerHTML=workFilterResults(page);
 }
+function deadlineLane(page){
+ const isProject=page==='projects';
+ const entries=isProject?deliveryApplicationProjects().map(project=>({
+  date:project.deadline,title:project.name,completed:project.completion,target:'data-project-card="'+escapeHtml(project.id)+'"'
+ })):visibleProjects().map(({project,index})=>({
+  date:project.due,title:project.title,completed:project.completion,target:'data-open-project="'+index+'"'
+ }));
+ const dates=new Map();
+ entries.sort((first,second)=>first.date.localeCompare(second.date)).forEach(entry=>{
+  if(!dates.has(entry.date))dates.set(entry.date,[]);
+  dates.get(entry.date).push(entry);
+ });
+ const today=beijingDate(),title=isProject?'项目截止日':'交付截止日';
+ return '<section class="panel deadline-lane" aria-label="'+title+'"><div class="head"><h2>'+title+'泳道</h2>'+
+  (entries.length?'<div class="deadline-lane-controls"><button type="button" data-lane-direction="-1" aria-label="向左查看截止日">‹</button>'+
+   '<button type="button" data-lane-direction="1" aria-label="向右查看截止日">›</button></div>':'')+'</div>'+
+  (dates.size?'<div class="deadline-lane-track" role="region" aria-label="'+title+'，可横向滚动" tabindex="0">'+
+   [...dates].map(([date,items])=>'<div class="deadline-lane-day"><h3><time datetime="'+escapeHtml(date)+'">'+escapeHtml(date)+'</time></h3>'+
+    items.map(({title,completed,target})=>{
+     const days=dashboardDaysLeft(date,today);
+     return '<button type="button" class="deadline-lane-entry '+deadlineTone(days,completed)+'" '+target+
+      ' aria-haspopup="dialog"><strong>'+escapeHtml(title)+'</strong><span>'+(completed?'已确认完成':dashboardDeadlineLabel(days))+'</span></button>';
+    }).join('')+'</div>').join('')+'</div>':'<p class="muted">暂无截止日记录。</p>')+'</section>';
+}
 function projectManagement(){
  return intro('项目管理',state.role==='developer'?'查看参与的交付项目、计划数据量和项目截止日期。':'查看交付项目的计划数据量、已传量和总体期限。',
-  canCreateProject()?'<button class="primary" data-action="new-project">新建项目</button>':'')+workFilterBar('projects');
+  canCreateProject()?'<button class="primary" data-action="new-project">新建项目</button>':'')+deadlineLane('projects')+workFilterBar('projects');
 }
 function delivery(){
  return intro('交付管理',state.role==='developer'?'查看我提交、负责或参与的交付批次。':'查看交付批次的传输进度、排期和审批状态。',
-  state.role==='developer'?'<button class="primary" data-action="new-delivery">提交交付申请</button>':'')+workFilterBar('delivery');
+  state.role==='developer'?'<button class="primary" data-action="new-delivery">提交交付申请</button>':'')+deadlineLane('delivery')+workFilterBar('delivery');
 }
 
 function batchWorkCard(batch,index){
@@ -1403,6 +1446,12 @@ document.addEventListener('click',event=>{
  if(button.dataset.accessCard){openAccessDetail(button.dataset.accessCard);return;}
  if(button.hasAttribute('data-credential-toggle')){toggleDialogCredentials();return;}
  if(button.dataset.submitProject&&state.role==='developer'){openDeliveryForm(button.dataset.submitProject);return;}
+ if(button.dataset.laneDirection){
+  const lane=button.closest('.deadline-lane').querySelector('.deadline-lane-track');
+  lane.scrollBy({left:Number(button.dataset.laneDirection)*lane.clientWidth*.8,
+   behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  return;
+ }
  if(button.dataset.workFilter&&workFilters[state.page]){
   const value=button.dataset.workFilter;
   if(workFilters[state.page].buttons.some(([key])=>key===value)){workFilterState[state.page].status=value;refreshWorkFilter();}

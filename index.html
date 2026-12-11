@@ -38,6 +38,11 @@
 .progress-stat-label{display:flex;align-items:center;gap:5px;white-space:nowrap}.progress-stat-label i{width:9px;height:9px;border-radius:2px;flex:none}.progress-stat strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .deadline-urgent strong,.deadline-urgent small,.over-plan{color:var(--danger)}.deadline-urgent .track i{background:var(--danger)}
 :root{--danger:#b82137}@media(prefers-color-scheme:dark){:root{--danger:#ff8494}}
+.work-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;flex-wrap:wrap}
+.work-filter-buttons{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.work-filter{white-space:nowrap;background:var(--panel);border:1px solid var(--line)}
+.work-filter[aria-pressed=true]{background:var(--wash);color:var(--accent);font-weight:700;border-color:var(--blue)}
+.work-search{width:min(100%,330px);margin-left:auto}
+@media(max-width:720px){.work-search{width:100%;margin-left:0}}
 </style>
 </head>
 <body>
@@ -69,7 +74,8 @@ const projects = [
  {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨', due:'2026-12-18', target:'客户 B / COS / road / batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,status:'待审批'},
  {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-20', target:'客户 C / OSS / devices / batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,status:'已对账',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-14',target:'客户 B / COS / road / batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,status:'已对账',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}}
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'客户 B / COS / road / supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,status:'已退回',returnReason:'请确认客户接收前缀。'}
 ];
 const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',members:'成员职责',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
@@ -732,7 +738,7 @@ function batchTraffic(batch){
 }
 function batchDeliveredBytes(batch){return Math.min(batch.manifest.bytes,Math.max(0,batchTraffic(batch)?.receivedBytes||0));}
 function projectDeliveryTotals(project){
- const batches=projects.filter(batch=>batch.projectId===project.id);
+ const batches=projects.filter(batch=>batch.projectId===project.id&&batch.status!=='已退回');
  const total=project.planBytes;
  const bound=batches.reduce((bytes,batch)=>bytes+batch.manifest.bytes,0);
  const sent=batches.reduce((bytes,batch)=>bytes+batchDeliveredBytes(batch),0);
@@ -772,20 +778,65 @@ function workCard({title,subtitle,badge,target,body}){
   '<span class="work-card-heading"><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(subtitle)+'</small></span><span class="access-chevron" aria-hidden="true">›</span></span>'+
   '<span class="work-card-badge">'+badge+'</span>'+body+'</button>';
 }
+const workFilters={
+ projects:{buttons:[['all','全部'],['active','交付中'],['pending','待交付'],['complete','已完成']],placeholder:'搜索项目名称、客户或负责人'},
+ delivery:{buttons:[['all','全部'],['active','传输中'],['pending','待审批'],['complete','已完成'],['returned','已退回']],placeholder:'搜索交付名称、批次、负责人或审批人'}
+};
+const workFilterState={projects:{status:'all',query:''},delivery:{status:'all',query:''}};
+function matchWorkQuery(query,values){
+ const tokens=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+ const searchable=values.filter(Boolean).join(' ').toLowerCase();
+ return tokens.every(token=>searchable.includes(token));
+}
+function workFilterBar(page){
+ const config=workFilters[page],current=workFilterState[page];
+ return '<div class="work-toolbar"><div class="work-filter-buttons" role="group" aria-label="状态筛选">'+config.buttons.map(([key,label])=>
+  '<button class="work-filter" data-work-filter="'+key+'" aria-pressed="'+(key===current.status)+'">'+label+'</button>').join('')+'</div>'+
+  '<label class="work-search"><input type="search" data-work-search aria-label="'+config.placeholder+'" placeholder="'+config.placeholder+'" value="'+escapeHtml(current.query)+'"></label></div>'+
+  '<div data-work-results>'+workFilterResults(page)+'</div>';
+}
+function projectFilterStatus(project){
+ const {total,sent,pending}=projectDeliveryTotals(project);
+ if(sent>=total&&pending===0)return 'complete';
+ return sent>0||projects.some(batch=>batch.projectId===project.id&&batch.status==='传输中')?'active':'pending';
+}
+function deliveryFilterStatus(batch){
+ const statuses={'传输中':'active','待审批':'pending','待对账':'complete','已对账':'complete','已退回':'returned'};
+ return statuses[batch.status]||'other';
+}
+function workFilterResults(page){
+ const {status,query}=workFilterState[page];
+ const statusMatches=value=>status==='all'||status===value;
+ let cards;
+ if(page==='projects'){
+  cards=deliveryApplicationProjects().filter(project=>statusMatches(projectFilterStatus(project))&&matchWorkQuery(query,[project.name,project.customer,project.owner]))
+   .map(project=>workCard({title:project.name,subtitle:project.customer+' · 负责人 '+project.owner,
+    badge:chip(projects.filter(batch=>batch.projectId===project.id).length+' 个交付批次'),target:'data-project-card="'+project.id+'"',body:projectProgress(project)}));
+ }else{
+  cards=visibleProjects().filter(({project:batch})=>statusMatches(deliveryFilterStatus(batch))&&
+   matchWorkQuery(query,[batch.title,batch.name,batch.batch,batch.manifest.source?.id,batch.manifest.source?.key,batch.sender,batch.owner,batch.requester,batch.customer,'袁日正',batch.status]))
+   .map(({project:batch,index})=>workCard({title:batch.title,subtitle:batch.name+' · '+batch.batch,
+    badge:chip(batch.status,['待审批','已退回'].includes(batch.status)?'warn':batch.status==='已对账'?'good':''),
+    target:'data-open-project="'+index+'"',body:batchProgress(batch)}));
+ }
+ return '<div class="work-grid">'+(cards.join('')||'<p class="muted">没有符合当前筛选条件的'+(page==='projects'?'项目。':'交付批次。')+'</p>')+'</div>';
+}
+function refreshWorkFilter(){
+ const page=state.page;
+ const results=app.querySelector('[data-work-results]');
+ if(!results||!workFilters[page])return;
+ app.querySelectorAll('[data-work-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.workFilter===workFilterState[page].status)));
+ results.innerHTML=workFilterResults(page);
+}
 function projectManagement(){
- const related=deliveryApplicationProjects();
  return intro('项目管理',state.role==='developer'?'查看参与的交付项目、计划数据量和项目截止日期。':'查看交付项目的计划数据量、已传量和总体期限。',
-  canCreateProject()?'<button class="primary" data-action="new-project">新建项目</button>':'')+
- '<div class="work-grid">'+(related.map(project=>workCard({title:project.name,subtitle:project.customer+' · 负责人 '+project.owner,
-  badge:chip(projects.filter(batch=>batch.projectId===project.id).length+' 个交付批次'),target:'data-project-card="'+project.id+'"',body:projectProgress(project)})).join('')||'<p class="muted">暂无相关的交付项目。</p>')+'</div>';
+  canCreateProject()?'<button class="primary" data-action="new-project">新建项目</button>':'')+workFilterBar('projects');
 }
 function delivery(){
- const rows=visibleProjects();
  return intro('交付管理',state.role==='developer'?'查看我提交、负责或参与的交付批次。':'查看交付批次的传输进度、排期和审批状态。',
-  state.role==='developer'?'<button class="primary" data-action="new-delivery">提交交付申请</button>':'')+
- '<div class="work-grid">'+(rows.map(({project:batch,index})=>workCard({title:batch.title,subtitle:batch.name+' · '+batch.batch,
-  badge:chip(batch.status,batch.status==='待审批'?'warn':batch.status==='已对账'?'good':''),target:'data-open-project="'+index+'"',body:batchProgress(batch)})).join('')||'<p class="muted">暂无相关的交付批次。</p>')+'</div>';
+  state.role==='developer'?'<button class="primary" data-action="new-delivery">提交交付申请</button>':'')+workFilterBar('delivery');
 }
+
 function openProjectDetail(id){
  const project=deliveryApplicationProjects().find(item=>item.id===id);
  if(!project)return;
@@ -799,7 +850,7 @@ function openDeliveryDetail(index){
  if(!entry)return;
  state.project=index;
  const p=entry.project,traffic=batchTraffic(p);
- openDialog(escapeHtml(p.title),'<div class="between"><span class="muted">'+escapeHtml(p.batch)+'</span>'+chip(p.status,p.status==='待审批'?'warn':p.status==='已对账'?'good':'')+'</div>'+
+ openDialog(escapeHtml(p.title),'<div class="between"><span class="muted">'+escapeHtml(p.batch)+'</span>'+chip(p.status,['待审批','已退回'].includes(p.status)?'warn':p.status==='已对账'?'good':'')+'</div>'+
  facts([['项目',escapeHtml(p.name)],['项目负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['项目截止日期',escapeHtml(projectDeadline(p))],['批次交付截止日期',escapeHtml(p.due)],['客户接收位置',escapeHtml(p.target)]])+
  batchProgress(p)+'<div class="row"><h3>传输计量</h3>'+
  facts([['计量来源',traffic?'批次 AK 的模拟有效上传字节':'等待批次 AK 流量'],['凭据标识',escapeHtml(p.authorization?.id||'未签发')],['已传文件',p.sent+' / '+p.total+' 个'],['最近统计',escapeHtml(traffic?.observedAt||'—')]])+'</div>'+
@@ -814,7 +865,8 @@ const batchStatusHint={
  '已请求停止':'停止请求已记录，等待传输侧确认。',
  '已确认停止':'传输侧已确认停止，当前授权已撤销。',
  '待对账':'传输已结束，等待核对批准清单和目标写入结果。',
- '已对账':'已记录批准清单与目标写入结果的核对结论。'
+ '已对账':'已记录批准清单与目标写入结果的核对结论。',
+ '已退回':'审批已退回。申请人可调整后重新提交。'
 };
 function demoTime(){
  return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(new Date());
@@ -854,7 +906,7 @@ function manifestPreview(project){
 }
 function canOperateDelivery(project){return state.role==='cto'||state.role==='developer'&&project.sender===demoDeveloper.name;}
 function canReviseDelivery(project){
- return ['待审批','等待传输','已确认停止'].includes(project.status)&&
+ return ['待审批','等待传输','已确认停止','已退回'].includes(project.status)&&
   (state.role==='cto'||state.role==='developer'&&project.requester===demoDeveloper.name);
 }
 function activeBatchAuthorization(project){
@@ -863,7 +915,7 @@ function activeBatchAuthorization(project){
 }
 function deliveryActions(project){
  const actions=['<button class="secondary" data-action="manifest">查看文件清单</button>'];
- if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="primary" data-action="approve">审批交付</button>');
+ if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="primary" data-action="approve">审批交付</button>','<button class="secondary" data-action="return-batch">退回申请</button>');
  if(canReviseDelivery(project))actions.push('<button data-action="revise-batch">变更清单或目标</button>');
  if(state.role!=='developer'&&['等待传输','传输中'].includes(project.status))actions.push('<button class="duty-revoke" data-action="stop-batch">撤销并请求停传</button>');
  if(canOperateDelivery(project)){
@@ -877,7 +929,7 @@ function deliveryActions(project){
 }
 function deliveryEvidence(project){
  return '<section class="row"><h3>清单与客户目标</h3>'+facts([['清单版本',project.manifest.id],...(project.manifest.source?[['运维看板批次',escapeHtml(project.manifest.source.key)]]:[]),['清单总量',formatGb(project.manifest.bytes)],['文件数量',project.manifest.total+' 个'],['批准依据',project.authorization&&!project.authorization.revoked?'已锁定 '+escapeHtml(project.authorization.manifestId):'等待有效批准']])+'</section>'+
- '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.status]+'</p><details class="branch"><summary>批次时间线（'+project.timeline.length+' 条）</summary><div class="branch-body">'+project.timeline.map(item=>'<div class="row"><strong>'+escapeHtml(item.label)+'</strong><p class="muted">'+escapeHtml(item.actor)+' · '+escapeHtml(item.when)+'</p><small>'+escapeHtml(item.note)+'</small></div>').join('')+'</div></details>'+
+ '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.status]+'</p>'+(project.status==='已退回'&&project.returnReason?'<p class="warning">'+escapeHtml(project.returnReason)+'</p>':'')+'<details class="branch"><summary>批次时间线（'+project.timeline.length+' 条）</summary><div class="branch-body">'+project.timeline.map(item=>'<div class="row"><strong>'+escapeHtml(item.label)+'</strong><p class="muted">'+escapeHtml(item.actor)+' · '+escapeHtml(item.when)+'</p><small>'+escapeHtml(item.note)+'</small></div>').join('')+'</div></details>'+
  (project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'')+'</section>';
 }
 function processDeliveryAction(type,project){
@@ -948,6 +1000,7 @@ function submitDeliveryChange(form,record){
   project.sent=0;project.failed=0;project.gb=0;project.receipt=null;
   project.manifest=makeManifest(project,project.manifest.version+1);
   project.status='待审批';
+  project.returnReason=null;
   trackBatch(project,'提交新版本',previous+' → '+project.manifest.id+' · '+reason);
  }else{
   if(state.role==='developer'||!['等待传输','传输中'].includes(project.status))return;
@@ -997,7 +1050,7 @@ function action(button){
  }
  if(processDeliveryAction(type,projects[state.project]))return;
  if(['delivery-duties','assign-duty','check-duty','diff','linked-access','assign','rule','investigation-batch','investigation-finding'].includes(type)&&state.role!=='cto')return;
- if(type==='approve'&&(state.role!=='ceo'||projects[state.project].status!=='待审批'))return;
+ if(['approve','return-batch'].includes(type)&&(state.role!=='ceo'||projects[state.project].status!=='待审批'))return;
  if(type==='new-delivery'){
   if(state.role!=='developer')return;
   openDeliveryForm();
@@ -1020,6 +1073,10 @@ function action(button){
   openDialog('设置告警','<form class="rule" data-form="rule"><label>规则名称<input name="name" value="'+label+'" required></label><label>阈值（GB）<input name="limit" type="number" min=".1" step=".1" required value="2"></label><label>通知渠道<select name="channel"><option>钉钉</option><option>邮件</option><option>企业微信</option></select></label><label>接收人<input name="owner" value="周明" required></label><button class="primary">保存模拟规则</button></form>');
  }
  if(type==='approve'){openDeliveryApproval(projects[state.project]);return;}
+ if(type==='return-batch'){
+  openDialog('退回交付申请','<form class="rule" data-form="return-delivery"><label>退回原因<textarea name="reason" rows="3" maxlength="200" required></textarea></label><p class="form-result" role="status"></p><button class="primary">确认退回</button></form>');
+  return;
+ }
  if(type==='batch'){
   const p=projects[state.project];
   openDialog('批次记录',facts([['交付标题',escapeHtml(p.title)],['批次号',p.batch],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['项目截止日期',escapeHtml(projectDeadline(p))],['批次交付截止日期',escapeHtml(p.due)],['审批人','袁日正'],['批准文件',p.total+' 个'],['传输结果',p.sent+' 个成功'],['接收位置',escapeHtml(p.target)],['负责人',p.sender],['申报数据量',(p.declared??p.max)+' GB'],...transferAuthorizationFacts(p)])+(state.role==='cto'&&state.project===0?'<button class="secondary" data-action="linked-access">查看传输凭据</button>':''));
@@ -1031,6 +1088,11 @@ document.addEventListener('click',event=>{
  if(button.dataset.accessCard){openAccessDetail(button.dataset.accessCard);return;}
  if(button.dataset.accessReveal){toggleAccessCredential(button.dataset.accessReveal);return;}
  if(button.dataset.submitProject&&state.role==='developer'){dialog.close();openDeliveryForm(button.dataset.submitProject);return;}
+ if(button.dataset.workFilter&&workFilters[state.page]){
+  const value=button.dataset.workFilter;
+  if(workFilters[state.page].buttons.some(([key])=>key===value)){workFilterState[state.page].status=value;refreshWorkFilter();}
+  return;
+ }
  if(button.dataset.projectCard){openProjectDetail(button.dataset.projectCard);return;}
  if(button.dataset.openProject!==undefined){openDeliveryDetail(Number(button.dataset.openProject));return;}
  if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
@@ -1046,7 +1108,12 @@ document.addEventListener('click',event=>{
  else if(button.dataset.action)action(button);
 });
 document.querySelector('#demo-account').addEventListener('change',event=>switchDemoAccount(event.target.value));
-app.addEventListener('input',event=>{if(event.target.id==='search'){state.query=event.target.value;document.querySelector('#people').innerHTML=peopleList();}});
+app.addEventListener('input',event=>{
+ if(event.target.id==='search'){state.query=event.target.value;document.querySelector('#people').innerHTML=peopleList();}
+ if(event.target.hasAttribute('data-work-search')&&workFilters[state.page]){
+  workFilterState[state.page].query=event.target.value;refreshWorkFilter();
+ }
+});
 app.addEventListener('change',event=>{if(event.target.id==='period'){state.period=event.target.value;render();document.querySelector('#period').focus();}});
 dialog.addEventListener('change',event=>{const form=event.target.form;if(form&&form.dataset.form.startsWith('duty')&&['project','duty'].includes(event.target.name))updateDutyForm(form);});
 dialog.addEventListener('change',event=>{
@@ -1075,6 +1142,16 @@ dialog.addEventListener('submit',event=>{
  if(event.target.dataset.form==='access-verify'){verifyAccessCredential(event.target,record);return;}
  if(event.target.dataset.form==='investigation'){saveInvestigation(record);return;}
  if(['revise-delivery','stop-delivery'].includes(event.target.dataset.form)){submitDeliveryChange(event.target,record);return;}
+ if(event.target.dataset.form==='return-delivery'){
+  const batch=projects[state.project],reason=record.reason.trim();
+  if(state.role==='ceo'&&batch.status==='待审批'){
+   if(!reason){event.target.querySelector('.form-result').textContent='请填写退回原因。';return;}
+   batch.status='已退回';batch.returnReason=reason;
+   trackBatch(batch,'退回交付申请',reason,'袁日正');
+   render();openDeliveryDetail(state.project);notify('交付申请已退回');
+  }
+  return;
+ }
  if(event.target.dataset.form==='delivery-approval'){approveDelivery(event.target,record);return;}
  if(event.target.dataset.form==='new-member-project'){submitMemberProject(event.target,record);return;}
  if(event.target.dataset.form==='new-project'){submitProjectForm(event.target,record);return;}

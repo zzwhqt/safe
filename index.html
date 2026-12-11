@@ -110,19 +110,26 @@ select option{background:var(--panel);color:var(--label)}
 .deadline-lane-controls button{min-height:34px;text-align:center}
 .deadline-lane-controls select{min-height:34px;width:auto;font-size:.8125rem}
 .deadline-lane-track{overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;padding-bottom:5px}
-.deadline-lane-days{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:212px;width:max-content;min-height:172px}
-.deadline-lane-day{position:relative;display:grid;gap:8px;align-content:start;min-width:0;border-inline-start:1px solid var(--line);padding:0 10px 10px}
+.deadline-lane-days{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:170px;width:max-content;min-height:138px}
+.deadline-lane-day{position:relative;display:grid;gap:6px;align-content:start;min-width:0;border-inline-start:1px solid var(--line);padding:0 8px 8px}
 .deadline-lane-day:last-child{border-inline-end:1px solid var(--line)}
-.deadline-lane-day h3{height:48px;display:grid;place-items:center;font-size:1rem;color:var(--muted)}
-.deadline-lane-day h3::before{content:"";position:absolute;top:24px;inset-inline:0;border-top:1px solid var(--line)}
+.deadline-lane-day h3{height:38px;display:grid;place-items:center;font-size:.875rem;color:var(--muted)}
+.deadline-lane-day h3::before{content:"";position:absolute;top:19px;inset-inline:0;border-top:1px solid var(--line)}
 .deadline-lane-day time{position:relative;padding-inline:8px;background:var(--panel);font-variant-numeric:tabular-nums}
 .deadline-lane-day[data-lane-today]{background:var(--wash)}
 .deadline-lane-day[data-lane-today] time{background:var(--wash);color:var(--accent);font-weight:750}
-.deadline-lane-entry{display:grid;gap:4px;min-height:0;width:100%;background:var(--bg-grouped);border-radius:8px;padding:10px 12px;font-size:.875rem;line-height:1.4}
+.deadline-lane-entry{display:grid;gap:4px;min-height:0;width:100%;background:var(--bg-grouped);border-radius:7px;padding:8px 10px;font-size:.8125rem;line-height:1.35}
 .deadline-lane-entry strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--label)}
 .deadline-lane-entry.deadline-soon{background:var(--deadline-yellow-bg)}
 .deadline-lane-entry.deadline-urgent{background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
 .deadline-lane-entry:hover strong{text-decoration:underline}
+.deadline-lane-extra{display:grid;gap:6px}
+.deadline-lane-expand{--lane-fade:var(--bg-grouped);display:grid;place-items:center;width:100%;min-height:28px;padding:0;border-radius:0 0 7px 7px;background:linear-gradient(to bottom,transparent,var(--lane-fade));color:var(--muted)}
+.deadline-lane-expand.deadline-soon{--lane-fade:var(--deadline-yellow-bg);color:var(--deadline-yellow)}
+.deadline-lane-expand.deadline-urgent{--lane-fade:color-mix(in srgb,var(--danger) 12%,var(--panel));color:var(--danger)}
+.deadline-lane-expand:hover{background:var(--lane-fade)}
+.deadline-lane-expand::after{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg)}
+.deadline-lane-expand[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
 </style>
 </head>
 <body>
@@ -1116,6 +1123,8 @@ function refreshWorkFilter(){
 }
 const deadlineLaneOptions={days:'最近30天',quarter:'最近三个月',year:'最近一年'};
 const deadlineLaneRanges={projects:'days',delivery:'days'};
+const deadlineLaneVisibleRows=3;
+const expandedDeadlineDays=new Set();
 function deadlineLaneBounds(today,range){
  const center=new Date(today+'T00:00:00Z');
  if(range==='days')return [center.getTime()-30*calendarDay,center.getTime()+30*calendarDay];
@@ -1143,12 +1152,20 @@ function deadlineLane(page){
  for(let day=start;day<=end;day+=calendarDay){
   const date=new Date(day).toISOString().slice(0,10);
   const current=date===today,days=dashboardDaysLeft(date,today);
-  const items=(dates.get(date)||[]).map(({title,completed,target})=>
+  const records=dates.get(date)||[];
+  const items=records.map(({title,completed,target})=>
    '<button type="button" class="deadline-lane-entry '+deadlineTone(days,completed)+'" '+target+
    ' title="'+escapeHtml(title)+'" aria-haspopup="dialog"><strong>'+escapeHtml(title)+'</strong><span>'+
-   (completed?'已确认完成':dashboardDeadlineLabel(days))+'</span></button>').join('');
+   (completed?'已确认完成':dashboardDeadlineLabel(days))+'</span></button>');
+  const firstRows=items.slice(0,deadlineLaneVisibleRows).join('');
+  const extraRows=items.slice(deadlineLaneVisibleRows).join('');
+  const disclosureId='lane-'+page+'-'+date,expanded=expandedDeadlineDays.has(disclosureId);
+  const disclosure=extraRows?'<div class="deadline-lane-extra" id="'+disclosureId+'"'+(expanded?'':' hidden')+'>'+extraRows+'</div>'+
+   '<button type="button" class="deadline-lane-expand '+deadlineTone(days,records[deadlineLaneVisibleRows-1].completed)+
+   '" data-lane-expand aria-expanded="'+expanded+'" aria-controls="'+disclosureId+'" aria-label="'+
+   (expanded?'收起':'展开')+date+'的更多记录"></button>':'';
   columns.push('<div class="deadline-lane-day"'+(current?' data-lane-today':'')+'><h3><time datetime="'+date+'"'+
-   (current?' aria-current="date"':'')+'>'+(current?'今天 ':'')+date.slice(5).replace('-','/')+'</time></h3>'+items+'</div>');
+   (current?' aria-current="date"':'')+'>'+(current?'今天 ':'')+date.slice(5).replace('-','/')+'</time></h3>'+firstRows+disclosure+'</div>');
  }
  return '<section class="panel deadline-lane" data-deadline-lane="'+page+'" aria-label="'+title+'"><div class="head">'+
   '<h2>'+title+'泳道</h2><div class="deadline-lane-controls"><select aria-label="截止日范围" data-lane-range>'+
@@ -1496,6 +1513,16 @@ document.addEventListener('click',event=>{
  if(button.dataset.accessCard){openAccessDetail(button.dataset.accessCard);return;}
  if(button.hasAttribute('data-credential-toggle')){toggleDialogCredentials();return;}
  if(button.dataset.submitProject&&state.role==='developer'){openDeliveryForm(button.dataset.submitProject);return;}
+ if(button.hasAttribute('data-lane-expand')){
+  const id=button.getAttribute('aria-controls'),expanded=button.getAttribute('aria-expanded')!=='true';
+  if(expanded)expandedDeadlineDays.add(id);
+  else expandedDeadlineDays.delete(id);
+  document.getElementById(id).hidden=!expanded;
+  button.setAttribute('aria-expanded',String(expanded));
+  const date=button.closest('.deadline-lane-day').querySelector('time').dateTime;
+  button.setAttribute('aria-label',(expanded?'收起':'展开')+date+'的更多记录');
+  return;
+ }
  if(button.hasAttribute('data-lane-reset')){
   positionDeadlineLane(button.closest('.deadline-lane'));
   return;

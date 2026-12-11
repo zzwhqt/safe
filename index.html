@@ -46,7 +46,7 @@
 .timeline-list{margin:10px 0;padding-left:20px}.timeline-list li{padding:8px 0;border-bottom:1px solid var(--line)}.timeline-list li:last-child{border:0}.timeline-list time{font-size:.8125rem;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}.business-timeline .between{flex-wrap:wrap}
 dialog[open]{display:flex;flex-direction:column}dialog.dialog-wide{max-width:min(780px,calc(100vw - 32px))}
 .dialog-header{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:14px clamp(16px,3vw,26px) 10px;z-index:2;background:var(--panel)}
-.dialog-header h2{min-width:0;overflow-wrap:anywhere}.dialog-header button{flex:none}
+.dialog-header h2{min-width:0;overflow-wrap:anywhere;outline:none;user-select:none}.dialog-header button{flex:none}
 .dialog-header::after{content:"";position:absolute;inset:100% 0 auto;height:15px;background:linear-gradient(to bottom,var(--panel),transparent);pointer-events:none}
 .dialog-content{min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px clamp(16px,3vw,26px) 24px}
 .business-timeline .branch-body{padding-inline:16px}.business-timeline .timeline-list{padding-inline-start:2.4rem}
@@ -63,8 +63,17 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-metrics,.dashboard-grid{display:grid;gap:14px}
 .dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}
 .dashboard-metrics .metric{min-width:0}.dashboard-metrics .metric strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.dashboard-grid{grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);align-items:start}
-.dashboard-column{display:grid;gap:14px;min-width:0;align-content:start}
+.dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+.dashboard-volume{grid-column:1 / -1}
+.dashboard-list-card{display:flex;flex-direction:column;height:24rem}
+.dashboard-list-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px 5px}
+.dashboard-list-body:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:6px}
+.dashboard-section-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dashboard-section-actions select{width:auto;min-height:34px;font-size:.8125rem}
+.dashboard-volume .progress-stat{justify-content:start}
+nav [data-page="notifications"]{position:relative}
+.nav-unread-count{display:inline-grid;min-width:1.35rem;height:1.35rem;padding:0 4px;place-items:center;margin-left:auto;border-radius:999px;background:#b82137;color:#fff;font-size:.69rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+@media(max-width:720px){.nav-unread-count{position:absolute;inset:0 1px auto auto}}
 .dashboard-grid .panel{min-width:0}.dashboard-grid .head{flex-wrap:wrap;gap:6px}.dashboard-grid .head button{min-height:34px;font-size:.8125rem}
 .dashboard-volume .card-progress{margin-top:16px}.dashboard-volume .split-track{height:14px;margin-top:14px}
 .dashboard-note{font-size:.8125rem;margin:0 0 8px}
@@ -78,11 +87,14 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-notice strong.urgent{color:var(--danger)}.dashboard-notice strong.pending{color:var(--warn)}
 .dashboard-unread-dot{color:var(--accent);font-weight:650}.dashboard-notifications button:disabled{opacity:.55;cursor:default}
 
-@media(max-width:1000px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:1fr}.dashboard-column{display:contents}.dashboard-volume{order:1}.dashboard-notifications{order:2}.dashboard-projects{order:3}.dashboard-latest{order:4}}
+@media(max-width:1120px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid .dashboard-notifications{grid-column:1 / -1}}
+@media(max-width:650px){.dashboard-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
 .credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
 .credential-fields{flex:1;min-width:0;margin:0}.credential-fields dd{overflow-wrap:anywhere}
 .credential-group .eye-button{display:grid;place-items:center;color:var(--label);border:1px solid var(--line);padding:0}
+select{appearance:none;-webkit-appearance:none;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23546279' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:34px}
+select option{background:var(--panel);color:var(--label)}
 </style>
 </head>
 <body>
@@ -97,7 +109,7 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 <button data-page="access"><span class="symbol" aria-hidden="true">⌘</span>权限与密钥</button>
 <button data-page="projects"><span class="symbol" aria-hidden="true">▦</span>项目管理</button>
 <button data-page="delivery"><span class="symbol" aria-hidden="true">▤</span>交付管理</button>
-<button data-page="notifications"><span class="symbol" aria-hidden="true">◉</span>通知</button>
+<button data-page="notifications"><span class="symbol" aria-hidden="true">◉</span>通知<span class="nav-unread-count" data-nav-unread hidden></span></button>
 <button data-page="alerts"><span class="symbol" aria-hidden="true">◉</span>告警与通知</button>
 </nav><div class="foot"><small>演示环境</small></div></aside>
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 赵雨</option></select></div></header><main id="app"></main></div>
@@ -310,7 +322,8 @@ function dashboardProjectRow(project,totals,today){
   '<span class="access-chevron" aria-hidden="true">›</span><span class="dashboard-project-progress">'+
   progress(Math.min(totals.sent,totals.total),totals.total)+'<small>已传 '+formatGb(totals.sent)+' / '+formatGb(totals.total)+'</small></span></button>';
 }
-const readDashboardNotices=new Set();
+const readDashboardNotices=new Set(),deletedDashboardNotices=new Set();
+let dashboardNoticeLimit=5;
 function dashboardNotifications(entries,related,grants,today){
  const notices=[];
  const deadlineNotice=(target,id,title,date)=>{
@@ -353,7 +366,8 @@ function dashboardNotifications(entries,related,grants,today){
    tone:pending?'pending':refused?'decision-rejected-text':'decision-approved-text',
    rank:pending?2:1,order:at||0,at});
  });
- return notices.sort((a,b)=>a.rank-b.rank||b.order-a.order||a.id.localeCompare(b.id));
+ return notices.filter(notice=>!deletedDashboardNotices.has(notice.id))
+  .sort((a,b)=>a.rank-b.rank||b.order-a.order||a.id.localeCompare(b.id));
 }
 function currentDeveloperNotices(){
  const entries=visibleProjects(),related=developerDashboardProjects(entries);
@@ -364,9 +378,16 @@ function notificationPage(){
 }
 function dashboardNoticeList(notices,full=false){
  const unread=notices.filter(notice=>!readDashboardNotices.has(notice.id));
- const shown=full?[...unread,...notices.filter(notice=>readDashboardNotices.has(notice.id))]:unread.slice(0,5);
- return '<section class="panel dashboard-notifications"><div class="head"><div><h2>通知</h2><small aria-live="polite" data-dashboard-unread="'+unread.length+'">未读 '+unread.length+' 条</small></div>'+
-  (full?'<button class="secondary" data-notices-read-all '+(unread.length?'':'disabled')+'>全部标为已读</button>':'<button class="secondary" data-page="notifications">查看全部通知</button>')+'</div>'+
+ const read=notices.filter(notice=>readDashboardNotices.has(notice.id));
+ const shown=full?[...unread,...read]:unread.slice(0,dashboardNoticeLimit);
+ const controls=full?'<button class="secondary" data-notices-read-all '+(unread.length?'':'disabled')+'>全部标为已读</button>'+
+  '<button class="secondary" data-notices-delete-read '+(read.length?'':'disabled')+'>删除全部已读</button>':
+  '<select aria-label="首页通知展示条数" data-notice-limit>'+[3,5,8].map(limit=>
+   '<option value="'+limit+'" '+(limit===dashboardNoticeLimit?'selected':'')+'>显示 '+limit+' 条</option>').join('')+'</select>'+
+  '<button class="secondary" data-page="notifications">查看全部</button>';
+ return '<section class="panel dashboard-notifications'+(full?'':' dashboard-list-card')+'"><div class="head"><div><h2>通知</h2><small aria-live="polite" data-dashboard-unread="'+
+  unread.length+'">未读 '+unread.length+' 条</small></div><div class="dashboard-section-actions">'+controls+'</div></div>'+
+  (full?'':'<div class="dashboard-list-body" role="region" aria-label="首页未读通知" tabindex="0">')+
   (shown.length?shown.map(notice=>{
    const destination=notice.target==='project'?' data-project-card="'+escapeHtml(notice.key)+'"':
     notice.target==='delivery'?' data-open-project="'+notice.key+'"':' data-page="access" data-notice-request="'+notice.key+'"';
@@ -376,7 +397,7 @@ function dashboardNoticeList(notices,full=false){
     '<span class="dashboard-row-main"><strong class="'+notice.tone+'">'+escapeHtml(notice.caption)+'</strong><small>'+escapeHtml(notice.title)+'</small></span>'+
     '<span class="dashboard-row-end">'+(isUnread?'<small class="dashboard-unread-dot">未读</small>':'')+
     (notice.at?'<small>'+dashboardDate(beijingDate(notice.at))+'</small>':'')+'</span><span class="access-chevron" aria-hidden="true">›</span></button>';
-  }).join(''):'<p class="muted">'+(full?'暂无通知。':'暂无未读通知。')+'</p>')+'</section>';
+  }).join(''):'<p class="muted">'+(full?'暂无通知。':'暂无未读通知。')+'</p>')+(full?'':'</div>')+'</section>';
 }
 function developerDashboardProjects(entries){
  const batches=entries.map(({project})=>project);
@@ -403,23 +424,21 @@ function developerHome(){
   ['待审批',pending.length,'批','等待交付审批'],
   ['累计已传',formatGb(aggregate.sent),'','当前可见批次的有效上传']
  ];
- return intro('我的工作台',escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today),
-  '<div class="actions"><button class="secondary" data-action="grant">申请权限</button><button class="primary" data-action="new-delivery">提交交付申请</button></div>')+
+ return intro('我的工作台',escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today))+
   '<section class="dashboard-metrics" aria-label="个人交付数据">'+metrics.map(([label,value,unit,note])=>
    '<div class="metric"><h3>'+label+'</h3><strong>'+value+(unit?' <span>'+unit+'</span>':'')+'</strong><small>'+note+'</small></div>').join('')+'</section>'+
-  '<div class="dashboard-grid"><div class="dashboard-column">'+
+  '<div class="dashboard-grid">'+
   '<section class="panel dashboard-volume"><div class="head"><h2>项目交付总览</h2></div>'+
   (projectsForMember.length?projectQuantityProgress(aggregate):'<p class="muted">暂无相关项目。</p>')+'</section>'+
-  '<section class="panel dashboard-projects"><div class="head"><h2>临期项目</h2><button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
-  '<p class="muted dashboard-note">未来 5 天内截止及已逾期的未完成项目。</p>'+
-  (dueProjects.length?dueProjects.map(({project,totals})=>dashboardProjectRow(project,totals,today)).join(''):'<p class="muted">暂无临期项目。</p>')+'</section></div><div class="dashboard-column">'+
-  dashboardNoticeList(currentDeveloperNotices())+
-  '<section class="panel dashboard-latest"><div class="head"><h2>临期交付</h2><button class="secondary" data-page="delivery" data-view-all>查看全部交付</button></div>'+
-  '<p class="muted dashboard-note">未来 5 天内截止及已逾期的未完成交付。</p>'+
+  '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期项目</h2><small>'+dueProjects.length+' 个</small></div><button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
+  '<p class="muted dashboard-note">未来 5 天内截止及已逾期的未完成项目。</p><div class="dashboard-list-body" role="region" aria-label="临期项目列表" tabindex="0">'+
+  (dueProjects.length?dueProjects.map(({project,totals})=>dashboardProjectRow(project,totals,today)).join(''):'<p class="muted">暂无临期项目。</p>')+'</div></section>'+
+  '<section class="panel dashboard-list-card dashboard-latest"><div class="head"><div><h2>临期交付</h2><small>'+dueBatches.length+' 批</small></div><button class="secondary" data-page="delivery" data-view-all>查看全部交付</button></div>'+
+  '<p class="muted dashboard-note">未来 5 天内截止及已逾期的未完成交付。</p><div class="dashboard-list-body" role="region" aria-label="临期交付列表" tabindex="0">'+
   (dueBatches.length?dueBatches.map(entry=>{
    const days=dashboardDaysLeft(entry.project.due,today);
    return dashboardDeliveryRow(entry,'<small class="'+(days<=deadlineWarningDays?'dashboard-urgent':'muted')+'">'+dashboardDeadlineLabel(days)+'</small>');
-  }).join(''):'<p class="muted">暂无临期交付。</p>')+'</section></div></div>';
+  }).join(''):'<p class="muted">暂无临期交付。</p>')+'</div></section>'+dashboardNoticeList(currentDeveloperNotices())+'</div>';
 }
 function myResponsibilities(){
  const person=members[demoDeveloper.member];
@@ -608,6 +627,11 @@ function render(){
  const views={overview,members:state.role==='developer'?myResponsibilities:membersView,access,projects:projectManagement,delivery,alerts,notifications:notificationPage,'ceo-home':ceoHome,'developer-home':developerHome,'permission-review':permissionReview};
  document.querySelector('#crumb').textContent=titles[state.page];
  document.querySelectorAll('nav button').forEach(button=>{button.hidden=!allowedPage(button.dataset.page);if(button.dataset.page===state.page)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
+ const badge=document.querySelector('[data-nav-unread]');
+ const unread=state.role==='developer'?currentDeveloperNotices().filter(notice=>!readDashboardNotices.has(notice.id)).length:0;
+ badge.hidden=!unread;
+ badge.textContent=unread>99?'99+':String(unread);
+ badge.parentElement.setAttribute('aria-label',unread?'通知，'+unread+' 条未读':'通知');
  app.innerHTML=views[state.page]();
 }
 let toastTimer;
@@ -637,7 +661,7 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
   (back?'return-dialog':'close')+'" aria-label="'+(back?'返回上一级':'关闭对话框')+'">'+(back?'返回':'关闭')+
   '</button></header><div class="dialog-content">'+body+'</div>';
  if(!wasOpen)dialog.showModal();
- else dialog.querySelector('#dialog-title').focus({preventScroll:true});
+ dialog.querySelector('#dialog-title').focus({preventScroll:true});
 }
 function closeDialog(){
  maskDialogCredentials();
@@ -1506,6 +1530,11 @@ document.addEventListener('click',event=>{
   if(workFilters[state.page].buttons.some(([key])=>key===value)){workFilterState[state.page].status=value;refreshWorkFilter();}
   return;
  }
+ if(button.hasAttribute('data-notices-delete-read')){
+  currentDeveloperNotices().filter(notice=>readDashboardNotices.has(notice.id)).forEach(notice=>deletedDashboardNotices.add(notice.id));
+  render();app.querySelector('.dashboard-notice')?.focus();
+  return;
+ }
  if(button.hasAttribute('data-notices-read-all')){
   currentDeveloperNotices().forEach(notice=>readDashboardNotices.add(notice.id));
   render();app.querySelector('.dashboard-notice')?.focus();
@@ -1549,6 +1578,13 @@ app.addEventListener('input',event=>{
  if(event.target.hasAttribute('data-work-search')&&workFilters[state.page]){
   workFilterState[state.page].query=event.target.value;refreshWorkFilter();
  }
+});
+app.addEventListener('change',event=>{
+ if(!event.target.hasAttribute('data-notice-limit'))return;
+ const limit=Number(event.target.value);
+ if(![3,5,8].includes(limit))return;
+ dashboardNoticeLimit=limit;
+ render();app.querySelector('[data-notice-limit]').focus({preventScroll:true});
 });
 app.addEventListener('change',event=>{if(event.target.id==='period'){state.period=event.target.value;render();document.querySelector('#period').focus();}});
 dialog.addEventListener('change',event=>{const form=event.target.form;if(form&&form.dataset.form.startsWith('duty')&&['project','duty'].includes(event.target.name))updateDutyForm(form);});

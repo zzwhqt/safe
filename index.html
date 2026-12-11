@@ -79,6 +79,9 @@ button.decision-approved-text,button.decision-rejected-text{font-weight:650}
 .dashboard-permissions{grid-column:1 / -1}.dashboard-grants{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media(max-width:1000px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:1fr}.dashboard-column{display:contents}.dashboard-volume{order:1}.dashboard-notifications{order:2}.dashboard-projects{order:3}.dashboard-latest{order:4}.dashboard-permissions{grid-column:auto;order:5}}
 @media(max-width:520px){.dashboard-grants{grid-template-columns:1fr}.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
+.credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
+.credential-fields{flex:1;min-width:0;margin:0}.credential-fields dd{overflow-wrap:anywhere}
+.credential-group .eye-button{display:grid;place-items:center;color:var(--label);border:1px solid var(--line);padding:0}
 </style>
 </head>
 <body>
@@ -253,7 +256,7 @@ function submitMemberForm(form,record){
   assignment.revokeReason=reason;
   memberState.history.unshift({member:assignment.member,project:assignment.project,label:'已撤回 '+duties[assignment.duty].name,reason});
  }
- dialog.close();render();notify('模拟变更已记录');
+ closeDialog();render();notify('模拟变更已记录');
 }
 
 const accounts={
@@ -431,7 +434,7 @@ function setDemoRoute(page){
 }
 function switchDemoAccount(role){
  if(!Object.hasOwn(accounts,role))return;
- if(dialog.open)dialog.close();
+ if(dialog.open)closeDialog();
  state.role=role;
  state.person=role==='developer'?demoDeveloper.person:0;
  state.project=role==='cto'?0:1;
@@ -498,7 +501,7 @@ function submitMemberProject(form,record){
  memberProjects.push(project);
  memberState.mode='project';
  memberState.project=project.id;
- dialog.close();setDemoRoute('members');notify('项目已创建');
+ closeDialog();setDemoRoute('members');notify('项目已创建');
 }
 function openProjectForm(){
  if(!canCreateProject())return;
@@ -519,7 +522,7 @@ function submitProjectForm(form,record){
  }
  const project={id:'project-'+nextProjectId++,kind:'delivery',name,owner,customer,deadline,planBytes:Math.round(amount*1e9),createdOn:beijingDate(),batches:[],creation:makeTimelineEvent('创建项目',demoActor(),'项目计划 '+formatGb(Math.round(amount*1e9)),{subject:name})};
  memberProjects.push(project);
- dialog.close();setDemoRoute('projects');openProjectDetail(project.id);notify('项目已创建');
+ closeDialog();setDemoRoute('projects');openProjectDetail(project.id);notify('项目已创建');
 }
 function updateDeliveryAssignees(form){
  const selected=deliveryApplicationProjects().find(project=>project.id===form.elements.project.value);
@@ -555,7 +558,7 @@ async function loadBoardManifests(form,button){
 }
 function openDeliveryForm(projectId=''){
  const options=deliveryApplicationProjects().map(project=>'<option value="'+project.id+'" '+(project.id===projectId?'selected':'')+'>'+escapeHtml(project.name)+'</option>').join('');
- if(!options){if(dialog.open)dialog.close();setDemoRoute('projects');return;}
+ if(!options){if(dialog.open)closeDialog();setDemoRoute('projects');return;}
  openDialog('提交交付申请','<form class="rule" data-form="new-delivery"><label>交付标题<input name="title" maxlength="80" required placeholder="例如 道路场景标注 · 客户验收批次"></label>'+
   '<label>所属项目<select name="project" required>'+options+'</select></label><p class="muted meta" data-project-deadline></p><label>传输负责人<select name="sender" required></select></label>'+
   '<div class="facts permission-selectors"><label>预计开始传输时间（北京时间）<input name="plannedAt" type="datetime-local" required></label><label>批次交付截止日期<input name="due" type="date" required></label></div>'+
@@ -582,7 +585,13 @@ function submitDeliveryForm(form,record){
  original.batches.push(batch);
  state.project=projects.length-1;
  initializeBatch(projects[state.project]);
- dialog.close();setDemoRoute('delivery');openDeliveryDetail(state.project,null);notify('交付申请已绑定批次并提交给袁日正');
+ const index=state.project;
+ if(dialogHistory.length){
+  render();invalidateDialogHistory();openDeliveryDetail(index,{replace:true});
+ }else{
+  closeDialog();setDemoRoute('delivery');openDeliveryDetail(index);
+ }
+ notify('交付申请已绑定批次并提交给袁日正');
 }
 
 
@@ -603,14 +612,56 @@ function notify(message,tone=''){
  clearTimeout(toastTimer);
  toastTimer=setTimeout(()=>{toast.textContent='';},4000);
 }
-function openDialog(title,body,{wide=false,back=false}={}){
+const dialogHistory=[];
+let dialogView=null;
+function openDialog(title,body,{wide=false,replace=false,refresh,credentials,canReveal}={}){
+ const wasOpen=dialog.open;
+ if(!wasOpen)dialogHistory.length=0;
+ if(wasOpen&&dialogView){
+  maskDialogCredentials();
+  if(!replace){
+   dialogHistory.push({...dialogView,nodes:[...dialog.children],
+    scrollTop:dialog.querySelector('.dialog-content').scrollTop,focus:document.activeElement});
+  }
+ }
+ dialogView={wide,refresh,credentials,canReveal,project:state.project,revealed:false};
  dialog.classList.toggle('dialog-wide',wide);
- const action=back?'return-project':'close',label=back?'返回':'关闭';
- const accessibleName=back?'返回项目详情':'关闭对话框';
- dialog.innerHTML='<header class="dialog-header"><h2 id="dialog-title" tabindex="-1">'+title+'</h2><button data-action="'+action+
-  '" aria-label="'+accessibleName+'">'+label+'</button></header><div class="dialog-content">'+body+'</div>';
- if(!dialog.open)dialog.showModal();
+ const back=dialogHistory.length>0;
+ dialog.innerHTML='<header class="dialog-header"><h2 id="dialog-title" tabindex="-1">'+title+'</h2><button data-action="'+
+  (back?'return-dialog':'close')+'" aria-label="'+(back?'返回上一级':'关闭对话框')+'">'+(back?'返回':'关闭')+
+  '</button></header><div class="dialog-content">'+body+'</div>';
+ if(!wasOpen)dialog.showModal();
  else dialog.querySelector('#dialog-title').focus({preventScroll:true});
+}
+function closeDialog(){
+ maskDialogCredentials();
+ dialogHistory.length=0;
+ dialogView=null;
+ if(dialog.open)dialog.close();
+ dialog.replaceChildren();
+}
+function invalidateDialogHistory(){
+ dialogHistory.forEach(view=>{view.dirty=true;});
+}
+function returnDialog(){
+ const previous=dialogHistory.pop();
+ if(!previous){closeDialog();return;}
+ maskDialogCredentials();
+ dialogView=previous;
+ state.project=previous.project;
+ if(previous.dirty&&previous.refresh){
+  previous.refresh();
+  const attributes=[...previous.focus.attributes].filter(attribute=>attribute.name.startsWith('data-'));
+  const target=attributes.length&&[...dialog.querySelectorAll('button')].find(button=>
+   attributes.every(attribute=>button.getAttribute(attribute.name)===attribute.value));
+  if(target)target.focus({preventScroll:true});
+ }else{
+  dialog.replaceChildren(...previous.nodes);
+  dialog.classList.toggle('dialog-wide',previous.wide);
+  const target=dialog.contains(previous.focus)?previous.focus:dialog.querySelector('#dialog-title');
+  target.focus({preventScroll:true});
+ }
+ dialog.querySelector('.dialog-content').scrollTop=previous.scrollTop;
 }
 const demoCtoAccount='cto.chenming';
 const accountRequestTypes={create:'创建账号',change:'权限变更',close:'注销账号'};
@@ -639,7 +690,6 @@ const demoAutoDLAccess={id:'autodl-zhao-yu',account:'zhao-yu',service:'autodl',s
  login:'zhao-yu-demo',password:'DEMO-AutoDL-Only!',
  permission:'使用容器实例并查看已分配的实例',scope:'项目研发实例',
  from:'2026-12-01',until:'2027-01-31',grantedBy:'zhou.ming',source:'AutoDL 主账号授权'};
-let visibleAccessDetail=null;
 function developerAccessCards(){
  const cards=ownedRamAccounts({person:demoDeveloper.person}).flatMap(account=>[
   {id:account.id,service:'ram',account:account.name,summary:'子账号 · '+account.policies.length+' 条策略',identity:account},
@@ -694,54 +744,78 @@ function accessCredentials(card){
  return card.identity.maskedKey?{key:{label:'AccessKey ID',value:'DEMO-AK-'+card.identity.maskedKey.slice(-4)},
   secret:{label:'AccessKey Secret',value:'DEMO-Secret-'+card.identity.maskedKey.slice(-4)+'-Only!'}}:{};
 }
-function maskedAccessCredential(field,key){return ['password','secret'].includes(key)?'••••••••••••':field.value.slice(0,3)+'••••••'+field.value.slice(-4);}
-function openAccessDetail(id){
- if(state.role!=='developer')return;
- const card=developerAccessCards().find(item=>item.id===id);
- if(!card)return;
- const credentials=accessCredentials(card);
- visibleAccessDetail={id,credentials,revealed:new Set()};
- const fields=Object.entries(credentials).map(([key,field])=>'<div class="row credential-row"><div><strong>'+field.label+'</strong><div class="mono" data-credential-value="'+key+'">'+escapeHtml(maskedAccessCredential(field,key))+'</div></div>'+
-  '<button class="secondary eye-button" data-access-reveal="'+key+'" aria-label="显示'+field.label+'" aria-pressed="false"><span aria-hidden="true">👁</span></button></div>').join('');
- const ram=card.service!=='autodl';
- const data=ram?demoRamPolicyApi(card):{accountId:card.id,permission:card.permission,resourceScope:card.scope,source:card.source};
- const permissions=ram?accessPolicyDetails(card,data):'<section class="row">'+facts([['具体权限',escapeHtml(data.permission)],['适用范围',escapeHtml(data.resourceScope)],
-  ['权限下发账号',escapeHtml(card.grantedBy)]])+accessExpiry(card.from,card.until)+'</section>';
- openDialog(accessServices[card.service].name+' · '+escapeHtml(card.account),
-  '<section aria-label="凭据"><h3>'+ (card.service==='oss'?'API 凭据':'登录凭据')+'</h3>'+fields+
-  (fields?'':'<p class="muted">当前未配置访问密钥。</p>')+'<div data-access-verify></div></section>'+
-  '<section class="section-space"><h3>具体权限</h3>'+
-  (ram?'<p class="muted meta">所属身份 · RAM 用户 '+escapeHtml(card.identity.name)+(card.service==='ram'?' · 账号开通人 '+escapeHtml(card.identity.grantedBy||'待同步'):'')+'</p>':'')+
-  permissions+'<details class="branch"><summary>'+ (ram?'模拟 API 返回 · ListPoliciesForUser':'模拟 API 返回 · 工作台适配层')+
-  '</summary><div class="branch-body"><pre class="access-json">'+escapeHtml(JSON.stringify(data,null,2))+'</pre></div></details></section>');
+function maskedCredential(field,key){
+ return field.masked??(['password','secret'].includes(key)?'••••••••••••':field.value.slice(0,3)+'••••••'+field.value.slice(-4));
 }
-function toggleAccessCredential(key){
- const detail=visibleAccessDetail,field=detail?.credentials[key];
- if(state.role!=='developer'||!field||!dialog.open)return;
- if(detail.revealed.has(key)){setAccessCredential(key,false);return;}
- const verify=dialog.querySelector('[data-access-verify]');
- verify.innerHTML='<form class="rule section-space" data-form="access-verify"><input type="hidden" name="key" value="'+key+'"><label>输入你自己的登录密码<input name="password" type="password" autocomplete="off" required></label>'+
-  '<p class="muted meta">演示密码 123456</p><p class="form-result" role="status"></p><button class="primary">验证并显示</button></form>';
- verify.querySelector('input[type=password]').focus();
+function eyeIcon(revealed){
+ return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  (revealed?'<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9 5.4A9.7 9.7 0 0 1 12 5c6 0 10 7 10 7a15 15 0 0 1-3.2 3.6M6.1 6.1A16.9 16.9 0 0 0 2 12s4 7 10 7a9 9 0 0 0 4-.9"/>':
+   '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="2.5"/>')+'</svg>';
 }
-function setAccessCredential(key,reveal){
- const detail=visibleAccessDetail,field=detail.credentials[key];
- if(reveal)detail.revealed.add(key);else detail.revealed.delete(key);
- const value=dialog.querySelector('[data-credential-value="'+key+'"]'),button=dialog.querySelector('[data-access-reveal="'+key+'"]');
- value.textContent=reveal?field.value:maskedAccessCredential(field,key);
- button.setAttribute('aria-pressed',String(reveal));
- button.setAttribute('aria-label',(reveal?'隐藏':'显示')+field.label);
- button.focus();
+function credentialGroup(fields,canReveal=true){
+ const entries=Object.entries(fields);
+ if(!entries.length)return '<p class="muted">当前未配置访问凭据。</p>';
+ return '<div class="credential-group"><dl class="facts credential-fields">'+entries.map(([key,field])=>
+  '<div><dt>'+escapeHtml(field.label)+'</dt><dd class="mono" data-credential-value="'+key+'">'+escapeHtml(maskedCredential(field,key))+'</dd></div>').join('')+'</dl>'+
+  (canReveal?'<button type="button" class="eye-button" data-credential-toggle aria-label="显示整组凭据" aria-pressed="false">'+eyeIcon(false)+'</button>':'')+'</div>';
 }
-function verifyAccessCredential(form,record){
- if(state.role!=='developer'||!visibleAccessDetail||!Object.hasOwn(visibleAccessDetail.credentials,record.key))return;
+function displayDialogCredentials(reveal){
+ if(!dialogView?.credentials)return;
+ Object.entries(dialogView.credentials).forEach(([key,field])=>{
+  const value=dialog.querySelector('[data-credential-value="'+key+'"]');
+  if(value)value.textContent=reveal?field.value:maskedCredential(field,key);
+ });
+ const button=dialog.querySelector('[data-credential-toggle]');
+ if(button){
+  button.innerHTML=eyeIcon(reveal);
+  button.setAttribute('aria-pressed',String(reveal));
+  button.setAttribute('aria-label',(reveal?'隐藏':'显示')+'整组凭据');
+ }
+ dialogView.revealed=reveal;
+}
+function maskDialogCredentials(){
+ if(dialogView?.revealed)displayDialogCredentials(false);
+}
+function toggleDialogCredentials(){
+ if(!dialogView?.credentials)return;
+ if(dialogView.revealed){displayDialogCredentials(false);return;}
+ openDialog('验证登录密码',
+  '<form class="rule" data-form="credential-verify"><label>请输入你的工作台登录密码<input name="password" type="password" autocomplete="current-password" required></label>'+
+  '<p class="muted meta">演示密码 123456</p><p class="form-result" role="status"></p><button class="primary">验证并显示</button></form>');
+ dialog.querySelector('input[name=password]').focus();
+}
+function verifyDialogCredentials(form,record){
+ const owner=dialogHistory.at(-1);
+ if(!owner?.credentials)return;
  if(record.password!=='123456'){
   form.elements.password.value='';
   form.querySelector('.form-result').textContent='登录密码不正确。';
   form.elements.password.focus();return;
  }
- dialog.querySelector('[data-access-verify]').innerHTML='';
- setAccessCredential(record.key,true);
+ if(owner.canReveal&&!owner.canReveal()){
+  form.querySelector('.form-result').textContent='当前授权已失效，无法显示凭据。';
+  return;
+ }
+ returnDialog();
+ displayDialogCredentials(true);
+ dialog.querySelector('[data-credential-toggle]')?.focus({preventScroll:true});
+}
+
+function openAccessDetail(id){
+ if(state.role!=='developer')return;
+ const card=developerAccessCards().find(item=>item.id===id);
+ if(!card)return;
+ const credentials=accessCredentials(card);
+ const ram=card.service!=='autodl';
+ const data=ram?demoRamPolicyApi(card):{accountId:card.id,permission:card.permission,resourceScope:card.scope,source:card.source};
+ const permissions=ram?accessPolicyDetails(card,data):'<section class="row">'+facts([['具体权限',escapeHtml(data.permission)],['适用范围',escapeHtml(data.resourceScope)],
+  ['权限下发账号',escapeHtml(card.grantedBy)]])+accessExpiry(card.from,card.until)+'</section>';
+ openDialog(accessServices[card.service].name+' · '+escapeHtml(card.account),
+  '<section aria-label="凭据"><h3>'+(card.service==='oss'?'API 凭据':'登录凭据')+'</h3>'+credentialGroup(credentials)+'</section>'+
+  '<section class="section-space"><h3>具体权限</h3>'+
+  (ram?'<p class="muted meta">所属身份 · RAM 用户 '+escapeHtml(card.identity.name)+(card.service==='ram'?' · 账号开通人 '+escapeHtml(card.identity.grantedBy||'待同步'):'')+'</p>':'')+
+  permissions+'<details class="branch"><summary>'+ (ram?'模拟 API 返回 · ListPoliciesForUser':'模拟 API 返回 · 工作台适配层')+
+  '</summary><div class="branch-body"><pre class="access-json">'+escapeHtml(JSON.stringify(data,null,2))+'</pre></div></details></section>',{credentials});
 }
 
 function openAccountRequest(){
@@ -758,7 +832,7 @@ function submitAccountRequest(form,record){
   form.querySelector('.form-result').textContent='请选择申请类型，并填写申请内容。';return;
  }
  state.grants.push({id:state.grants.length+1,person:demoDeveloper.person,operation:record.operation,content,status:'待 CTO 审批',requestedAt:serverNow()});
- dialog.close();render();notify('申请已提交给 CTO');
+ closeDialog();render();notify('申请已提交给 CTO');
 }
 function renderAccountRequest(request,index){
  const review=request.review;
@@ -848,13 +922,23 @@ function submitAccountReview(form,record){
  request.review={note,direction,account:accountName,policies};
  request.reviewedAt=serverNow();
  request.status=record.decision==='reject'?'已退回':'已批准 · 模拟处理';
- dialog.close();render();notify('处理结果已保存');
+ closeDialog();render();notify('处理结果已保存');
 }
 
+function deliveryCredentials(project){
+ const {authorization}=project;
+ if(!authorization)return {fields:{},canReveal:false};
+ const suffix=project.batch+'-V'+project.manifest.version;
+ return {fields:{
+  key:{label:'AccessKey ID',value:'DEMO-STS-AK-'+suffix,masked:authorization.id},
+  secret:{label:'AccessKey Secret',value:'DEMO-STS-SECRET-'+suffix}
+ },canReveal:Boolean(activeBatchAuthorization(project))&&
+  (state.role==='cto'||state.role==='ceo'||project.sender===demoDeveloper.name)};
+}
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
  if(!authorization)return [['临时 AK','尚未生成']];
- const entries=[['临时 AK（脱敏）',escapeHtml(authorization.id)],['批次限速',authorization.rate+' MB/s'],
+ const entries=[['批次限速',authorization.rate+' MB/s'],
   ['凭证有效期',authorization.hours+' 小时'],['授权状态',authorization.revoked?'已撤销':'已签发（模拟）'],['写入范围',escapeHtml(authorization.target||project.target)]];
  if(authorization.expiresAt){
   const expires=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(authorization.expiresAt);
@@ -890,7 +974,7 @@ function approveDelivery(form,record){
  project.status='等待传输';
  recordBatchTraffic(project,0);
  trackBatch(project,'批准交付申请',rate+' MB/s · 签发模拟临时凭证',demoActor('ceo'),boundBatchName(project));
- render();openDeliveryDetail(state.project);notify('已批准并生成批次专用的模拟临时 AK','good');
+ render();invalidateDialogHistory();returnDialog();notify('已批准并生成批次专用的模拟临时 AK','good');
 }
 const demoClock={milliseconds:Date.parse('2026-12-11T01:30:00Z'),anchor:performance.now(),source:'模拟服务器时间'};
 async function synchronizeDemoClock(){
@@ -1078,44 +1162,36 @@ function delivery(){
   state.role==='developer'?'<button class="primary" data-action="new-delivery">提交交付申请</button>':'')+workFilterBar('delivery');
 }
 
-function batchWorkCard(batch,index,fromProject=''){
- const origin=fromProject?' data-from-project="'+escapeHtml(fromProject)+'"':'';
+function batchWorkCard(batch,index){
  return workCard({title:batch.title,subtitle:batch.name+' · '+batch.batch,
   badge:deliveryStatusLabel(batch.status),binding:boundBatchName(batch),
-  target:'data-open-project="'+index+'"'+origin,body:batchProgress(batch)});
+  target:'data-open-project="'+index+'"',body:batchProgress(batch)});
 }
-let deliveryDialogOrigin=null;
-function openProjectDetail(id,scrollTop=0,focusIndex){
+function openProjectDetail(id,{replace=false}={}){
  const project=deliveryApplicationProjects().find(item=>item.id===id);
  if(!project)return;
- deliveryDialogOrigin=null;
  const batches=visibleProjects().filter(({project:batch})=>batch.projectId===id);
- const cards=batches.map(({project:batch,index})=>batchWorkCard(batch,index,id)).join('');
+ const cards=batches.map(({project:batch,index})=>batchWorkCard(batch,index)).join('');
  openDialog(escapeHtml(project.name),facts([['客户',escapeHtml(project.customer)],['项目负责人',escapeHtml(project.owner)],['项目计划总量',formatGb(project.planBytes)],['项目交付截止日期',escapeHtml(project.deadline)]])+
   projectProgress(project)+timelineMarkup('项目时间线',[...projectCreation(project),...batches.flatMap(({project:batch})=>batch.timeline)])+
   '<section class="section-space"><div class="head"><h3>交付批次</h3></div><div class="work-grid modal-batch-grid">'+
   (cards||'<p class="muted">暂无交付批次。</p>')+'</div></section>'+
-  (state.role==='developer'?'<button class="primary section-space" data-submit-project="'+project.id+'">为该项目申请交付</button>':''),{wide:true});
- if(focusIndex!==undefined)dialog.querySelector('[data-open-project="'+focusIndex+'"]')?.focus({preventScroll:true});
- dialog.querySelector('.dialog-content').scrollTop=scrollTop;
+  (state.role==='developer'?'<button class="primary section-space" data-submit-project="'+project.id+'">为该项目申请交付</button>':''),{
+   wide:true,replace,refresh:()=>openProjectDetail(id,{replace:true})
+  });
 }
-function returnToProjectDetail(){
- const origin=deliveryDialogOrigin;
- if(origin)openProjectDetail(origin.id,origin.scrollTop,origin.index);
-}
-function openDeliveryDetail(index,origin=deliveryDialogOrigin){
+function openDeliveryDetail(index,{replace=false}={}){
  const entry=visibleProjects().find(item=>item.index===index);
  if(!entry)return;
- deliveryDialogOrigin=origin;
  state.project=index;
- const p=entry.project,traffic=batchTraffic(p);
+ const p=entry.project,traffic=batchTraffic(p),credentials=deliveryCredentials(p);
  openDialog(escapeHtml(p.title),'<div class="between"><span class="muted">'+escapeHtml(p.batch)+'</span>'+deliveryStatusLabel(p.status)+'</div>'+
  facts([['项目',escapeHtml(p.name)],['项目负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['项目截止日期',escapeHtml(projectDeadline(p))],['批次交付截止日期',escapeHtml(p.due)],['客户接收位置',escapeHtml(p.target)]])+
  batchProgress(p)+'<div class="row"><h3>传输计量</h3>'+
  facts([['计量来源',traffic?'批次 AK 的模拟有效上传字节':'等待批次 AK 流量'],['凭据标识',escapeHtml(p.authorization?.id||'未签发')],['已传文件',p.sent+' / '+p.total+' 个'],['最近统计',escapeHtml(traffic?.observedAt||'—')]])+'</div>'+
- deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>批次传输授权</h3>'+facts(transferAuthorizationFacts(p))+'</section>':'')+
+ deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本交付传输授权</h3>'+credentialGroup(credentials.fields,credentials.canReveal)+facts(transferAuthorizationFacts(p))+'</section>':'')+
  (state.role==='cto'&&getProject(p.projectId)?'<button class="secondary" data-action="delivery-duties">查看项目成员职责</button>':'')+deliveryActions(p),
- {wide:true,back:Boolean(deliveryDialogOrigin)});
+ {wide:true,replace,refresh:()=>openDeliveryDetail(index,{replace:true}),credentials:credentials.canReveal?credentials.fields:undefined,canReveal:()=>deliveryCredentials(p).canReveal});
 }
 const batchStatusHint={
  '待审批':'当前文件清单和客户目标等待袁日正审批。',
@@ -1245,7 +1321,7 @@ function processDeliveryAction(type,project){
     trackBatch(project,'完成对账','批准清单与模拟写入记录一致','模拟传输服务');
    }
   }else return true;
-  render();openDeliveryDetail(state.project);return true;
+  render();invalidateDialogHistory();openDeliveryDetail(state.project,{replace:true});return true;
  }
  return false;
 }
@@ -1274,7 +1350,7 @@ function submitDeliveryChange(form,record){
   project.status='停止确认中';
   trackBatch(project,'撤销授权并请求中断',reason);
  }
- render();openDeliveryDetail(state.project);
+ render();invalidateDialogHistory();returnDialog();
 }
 const investigations={
  today:{id:'EG-1210',status:'待分派',owner:'周明',finding:null,entries:[]},
@@ -1282,7 +1358,7 @@ const investigations={
 };
 const conclusionChoices=['归属未知，继续调查','采集延迟或统计口径差异','疑似非预期外传，升级调查','已找到归属，待修正记录'];
 function currentInvestigationPeriod(){return state.page==='alerts'?'today':state.period;}
-function showInvestigation(period){
+function showInvestigation(period,{replace=false}={}){
  const day=days[period],record=investigations[period],today=period==='today';
  const evidence=today?'<tr><td>OSS 日志 · AK ••••72K9</td><td>林晓</td><td>28 GB</td></tr><tr><td>OSS 日志 · AK ••••66F2</td><td>赵雨</td><td>16 GB</td></tr><tr><td>交付服务 · VIS-003</td><td>任务已关联</td><td>52 GB</td></tr>':
   '<tr><td>OSS 日志 · 已归属汇总</td><td>个人及业务身份</td><td>87 GB</td></tr>';
@@ -1291,7 +1367,7 @@ function showInvestigation(period){
  (today?'<button class="secondary" data-action="investigation-batch">查看关联交付 VIS-003</button>':'')+
  (record.finding?'<div class="row"><strong>'+escapeHtml(record.finding.conclusion)+'</strong><p class="muted">'+escapeHtml(record.finding.note)+'</p><small>'+escapeHtml(record.finding.reference||'未填写证据编号')+' · '+escapeHtml(record.finding.when)+'</small></div>':'')+
  '<div class="actions section-space">'+(record.status==='待分派'?'<button class="primary" data-action="assign">分派给周明</button>':'<button class="primary" data-action="investigation-finding">记录核查结论</button>')+'</div>'+
- (record.entries.length?'<details class="branch"><summary>处理记录（'+record.entries.length+' 条）</summary><div class="branch-body">'+record.entries.map(entry=>'<div class="row"><strong>'+escapeHtml(entry.label)+'</strong><p class="muted">'+escapeHtml(entry.note)+'</p><small>'+escapeHtml(entry.when)+'</small></div>').join('')+'</div></details>':''));
+ (record.entries.length?'<details class="branch"><summary>处理记录（'+record.entries.length+' 条）</summary><div class="branch-body">'+record.entries.map(entry=>'<div class="row"><strong>'+escapeHtml(entry.label)+'</strong><p class="muted">'+escapeHtml(entry.note)+'</p><small>'+escapeHtml(entry.when)+'</small></div>').join('')+'</div></details>':''),{replace,refresh:()=>showInvestigation(period,{replace:true})});
 }
 function openInvestigationFinding(){
  const period=currentInvestigationPeriod();
@@ -1303,13 +1379,13 @@ function saveInvestigation(record){
  item.finding={conclusion:record.conclusion,note,reference:record.reference.trim(),when:demoTime()};
  item.entries.push({label:'CTO 记录核查结论',note:record.conclusion+' · '+note,when:item.finding.when});
  item.status=record.conclusion.startsWith('疑似')?'已升级':record.conclusion.startsWith('归属未知')?'核查中':'已记录结论';
- dialog.close();render();notify('已保存差额核查记录');
+ render();invalidateDialogHistory();returnDialog();notify('已保存差额核查记录');
 }
 
 function action(button){
  const type=button.dataset.action;
- if(type==='close'){dialog.close();return;}
- if(type==='return-project'){returnToProjectDetail();return;}
+ if(type==='close'){closeDialog();return;}
+ if(type==='return-dialog'){returnDialog();return;}
  if(type==='new-project'){if(state.page==='members')openMemberProjectForm();else openProjectForm();return;}
  if(type==='fetch-board-manifests'){
   if(state.role==='developer'&&button.form?.dataset.form==='new-delivery')loadBoardManifests(button.form,button);
@@ -1323,16 +1399,29 @@ function action(button){
   openDeliveryForm();
   return;
  }
- if(type==='delivery-duties'){const project=getProject(projects[state.project].projectId);if(project){dialog.close();memberState.mode='project';memberState.project=project.id;setDemoRoute('members');}return;}
+ if(type==='delivery-duties'){
+  const project=getProject(projects[state.project].projectId);
+  if(project){
+   const cards=memberState.assignments.filter(item=>item.project===project.id).map(item=>assignmentCard(item,true,false));
+   openDialog('项目成员职责','<p class="muted">'+escapeHtml(project.name)+'</p><div class="duty-list">'+
+    (cards.join('')||'<p class="muted">暂无职责记录。</p>')+'</div>');
+  }
+  return;
+ }
  if(type==='assign-duty'||type==='check-duty'){memberDialog(type);return;}
  if(type==='diff'){showInvestigation(currentInvestigationPeriod());return;}
- if(type==='investigation-batch'){state.project=0;dialog.close();setDemoRoute('delivery');openDeliveryDetail(0,null);return;}
+ if(type==='investigation-batch'){openDeliveryDetail(0);return;}
  if(type==='investigation-finding'){openInvestigationFinding();return;}
- if(type==='linked-access'){state.person=3;state.query='';dialog.close();setDemoRoute('access');return;}
+ if(type==='linked-access'){
+  const person=people[3];
+  openDialog('关联云账号',facts([['归属人',escapeHtml(person.name)],['平台',escapeHtml(person.cloud)],
+   ['云身份',escapeHtml(person.identity)],['AK 标识',escapeHtml(person.key)],['权限开通人',escapeHtml(person.grant)],['资源范围',escapeHtml(person.scope)]]));
+  return;
+ }
  if(type==='assign'){
   const period=currentInvestigationPeriod(),record=investigations[period];
   if(record.status==='待分派'){record.status='核查中';record.entries.push({label:'CTO 分派调查',note:'负责人 周明',when:demoTime()});}
-  dialog.close();render();showInvestigation(period);return;
+  render();showInvestigation(period,{replace:true});return;
  }
  if(type==='grant'){openAccountRequest();return;}
  if(type==='rule'){
@@ -1345,16 +1434,16 @@ function action(button){
   return;
  }
  if(type==='batch'){
-  const p=projects[state.project];
-  openDialog('批次记录',facts([['交付标题',escapeHtml(p.title)],['批次号',p.batch],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['项目截止日期',escapeHtml(projectDeadline(p))],['批次交付截止日期',escapeHtml(p.due)],['审批人','袁日正'],['批准文件',p.total+' 个'],['传输结果',p.sent+' 个成功'],['接收位置',escapeHtml(p.target)],['负责人',p.sender],['申报数据量',(p.declared??p.max)+' GB'],...transferAuthorizationFacts(p)])+bindingLine(boundBatchName(p))+(state.role==='cto'&&state.project===0?'<button class="secondary" data-action="linked-access">查看传输凭据</button>':''));
+  const p=projects[state.project],credentials=deliveryCredentials(p);
+  openDialog('批次记录',facts([['交付标题',escapeHtml(p.title)],['批次号',p.batch],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['项目截止日期',escapeHtml(projectDeadline(p))],['批次交付截止日期',escapeHtml(p.due)],['审批人','袁日正'],['批准文件',p.total+' 个'],['传输结果',p.sent+' 个成功'],['接收位置',escapeHtml(p.target)],['负责人',p.sender],['申报数据量',(p.declared??p.max)+' GB'],...transferAuthorizationFacts(p)])+bindingLine(boundBatchName(p))+(p.authorization?credentialGroup(credentials.fields,credentials.canReveal):'')+(state.role==='cto'&&state.project===0?'<button class="secondary" data-action="linked-access">查看关联云账号</button>':''),{credentials:credentials.canReveal?credentials.fields:undefined,canReveal:()=>deliveryCredentials(p).canReveal});
  }
 }
 document.addEventListener('click',event=>{
  const button=event.target.closest('button');
  if(!button)return;
  if(button.dataset.accessCard){openAccessDetail(button.dataset.accessCard);return;}
- if(button.dataset.accessReveal){toggleAccessCredential(button.dataset.accessReveal);return;}
- if(button.dataset.submitProject&&state.role==='developer'){dialog.close();openDeliveryForm(button.dataset.submitProject);return;}
+ if(button.hasAttribute('data-credential-toggle')){toggleDialogCredentials();return;}
+ if(button.dataset.submitProject&&state.role==='developer'){openDeliveryForm(button.dataset.submitProject);return;}
  if(button.dataset.workFilter&&workFilters[state.page]){
   const value=button.dataset.workFilter;
   if(workFilters[state.page].buttons.some(([key])=>key===value)){workFilterState[state.page].status=value;refreshWorkFilter();}
@@ -1384,8 +1473,7 @@ document.addEventListener('click',event=>{
  if(button.dataset.projectCard){openProjectDetail(button.dataset.projectCard);return;}
  if(button.dataset.openProject!==undefined){
   const index=Number(button.dataset.openProject);
-  const origin=button.dataset.fromProject?{id:button.dataset.fromProject,scrollTop:dialog.querySelector('.dialog-content').scrollTop,index}:null;
-  openDeliveryDetail(index,origin);
+  openDeliveryDetail(index);
   return;
  }
  if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
@@ -1433,19 +1521,23 @@ dialog.addEventListener('input',event=>{
  if(form?.dataset.form==='account-review'&&event.target.name==='policyQuery')filterRamReviewPolicies(form);
 });
 
+dialog.addEventListener('keydown',event=>{
+ if(event.key!=='Escape')return;
+ event.preventDefault();
+ returnDialog();
+});
 dialog.addEventListener('cancel',event=>{
- if(!dialog.querySelector('[data-action="return-project"]'))return;
- event.preventDefault();returnToProjectDetail();
+ if(!event.cancelable)return;
+ event.preventDefault();
+ returnDialog();
 });
 dialog.addEventListener('close',()=>{
- if(dialog.open||!dialog.querySelector('[data-access-verify]'))return;
- visibleAccessDetail=null;
- dialog.replaceChildren();
+ if(!dialog.open&&dialogView)closeDialog();
 });
 dialog.addEventListener('submit',event=>{
  event.preventDefault();
  const record=Object.fromEntries(new FormData(event.target));
- if(event.target.dataset.form==='access-verify'){verifyAccessCredential(event.target,record);return;}
+ if(event.target.dataset.form==='credential-verify'){verifyDialogCredentials(event.target,record);return;}
  if(event.target.dataset.form==='investigation'){saveInvestigation(record);return;}
  if(['revise-delivery','stop-delivery'].includes(event.target.dataset.form)){submitDeliveryChange(event.target,record);return;}
  if(event.target.dataset.form==='reject-delivery'){
@@ -1454,7 +1546,7 @@ dialog.addEventListener('submit',event=>{
    if(!reason){event.target.querySelector('.form-result').textContent='请填写拒绝原因。';return;}
    batch.status='已拒绝';batch.rejectionReason=reason;
    trackBatch(batch,'拒绝交付申请','拒绝原因：'+reason,demoActor('ceo'));
-   render();openDeliveryDetail(state.project);notify('交付申请已拒绝','bad');
+   render();invalidateDialogHistory();returnDialog();notify('交付申请已拒绝','bad');
   }
   return;
  }
@@ -1466,7 +1558,7 @@ dialog.addEventListener('submit',event=>{
  if(event.target.dataset.form==='account-review'){submitAccountReview(event.target,record);return;}
  if(event.target.dataset.form.startsWith('duty')){submitMemberForm(event.target,record);return;}
  state.rules.push(record);notify('模拟告警规则已保存');
- dialog.close();render();
+ closeDialog();render();
 });
 seedProjectHistory();
 projects.forEach(initializeBatch);

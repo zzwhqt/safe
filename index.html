@@ -27,8 +27,13 @@
 .work-card-heading strong,.work-card-heading small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .work-card-badge{min-width:0}.work-card:hover{background:var(--panel);border-color:var(--blue)}
 .card-progress{display:block;margin:5px 0}.card-progress .track{display:block}.card-progress strong{font-size:.875rem}
-.split-track{display:flex;overflow:hidden;width:100%;height:10px;border-radius:7px;background:var(--line);margin:7px 0}
-.split-track span{height:100%;flex:none}.delivered{background:var(--blue)}.inflight{background:#a6dbba}.unbound{background:#bac4d1}
+.split-track{display:flex;width:100%;height:10px;border-radius:7px;background:var(--line);margin:7px 0}
+.split-track-segment{position:relative;height:100%;flex:none}
+.split-track-segment:first-child{border-radius:7px 0 0 7px}.split-track-segment:last-child{border-radius:0 7px 7px 0}.split-track-segment:only-child{border-radius:7px}
+.segment-tooltip{position:absolute;z-index:2;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);padding:4px 8px;border-radius:7px;background:var(--label);color:var(--panel);font-size:.8125rem;font-weight:650;line-height:1.25;white-space:nowrap;pointer-events:none;visibility:hidden}
+.split-track-segment:first-child .segment-tooltip{left:0;transform:none}
+.split-track-segment:last-child .segment-tooltip{left:auto;right:0;transform:none}
+.split-track-segment:hover .segment-tooltip{visibility:visible}.delivered{background:var(--blue)}.inflight{background:#a6dbba}.unbound{background:#bac4d1}
 .progress-legend{display:flex;flex-wrap:wrap;gap:5px 10px}.progress-legend small{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.progress-legend i{width:8px;height:8px;border-radius:2px}
 .deadline-urgent strong,.deadline-urgent small,.over-plan{color:var(--danger)}.deadline-urgent .track i{background:var(--danger)}
 :root{--danger:#b82137}@media(prefers-color-scheme:dark){:root{--danger:#ff8494}}
@@ -61,7 +66,9 @@ const people = [
 const projects = [
  {name:'视觉训练数据交付', title:'视觉训练视频与标注 · 第三批', plannedAt:'2026-12-10T19:00', transferCandidates:['周明','陈琪'], customer:'客户 A', owner:'陈琪', sender:'周明', due:'2026-12-15', target:'客户 A / OSS / vision / batch-03', batch:'VIS-003', total:800, sent:620, failed:2, gb:52, max:68, status:'传输中',authorization:{id:'STS••••91D8',rate:50,hours:2,simulated:true}},
  {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨', due:'2026-12-18', target:'客户 B / COS / road / batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,status:'待审批'},
- {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-20', target:'客户 C / OSS / devices / batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,status:'已对账',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}}
+ {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-20', target:'客户 C / OSS / devices / batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,status:'已对账',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-14',target:'客户 B / COS / road / batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,status:'已对账',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}}
 ];
 const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',members:'成员职责',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
@@ -263,6 +270,11 @@ function switchDemoAccount(role){
  setDemoRoute(accounts[role].home);
 }
 projects.forEach((batch,index)=>{
+ if(batch.projectId){
+  const existing=getProject(batch.projectId);
+  if(existing&&!existing.batches.includes(batch.batch))existing.batches.push(batch.batch);
+  return;
+ }
  const id=['vision','road','devices'][index];
  batch.projectId=id;
  batch.createdOn='2026-12-05';
@@ -729,8 +741,8 @@ function quantityProgress(total,segments,excess=0){
  const denominator=Math.max(1,total,segments.reduce((sum,segment)=>sum+segment.bytes,0));
  const label=segments.map(segment=>segment.label+' '+formatGb(segment.bytes)).join('，');
  return '<span class="card-progress"><span class="between"><strong>交付量</strong><small>'+formatGb(total)+'</small></span>'+
-  '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.map(segment=>'<span class="'+segment.tone+'" style="width:'+segment.bytes/denominator*100+'%"></span>').join('')+'</span>'+
-  '<span class="progress-legend">'+segments.map(segment=>'<small><i class="'+segment.tone+'"></i>'+segment.label+' '+formatGb(segment.bytes)+'</small>').join('')+'</span>'+
+  '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.bytes>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.bytes/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+formatGb(segment.bytes)+'</span></span>').join('')+'</span>'+
+  '<span class="progress-legend">'+segments.map(segment=>'<small><i class="'+segment.tone+'"></i>'+segment.label+'</small>').join('')+'</span>'+
   (excess?'<small class="over-plan">绑定量超计划 '+formatGb(excess)+'</small>':'')+'</span>';
 }
 function deadlineProgress(start,end,complete){

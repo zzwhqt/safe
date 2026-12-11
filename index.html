@@ -55,13 +55,10 @@ dialog[open]{display:flex;flex-direction:column}dialog.dialog-wide{max-width:min
 .modal-batch-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))}
 @media(max-width:520px){dialog.dialog-wide{max-width:calc(100vw - 20px)}.business-timeline .branch-body{padding-inline:10px}.business-timeline .timeline-list{padding-inline-start:1.7rem}}
 .binding-line{display:block;margin:6px 0;font-size:.8125rem;overflow-wrap:anywhere}.binding-line strong{font-weight:600}
-.chip.bad,.decision-rejection{background:var(--danger-bg);color:var(--danger)}.decision-rejection{border-color:var(--danger)}
-.decision-reject-button,.decision-rejected-text,[data-work-filter="rejected"]{color:var(--danger)}.decision-reject-button{background:var(--danger-bg)}
-.work-filter[data-work-filter="rejected"][aria-pressed=true]{color:var(--danger);background:var(--danger-bg);border-color:var(--danger)}
-button.primary.decision-approve{background:#14614d}button.primary.decision-approve:hover{background:#104e3e}.decision-approved-text{color:var(--good)}
-button.primary.decision-reject-fill{background:#b82137}button.primary.decision-reject-fill:hover{background:#95192c}
-.toast[data-tone="good"]{background:#14614d;color:#fff}.toast[data-tone="bad"]{background:#b82137;color:#fff}
-:root{--danger-bg:#fff0f2}@media(prefers-color-scheme:dark){:root{--danger-bg:#48252e}}
+.decision-approved-text,.toast[data-tone="good"]{color:var(--good)}
+.decision-rejected-text,.toast[data-tone="bad"],.work-filter[data-work-filter="rejected"]{color:var(--danger)}
+button.decision-approved-text,button.decision-rejected-text{font-weight:650}
+.delivery-status-text{font-size:.8125rem}
 </style>
 </head>
 <body>
@@ -253,7 +250,7 @@ function visibleProjects(){
 }
 function formatPlannedAt(value){return value?value.replace('T',' '):'—';}
 function deliveryRows(rows){
- return rows.map(({project,index})=>'<div class="row"><div class="between"><div><strong class="delivery-title">'+escapeHtml(project.title)+'</strong><p class="muted">'+escapeHtml(project.name)+' · '+escapeHtml(project.batch)+' · '+escapeHtml(project.customer)+' · '+project.max+' GB</p><small>传输负责人 '+escapeHtml(project.sender)+' · 预计 '+escapeHtml(formatPlannedAt(project.plannedAt))+' · 项目截止 '+escapeHtml(projectDeadline(project))+' · 批次截止 '+escapeHtml(project.due)+'</small></div>'+chip(project.status,deliveryStatusTone(project.status))+'</div>'+bindingLine(boundBatchName(project))+'<button class="secondary" data-open-project="'+index+'">查看批次</button></div>').join('')||'<p class="muted">暂无批次。</p>';
+ return rows.map(({project,index})=>'<div class="row"><div class="between"><div><strong class="delivery-title">'+escapeHtml(project.title)+'</strong><p class="muted">'+escapeHtml(project.name)+' · '+escapeHtml(project.batch)+' · '+escapeHtml(project.customer)+' · '+project.max+' GB</p><small>传输负责人 '+escapeHtml(project.sender)+' · 预计 '+escapeHtml(formatPlannedAt(project.plannedAt))+' · 项目截止 '+escapeHtml(projectDeadline(project))+' · 批次截止 '+escapeHtml(project.due)+'</small></div>'+deliveryStatusLabel(project.status)+'</div>'+bindingLine(boundBatchName(project))+'<button class="secondary" data-open-project="'+index+'">查看批次</button></div>').join('')||'<p class="muted">暂无批次。</p>';
 }
 function ceoHome(){
  const entries=visibleProjects(), pending=entries.filter(({project})=>project.status==='待审批');
@@ -730,7 +727,7 @@ function openDeliveryApproval(project){
  openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['项目截止日期',escapeHtml(projectDeadline(project))],['批次交付截止日期',escapeHtml(project.due)],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['批准清单',project.manifest.id],['清单实际量',formatGb(project.manifest.bytes)],['客户接收位置',escapeHtml(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'"><label>批次传输限速（MB/s）<input name="rate" type="number" min="1" max="10000" step="1" value="50" required></label>'+
  '<label>临时 AK 有效期<select name="hours"><option value="1">1 小时</option><option value="2" selected>2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
- '<p class="muted meta" data-transfer-estimate aria-live="polite"></p><p class="meta">批准后生成该批次的模拟临时 AK，由交付服务写入批准的客户位置。</p><p class="form-result" role="status"></p><button class="primary decision-approve">批准并生成临时 AK</button></form>');
+ '<p class="muted meta" data-transfer-estimate aria-live="polite"></p><p class="meta">批准后生成该批次的模拟临时 AK，由交付服务写入批准的客户位置。</p><p class="form-result" role="status"></p><button class="decision-approved-text">批准并生成临时 AK</button></form>');
  showTransferEstimate(dialog.querySelector('form'),project);
 }
 function approveDelivery(form,record){
@@ -779,7 +776,7 @@ function timelineMarkup(title,entries){
  const ordered=[...entries].sort((a,b)=>a.at-b.at||a.sequence-b.sequence);
  return '<details class="branch business-timeline" open><summary><strong>'+escapeHtml(title)+'</strong> · '+ordered.length+' 条</summary><div class="branch-body">'+
   '<p class="muted meta">按北京时间显示（UTC+08:00）</p><ol class="timeline-list">'+ordered.map(event=>
-   '<li><div class="between timeline-event-top">'+(deliveryDecision(event.label)?chip(escapeHtml(event.label),deliveryDecision(event.label)):'<strong>'+escapeHtml(event.label)+'</strong>')+'<time datetime="'+new Date(event.at).toISOString()+'">'+timelineTimeFormat.format(event.at)+'</time></div>'+
+   '<li><div class="between timeline-event-top"><strong class="'+deliveryDecisionClass(event.label)+'">'+escapeHtml(event.label)+'</strong><time datetime="'+new Date(event.at).toISOString()+'">'+timelineTimeFormat.format(event.at)+'</time></div>'+
    '<div class="timeline-event-heading"><strong>'+escapeHtml(event.title)+'</strong><span class="muted">操作人 '+escapeHtml(event.actor)+'</span></div>'+
    '<p class="timeline-event-content">'+escapeHtml(event.note)+(event.subject!==event.title?' · 批次 '+escapeHtml(event.subject):'')+
    '<span class="muted meta timeline-event-source">'+escapeHtml(event.source)+'</span></p>'+bindingLine(event.binding)+'</li>').join('')+'</ol></div></details>';
@@ -790,11 +787,12 @@ function boundBatchName(batch){
 function bindingLine(reference){
  return reference?'<span class="binding-line"><span class="muted">绑定批次</span> <strong class="mono">'+escapeHtml(reference)+'</strong></span>':'';
 }
-function deliveryStatusTone(status){
- return status==='已拒绝'?'bad':status==='已完成'?'good':status==='待审批'?'warn':'';
+function deliveryStatusLabel(status){
+ if(status==='已拒绝')return '<strong class="delivery-status-text decision-rejected-text">已拒绝</strong>';
+ return chip(status,status==='已完成'?'good':status==='待审批'?'warn':'');
 }
-function deliveryDecision(label){
- return label==='批准交付申请'?'good':label==='拒绝交付申请'?'bad':'';
+function deliveryDecisionClass(label){
+ return label==='批准交付申请'?'decision-approved-text':label==='拒绝交付申请'?'decision-rejected-text':'';
 }
 function seedProjectHistory(){
  memberProjects.forEach(project=>{
@@ -901,8 +899,11 @@ function workFilterResults(page){
  let cards;
  if(page==='projects'){
   cards=deliveryApplicationProjects().filter(project=>statusMatches(projectFilterStatus(project))&&matchWorkQuery(query,[project.name,project.customer,project.owner]))
-   .map(project=>workCard({title:project.name,subtitle:project.customer+' · 负责人 '+project.owner,
-    badge:chip(workFilters.projects.buttons.find(([key])=>key===projectFilterStatus(project))[1]),target:'data-project-card="'+project.id+'"',body:projectProgress(project)}));
+   .map(project=>{
+    const status=projectFilterStatus(project),label=workFilters.projects.buttons.find(([key])=>key===status)[1];
+    return workCard({title:project.name,subtitle:project.customer+' · 负责人 '+project.owner,
+     badge:status==='rejected'?deliveryStatusLabel(label):chip(label),target:'data-project-card="'+project.id+'"',body:projectProgress(project)});
+   });
  }else{
   cards=visibleProjects().filter(({project:batch})=>statusMatches(deliveryFilterStatus(batch))&&
    matchWorkQuery(query,[batch.title,batch.name,batch.batch,batch.manifest.source?.id,batch.manifest.source?.key,batch.sender,batch.owner,batch.requester,batch.customer,'袁日正',batch.status]))
@@ -929,7 +930,7 @@ function delivery(){
 function batchWorkCard(batch,index,fromProject=''){
  const origin=fromProject?' data-from-project="'+escapeHtml(fromProject)+'"':'';
  return workCard({title:batch.title,subtitle:batch.name+' · '+batch.batch,
-  badge:chip(batch.status,deliveryStatusTone(batch.status)),binding:boundBatchName(batch),
+  badge:deliveryStatusLabel(batch.status),binding:boundBatchName(batch),
   target:'data-open-project="'+index+'"'+origin,body:batchProgress(batch)});
 }
 let deliveryDialogOrigin=null;
@@ -957,7 +958,7 @@ function openDeliveryDetail(index,origin=deliveryDialogOrigin){
  deliveryDialogOrigin=origin;
  state.project=index;
  const p=entry.project,traffic=batchTraffic(p);
- openDialog(escapeHtml(p.title),'<div class="between"><span class="muted">'+escapeHtml(p.batch)+'</span>'+chip(p.status,deliveryStatusTone(p.status))+'</div>'+
+ openDialog(escapeHtml(p.title),'<div class="between"><span class="muted">'+escapeHtml(p.batch)+'</span>'+deliveryStatusLabel(p.status)+'</div>'+
  facts([['项目',escapeHtml(p.name)],['项目负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['项目截止日期',escapeHtml(projectDeadline(p))],['批次交付截止日期',escapeHtml(p.due)],['客户接收位置',escapeHtml(p.target)]])+
  batchProgress(p)+'<div class="row"><h3>传输计量</h3>'+
  facts([['计量来源',traffic?'批次 AK 的模拟有效上传字节':'等待批次 AK 流量'],['凭据标识',escapeHtml(p.authorization?.id||'未签发')],['已传文件',p.sent+' / '+p.total+' 个'],['最近统计',escapeHtml(traffic?.observedAt||'—')]])+'</div>'+
@@ -1029,7 +1030,7 @@ function activeBatchAuthorization(project){
 }
 function deliveryActions(project){
  const actions=['<button class="secondary" data-action="manifest">查看文件清单</button>'];
- if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="primary decision-approve" data-action="approve">审批交付</button>','<button class="decision-reject-button" data-action="reject-batch">拒绝申请</button>');
+ if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="decision-approved-text" data-action="approve">审批交付</button>','<button class="decision-rejected-text" data-action="reject-batch">拒绝申请</button>');
  if(canReviseDelivery(project))actions.push('<button data-action="revise-batch">变更清单或目标</button>');
  if(state.role!=='developer'&&['等待传输','传输中'].includes(project.status))actions.push('<button class="duty-revoke" data-action="stop-batch">撤销并请求停传</button>');
  if(canOperateDelivery(project)){
@@ -1043,7 +1044,7 @@ function deliveryActions(project){
 }
 function deliveryEvidence(project){
  return '<section class="row"><h3>清单与客户目标</h3>'+facts([['清单版本',project.manifest.id],['清单总量',formatGb(project.manifest.bytes)],['文件数量',project.manifest.total+' 个'],['批准依据',project.authorization&&!project.authorization.revoked?'<span class="decision-approved-text">已锁定 '+escapeHtml(project.authorization.manifestId)+'</span>':'等待有效批准']])+bindingLine(boundBatchName(project))+'</section>'+
- '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.status]+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="warning decision-rejection">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
+ '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.status]+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
  (project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'')+'</section>';
 }
 function processDeliveryAction(type,project){
@@ -1189,7 +1190,7 @@ function action(button){
  }
  if(type==='approve'){openDeliveryApproval(projects[state.project]);return;}
  if(type==='reject-batch'){
-  openDialog('<span class="decision-rejected-text">拒绝交付申请</span>','<form class="rule" data-form="reject-delivery"><label>拒绝原因<textarea name="reason" rows="3" maxlength="200" required></textarea></label><p class="form-result" role="status"></p><button class="primary decision-reject-fill">确认拒绝</button></form>');
+  openDialog('<span class="decision-rejected-text">拒绝交付申请</span>','<form class="rule" data-form="reject-delivery"><label>拒绝原因<textarea name="reason" rows="3" maxlength="200" required></textarea></label><p class="form-result" role="status"></p><button class="decision-rejected-text">确认拒绝</button></form>');
   return;
  }
  if(type==='batch'){

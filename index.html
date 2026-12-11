@@ -34,7 +34,8 @@
 .split-track-segment:first-child .segment-tooltip{left:0;transform:none}
 .split-track-segment:last-child .segment-tooltip{left:auto;right:0;transform:none}
 .split-track-segment:hover .segment-tooltip{visibility:visible}.delivered{background:var(--blue)}.inflight{background:#a6dbba}.unbound{background:#bac4d1}
-.progress-legend{display:flex;flex-wrap:wrap;gap:5px 10px}.progress-legend small{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.progress-legend i{width:8px;height:8px;border-radius:2px}
+.progress-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}.progress-stat{display:grid;gap:2px;min-width:0}
+.progress-stat-label{display:flex;align-items:center;gap:5px;white-space:nowrap}.progress-stat-label i{width:9px;height:9px;border-radius:2px;flex:none}.progress-stat strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .deadline-urgent strong,.deadline-urgent small,.over-plan{color:var(--danger)}.deadline-urgent .track i{background:var(--danger)}
 :root{--danger:#b82137}@media(prefers-color-scheme:dark){:root{--danger:#ff8494}}
 </style>
@@ -740,9 +741,10 @@ function projectDeliveryTotals(project){
 function quantityProgress(total,segments,excess=0){
  const denominator=Math.max(1,total,segments.reduce((sum,segment)=>sum+segment.bytes,0));
  const label=segments.map(segment=>segment.label+' '+formatGb(segment.bytes)).join('，');
- return '<span class="card-progress"><span class="between"><strong>交付量</strong><small>'+formatGb(total)+'</small></span>'+
+ return '<span class="card-progress"><span class="between"><strong>目标交付量</strong><small>'+formatGb(total)+'</small></span>'+
+  '<span class="progress-summary">'+segments.map(segment=>'<span class="progress-stat"><small class="progress-stat-label">'+segment.label+
+   '<i class="'+segment.tone+'" aria-hidden="true"></i></small><strong>'+formatGb(segment.bytes)+'</strong></span>').join('')+'</span>'+
   '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.bytes>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.bytes/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+formatGb(segment.bytes)+'</span></span>').join('')+'</span>'+
-  '<span class="progress-legend">'+segments.map(segment=>'<small><i class="'+segment.tone+'"></i>'+segment.label+'</small>').join('')+'</span>'+
   (excess?'<small class="over-plan">绑定量超计划 '+formatGb(excess)+'</small>':'')+'</span>';
 }
 function deadlineProgress(start,end,complete){
@@ -757,12 +759,12 @@ function deadlineProgress(start,end,complete){
 }
 function projectProgress(project){
  const {total,bound,sent,pending,unbound,excess}=projectDeliveryTotals(project);
- return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'绑定待传',bytes:pending},{tone:'unbound',label:'未绑定',bytes:unbound}],excess)+
+ return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:pending},{tone:'unbound',label:'待交付',bytes:unbound}],excess)+
   deadlineProgress(project.createdOn,project.deadline,bound>=total&&sent>=total&&pending===0);
 }
 function batchProgress(batch){
  const total=batch.manifest.bytes,sent=batchDeliveredBytes(batch);
- return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'未传完',bytes:total-sent}])+
+ return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:total-sent},{tone:'unbound',label:'待交付',bytes:0}])+
   deadlineProgress(batch.createdOn,batch.due,sent>=total);
 }
 function workCard({title,subtitle,badge,target,body}){

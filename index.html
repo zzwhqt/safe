@@ -7,11 +7,11 @@
 <style>
 :root{color-scheme:light dark;--bg-grouped:#f3f5f9;--panel:#fff;--label:#152239;--muted:#546279;--line:#e0e6ef;--accent:#1451aa;--wash:#e9f1ff;--warn:#914008;--warn-bg:#fff2e4;--good:#14614d;--good-bg:#e5f5ef;--blue:#3574db;--white:#fff}
 @media(prefers-color-scheme:dark){:root{--bg-grouped:#111722;--panel:#1b2331;--label:#eef4ff;--muted:#aab9ce;--line:#374359;--accent:#adc9ff;--wash:#273c61;--warn:#ffbd85;--warn-bg:#422e23;--good:#9ce1c6;--good-bg:#253c37;--blue:#79aaff}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg-grouped);color:var(--label);font:1rem/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:3px}button{min-height:44px;border:0;background:none;border-radius:10px;padding:8px 12px;text-align:left}button:hover{background:var(--wash)}button.primary{background:#1451aa;color:var(--white);text-align:center;padding-inline:16px}button.primary:hover{background:#103f85}button.secondary{background:var(--wash);color:var(--accent);font-weight:650}input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:8px 12px}input::placeholder{color:var(--muted)}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.15;letter-spacing:-.045em}h2{font-size:1.15rem}h3{font-size:1rem}.muted,small{color:var(--muted)}small,.meta{font-size:.8125rem}.mono{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.shell{min-height:100vh;display:grid;grid-template-columns:219px minmax(0,1fr)}aside{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);padding:27px 15px;display:flex;flex-direction:column;gap:32px;background:var(--panel)}.brand{display:flex;align-items:center;gap:10px;padding:0 7px;font-weight:750;white-space:nowrap}.brand-mark{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#1451aa;color:var(--white);font-size:1.1rem}nav{display:grid;gap:5px}nav button{display:flex;align-items:center;gap:11px;color:var(--muted);font-weight:650;white-space:nowrap}nav button[aria-current=page]{background:var(--wash);color:var(--accent)}nav .symbol{width:20px;text-align:center;font-size:1.15rem}aside .foot{margin-top:auto;padding-inline:8px}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px;border-bottom:1px solid var(--line);padding:8px clamp(16px,4vw,48px);background:var(--panel)}main{max-width:1440px;margin:auto;padding:34px clamp(16px,4vw,48px) 44px}.intro{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:24px}.intro p{margin-top:8px}.chip{display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;background:var(--wash);color:var(--accent);font-size:.8125rem;font-weight:650;white-space:nowrap}.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.good{background:var(--good-bg);color:var(--good)}.panel,.metric{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:17px}.panel{padding:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}.metric{padding:17px 19px;min-height:136px}.metric strong{display:block;margin:3px 0;font-size:2.2rem;line-height:1.15;letter-spacing:-.055em;font-variant-numeric:tabular-nums}.metric strong span{font-size:1rem;letter-spacing:0}.metric.signal{background:var(--warn-bg);color:var(--warn)}.metric.signal small{color:var(--warn)}.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(255px,1fr);gap:15px}.stack{display:grid;gap:15px;align-content:start}.head,.between{display:flex;align-items:center;justify-content:space-between;gap:12px}.head{margin-bottom:16px}.split{display:grid;grid-template-columns:minmax(215px,.7fr) minmax(0,1.65fr);gap:15px}.list{display:grid;gap:5px}.pick{width:100%;display:flex;align-items:center;gap:10px}.pick[aria-pressed=true]{background:var(--wash);color:var(--accent)}.avatar{width:35px;height:35px;flex:none;display:grid;place-items:center;background:var(--wash);color:var(--accent);border-radius:10px;font-weight:750}.pick span:last-child{min-width:0}.pick small{display:block}.row{padding:12px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.row p{margin:3px 0}.track{height:9px;border-radius:9px;background:var(--line);overflow:hidden;margin:9px 0 6px}.track i{display:block;height:100%;background:var(--blue);border-radius:9px}.comparison{display:flex;height:18px;border-radius:6px;overflow:hidden;margin:16px 0 7px;background:#d87a31}.comparison i{background:var(--blue);height:100%;display:block}.trend{height:157px;margin:10px 0 3px;display:flex;gap:10px;align-items:end;border-bottom:1px solid var(--line);padding-bottom:5px}.col{height:100%;min-width:0;flex:1;display:flex;align-items:end}.col i{display:block;width:100%;border-radius:6px 6px 0 0;background:var(--wash);border:1px solid var(--line);border-bottom:0}.col:last-child i{background:var(--blue)}.axis{display:flex;justify-content:space-between;gap:5px}.warning{border-left:3px solid #d87a31;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:0 9px 9px 0}.actions{display:flex;gap:8px;flex-wrap:wrap}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.facts dt{font-size:.8125rem;color:var(--muted)}.facts dd{margin:2px 0 0;overflow-wrap:anywhere}.branch{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}.branch summary{cursor:pointer;min-height:44px;padding:10px 12px}.branch-body{padding:0 12px 12px}.rule{display:grid;gap:12px}.rule label{display:grid;gap:4px}.section-space{margin-top:15px}dialog{max-width:min(520px,calc(100vw - 24px));width:100%;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--label);padding:0}dialog::backdrop{background:#11182766}.toast{position:fixed;bottom:24px;right:24px;padding:12px 16px;border-radius:12px;background:var(--panel);color:var(--label);border:1px solid var(--line);z-index:4}.toast:empty{display:none}
+*{box-sizing:border-box}body{margin:0;background:var(--bg-grouped);color:var(--label);font:1rem/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:3px}button{min-height:44px;border:0;background:none;border-radius:10px;padding:8px 12px;text-align:left}button:hover{background:var(--wash)}button.primary{background:#1451aa;color:var(--white);text-align:center;padding-inline:16px}button.primary:hover{background:#103f85}button.secondary{background:var(--wash);color:var(--accent);font-weight:650}input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:8px 12px}input::placeholder{color:var(--muted)}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.15;letter-spacing:-.045em}h2{font-size:1.15rem}h3{font-size:1rem}.muted,small{color:var(--muted)}small,.meta{font-size:.8125rem}.mono{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.shell{min-height:100vh;display:grid;grid-template-columns:219px minmax(0,1fr)}aside{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);padding:27px 15px;display:flex;flex-direction:column;gap:32px;background:var(--panel)}.brand{display:flex;align-items:center;gap:10px;padding:0 7px;font-weight:750;white-space:nowrap}.brand-mark{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#1451aa;color:var(--white);font-size:1.1rem}nav{display:grid;gap:5px}nav button{display:flex;align-items:center;gap:11px;color:var(--muted);font-weight:650;white-space:nowrap}nav button[aria-current=page]{background:var(--wash);color:var(--accent)}nav .symbol{width:20px;text-align:center;font-size:1.15rem}aside .foot{margin-top:auto;padding-inline:8px}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px;border-bottom:1px solid var(--line);padding:8px clamp(16px,4vw,48px);background:var(--panel)}main{width:100%;min-width:0;padding:34px clamp(16px,3vw,64px) 44px}.intro{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:24px}.intro p{margin-top:8px}.chip{display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;background:var(--wash);color:var(--accent);font-size:.8125rem;font-weight:650;white-space:nowrap}.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.good{background:var(--good-bg);color:var(--good)}.panel,.metric{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:17px}.panel{padding:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}.metric{padding:17px 19px;min-height:136px}.metric strong{display:block;margin:3px 0;font-size:2.2rem;line-height:1.15;letter-spacing:-.055em;font-variant-numeric:tabular-nums}.metric strong span{font-size:1rem;letter-spacing:0}.metric.signal{background:var(--warn-bg);color:var(--warn)}.metric.signal small{color:var(--warn)}.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(255px,1fr);gap:15px}.stack{display:grid;gap:15px;align-content:start}.head,.between{display:flex;align-items:center;justify-content:space-between;gap:12px}.head{margin-bottom:16px}.split{display:grid;grid-template-columns:minmax(215px,.7fr) minmax(0,1.65fr);gap:15px}.list{display:grid;gap:5px}.pick{width:100%;display:flex;align-items:center;gap:10px}.pick[aria-pressed=true]{background:var(--wash);color:var(--accent)}.avatar{width:35px;height:35px;flex:none;display:grid;place-items:center;background:var(--wash);color:var(--accent);border-radius:10px;font-weight:750}.pick span:last-child{min-width:0}.pick small{display:block}.row{padding:12px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.row p{margin:3px 0}.track{height:9px;border-radius:9px;background:var(--line);overflow:hidden;margin:9px 0 6px}.track i{display:block;height:100%;background:var(--blue);border-radius:9px}.comparison{display:flex;height:18px;border-radius:6px;overflow:hidden;margin:16px 0 7px;background:#d87a31}.comparison i{background:var(--blue);height:100%;display:block}.trend{height:157px;margin:10px 0 3px;display:flex;gap:10px;align-items:end;border-bottom:1px solid var(--line);padding-bottom:5px}.col{height:100%;min-width:0;flex:1;display:flex;align-items:end}.col i{display:block;width:100%;border-radius:6px 6px 0 0;background:var(--wash);border:1px solid var(--line);border-bottom:0}.col:last-child i{background:var(--blue)}.axis{display:flex;justify-content:space-between;gap:5px}.warning{border-left:3px solid #d87a31;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:0 9px 9px 0}.actions{display:flex;gap:8px;flex-wrap:wrap}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.facts dt{font-size:.8125rem;color:var(--muted)}.facts dd{margin:2px 0 0;overflow-wrap:anywhere}.branch{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}.branch summary{cursor:pointer;min-height:44px;padding:10px 12px}.branch-body{padding:0 12px 12px}.rule{display:grid;gap:12px}.rule label{display:grid;gap:4px}.section-space{margin-top:15px}dialog{max-width:min(520px,calc(100vw - 24px));width:100%;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--label);padding:0}dialog::backdrop{background:#11182766}.toast{position:fixed;bottom:24px;right:24px;padding:12px 16px;border-radius:12px;background:var(--panel);color:var(--label);border:1px solid var(--line);z-index:4}.toast:empty{display:none}
 @media(max-width:920px){.shell{grid-template-columns:175px minmax(0,1fr)}.grid{grid-template-columns:1fr}aside{padding-inline:10px}}
 @media(max-width:720px){.shell{display:block}aside{position:fixed;inset:auto 0 0;width:100%;height:auto;border:0;border-top:1px solid var(--line);z-index:3;padding:4px 5px max(5px,env(safe-area-inset-bottom))}aside .brand,aside .foot{display:none}nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:1px}nav button{justify-content:center;font-size:.8125rem;gap:3px;flex-direction:column;padding:3px;min-width:0;text-align:center}nav .symbol{font-size:1rem}main{padding-bottom:95px;padding-top:24px}.split{grid-template-columns:1fr}.toast{bottom:76px;left:12px;right:12px}.metric{padding:11px;min-height:110px}.metric strong{font-size:1.65rem}.metric h3{font-size:.8rem}.metric small{font-size:.75rem}.panel{padding:15px}.intro{align-items:start;flex-direction:column}.toolbar{min-height:54px}.metrics{gap:6px}.axis small:nth-child(even){display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
-.member-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}.segments{padding:3px;display:flex;gap:3px;border:1px solid var(--line);background:var(--panel);border-radius:13px}.segments button[aria-pressed=true]{background:var(--wash);color:var(--accent);font-weight:700}.duty-list{display:grid;gap:10px}.duty-card{border:1px solid var(--line);border-radius:13px;padding:13px}.duty-scope{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--wash);color:var(--accent);border-radius:9px;padding:9px 11px;margin-top:12px;font-size:.9rem}.duty-revoke{color:var(--warn);margin-top:4px}.form-result:empty{display:none}.form-result{background:var(--wash);color:var(--accent);border-radius:9px;padding:9px}.duty-card .branch{margin-top:8px}@media(max-width:720px){nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{font-size:.75rem}}
+.transfer-stop{color:var(--warn);margin-top:4px}.form-result:empty{display:none}.form-result{background:var(--wash);color:var(--accent);border-radius:9px;padding:9px}@media(max-width:720px){nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{font-size:.75rem}}
 .permission-selectors{margin:0}textarea{width:100%;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;resize:vertical}textarea:focus-visible{outline:3px solid var(--blue);outline-offset:3px}.request-note{white-space:pre-wrap;overflow-wrap:anywhere}
 .permission-actions{max-height:165px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px}.rule .permission-action{display:flex;align-items:center;gap:10px;min-height:44px;padding:5px 8px;border-radius:8px}.rule .permission-action[hidden],.rule label[hidden]{display:none}.permission-action:hover{background:var(--wash)}.permission-action input{width:18px;min-height:18px;height:18px;flex:none;accent-color:var(--blue)}.permission-action small{display:block;overflow-wrap:anywhere}.rule a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}dialog{max-height:calc(100dvh - 32px);overflow:hidden}
 [hidden]{display:none!important}.account-control{display:flex;align-items:center;gap:8px}.account-control select{width:auto;max-width:55vw}.nav-link[hidden]{display:none!important}@media(max-width:720px){nav{grid-template-columns:repeat(auto-fit,minmax(52px,1fr))}.account-control .chip{display:none}}
@@ -65,10 +65,11 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-metrics .metric{min-width:0}.dashboard-metrics .metric strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
 .dashboard-volume{grid-column:1 / -1}
-.dashboard-list-card{display:flex;flex-direction:column;height:24rem}
+.dashboard-list-card{display:flex;flex-direction:column;height:clamp(24rem,43vh,38rem)}
 .dashboard-list-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px 5px}
 .dashboard-list-body:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:6px}
 .dashboard-section-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dashboard-section-actions input{width:4.5rem;min-height:34px;padding:4px 7px;font-size:.8125rem}
 .dashboard-section-actions select{width:auto;min-height:34px;font-size:.8125rem}
 .dashboard-volume .progress-stat{justify-content:start}
 nav [data-page="notifications"]{position:relative}
@@ -104,7 +105,6 @@ select option{background:var(--panel);color:var(--label)}
 <button data-page="ceo-home"><span class="symbol" aria-hidden="true">◫</span>交付工作台</button>
 <button data-page="developer-home"><span class="symbol" aria-hidden="true">◫</span>我的工作台</button>
 <button data-page="overview"><span class="symbol" aria-hidden="true">◫</span>安全概览</button>
-<button data-page="members"><span class="symbol" aria-hidden="true">♙</span>成员职责</button>
 <button data-page="permission-review"><span class="symbol" aria-hidden="true">✓</span>权限审批</button>
 <button data-page="access"><span class="symbol" aria-hidden="true">⌘</span>权限与密钥</button>
 <button data-page="projects"><span class="symbol" aria-hidden="true">▦</span>项目管理</button>
@@ -130,7 +130,7 @@ const projects = [
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'客户 B / COS / road / supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'}
 ];
-const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',members:'成员职责',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',notifications:'通知',alerts:'告警与通知'};
+const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',notifications:'通知',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
 const initialPage=location.hash.slice(1);
 const requestedRole=new URLSearchParams(location.search).get('role');
@@ -167,16 +167,9 @@ function alerts(){
  '<section class="panel"><h2>告警规则</h2><div class="row"><h3>公网差额持续超阈值</h3><p class="muted">差额超过 2 GB · 钉钉通知周明</p></div>'+state.rules.map(rule=>'<div class="row"><strong>'+escapeHtml(rule.name)+'</strong><p class="muted">超过 '+escapeHtml(rule.limit)+' GB · '+escapeHtml(rule.channel)+'通知 '+escapeHtml(rule.owner)+'</p></div>').join('')+'</section></div>';
 }
 const memberProjects=[
- {id:'platform',name:'交付系统',kind:'system',batches:[]},
  {id:'vision',name:'视觉训练数据交付',kind:'delivery',batches:['VIS-003','VIS-004']},
  {id:'road',name:'道路场景标注交付',kind:'delivery',batches:['ROAD-001','ROAD-002']}
 ];
-const duties={
- owner:{name:'项目负责人',kinds:['system','delivery'],actions:{schedule:'管理项目排期'}},
- maintain:{name:'系统维护',kinds:['system'],actions:{maintain:'维护系统配置'}},
- delivery:{name:'交付负责人',kinds:['delivery'],actions:{request:'提交交付申请'}},
- transfer:{name:'执行传输',kinds:['delivery'],actions:{transfer:'启动批次传输'}}
-};
 const members=[
  {name:'张浩',job:'后端开发',account:'zhang.hao'},
  {name:'林晓',job:'算法研发',account:'lin.xiao'},
@@ -184,106 +177,19 @@ const members=[
  {name:'陈琪',job:'后端开发',account:'chen.qi'},
  {name:'周明',job:'平台运维',account:'zhou.ming'}
 ];
-const memberState={index:0,mode:'person',project:'vision',history:[],serial:8,assignments:[
- {id:1,member:0,project:'platform',duty:'maintain',batch:'',until:'2027-01-31',reason:'负责交付系统开发维护',by:'CTO',revoked:false},
- {id:2,member:0,project:'vision',duty:'delivery',batch:'',until:'2027-01-31',reason:'负责客户交付申请和对账',by:'CTO',revoked:false},
- {id:3,member:0,project:'road',duty:'transfer',batch:'ROAD-002',until:'2027-01-31',reason:'负责第二批次传输',by:'CTO',revoked:false},
- {id:4,member:3,project:'vision',duty:'owner',batch:'',until:'2027-01-31',reason:'负责视觉数据项目排期',by:'CTO',revoked:false},
- {id:5,member:4,project:'vision',duty:'transfer',batch:'VIS-003',until:'2027-01-31',reason:'负责第三批次传输',by:'CTO',revoked:false},
- {id:6,member:1,project:'road',duty:'owner',batch:'',until:'2027-01-31',reason:'负责道路场景项目排期',by:'CTO',revoked:false},
- {id:7,member:2,project:'road',duty:'transfer',batch:'ROAD-001',until:'2027-01-31',reason:'负责第一批次传输',by:'CTO',revoked:false}
-]};
 const demoDate='2026-12-10';
 const getProject=id=>memberProjects.find(project=>project.id===id);
-const statusOf=assignment=>assignment.revoked?'已撤回':assignment.until<demoDate?'已到期':'生效中';
-const projectOptions=selected=>memberProjects.map(project=>'<option value="'+project.id+'" '+(project.id===selected?'selected':'')+'>'+escapeHtml(project.name)+'</option>').join('');
-const batchOptions=project=>'<option value="">整个项目</option>'+project.batches.map(batch=>'<option>'+batch+'</option>').join('');
-const describeActions=duty=>Object.values(duty.actions).join('、');
-function assignmentCard(assignment,showMember,editable=true){
- const project=getProject(assignment.project),duty=duties[assignment.duty],status=statusOf(assignment);
- return '<article class="duty-card"><div class="between"><div><h3>'+(showMember?members[assignment.member].name+' · ':escapeHtml(project.name)+' · ')+duty.name+'</h3><small>'+ (showMember?members[assignment.member].job:escapeHtml(project.name))+'</small></div>'+chip(status,status==='生效中'?'good':'')+'</div>'+
- '<div class="duty-scope"><strong>'+describeActions(duty)+'</strong><span>'+ (assignment.batch?'仅 '+assignment.batch:'整个项目')+'</span></div>'+
- '<details class="branch"><summary>分配记录</summary><div class="branch-body">'+facts([['分配人',assignment.by],['有效至',assignment.until],['分配原因',escapeHtml(assignment.reason)],['撤回原因',escapeHtml(assignment.revokeReason||'—')]])+'</div></details>'+
- (editable&&status==='生效中'?'<button class="duty-revoke" data-revoke-duty="'+assignment.id+'">撤回职责</button>':'')+'</article>';
-}
-function membersView(){
- const person=members[memberState.index], byPerson=memberState.mode==='person';
- const selectedProject=getProject(memberState.project);
- const records=memberState.assignments.filter(item=>byPerson?item.member===memberState.index:item.project===memberState.project);
- const history=memberState.history.filter(item=>byPerson?item.member===memberState.index:item.project===memberState.project);
- return intro('成员职责','一个公司账号，可以在不同项目承担不同职责。','<div class="actions"><button class="secondary" data-action="new-project">新建项目</button><button class="primary" data-action="assign-duty">分配职责</button></div>')+
- '<div class="member-tools"><div role="group" aria-label="查看方式" class="segments"><button data-member-mode="person" aria-pressed="'+byPerson+'">按成员</button><button data-member-mode="project" aria-pressed="'+!byPerson+'">按项目</button></div><small>演示操作身份 CTO · 2026-12-10</small></div>'+
- '<div class="split"><section class="panel"><div class="head"><h2>'+(byPerson?'公司成员':'项目')+'</h2></div><div class="list">'+(byPerson?members.map((item,i)=>'<button class="pick" data-member-index="'+i+'" aria-pressed="'+(i===memberState.index)+'"><span class="avatar" aria-hidden="true">'+item.name[0]+'</span><span><strong>'+item.name+'</strong><small>'+item.job+' · 开发成员</small></span></button>').join(''):memberProjects.map(project=>'<button class="pick" data-member-project="'+project.id+'" aria-pressed="'+(project.id===memberState.project)+'"><span class="avatar" aria-hidden="true">▤</span><span><strong>'+escapeHtml(project.name)+'</strong><small>'+(project.kind==='system'?'内部系统':project.kind==='delivery'?'客户交付':'项目')+'</small></span></button>').join(''))+'</div></section>'+
- '<div class="stack"><section class="panel"><div class="head"><div><h2>'+(byPerson?person.name:escapeHtml(selectedProject.name))+'</h2><small>'+(byPerson?person.job+' · 公司账号 '+person.account:(selectedProject.owner?'负责人 '+escapeHtml(selectedProject.owner)+' · ':'')+'当前与历史职责')+'</small></div>'+(byPerson?chip('开发成员'):'')+'</div>'+
- (!byPerson&&selectedProject.content?'<section class="row"><h3>项目内容</h3><p class="request-note">'+escapeHtml(selectedProject.content)+'</p></section>':'')+
- (!byPerson?timelineMarkup('项目时间线',projectCreation(selectedProject)):'')+
- '<div class="duty-list">'+(records.length?records.map(item=>assignmentCard(item,!byPerson)).join(''):'<p class="muted">暂无可显示的职责。</p>')+'</div></section>'+
- '<section class="panel"><div class="head"><h2>权限试算</h2><button class="secondary" data-action="check-duty">检查可执行操作</button></div><p class="muted">选择成员、项目、动作和批次，查看命中的职责与限制。</p></section>'+
- (history.length?'<section class="panel"><h2>变更记录</h2>'+history.map(entry=>'<div class="row"><strong>'+entry.label+'</strong><p class="muted">CTO · '+members[entry.member].name+' · ' +escapeHtml(getProject(entry.project).name)+'</p><small>'+escapeHtml(entry.reason)+'</small></div>').join('')+'</section>':'')+'</div></div>';
-}
-function memberDialog(type){
- const selected=memberState.mode==='project'?memberState.project:'vision';
- const memberSelect='<label>成员<select name="member">'+members.map((member,index)=>'<option value="'+index+'" '+(index===memberState.index?'selected':'')+'>'+member.name+' · '+member.job+'</option>').join('')+'</select></label>';
- const projectSelect='<label>项目<select name="project">'+projectOptions(selected)+'</select></label>';
- if(type==='assign-duty'){
-  openDialog('分配职责','<form class="rule" data-form="duty">'+memberSelect+projectSelect+'<label>职责<select name="duty"></select></label><label>授权范围<select name="batch"></select></label><label>有效至（含当日）<input type="date" name="until" min="'+demoDate+'" value="2027-01-31" required></label><label>分配原因<input name="reason" maxlength="120" required></label><p class="muted meta" data-duty-help></p><p class="form-result" role="status"></p><button class="primary">确认分配</button></form>');
- }else{
-  const choices=Object.values(duties).flatMap(duty=>Object.entries(duty.actions));
-  openDialog('检查可执行操作','<form class="rule" data-form="duty-check">'+memberSelect+projectSelect+'<label>操作<select name="operation">'+choices.map(([key,name])=>'<option value="'+key+'">'+name+'</option>').join('')+'</select></label><label>检查范围<select name="batch"></select></label><p class="form-result" role="status"></p><button class="primary">检查权限</button></form>');
- }
- updateDutyForm(dialog.querySelector('form'));
-}
-function updateDutyForm(form){
- const project=getProject(form.elements.project.value),dutyField=form.elements.duty;
- if(dutyField){
-  const selected=dutyField.value;
-  dutyField.innerHTML=Object.entries(duties).filter(([,duty])=>!project.kind||duty.kinds.includes(project.kind)).map(([key,duty])=>'<option value="'+key+'" '+(key===selected?'selected':'')+'>'+duty.name+'</option>').join('');
-  form.querySelector('[data-duty-help]').textContent='该职责允许'+describeActions(duties[dutyField.value])+'。';
- }
- const batchField=form.elements.batch, selectedBatch=batchField.value;
- batchField.innerHTML=!dutyField||dutyField.value==='transfer'?batchOptions(project):'<option value="">整个项目</option>';
- if(Array.from(batchField.options).some(option=>option.value===selectedBatch))batchField.value=selectedBatch;
- form.querySelector('.form-result').textContent='';
-}
-function checkDuty(member,project,operation,batch){
- return memberState.assignments.find(item=>item.member===member&&item.project===project&&statusOf(item)==='生效中'&&Object.hasOwn(duties[item.duty].actions,operation)&&(!item.batch||item.batch===batch));
-}
-function submitMemberForm(form,record){
- const result=form.querySelector('.form-result'),member=Number(record.member);
- if(form.dataset.form==='duty-check'){
-  const hit=checkDuty(member,record.project,record.operation,record.batch);
-  result.textContent=hit?'职责范围通过 · '+duties[hit.duty].name+(record.operation==='transfer'?'。实际启动还需该批已审批，并指定此人为传输人。':'。'):'职责范围未通过 · 当前成员在所选范围缺少此操作权限。';
-  return;
- }
- const reason=record.reason.trim();
- if(!reason){result.textContent='请输入原因。';return;}
- if(form.dataset.form==='duty'){
-  const duplicate=memberState.assignments.some(item=>item.member===member&&item.project===record.project&&item.duty===record.duty&&item.batch===record.batch&&statusOf(item)==='生效中');
-  if(duplicate){result.textContent='已有同范围的生效职责。';return;}
-  memberState.assignments.push({id:memberState.serial++,member,project:record.project,duty:record.duty,batch:record.batch,until:record.until,reason,by:'CTO',revoked:false});
-  memberState.history.unshift({member,project:record.project,label:'已分配 '+duties[record.duty].name,reason});
-  memberState.index=member;
-  memberState.project=record.project;
- }else{
-  const assignment=memberState.assignments.find(item=>item.id===Number(record.id));
-  assignment.revoked=true;
-  assignment.revokeReason=reason;
-  memberState.history.unshift({member:assignment.member,project:assignment.project,label:'已撤回 '+duties[assignment.duty].name,reason});
- }
- closeDialog();render();notify('模拟变更已记录');
-}
-
 const accounts={
- cto:{label:'CTO · 技术负责人',home:'overview',pages:['overview','members','access','projects','delivery','alerts','permission-review']},
+ cto:{label:'CTO · 技术负责人',home:'overview',pages:['overview','access','projects','delivery','alerts','permission-review']},
  ceo:{label:'CEO · 袁日正',home:'ceo-home',pages:['ceo-home','projects','delivery']},
- developer:{label:'开发成员 · 赵雨',home:'developer-home',pages:['developer-home','members','access','projects','delivery','notifications']}
+ developer:{label:'开发成员 · 赵雨',home:'developer-home',pages:['developer-home','access','projects','delivery','notifications']}
 };
 const demoDeveloper={name:'赵雨',person:1,member:2};
 function allowedPage(page){return accounts[state.role].pages.includes(page);}
 function visibleProjects(){
  return projects.map((project,index)=>({project,index})).filter(({project})=>state.role!=='developer'||
   [project.owner,project.sender,project.requester].includes(demoDeveloper.name)||
-  developerCanSeeProject(getProject(project.projectId),project.batch));
+  developerCanSeeProject(getProject(project.projectId)));
 }
 function formatPlannedAt(value){return value?value.replace('T',' '):'—';}
 function deliveryRows(rows){
@@ -296,6 +202,7 @@ function ceoHome(){
  '<div class="grid"><section class="panel"><div class="head"><h2>待我审批</h2></div>'+deliveryRows(pending)+'</section><section class="panel"><div class="head"><h2>所有交付</h2></div>'+deliveryRows(entries)+'</section></div>';
 }
 const dashboardFollowupDays=5;
+const dashboardDeadlineRanges={projects:5,delivery:5};
 function dashboardDate(date){
  return '<time datetime="'+escapeHtml(date)+'">'+escapeHtml(date.slice(5).replace('-',' 月 ')+' 日')+'</time>';
 }
@@ -310,7 +217,8 @@ function dashboardDeliveryRow({project:batch,index},caption){
  return '<button class="dashboard-row" data-open-project="'+index+'" aria-haspopup="dialog"><span class="dashboard-row-main">'+
   '<strong>'+escapeHtml(batch.title)+'</strong><small>'+escapeHtml(batch.name)+' · '+escapeHtml(batch.batch)+'</small>'+
   bindingLine(boundBatchName(batch))+'</span><span class="dashboard-row-end">'+deliveryStatusLabel(batch.status)+caption+'</span>'+
-  '<span class="access-chevron" aria-hidden="true">›</span></button>';
+  '<span class="access-chevron" aria-hidden="true">›</span><span class="dashboard-project-progress">'+
+  batchQuantityProgress(batch)+'</span></button>';
 }
 function dashboardProjectRow(project,totals,today){
  const percent=Math.round(totals.sent/totals.total*100);
@@ -404,6 +312,10 @@ function developerDashboardProjects(entries){
  return deliveryApplicationProjects().map(project=>({project,totals:projectDeliveryTotals(project,batches)}))
   .sort((a,b)=>Number(Boolean(a.project.completion))-Number(Boolean(b.project.completion))||a.project.deadline.localeCompare(b.project.deadline));
 }
+function deadlineRangeControl(key,label){
+ return '<label class="dashboard-section-actions"><input type="number" min="1" max="365" step="1" value="'+dashboardDeadlineRanges[key]+
+  '" aria-label="'+label+'查看天数" data-dashboard-deadline="'+key+'"><span class="meta">天内</span></label>';
+}
 function developerHome(){
  const {name,job}=members[demoDeveloper.member];
  const today=beijingDate(),entries=visibleProjects(),batches=entries.map(({project})=>project);
@@ -412,16 +324,16 @@ function developerHome(){
   total:sum.total+totals.total,sent:sum.sent+totals.sent,pending:sum.pending+totals.pending,
   unbound:sum.unbound+totals.unbound,excess:sum.excess+totals.excess
  }),{total:0,sent:0,pending:0,unbound:0,excess:0});
- const active=batches.filter(batch=>deliveryFilterStatus(batch)==='active');
+ const unfinished=batches.filter(batch=>!batch.completion);
  const pending=batches.filter(batch=>batch.status==='待审批');
- const soon=date=>dashboardDaysLeft(date,today)<=dashboardFollowupDays;
- const dueProjects=projectsForMember.filter(({project})=>!project.completion&&soon(project.deadline));
- const dueBatches=entries.filter(({project})=>!project.completion&&soon(project.due))
+ const soon=(date,key)=>dashboardDaysLeft(date,today)<=dashboardDeadlineRanges[key];
+ const dueProjects=projectsForMember.filter(({project})=>!project.completion&&soon(project.deadline,'projects'));
+ const dueBatches=entries.filter(({project})=>!project.completion&&soon(project.due,'delivery'))
   .sort((a,b)=>a.project.due.localeCompare(b.project.due));
  const metrics=[
   ['相关项目',projectsForMember.length,'个','我负责或参与的交付项目'],
-  ['传输中',active.length,'批','包含等待传输的批次'],
-  ['待审批',pending.length,'批','等待交付审批'],
+  ['未完成交付',unfinished.length,'个','尚未由项目负责人确认完成'],
+  ['待审批',pending.length,'个','等待交付审批'],
   ['累计已传',formatGb(aggregate.sent),'','当前可见批次的有效上传']
  ];
  return intro('我的工作台',escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today))+
@@ -429,21 +341,16 @@ function developerHome(){
    '<div class="metric"><h3>'+label+'</h3><strong>'+value+(unit?' <span>'+unit+'</span>':'')+'</strong><small>'+note+'</small></div>').join('')+'</section>'+
   '<div class="dashboard-grid">'+
   '<section class="panel dashboard-volume"><div class="head"><h2>项目交付总览</h2></div>'+
-  (projectsForMember.length?projectQuantityProgress(aggregate):'<p class="muted">暂无相关项目。</p>')+'</section>'+
-  '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期项目</h2><small>'+dueProjects.length+' 个</small></div><button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
-  '<p class="muted dashboard-note">未来 5 天内截止及已逾期的未完成项目。</p><div class="dashboard-list-body" role="region" aria-label="临期项目列表" tabindex="0">'+
+  (projectsForMember.length?projectQuantityProgress(aggregate,'相关项目总交付量'):'<p class="muted">暂无相关项目。</p>')+'</section>'+
+  '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期项目</h2><small>'+dueProjects.length+' 个</small></div>'+deadlineRangeControl('projects','临期项目')+'<button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
+  '<p class="muted dashboard-note">含已逾期的未完成项目。</p><div class="dashboard-list-body" role="region" aria-label="临期项目列表" tabindex="0">'+
   (dueProjects.length?dueProjects.map(({project,totals})=>dashboardProjectRow(project,totals,today)).join(''):'<p class="muted">暂无临期项目。</p>')+'</div></section>'+
-  '<section class="panel dashboard-list-card dashboard-latest"><div class="head"><div><h2>临期交付</h2><small>'+dueBatches.length+' 批</small></div><button class="secondary" data-page="delivery" data-view-all>查看全部交付</button></div>'+
-  '<p class="muted dashboard-note">未来 5 天内截止及已逾期的未完成交付。</p><div class="dashboard-list-body" role="region" aria-label="临期交付列表" tabindex="0">'+
+  '<section class="panel dashboard-list-card dashboard-latest"><div class="head"><div><h2>临期交付</h2><small>'+dueBatches.length+' 批</small></div>'+deadlineRangeControl('delivery','临期交付')+'<button class="secondary" data-page="delivery" data-view-all>查看全部交付</button></div>'+
+  '<p class="muted dashboard-note">含已逾期的未完成交付。</p><div class="dashboard-list-body" role="region" aria-label="临期交付列表" tabindex="0">'+
   (dueBatches.length?dueBatches.map(entry=>{
    const days=dashboardDaysLeft(entry.project.due,today);
    return dashboardDeliveryRow(entry,'<small class="'+(days<=deadlineWarningDays?'dashboard-urgent':'muted')+'">'+dashboardDeadlineLabel(days)+'</small>');
   }).join(''):'<p class="muted">暂无临期交付。</p>')+'</div></section>'+dashboardNoticeList(currentDeveloperNotices())+'</div>';
-}
-function myResponsibilities(){
- const person=members[demoDeveloper.member];
- return intro('我的项目职责',person.name+' · '+person.job+' · 开发成员')+
- '<section class="panel"><div class="duty-list">'+memberState.assignments.filter(item=>item.member===demoDeveloper.member).map(item=>assignmentCard(item,false,false)).join('')+'</div></section>';
 }
 function permissionReview(){
  return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+
@@ -464,8 +371,6 @@ function switchDemoAccount(role){
  state.person=role==='developer'?demoDeveloper.person:0;
  state.project=role==='cto'?0:1;
  state.query='';
- memberState.index=role==='developer'?demoDeveloper.member:0;
- memberState.mode='person';
  setDemoRoute(accounts[role].home);
 }
 projects.forEach((batch,index)=>{
@@ -486,13 +391,10 @@ let nextProjectId=1;
 const boardFormSnapshots=new WeakMap();
 function canCreateProject(){return ['cto','developer'].includes(state.role);}
 function transferCandidatesFor(project){
- const assigned=memberState.assignments.filter(item=>item.project===project.id&&item.duty==='transfer'&&!item.batch&&statusOf(item)==='生效中').map(item=>members[item.member].name);
- return [...new Set([project.owner,...(project.candidates||[]),...assigned])].filter(Boolean);
+ return [...new Set([project.owner,...(project.candidates||[])])].filter(Boolean);
 }
-function developerCanSeeProject(project,batch=''){
- if(!project)return false;
- return transferCandidatesFor(project).includes(demoDeveloper.name)||memberState.assignments.some(item=>
-  item.member===demoDeveloper.member&&item.project===project.id&&statusOf(item)==='生效中'&&(!batch||!item.batch||item.batch===batch));
+function developerCanSeeProject(project){
+ return Boolean(project)&&transferCandidatesFor(project).includes(demoDeveloper.name);
 }
 function deliveryApplicationProjects(){
  return memberProjects.filter(project=>project.kind==='delivery'&&(state.role!=='developer'||developerCanSeeProject(project)||projects.some(batch=>
@@ -511,22 +413,6 @@ function demoBoardRecords(project){
 }
 async function fetchDemoBoardManifests(project){
  return demoBoardRecords(project);
-}
-function openMemberProjectForm(){
- if(state.role!=='cto'||state.page!=='members')return;
- openDialog('新建项目','<form class="rule" data-form="new-member-project"><label>项目名称<input name="name" maxlength="80" required></label>'+
- '<label>具体内容<textarea name="content" maxlength="1000" rows="5" required placeholder="填写项目要做的事情和范围"></textarea></label>'+
- '<p class="form-result" role="status"></p><button class="primary">创建项目</button></form>');
-}
-function submitMemberProject(form,record){
- if(state.role!=='cto'||state.page!=='members')return;
- const name=record.name.trim(),content=record.content.trim();
- if(!name||!content){form.querySelector('.form-result').textContent='请填写项目名称和具体内容。';return;}
- const project={id:'project-'+nextProjectId++,kind:null,name,content,batches:[],creation:makeTimelineEvent('创建项目',demoActor(),content,{subject:name})};
- memberProjects.push(project);
- memberState.mode='project';
- memberState.project=project.id;
- closeDialog();setDemoRoute('members');notify('项目已创建');
 }
 function openProjectForm(){
  if(!canCreateProject())return;
@@ -624,7 +510,7 @@ function render(){
  if(!allowedPage(state.page))state.page=accounts[state.role].home;
  if(state.role==='developer'){state.person=demoDeveloper.person;if(!visibleProjects().some(({index})=>index===state.project))state.project=visibleProjects()[0]?.index??0;}
  document.querySelector('#demo-account').value=state.role;
- const views={overview,members:state.role==='developer'?myResponsibilities:membersView,access,projects:projectManagement,delivery,alerts,notifications:notificationPage,'ceo-home':ceoHome,'developer-home':developerHome,'permission-review':permissionReview};
+ const views={overview,access,projects:projectManagement,delivery,alerts,notifications:notificationPage,'ceo-home':ceoHome,'developer-home':developerHome,'permission-review':permissionReview};
  document.querySelector('#crumb').textContent=titles[state.page];
  document.querySelectorAll('nav button').forEach(button=>{button.hidden=!allowedPage(button.dataset.page);if(button.dataset.page===state.page)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
  const badge=document.querySelector('[data-nav-unread]');
@@ -1094,10 +980,10 @@ function projectDeliveryTotals(project,source=projects){
  const sent=batches.reduce((bytes,batch)=>bytes+batchDeliveredBytes(batch),0);
  return {total,bound,sent,pending:Math.max(0,bound-sent),unbound:Math.max(0,total-bound),excess:Math.max(0,bound-total)};
 }
-function quantityProgress(total,segments,excess=0){
+function quantityProgress(total,segments,excess=0,title='目标交付量'){
  const denominator=Math.max(1,total,segments.reduce((sum,segment)=>sum+segment.bytes,0));
  const label=segments.map(segment=>segment.label+' '+formatGb(segment.bytes)).join('，');
- return '<span class="card-progress"><span class="between"><strong>目标交付量</strong><small>'+formatGb(total)+'</small></span>'+
+ return '<span class="card-progress"><span class="between"><strong>'+title+'</strong><small>'+formatGb(total)+'</small></span>'+
   '<span class="progress-summary">'+segments.map(segment=>'<span class="progress-stat"><small class="progress-stat-label">'+segment.label+
    '<i class="'+segment.tone+'" aria-hidden="true"></i></small><strong>'+formatGb(segment.bytes)+'</strong></span>').join('')+'</span>'+
   '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.bytes>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.bytes/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+formatGb(segment.bytes)+'</span></span>').join('')+'</span>'+
@@ -1113,17 +999,19 @@ function deadlineProgress(start,end,complete){
   '<span class="track" role="progressbar" aria-label="截止日期进度" aria-valuenow="'+percent+'" aria-valuemin="0" aria-valuemax="100"><i style="width:'+percent+'%"></i></span>'+
   '<small>'+description+'</small></span>';
 }
-function projectQuantityProgress({total,sent,pending,unbound,excess}){
- return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:pending},{tone:'unbound',label:'待交付',bytes:unbound}],excess);
+function projectQuantityProgress({total,sent,pending,unbound,excess},title){
+ return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:pending},{tone:'unbound',label:'待交付',bytes:unbound}],excess,title);
 }
 function projectProgress(project){
  const totals=projectDeliveryTotals(project);
  return projectQuantityProgress(totals)+deadlineProgress(project.createdOn,project.deadline,Boolean(project.completion));
 }
-function batchProgress(batch){
+function batchQuantityProgress(batch){
  const total=batch.manifest.bytes,sent=batchDeliveredBytes(batch);
- return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:total-sent}])+
-  deadlineProgress(batch.createdOn,batch.due,Boolean(batch.completion));
+ return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:total-sent}]);
+}
+function batchProgress(batch){
+ return batchQuantityProgress(batch)+deadlineProgress(batch.createdOn,batch.due,Boolean(batch.completion));
 }
 function workCard({title,subtitle,badge,target,body,binding=''}){
  return '<button class="work-card panel" '+target+' aria-haspopup="dialog"><span class="work-card-top"><span class="access-icon" aria-hidden="true">▤</span>'+
@@ -1270,7 +1158,7 @@ function openDeliveryDetail(index,{replace=false}={}){
  batchProgress(p)+completionRecord(p)+completionButton('delivery',index,p,getProject(p.projectId))+'<div class="row"><h3>传输计量</h3>'+
  facts([['计量来源',traffic?'批次 AK 的模拟有效上传字节':'等待批次 AK 流量'],['凭据标识',escapeHtml(p.authorization?.id||'未签发')],['已传文件',p.sent+' / '+p.total+' 个'],['最近统计',escapeHtml(traffic?.observedAt||'—')]])+'</div>'+
  deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本交付传输授权</h3>'+credentialGroup(credentials.fields,credentials.canReveal)+facts(transferAuthorizationFacts(p))+'</section>':'')+
- (state.role==='cto'&&getProject(p.projectId)?'<button class="secondary" data-action="delivery-duties">查看项目成员职责</button>':'')+deliveryActions(p),
+ deliveryActions(p),
  {wide:true,replace,refresh:()=>openDeliveryDetail(index,{replace:true}),credentials:credentials.canReveal?credentials.fields:undefined,canReveal:()=>deliveryCredentials(p).canReveal});
 }
 const batchStatusHint={
@@ -1340,7 +1228,7 @@ function deliveryActions(project){
  const actions=['<button class="secondary" data-action="manifest">查看文件清单</button>'];
  if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="decision-approved-text" data-action="approve">审批交付</button>','<button class="decision-rejected-text" data-action="reject-batch">拒绝申请</button>');
  if(canReviseDelivery(project))actions.push('<button data-action="revise-batch">变更清单或目标</button>');
- if(state.role!=='developer'&&['等待传输','传输中'].includes(project.status))actions.push('<button class="duty-revoke" data-action="stop-batch">撤销并请求停传</button>');
+ if(state.role!=='developer'&&['等待传输','传输中'].includes(project.status))actions.push('<button class="transfer-stop" data-action="stop-batch">撤销并请求停传</button>');
  if(canOperateDelivery(project)){
   if(project.status==='等待传输')actions.unshift('<button class="primary" data-action="start-batch">模拟启动传输</button>');
   if(project.status==='传输中')actions.unshift('<button class="primary" data-action="simulate-traffic">模拟新增 AK 流量</button>','<button class="secondary" data-action="finish-batch">模拟完成传输</button>');
@@ -1467,29 +1355,19 @@ function action(button){
  const type=button.dataset.action;
  if(type==='close'){closeDialog();return;}
  if(type==='return-dialog'){returnDialog();return;}
- if(type==='new-project'){if(state.page==='members')openMemberProjectForm();else openProjectForm();return;}
+ if(type==='new-project'){openProjectForm();return;}
  if(type==='fetch-board-manifests'){
   if(state.role==='developer'&&button.form?.dataset.form==='new-delivery')loadBoardManifests(button.form,button);
   return;
  }
  if(processDeliveryAction(type,projects[state.project]))return;
- if(['delivery-duties','assign-duty','check-duty','diff','linked-access','assign','rule','investigation-batch','investigation-finding'].includes(type)&&state.role!=='cto')return;
+ if(['diff','linked-access','assign','rule','investigation-batch','investigation-finding'].includes(type)&&state.role!=='cto')return;
  if(['approve','reject-batch'].includes(type)&&(state.role!=='ceo'||projects[state.project].status!=='待审批'))return;
  if(type==='new-delivery'){
   if(state.role!=='developer')return;
   openDeliveryForm();
   return;
  }
- if(type==='delivery-duties'){
-  const project=getProject(projects[state.project].projectId);
-  if(project){
-   const cards=memberState.assignments.filter(item=>item.project===project.id).map(item=>assignmentCard(item,true,false));
-   openDialog('项目成员职责','<p class="muted">'+escapeHtml(project.name)+'</p><div class="duty-list">'+
-    (cards.join('')||'<p class="muted">暂无职责记录。</p>')+'</div>');
-  }
-  return;
- }
- if(type==='assign-duty'||type==='check-duty'){memberDialog(type);return;}
  if(type==='diff'){showInvestigation(currentInvestigationPeriod());return;}
  if(type==='investigation-batch'){openDeliveryDetail(0);return;}
  if(type==='investigation-finding'){openInvestigationFinding();return;}
@@ -1552,14 +1430,7 @@ document.addEventListener('click',event=>{
   return;
  }
  if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
- if(button.dataset.memberMode){memberState.mode=button.dataset.memberMode;render();app.querySelector('[data-member-mode="'+memberState.mode+'"]').focus();}
- else if(button.dataset.memberIndex!==undefined){memberState.index=Number(button.dataset.memberIndex);render();app.querySelector('[data-member-index="'+memberState.index+'"]').focus();}
- else if(button.dataset.memberProject){memberState.project=button.dataset.memberProject;render();app.querySelector('[data-member-project="'+memberState.project+'"]').focus();}
- else if(button.dataset.revokeDuty){
-  const assignment=memberState.assignments.find(item=>item.id===Number(button.dataset.revokeDuty));
-  openDialog('撤回职责','<form class="rule" data-form="duty-revoke"><p>'+members[assignment.member].name+' · ' +escapeHtml(getProject(assignment.project).name)+' · '+duties[assignment.duty].name+'</p><input name="id" type="hidden" value="'+assignment.id+'"><label>撤回原因<input name="reason" maxlength="120" required></label><p class="form-result" role="status"></p><button class="primary">确认撤回</button></form>');
- }
- else if(button.dataset.page&&allowedPage(button.dataset.page)){
+ if(button.dataset.page&&allowedPage(button.dataset.page)){
   const page=button.dataset.page;
   if(button.hasAttribute('data-view-all')&&workFilterState[page])workFilterState[page]={status:'all',query:''};
   setDemoRoute(page);
@@ -1580,6 +1451,16 @@ app.addEventListener('input',event=>{
  }
 });
 app.addEventListener('change',event=>{
+ const key=event.target.dataset.dashboardDeadline;
+ if(!Object.hasOwn(dashboardDeadlineRanges,key))return;
+ if(!event.target.value||!event.target.checkValidity()){
+  event.target.value=dashboardDeadlineRanges[key];
+  return;
+ }
+ dashboardDeadlineRanges[key]=Number(event.target.value);
+ render();app.querySelector('[data-dashboard-deadline="'+key+'"]').focus({preventScroll:true});
+});
+app.addEventListener('change',event=>{
  if(!event.target.hasAttribute('data-notice-limit'))return;
  const limit=Number(event.target.value);
  if(![3,5,8].includes(limit))return;
@@ -1587,7 +1468,6 @@ app.addEventListener('change',event=>{
  render();app.querySelector('[data-notice-limit]').focus({preventScroll:true});
 });
 app.addEventListener('change',event=>{if(event.target.id==='period'){state.period=event.target.value;render();document.querySelector('#period').focus();}});
-dialog.addEventListener('change',event=>{const form=event.target.form;if(form&&form.dataset.form.startsWith('duty')&&['project','duty'].includes(event.target.name))updateDutyForm(form);});
 dialog.addEventListener('change',event=>{
  const form=event.target.form;
  if(form?.dataset.form==='new-delivery'&&event.target.name==='project'){updateDeliveryAssignees(form);return;}
@@ -1634,12 +1514,10 @@ dialog.addEventListener('submit',event=>{
   return;
  }
  if(event.target.dataset.form==='delivery-approval'){approveDelivery(event.target,record);return;}
- if(event.target.dataset.form==='new-member-project'){submitMemberProject(event.target,record);return;}
  if(event.target.dataset.form==='new-project'){submitProjectForm(event.target,record);return;}
  if(event.target.dataset.form==='new-delivery'){submitDeliveryForm(event.target,record);return;}
  if(event.target.dataset.form==='account-request'){submitAccountRequest(event.target,record);return;}
  if(event.target.dataset.form==='account-review'){submitAccountReview(event.target,record);return;}
- if(event.target.dataset.form.startsWith('duty')){submitMemberForm(event.target,record);return;}
  state.rules.push(record);notify('模拟告警规则已保存');
  closeDialog();render();
 });

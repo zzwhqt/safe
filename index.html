@@ -7,7 +7,7 @@
 <style>
 :root{color-scheme:light dark;--bg-grouped:#f3f5f9;--panel:#fff;--label:#152239;--muted:#546279;--line:#e0e6ef;--accent:#1451aa;--wash:#e9f1ff;--warn:#914008;--warn-bg:#fff2e4;--good:#14614d;--good-bg:#e5f5ef;--blue:#3574db;--white:#fff}
 @media(prefers-color-scheme:dark){:root{--bg-grouped:#111722;--panel:#1b2331;--label:#eef4ff;--muted:#aab9ce;--line:#374359;--accent:#adc9ff;--wash:#273c61;--warn:#ffbd85;--warn-bg:#422e23;--good:#9ce1c6;--good-bg:#253c37;--blue:#79aaff}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg-grouped);color:var(--label);font:1rem/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:3px}button{min-height:44px;border:0;background:none;border-radius:10px;padding:8px 12px;text-align:left}button:hover{background:var(--wash)}button.primary{background:#1451aa;color:var(--white);text-align:center;padding-inline:16px}button.primary:hover{background:#103f85}button.secondary{background:var(--wash);color:var(--accent);font-weight:650}input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:8px 12px}input::placeholder{color:var(--muted)}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.15;letter-spacing:-.045em}h2{font-size:1.15rem}h3{font-size:1rem}.muted,small{color:var(--muted)}small,.meta{font-size:.8125rem}.mono{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.shell{min-height:100vh;display:grid;grid-template-columns:219px minmax(0,1fr)}aside{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);padding:27px 15px;display:flex;flex-direction:column;gap:32px;background:var(--panel)}.brand{display:flex;align-items:center;gap:10px;padding:0 7px;font-weight:750;white-space:nowrap}.brand-mark{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#1451aa;color:var(--white);font-size:1.1rem}nav{display:grid;gap:5px}nav button{display:flex;align-items:center;gap:11px;color:var(--muted);font-weight:650;white-space:nowrap}nav button[aria-current=page]{background:var(--wash);color:var(--accent)}nav .symbol{width:20px;text-align:center;font-size:1.15rem}aside .foot{margin-top:auto;padding-inline:8px}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px;border-bottom:1px solid var(--line);padding:8px clamp(16px,4vw,48px);background:var(--panel)}main{width:100%;min-width:0;padding:34px clamp(16px,3vw,64px) 44px}.intro{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:24px}.intro p{margin-top:8px}.chip{display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;background:var(--wash);color:var(--accent);font-size:.8125rem;font-weight:650;white-space:nowrap}.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.good{background:var(--good-bg);color:var(--good)}.panel,.metric{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:17px}.panel{padding:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}.metric{padding:17px 19px;min-height:136px}.metric strong{display:block;margin:3px 0;font-size:2.2rem;line-height:1.15;letter-spacing:-.055em;font-variant-numeric:tabular-nums}.metric strong span{font-size:1rem;letter-spacing:0}.metric.signal{background:var(--warn-bg);color:var(--warn)}.metric.signal small{color:var(--warn)}.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(255px,1fr);gap:15px}.stack{display:grid;gap:15px;align-content:start}.head,.between{display:flex;align-items:center;justify-content:space-between;gap:12px}.head{margin-bottom:16px}.split{display:grid;grid-template-columns:minmax(215px,.7fr) minmax(0,1.65fr);gap:15px}.list{display:grid;gap:5px}.pick{width:100%;display:flex;align-items:center;gap:10px}.pick[aria-pressed=true]{background:var(--wash);color:var(--accent)}.avatar{width:35px;height:35px;flex:none;display:grid;place-items:center;background:var(--wash);color:var(--accent);border-radius:10px;font-weight:750}.pick span:last-child{min-width:0}.pick small{display:block}.row{padding:12px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.row p{margin:3px 0}.track{height:9px;border-radius:9px;background:var(--line);overflow:hidden;margin:9px 0 6px}.track i{display:block;height:100%;background:var(--blue);border-radius:9px}.comparison{display:flex;height:18px;border-radius:6px;overflow:hidden;margin:16px 0 7px;background:#d87a31}.comparison i{background:var(--blue);height:100%;display:block}.trend{height:157px;margin:10px 0 3px;display:flex;gap:10px;align-items:end;border-bottom:1px solid var(--line);padding-bottom:5px}.col{height:100%;min-width:0;flex:1;display:flex;align-items:end}.col i{display:block;width:100%;border-radius:6px 6px 0 0;background:var(--wash);border:1px solid var(--line);border-bottom:0}.col:last-child i{background:var(--blue)}.axis{display:flex;justify-content:space-between;gap:5px}.warning{border-left:3px solid #d87a31;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:0 9px 9px 0}.actions{display:flex;gap:8px;flex-wrap:wrap}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.facts dt{font-size:.8125rem;color:var(--muted)}.facts dd{margin:2px 0 0;overflow-wrap:anywhere}.branch{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}.branch summary{cursor:pointer;min-height:44px;padding:10px 12px}.branch-body{padding:0 12px 12px}.rule{display:grid;gap:12px}.rule label{display:grid;gap:4px}.section-space{margin-top:15px}dialog{max-width:min(520px,calc(100vw - 24px));width:100%;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--label);padding:0}dialog::backdrop{background:#11182766}.toast{position:fixed;bottom:24px;right:24px;padding:12px 16px;border-radius:12px;background:var(--panel);color:var(--label);border:1px solid var(--line);z-index:4}.toast:empty{display:none}
+*{box-sizing:border-box}body{margin:0;background:var(--bg-grouped);color:var(--label);font:1rem/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:3px}button{min-height:44px;border:0;background:none;border-radius:10px;padding:8px 12px;text-align:left}button:hover{background:var(--wash)}button.primary{background:#1451aa;color:var(--white);text-align:center;padding-inline:16px}button.primary:hover{background:#103f85}button.secondary{background:var(--wash);color:var(--accent);font-weight:650}input,select{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:8px 12px}input::placeholder{color:var(--muted)}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.9rem,4vw,2.7rem);line-height:1.15;letter-spacing:-.045em}h2{font-size:1.15rem}h3{font-size:1rem}.muted,small{color:var(--muted)}small,.meta{font-size:.8125rem}.mono{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.shell{min-height:100vh;display:grid;grid-template-columns:219px minmax(0,1fr)}aside{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);padding:27px 15px;display:flex;flex-direction:column;gap:32px;background:var(--panel)}.brand{display:flex;align-items:center;gap:10px;padding:0 7px;font-weight:750;white-space:nowrap}.brand-mark{display:grid;place-items:center;width:35px;height:35px;border-radius:10px;background:#1451aa;color:var(--white);font-size:1.1rem}nav{display:grid;gap:5px}nav button{display:flex;align-items:center;gap:11px;color:var(--muted);font-weight:650;white-space:nowrap}nav button[aria-current=page]{background:var(--wash);color:var(--accent)}nav .symbol{width:20px;text-align:center;font-size:1.15rem}aside .foot{margin-top:auto;padding-inline:8px}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:64px;border-bottom:1px solid var(--line);padding:8px clamp(16px,4vw,48px);background:var(--panel)}main{--page-gutter:clamp(16px,3vw,64px);width:100%;min-width:0;padding:34px var(--page-gutter) 44px}.intro{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:24px}.intro p{margin-top:8px}.chip{display:inline-flex;align-items:center;border-radius:999px;padding:3px 10px;background:var(--wash);color:var(--accent);font-size:.8125rem;font-weight:650;white-space:nowrap}.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.good{background:var(--good-bg);color:var(--good)}.panel,.metric{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:17px}.panel{padding:20px}.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}.metric{padding:17px 19px;min-height:136px}.metric strong{display:block;margin:3px 0;font-size:2.2rem;line-height:1.15;letter-spacing:-.055em;font-variant-numeric:tabular-nums}.metric strong span{font-size:1rem;letter-spacing:0}.metric.signal{background:var(--warn-bg);color:var(--warn)}.metric.signal small{color:var(--warn)}.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(255px,1fr);gap:15px}.stack{display:grid;gap:15px;align-content:start}.head,.between{display:flex;align-items:center;justify-content:space-between;gap:12px}.head{margin-bottom:16px}.split{display:grid;grid-template-columns:minmax(215px,.7fr) minmax(0,1.65fr);gap:15px}.list{display:grid;gap:5px}.pick{width:100%;display:flex;align-items:center;gap:10px}.pick[aria-pressed=true]{background:var(--wash);color:var(--accent)}.avatar{width:35px;height:35px;flex:none;display:grid;place-items:center;background:var(--wash);color:var(--accent);border-radius:10px;font-weight:750}.pick span:last-child{min-width:0}.pick small{display:block}.row{padding:12px 0;border-bottom:1px solid var(--line)}.row:last-child{border-bottom:0}.row p{margin:3px 0}.track{height:9px;border-radius:9px;background:var(--line);overflow:hidden;margin:9px 0 6px}.track i{display:block;height:100%;background:var(--blue);border-radius:9px}.comparison{display:flex;height:18px;border-radius:6px;overflow:hidden;margin:16px 0 7px;background:#d87a31}.comparison i{background:var(--blue);height:100%;display:block}.trend{height:157px;margin:10px 0 3px;display:flex;gap:10px;align-items:end;border-bottom:1px solid var(--line);padding-bottom:5px}.col{height:100%;min-width:0;flex:1;display:flex;align-items:end}.col i{display:block;width:100%;border-radius:6px 6px 0 0;background:var(--wash);border:1px solid var(--line);border-bottom:0}.col:last-child i{background:var(--blue)}.axis{display:flex;justify-content:space-between;gap:5px}.warning{border-left:3px solid #d87a31;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:0 9px 9px 0}.actions{display:flex;gap:8px;flex-wrap:wrap}.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.facts dt{font-size:.8125rem;color:var(--muted)}.facts dd{margin:2px 0 0;overflow-wrap:anywhere}.branch{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}.branch summary{cursor:pointer;min-height:44px;padding:10px 12px}.branch-body{padding:0 12px 12px}.rule{display:grid;gap:12px}.rule label{display:grid;gap:4px}.section-space{margin-top:15px}dialog{max-width:min(520px,calc(100vw - 24px));width:100%;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--label);padding:0}dialog::backdrop{background:#11182766}.toast{position:fixed;bottom:24px;right:24px;padding:12px 16px;border-radius:12px;background:var(--panel);color:var(--label);border:1px solid var(--line);z-index:4}.toast:empty{display:none}
 @media(max-width:920px){.shell{grid-template-columns:175px minmax(0,1fr)}.grid{grid-template-columns:1fr}aside{padding-inline:10px}}
 @media(max-width:720px){.shell{display:block}aside{position:fixed;inset:auto 0 0;width:100%;height:auto;border:0;border-top:1px solid var(--line);z-index:3;padding:4px 5px max(5px,env(safe-area-inset-bottom))}aside .brand,aside .foot{display:none}nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:1px}nav button{justify-content:center;font-size:.8125rem;gap:3px;flex-direction:column;padding:3px;min-width:0;text-align:center}nav .symbol{font-size:1rem}main{padding-bottom:95px;padding-top:24px}.split{grid-template-columns:1fr}.toast{bottom:76px;left:12px;right:12px}.metric{padding:11px;min-height:110px}.metric strong{font-size:1.65rem}.metric h3{font-size:.8rem}.metric small{font-size:.75rem}.panel{padding:15px}.intro{align-items:start;flex-direction:column}.toolbar{min-height:54px}.metrics{gap:6px}.axis small:nth-child(even){display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
@@ -66,9 +66,9 @@ dialog.dialog-notice .notice-actions{display:flex;justify-content:flex-end;margi
 button.decision-approved-text,button.decision-rejected-text{background:color-mix(in srgb,currentColor 12%,var(--panel));padding-inline:16px;font-weight:650}
 button.decision-approved-text:hover,button.decision-rejected-text:hover{background:color-mix(in srgb,currentColor 20%,var(--panel))}
 .delivery-status-text{font-size:.8125rem}.chip.approve{background:color-mix(in srgb,var(--good) 16%,var(--panel));color:var(--good)}.chip.reject{background:color-mix(in srgb,var(--danger) 14%,var(--panel));color:var(--danger)}
-.dashboard-layout,.dashboard-metrics{display:grid;gap:14px}
-.dashboard-layout{grid-template-columns:minmax(0,1fr)}
-.dashboard-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));justify-items:center}
+.dashboard-layout,.dashboard-metrics,.dashboard-grid{display:grid;gap:14px}
+.dashboard-layout{--dashboard-metric-size:clamp(156px,13vw,176px);grid-template-columns:minmax(0,1fr) var(--dashboard-metric-size)}
+.dashboard-metrics{grid-column:2;grid-row:1;grid-template-columns:minmax(0,1fr);justify-items:center;align-content:space-between}
 .dashboard-completion-count{position:relative}
 .dashboard-card-ring{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:7;pointer-events:none}
 .dashboard-card-ring circle{cx:50%;cy:50%;r:calc(50% - 3.5px)}
@@ -76,15 +76,22 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-ring-completed{stroke:#38976a;stroke-linecap:round;transform:rotate(-90deg);transform-origin:center}
 .dashboard-exceptions{color:var(--label);border:1px solid var(--line)}
 .dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
-.dashboard-metrics .metric{width:min(100%,176px);aspect-ratio:1;min-height:0;padding:16px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.dashboard-metrics .metric{width:min(100%,var(--dashboard-metric-size));aspect-ratio:1;min-height:0;padding:16px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dashboard-metrics .metric h3,.dashboard-metric-label{font-size:.8125rem;font-weight:700}
 .dashboard-metrics .metric strong{font-size:1.8rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-metrics button.metric:hover{background:var(--wash)}
-.dashboard-layout .deadline-lane{margin-bottom:0}
+.dashboard-grid{grid-column:1;grid-row:1;grid-template-columns:repeat(3,minmax(0,1fr));align-content:space-between;align-items:stretch}
+.dashboard-volume,.dashboard-grid .deadline-lane{grid-column:1 / -1}
+.dashboard-grid .deadline-lane{margin-bottom:0}
+.dashboard-list-card{display:flex;flex-direction:column;height:clamp(24rem,43vh,38rem)}
+.dashboard-list-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px 5px}
+.dashboard-list-body:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:6px}
 .dashboard-section-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dashboard-section-actions select{width:auto;min-height:34px;font-size:.8125rem}
 nav [data-page="notifications"]{position:relative}
 .nav-unread-count{display:inline-grid;min-width:1.35rem;height:1.35rem;padding:0 4px;place-items:center;margin-left:auto;border-radius:999px;background:#b82137;color:#fff;font-size:.69rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
 @media(max-width:720px){.nav-unread-count{position:absolute;inset:0 1px auto auto}}
+.dashboard-grid .panel{min-width:0}.dashboard-grid .head{flex-wrap:wrap;gap:6px}.dashboard-grid .head button{min-height:34px;font-size:.8125rem}
 .panel.dashboard-volume{display:grid;grid-template-columns:max-content max-content 1fr;align-items:center;gap:5px clamp(12px,2vw,28px);padding:10px 14px;overflow-x:auto;white-space:nowrap}
 .dashboard-volume .head{margin:0;gap:12px}
 .dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
@@ -97,16 +104,23 @@ nav [data-page="notifications"]{position:relative}
 .dashboard-volume .quantity-heading{justify-content:flex-start;align-items:baseline;gap:8px}
 .dashboard-volume .quantity-heading strong{font-size:clamp(.875rem,1.2vw,1.0625rem)}
 .dashboard-volume .quantity-heading small{color:var(--label);font-size:clamp(1rem,1.55vw,1.375rem);font-weight:700;font-variant-numeric:tabular-nums}
+.dashboard-note{font-size:.8125rem;margin:0 0 8px}
 .dashboard-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;width:100%;padding:10px 4px;border-bottom:1px solid var(--line);border-radius:8px 8px 0}
 .dashboard-row:last-child{border-bottom:0}.dashboard-row-main,.dashboard-row-end{display:grid;gap:2px;min-width:0}
 .dashboard-row-main strong,.dashboard-row-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dashboard-row-main .binding-line{margin:2px 0 0}.dashboard-row-end{justify-items:end;text-align:right}.dashboard-row-end small{white-space:nowrap}
 .dashboard-row .access-chevron{grid-column:3;grid-row:1}
+.dashboard-project-progress{grid-column:1 / -1;display:grid;gap:3px}
+.dashboard-project-progress .track{height:6px}.dashboard-project-progress small{font-variant-numeric:tabular-nums}
 .dashboard-notice strong.urgent{color:var(--danger)}.dashboard-notice strong.pending{color:var(--warn)}
 .dashboard-notice[data-read] .dashboard-row-main strong{color:var(--muted)}
 .dashboard-notice[data-read] .dashboard-unread-dot{color:var(--muted);font-weight:400}
 .dashboard-unread-dot{color:var(--accent);font-weight:650}.dashboard-notifications button:disabled{opacity:.55;cursor:default}
 
+@media(max-width:1260px){.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid .dashboard-notifications{grid-column:1 / -1}}
+@media(min-width:901px){.dashboard-layout{--dashboard-side-gap:calc(var(--page-gutter) / 2);column-gap:var(--dashboard-side-gap);margin-inline-end:calc(-1 * var(--dashboard-side-gap))}}
+@media(max-width:900px){.dashboard-layout{grid-template-columns:minmax(0,1fr)}.dashboard-metrics,.dashboard-grid{grid-area:auto}.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.dashboard-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
 .credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
 .credential-fields{flex:1;min-width:0;margin:0}.credential-fields dd{overflow-wrap:anywhere}
@@ -274,6 +288,8 @@ function ceoHome(){
  '<div class="grid"><section class="panel"><div class="head"><h2>待我审批</h2></div>'+deliveryRows(pending)+'</section><section class="panel"><div class="head"><h2>所有交付</h2></div>'+deliveryRows(entries)+'</section></div>';
 }
 const dashboardFollowupDays=5;
+const dashboardDeadlineRanges={projects:3,delivery:3};
+const dashboardDeadlineOptions=[[2,'2日内'],[3,'三日内'],[5,'五日内'],[7,'一周内'],[30,'一月内']];
 function dashboardDate(date){
  return '<time datetime="'+escapeHtml(date)+'">'+escapeHtml(date.slice(5).replace('-',' 月 ')+' 日')+'</time>';
 }
@@ -299,6 +315,23 @@ function dashboardDeadlineLabel(days,date){
  if(days<0)return '已逾期 '+Math.abs(days)+' 天';
  if(date&&serverNow()>deadlineAt(date))return '已逾期';
  return days===0?'今天截止':days+' 天后截止';
+}
+function dashboardDeliveryRow({project:batch,index},caption){
+ return '<button class="dashboard-row" data-open-project="'+index+'" aria-haspopup="dialog"><span class="dashboard-row-main">'+
+  '<strong>'+escapeHtml(batch.title)+'</strong><small>'+escapeHtml(batch.name)+' · '+escapeHtml(batch.batch)+'</small>'+
+  bindingLine(boundBatchName(batch))+'</span><span class="dashboard-row-end">'+deliveryStatusLabel(batch.status)+caption+'</span>'+
+  '<span class="access-chevron" aria-hidden="true">›</span><span class="dashboard-project-progress">'+
+  batchQuantityProgress(batch)+'</span></button>';
+}
+function dashboardProjectRow(project,totals,today){
+ const percent=Math.round(totals.sent/totals.total*100);
+ const remaining=dashboardDaysLeft(project.deadline,today);
+ const dateClass=deadlineTone(remaining,project.completion);
+ return '<button class="dashboard-row dashboard-project" data-project-card="'+escapeHtml(project.id)+'" aria-haspopup="dialog"><span class="dashboard-row-main">'+
+  '<strong>'+escapeHtml(project.name)+'</strong><small>'+escapeHtml(project.customer)+' · 负责人 '+escapeHtml(project.owner)+'</small></span>'+
+  '<span class="dashboard-row-end"><strong>'+percent+'%</strong><small class="'+dateClass+'">'+deadlineTimeMarkup(project.deadline)+' · '+dashboardDeadlineLabel(remaining,project.deadline)+'</small></span>'+
+  '<span class="access-chevron" aria-hidden="true">›</span><span class="dashboard-project-progress">'+
+  progress(Math.min(totals.sent,totals.total),totals.total)+'<small>已传 '+formatGb(totals.sent)+' / '+formatGb(totals.total)+'</small></span></button>';
 }
 const readDashboardNotices=new Set(),deletedDashboardNotices=new Set();
 const noticeStateKey=id=>currentAccountId()+':'+id;
@@ -353,36 +386,49 @@ function currentDeveloperNotices(){
  return dashboardNotifications(entries,related,state.grants.filter(grant=>grant.person===demoDeveloper().person),beijingDate());
 }
 let notificationVisitOrder;
+let dashboardNoticeLimit=5;
 function notificationPage(){
- return intro('通知','查看审批结果、截止提醒和交付状态。')+dashboardNoticeList(currentDeveloperNotices());
+ return intro('通知','查看审批结果、截止提醒和交付状态。')+dashboardNoticeList(currentDeveloperNotices(),true);
 }
-function dashboardNoticeList(notices){
- const unread=notices.filter(isUnreadDashboardNotice);
- const read=notices.filter(notice=>!isUnreadDashboardNotice(notice));
- const ranked=[...unread,...read];
- notificationVisitOrder??=[];
- const byId=new Map(ranked.map(notice=>[notice.id,notice]));
- const previousOrder=new Set(notificationVisitOrder);
- notificationVisitOrder.push(...ranked.filter(notice=>!previousOrder.has(notice.id)).map(notice=>notice.id));
- const shown=notificationVisitOrder.map(id=>byId.get(id)).filter(Boolean);
- const controls='<button class="secondary" data-notices-read-all '+(unread.length?'':'disabled')+'>全部标为已读</button>'+
-  '<button class="secondary" data-notices-delete-read '+(read.length?'':'disabled')+'>删除全部已读</button>';
- return '<section class="panel dashboard-notifications"><div class="head"><div><h2>通知</h2><small aria-live="polite" data-dashboard-unread="'+
+function dashboardNoticeList(notices,full=false){
+ const unread=notices.filter(notice=>!readDashboardNotices.has(noticeStateKey(notice.id)));
+ const read=notices.filter(notice=>readDashboardNotices.has(noticeStateKey(notice.id)));
+ let shown=unread.slice(0,dashboardNoticeLimit);
+ if(full){
+  const ranked=[...unread,...read];
+  notificationVisitOrder??=[];
+  const byId=new Map(ranked.map(notice=>[notice.id,notice]));
+  const previousOrder=new Set(notificationVisitOrder);
+  notificationVisitOrder.push(...ranked.filter(notice=>!previousOrder.has(notice.id)).map(notice=>notice.id));
+  shown=notificationVisitOrder.map(id=>byId.get(id)).filter(Boolean);
+ }
+ const controls=full?'<button class="secondary" data-notices-read-all '+(unread.length?'':'disabled')+'>全部标为已读</button>'+
+  '<button class="secondary" data-notices-delete-read '+(read.length?'':'disabled')+'>删除全部已读</button>':
+  '<select aria-label="首页通知展示条数" data-notice-limit>'+[3,5,8].map(limit=>
+   '<option value="'+limit+'" '+(limit===dashboardNoticeLimit?'selected':'')+'>显示 '+limit+' 条</option>').join('')+'</select>'+
+  '<button class="secondary" data-page="notifications">查看全部</button>';
+ return '<section class="panel dashboard-notifications'+(full?'':' dashboard-list-card')+'"><div class="head"><div><h2>'+(full?'通知':'未读通知')+'</h2><small aria-live="polite" data-dashboard-unread="'+
   unread.length+'">未读 '+unread.length+' 条</small></div><div class="dashboard-section-actions">'+controls+'</div></div>'+
+  (full?'':'<div class="dashboard-list-body" role="region" aria-label="首页未读通知" tabindex="0">')+
   (shown.length?shown.map(notice=>{
    const destination=notice.target==='project'?' data-project-card="'+escapeHtml(notice.key)+'"':
     notice.target==='delivery'?' data-open-project="'+notice.key+'"':' data-page="access" data-notice-request="'+notice.key+'"';
-   const isUnread=isUnreadDashboardNotice(notice);
+   const isUnread=!readDashboardNotices.has(noticeStateKey(notice.id));
    return '<button class="dashboard-row dashboard-notice" data-dashboard-notice="'+escapeHtml(notice.id)+'"'+(isUnread?' data-unread':' data-read')+destination+
     (notice.target==='permission'?'':' aria-haspopup="dialog"')+'>'+
     '<span class="dashboard-row-main"><strong class="'+notice.tone+'">'+escapeHtml(notice.caption)+'</strong><small>'+escapeHtml(notice.title)+'</small></span>'+
     '<span class="dashboard-row-end">'+'<small class="dashboard-unread-dot">'+(isUnread?'未读':'已读')+'</small>'+
     (notice.deadline?'<small>'+deadlineTimeMarkup(notice.deadline)+'</small>':notice.at?'<small>'+dashboardDate(beijingDate(notice.at))+'</small>':'')+'</span><span class="access-chevron" aria-hidden="true">›</span></button>';
-  }).join(''):'<p class="muted">暂无通知。</p>')+'</section>';
+  }).join(''):'<p class="muted">'+(full?'暂无通知。':'暂无未读通知。')+'</p>')+(full?'':'</div>')+'</section>';
 }
 function developerDashboardProjects(){
  return deliveryApplicationProjects().map(project=>({project,totals:projectDeliveryTotals(project)}))
   .sort((a,b)=>Number(Boolean(a.project.completion))-Number(Boolean(b.project.completion))||deadlineAt(a.project.deadline)-deadlineAt(b.project.deadline));
+}
+function deadlineRangeControl(key,label){
+ return '<div class="dashboard-section-actions"><select aria-label="'+label+'日期范围" data-dashboard-deadline="'+key+'">'+
+  dashboardDeadlineOptions.map(([days,text])=>'<option value="'+days+'" '+(days===dashboardDeadlineRanges[key]?'selected':'')+'>'+text+'</option>').join('')+
+  '</select></div>';
 }
 const dashboardOverviewOptions={today:'今天',yesterday:'昨天',week:'一周内',month:'一月内',quarter:'三月内',year:'一年内'};
 let dashboardOverviewRange='week';
@@ -440,7 +486,7 @@ function dashboardCompletionCard(label,items,deadlineKey,today){
   (ratio?'<circle class="dashboard-ring-completed" pathLength="100" stroke-dasharray="'+ratio+' 100"/>':'')+
   '</svg><h3>'+label+'</h3><strong>'+completed+' / '+nearby.length+'</strong><small>完成 / 总量</small></div>';
 }
-function dashboardHighlights(related,entries,today,unread){
+function dashboardHighlights(related,entries,today){
  const actor=demoDeveloper();
  const pending=entries.filter(({project:batch})=>batch.status==='待审批'&&(batch.requesterAccount?batch.requesterAccount===actor.account:batch.requester===actor.name)).length;
  const exceptions=dashboardExceptions(related,entries).length;
@@ -449,15 +495,28 @@ function dashboardHighlights(related,entries,today,unread){
   dashboardCompletionCard('前后 7 日相关交付',entries,'due',today)+
   '<button type="button" class="metric" data-page="delivery" data-work-status="approval"><span class="dashboard-metric-label">我提交的待审批</span><strong>'+pending+' <span>笔</span></strong></button>'+
   '<button type="button" class="metric dashboard-exceptions" data-action="dashboard-exceptions" aria-haspopup="dialog">'+
-  '<h3><span class="dashboard-exception-icon" aria-hidden="true">!</span> 异常项</h3><strong>'+exceptions+' <span>项</span></strong></button>'+
-  '<button type="button" class="metric" data-page="notifications"><span class="dashboard-metric-label">未读通知</span><strong>'+unread+' <span>条</span></strong></button></section>';
+  '<h3><span class="dashboard-exception-icon" aria-hidden="true">!</span> 异常项</h3><strong>'+exceptions+' <span>项</span></strong></button></section>';
 }
-function developerHome(unread){
+function developerHome(){
  const {name,job}=demoDeveloper();
  const today=beijingDate(),entries=visibleProjects(),projectsForMember=developerDashboardProjects();
- return intro('我的工作台',escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today))+
-  '<div class="dashboard-layout">'+dashboardOverview(projectsForMember,today)+deadlineLane('developer-home')+
-  dashboardHighlights(projectsForMember,entries,today,unread)+'</div>';
+ const soon=(date,key)=>dashboardDaysLeft(date,today)<=dashboardDeadlineRanges[key];
+ const dueProjects=projectsForMember.filter(({project})=>!project.completion&&soon(project.deadline,'projects'));
+ const dueBatches=entries.filter(({project})=>deliveryNeedsWork(project)&&soon(project.due,'delivery'))
+  .sort((a,b)=>deadlineAt(a.project.due)-deadlineAt(b.project.due));
+ return '<p class="muted dashboard-note">'+escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today)+'</p>'+
+  '<div class="dashboard-layout">'+dashboardHighlights(projectsForMember,entries,today)+'<div class="dashboard-grid">'+
+  dashboardOverview(projectsForMember,today)+
+  deadlineLane('developer-home')+
+  '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期项目</h2><small>'+dueProjects.length+' 个</small></div>'+deadlineRangeControl('projects','临期项目')+'<button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
+  '<p class="muted dashboard-note">含已逾期的未完成项目。</p><div class="dashboard-list-body" role="region" aria-label="临期项目列表" tabindex="0">'+
+  (dueProjects.length?dueProjects.map(({project,totals})=>dashboardProjectRow(project,totals,today)).join(''):'<p class="muted">暂无临期项目。</p>')+'</div></section>'+
+  '<section class="panel dashboard-list-card dashboard-latest"><div class="head"><div><h2>临期交付</h2><small>'+dueBatches.length+' 批</small></div>'+deadlineRangeControl('delivery','临期交付')+'<button class="secondary" data-page="delivery" data-view-all>查看全部交付</button></div>'+
+  '<p class="muted dashboard-note">含已逾期的未完成交付。</p><div class="dashboard-list-body" role="region" aria-label="临期交付列表" tabindex="0">'+
+  (dueBatches.length?dueBatches.map(entry=>{
+   const days=dashboardDaysLeft(entry.project.due,today);
+   return dashboardDeliveryRow(entry,'<small class="'+deadlineTone(days)+'">'+deadlineTimeMarkup(entry.project.due)+' · '+dashboardDeadlineLabel(days,entry.project.due)+'</small>');
+  }).join(''):'<p class="muted">暂无临期交付。</p>')+'</div></section>'+dashboardNoticeList(currentDeveloperNotices())+'</div></div>';
 }
 function permissionReview(){
  return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+
@@ -702,7 +761,7 @@ function render(){
  if(!allowedPage(state.page))state.page=accounts[state.role].home;
  if(state.role==='developer'){state.person=demoDeveloper().person;if(!visibleProjects().some(({index})=>index===state.project))state.project=visibleProjects()[0]?.index??0;}
  document.querySelector('#demo-account').value=state.role==='developer'&&state.developerAccount==='lin.xiao'?'developer-lin':state.role;
- const views={overview,access,projects:projectManagement,delivery,alerts,notifications:notificationPage,'ceo-home':ceoHome,'developer-home':()=>developerHome(unread),'permission-review':permissionReview};
+ const views={overview,access,projects:projectManagement,delivery,alerts,notifications:notificationPage,'ceo-home':ceoHome,'developer-home':developerHome,'permission-review':permissionReview};
  document.querySelector('#crumb').textContent=titles[state.page];
  document.querySelectorAll('nav button').forEach(button=>{button.hidden=!allowedPage(button.dataset.page);if(button.dataset.page===state.page)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
  const badge=document.querySelector('[data-nav-unread]');
@@ -712,10 +771,12 @@ function render(){
  badge.parentElement.setAttribute('aria-label',unread?'通知，'+unread+' 条未读':'通知');
  const previousLane=app.querySelector('[data-deadline-lane="'+state.page+'"]');
  const previousTrack=previousLane?.querySelector('.deadline-lane-track');
+ const previousScroll=previousTrack?[previousTrack.scrollLeft,previousTrack.scrollTop]:null;
+ const resetToToday=dialog.open&&dialog.dataset.sourceLane===state.page;
  app.innerHTML=views[state.page]();
  const lane=app.querySelector('[data-deadline-lane]');
  if(lane){
-  if(previousTrack)lane.querySelector('.deadline-lane-track').scrollTo(previousTrack.scrollLeft,previousTrack.scrollTop);
+  if(previousScroll&&!resetToToday)lane.querySelector('.deadline-lane-track').scrollTo(...previousScroll);
   else positionDeadlineLane(lane);
  }
 }
@@ -750,6 +811,7 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
  dialog.querySelector('#dialog-title').focus({preventScroll:true});
 }
 function closeDialog(){
+ delete dialog.dataset.sourceLane;
  maskDialogCredentials();
  dialogHistory.length=0;
  dialogView=null;
@@ -1286,7 +1348,7 @@ function batchHourProgress(batch){
  return quantityProgress(total,[{tone:'delivered',label:'已传',value:sent},{tone:'inflight',label:'交付中',value:batch.authorization&&deliveryNeedsWork(batch)?Math.max(0,total-sent):0}],Math.max(0,sent-total),'交付工时',formatHours);
 }
 function batchProgress(batch){
- return batchQuantityProgress(batch)+batchHourProgress(batch)+deadlineSummary(batch.due,batch.completion);
+ return (batch.status==='待审批'?'':batchQuantityProgress(batch)+batchHourProgress(batch))+deadlineSummary(batch.due,batch.completion);
 }
 function workCard({title,subtitle,badge,target,body,binding='',note=''}){
  return '<button class="work-card panel" '+target+' aria-haspopup="dialog"><span class="work-card-top"><span class="access-icon" aria-hidden="true">▤</span>'+
@@ -1365,7 +1427,7 @@ function deadlineLane(page){
  const isProject=page==='projects';
  const entries=isProject?deliveryApplicationProjects().map(project=>({
   date:project.deadline,title:project.name,completed:project.completion,target:'data-project-card="'+escapeHtml(project.id)+'"'
- })):visibleProjects().map(({project,index})=>({
+ })):visibleProjects().filter(({project})=>!['待审批','已撤回','已拒绝'].includes(project.status)).map(({project,index})=>({
   date:project.due,title:project.title,completed:project.completion,progress:laneHourProgress(project),target:'data-open-project="'+index+'"'
  }));
  const dates=new Map();
@@ -1409,7 +1471,7 @@ function positionDeadlineLane(lane){
  const track=lane.querySelector('.deadline-lane-track');
  const today=lane.querySelector('[data-lane-today]');
  if(!track||!today)return;
- track.scrollLeft+=today.getBoundingClientRect().left-track.getBoundingClientRect().left;
+ track.scrollTo(track.scrollLeft+today.getBoundingClientRect().left-track.getBoundingClientRect().left,0);
 }
 function projectManagement(){
  return intro('项目管理',state.role==='developer'?'查看参与的交付项目、计划数据量和项目截止日期。':'查看交付项目的计划数据量、已传量和总体期限。',
@@ -1979,6 +2041,7 @@ document.addEventListener('click',event=>{
   render();
  }
  if(button.dataset.completeKind){openCompletionForm(button.dataset.completeKind,button.dataset.completeId);return;}
+ if(button.classList.contains('deadline-lane-entry'))dialog.dataset.sourceLane=state.page;
  if(button.dataset.projectCard){openProjectDetail(button.dataset.projectCard);return;}
  if(button.dataset.openProject!==undefined){
   const index=Number(button.dataset.openProject);
@@ -1988,7 +2051,7 @@ document.addEventListener('click',event=>{
  if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
  if(button.dataset.page&&allowedPage(button.dataset.page)){
   const page=button.dataset.page;
-  const status=button.dataset.workStatus;
+  const status=button.dataset.workStatus??(button.hasAttribute('data-view-all')?'all':null);
   if(workFilters[page]?.buttons.some(([key])=>key===status))workFilterState[page]={status,query:''};
   setDemoRoute(page);
   if(page==='access'&&button.dataset.noticeRequest){
@@ -2023,6 +2086,29 @@ app.addEventListener('change',event=>{
  const overview=updated.content.firstElementChild;
  app.querySelector('.dashboard-volume').replaceWith(overview);
  overview.querySelector('[data-overview-range]').focus({preventScroll:true});
+});
+app.addEventListener('change',event=>{
+ const key=event.target.dataset.dashboardDeadline;
+ if(!Object.hasOwn(dashboardDeadlineRanges,key))return;
+ const days=Number(event.target.value);
+ if(!dashboardDeadlineOptions.some(([optionDays])=>optionDays===days)){
+  event.target.value=dashboardDeadlineRanges[key];
+  return;
+ }
+ dashboardDeadlineRanges[key]=days;
+ const selector=key==='projects'?'.dashboard-projects':'.dashboard-latest';
+ const updated=document.createElement('template');
+ updated.innerHTML=developerHome();
+ const section=updated.content.querySelector(selector);
+ app.querySelector(selector).replaceWith(section);
+ section.querySelector('[data-dashboard-deadline]').focus({preventScroll:true});
+});
+app.addEventListener('change',event=>{
+ if(!event.target.hasAttribute('data-notice-limit'))return;
+ const limit=Number(event.target.value);
+ if(![3,5,8].includes(limit))return;
+ dashboardNoticeLimit=limit;
+ render();app.querySelector('[data-notice-limit]').focus({preventScroll:true});
 });
 app.addEventListener('change',event=>{if(event.target.id==='period'){state.period=event.target.value;render();document.querySelector('#period').focus();}});
 dialog.addEventListener('change',event=>{

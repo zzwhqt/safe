@@ -124,6 +124,21 @@ nav [data-page="notifications"]{position:relative}
 .credential-group .eye-button{display:grid;place-items:center;color:var(--label);border:1px solid var(--line);padding:0}
 select{appearance:none;-webkit-appearance:none;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23546279' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:34px}
 select option{background:var(--panel);color:var(--label)}
+.date-picker-field{display:grid;gap:6px;min-width:0}
+.date-picker-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.date-picker-input input::-webkit-calendar-picker-indicator{display:none}
+.date-picker-input button{min-height:50px;border-radius:15px;white-space:nowrap}
+.date-picker-panel{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}
+.date-picker-month,.date-picker-time,.date-picker-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.date-picker-month button,.date-picker-days button{min-height:36px;padding:3px;text-align:center}
+.date-picker-month button{min-width:44px}
+.date-picker-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.date-picker-days small{padding-block:3px}
+.date-picker-days button[aria-pressed="true"]{background:var(--wash);color:var(--accent);font-weight:700}
+.date-picker-time label{flex:1;min-width:0}
+.date-picker-time select{min-height:44px;background-color:var(--panel)}
+.date-picker-footer{justify-content:flex-end}
+
 :is(.date-range-control,input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[type="week"],[name="hours"][type="number"])){min-height:50px;border-radius:15px;background-color:var(--panel);font-size:1rem;line-height:1.25}
 .date-range-control{width:auto;max-width:100%;padding:10px 34px 10px 14px}
 input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[type="week"],[name="hours"][type="number"]){min-width:0;padding:10px 12px}
@@ -598,6 +613,75 @@ function demoBoardRecords(project){
 async function fetchDemoBoardManifests(project){
  return demoBoardRecords(project);
 }
+function dateTimeField(name,label){
+ return '<div class="date-picker-field"><label for="date-'+name+'">'+label+'</label><div class="date-picker-input">'+
+  '<input id="date-'+name+'" name="'+name+'" type="datetime-local" step="60" required>'+
+  '<button type="button" class="secondary" data-date-picker-toggle aria-expanded="false" aria-controls="picker-'+name+'" aria-label="选择'+label+'">选择</button></div>'+
+  '<div class="date-picker-panel" id="picker-'+name+'" data-date-picker-panel hidden></div></div>';
+}
+function renderDatePicker(picker){
+ const [year,month]=picker.dataset.month.split('-').map(Number);
+ const first=new Date(Date.UTC(year,month-1,1)),days=new Date(Date.UTC(year,month,0)).getUTCDate();
+ const format=n=>String(n).padStart(2,'0');
+ const dayButtons=Array.from({length:days},(_,i)=>{
+  const date=picker.dataset.month+'-'+format(i+1);
+  return '<button type="button" data-date-picker-day="'+date+'" aria-pressed="'+(date===picker.dataset.date)+'">'+(i+1)+'</button>';
+ }).join('');
+ const timeOptions=(length,current)=>Array.from({length},(_,i)=>{
+  const value=format(i);
+  return '<option value="'+value+'"'+(value===current?' selected':'')+'>'+value+'</option>';
+ }).join('');
+ picker.innerHTML='<div class="date-picker-month"><button type="button" class="secondary" data-date-picker-month="-1" aria-label="上个月">‹</button>'+
+  '<strong aria-live="polite">'+year+' 年 '+month+' 月</strong><button type="button" class="secondary" data-date-picker-month="1" aria-label="下个月">›</button></div>'+
+  '<div class="date-picker-days">'+['一','二','三','四','五','六','日'].map(day=>'<small>'+day+'</small>').join('')+
+  '<span aria-hidden="true"></span>'.repeat((first.getUTCDay()+6)%7)+dayButtons+'</div>'+
+  '<div class="date-picker-time"><label>小时<select data-date-picker-hour>'+timeOptions(24,picker.dataset.hour)+'</select></label>'+
+  '<label>分钟<select data-date-picker-minute>'+timeOptions(60,picker.dataset.minute)+'</select></label></div>'+
+  '<div class="date-picker-footer"><button type="button" class="secondary" data-date-picker-cancel>取消</button>'+
+  '<button type="button" class="primary" data-date-picker-apply>确定</button></div>';
+}
+function closeDatePicker(field){
+ field.querySelector('[data-date-picker-panel]').hidden=true;
+ field.querySelector('[data-date-picker-toggle]').setAttribute('aria-expanded','false');
+}
+dialog.addEventListener('click',event=>{
+ const target=event.target,field=target.closest('.date-picker-field');
+ if(!field)return;
+ const input=field.querySelector('input'),picker=field.querySelector('[data-date-picker-panel]');
+ const toggle=field.querySelector('[data-date-picker-toggle]');
+ if(target===toggle||target===input){
+  if(!picker.hidden){if(target===toggle)closeDatePicker(field);return;}
+  dialog.querySelectorAll('.date-picker-field').forEach(closeDatePicker);
+  const [date,time='00:00']=(input.value||beijingDate()).split('T');
+  Object.assign(picker.dataset,{month:date.slice(0,7),date,hour:time.slice(0,2),minute:time.slice(3,5)});
+  renderDatePicker(picker);
+  picker.hidden=false;
+  toggle.setAttribute('aria-expanded','true');
+  picker.scrollIntoView({block:'nearest'});
+  return;
+ }
+ if(target.hasAttribute('data-date-picker-cancel')){closeDatePicker(field);toggle.focus();return;}
+ if(!picker.contains(target))return;
+ const hour=picker.querySelector('[data-date-picker-hour]').value;
+ const minute=picker.querySelector('[data-date-picker-minute]').value;
+ if(target.hasAttribute('data-date-picker-apply')){
+  input.value=picker.dataset.date+'T'+hour+':'+minute;
+  closeDatePicker(field);
+  input.dispatchEvent(new Event('change',{bubbles:true}));
+  toggle.focus();
+ }else if(target.hasAttribute('data-date-picker-day')){
+  picker.dataset.date=target.dataset.datePickerDay;
+  picker.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
+  target.setAttribute('aria-pressed','true');
+ }else if(target.hasAttribute('data-date-picker-month')){
+  const [year,month]=picker.dataset.month.split('-').map(Number);
+  const offset=Number(target.dataset.datePickerMonth);
+  const next=new Date(Date.UTC(year,month-1+offset,1)).toISOString().slice(0,7);
+  Object.assign(picker.dataset,{month:next,hour,minute});
+  renderDatePicker(picker);
+  picker.querySelector('[data-date-picker-month="'+offset+'"]').focus({preventScroll:true});
+ }
+});
 function openProjectForm(){
  if(!canCreateProject())return;
  const owner=members.find(member=>member.account===currentAccountId());
@@ -609,7 +693,7 @@ function openProjectForm(){
  '<fieldset class="rule"><legend>项目成员（可选）</legend><p class="muted meta">可选多位，负责人及项目成员可以创建交付。</p>'+
  '<div class="permission-actions">'+memberOptions+'</div></fieldset>'+
  '<label>客户名称<input name="customer" maxlength="60" required></label>'+
- '<label>项目交付总量（GB）<input name="amount" type="number" min="0.01" max="100000" step="0.01" required></label><label>项目交付小时数（小时）<input name="hours" type="number" min="1" max="100000" step="1" required></label><label>项目交付截止时间（北京时间）<input name="deadline" type="datetime-local" step="60" required></label>'+
+ '<label>项目交付总量（GB）<input name="amount" type="number" min="0.01" max="100000" step="0.01" required></label><label>项目交付小时数（小时）<input name="hours" type="number" min="1" max="100000" step="1" required></label>'+dateTimeField('deadline','项目交付截止时间（北京时间）')+
  '<p class="form-result" role="status"></p><button class="primary">创建项目</button></form>');
 }
 function submitProjectForm(form,record){
@@ -668,7 +752,7 @@ function openDeliveryForm(projectId='',previousBatch){
  openDialog('提交交付申请','<form class="rule" data-form="new-delivery"><label>交付标题<input name="title" maxlength="80" required placeholder="例如 道路场景标注 · 客户验收批次"></label>'+
   (previousBatch?'<p class="muted">重新发起，原申请 '+escapeHtml(previousBatch.batch)+' 保留。</p><input type="hidden" name="previousBatch" value="'+escapeHtml(previousBatch.batch)+'">':'')+
   '<label>所属项目<select name="project" required>'+options+'</select></label><p class="muted meta" data-project-deadline></p><label>传输负责人<select name="sender" required></select></label>'+
-  '<div class="facts permission-selectors"><label>预计开始传输时间（北京时间）<input name="plannedAt" type="datetime-local" required></label><label>批次交付截止时间（北京时间）<input name="due" type="datetime-local" step="60" required></label></div>'+
+  dateTimeField('plannedAt','预计开始传输时间（北京时间）')+dateTimeField('due','批次交付截止时间（北京时间）')+
   '<label>客户接收位置（每行一个）<textarea name="target" rows="3" required placeholder="每行一个目标，例如 oss://bucket/目录/"></textarea></label>'+
   '<fieldset class="rule"><legend>绑定批次</legend><button type="button" class="secondary" data-action="fetch-board-manifests">从运维看板获取批次</button>'+
   '<label>批次版本<select name="manifest" required disabled></select></label><p class="muted meta" data-manifest-summary aria-live="polite"></p></fieldset>'+

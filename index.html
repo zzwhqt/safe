@@ -1364,14 +1364,29 @@ function batchWorkCard(batch,index){
 function canConfirmCompletion(project){
  return projectOwnerAccount(project)===currentAccountId();
 }
+function canConfirmDeliveryCompletion(batch,project){
+ const senderAccount=members.find(member=>member.name===batch.sender)?.account;
+ return canCompleteDelivery(batch)&&(canConfirmCompletion(project)||senderAccount===currentAccountId());
+}
+function mayConfirmCompletion(kind,item,project){
+ return Boolean(item&&!item.completion&&(kind==='delivery'?canConfirmDeliveryCompletion(item,project):canConfirmCompletion(project)));
+}
 function completionButton(kind,id,item,project=item){
- if(item.completion||(kind==='delivery'&&item.status==='已撤回')||!canConfirmCompletion(project))return '';
+ if(!mayConfirmCompletion(kind,item,project))return '';
  return '<button class="primary" data-complete-kind="'+kind+'" data-complete-id="'+escapeHtml(id)+'">确认完成</button>';
 }
 function completionRecord(item){
  if(!item.completion)return '';
  const event=item.completion;
- return facts([['确认完成的人',escapeHtml(event.actor)],['确认完成时间（北京时间）',timelineTimeFormat.format(event.at)]]);
+ const entries=[['确认完成的人',escapeHtml(event.actor)],['确认完成时间（北京时间）',timelineTimeFormat.format(event.at)]];
+ if(event.metrics){
+  const {sentBytes,targetBytes,sentHours,targetHours,sentFiles,targetFiles,manifestId}=event.metrics;
+  entries.push(['已传 / 目标交付量',formatGb(sentBytes)+' / '+formatGb(targetBytes)],
+   ['已传 / 目标工时',formatHours(sentHours)+' / '+formatHours(targetHours)],
+   ['已传 / 目标文件数',sentFiles+' / '+targetFiles+' 个'],['确认时清单版本',escapeHtml(manifestId)]);
+ }
+ if(event.reason)entries.push(['提前完成原因',escapeHtml(event.reason)]);
+ return facts(entries);
 }
 function completionTarget(kind,id){
  if(kind==='project'){
@@ -1388,36 +1403,49 @@ function deliveryNeedsWork(batch){
  return !batch.completion&&!['已完成','已拒绝','已撤回'].includes(batch.status);
 }
 function canCompleteDelivery(batch){
- return ['待确认完成','已中断','已拒绝'].includes(batch.status);
+ return Boolean(!batch.completion&&!['待审批','已拒绝','已撤回','已完成'].includes(batch.status)&&
+  (batch.approvalEvidence?.manifestId===batch.manifest.id||batch.authorization?.manifestId===batch.manifest.id));
 }
 function hasUnfinishedDeliveries(project){
  return projects.some(batch=>batch.projectId===project.id&&deliveryNeedsWork(batch));
 }
+function earlyCompletionFields(){
+ return '<p class="warning decision-rejected-text">数据未传完，是否确认交付完成？</p>'+
+  '<label>提前完成原因<textarea name="reason" maxlength="400" rows="3" required></textarea></label>';
+}
 function openCompletionForm(kind,id){
  const {item,project,title}=completionTarget(kind,id);
- if(!item||item.completion||!canConfirmCompletion(project))return;
- if(kind==='delivery'&&!canCompleteDelivery(item)){
-  openDialog('无法确认交付完成','<p class="muted">请先完成传输和对账，或等待停传确认后再完成交付。</p>'+
-   '<div class="notice-actions"><button class="primary" data-action="dismiss-notice">知道了</button></div>',{notice:true});
-  return;
- }
+ if(!mayConfirmCompletion(kind,item,project))return;
  if(kind==='project'&&hasUnfinishedDeliveries(item)){
   openDialog('无法确认项目完成','<p class="muted">该项目下有未完成交付，请先处理尚未结束的交付批次。</p>'+
    '<div class="notice-actions"><button class="primary" data-action="dismiss-notice">知道了</button></div>',{notice:true});
   return;
  }
  const label=kind==='project'?'项目':'交付';
+ const early=kind==='delivery'&&batchDeliveredBytes(item)<item.manifest.bytes;
  openDialog('确认'+label+'完成','<p>'+escapeHtml(title)+'</p><p class="muted">确认后会记录操作人和时间，已传量仍按实际计量显示。</p>'+
   '<form class="rule" data-form="completion"><input type="hidden" name="kind" value="'+kind+'"><input type="hidden" name="id" value="'+escapeHtml(id)+'">'+
+  '<div data-early-completion>'+(early?earlyCompletionFields():'')+'</div>'+
   '<label>工作台登录密码<input type="password" name="password" autocomplete="current-password" required></label>'+
   '<p class="muted meta">演示密码 123456</p><p class="form-result" role="status"></p><button class="primary">确认完成</button></form>');
- dialog.querySelector('input[name=password]').focus();
+ dialog.querySelector(early?'textarea[name=reason]':'input[name=password]').focus();
 }
-function submitCompletion(form,{kind,id,password}){
+function submitCompletion(form,{kind,id,password,reason=''}){
  const {item,project,title}=completionTarget(kind,id);
- if(!item||item.completion||!canConfirmCompletion(project))return;
- if(kind==='delivery'&&!canCompleteDelivery(item)){
-  form.querySelector('.form-result').textContent='请先完成传输和对账，或等待停传确认后再完成交付。';
+ if(!mayConfirmCompletion(kind,item,project))return;
+ const isDelivery=kind==='delivery';
+ const metrics=isDelivery?{
+  sentBytes:batchDeliveredBytes(item),targetBytes:item.manifest.bytes,
+  sentHours:batchDeliveredHours(item),targetHours:manifestHours(item),
+  sentFiles:item.sent,targetFiles:item.manifest.total,manifestId:item.manifest.id
+ }:null;
+ const early=metrics&&metrics.sentBytes<metrics.targetBytes;
+ reason=early?reason.trim():'';
+ if(early&&(!reason||reason.length>400)){
+  const fields=form.querySelector('[data-early-completion]');
+  if(!fields.querySelector('textarea'))fields.innerHTML=earlyCompletionFields();
+  form.querySelector('.form-result').textContent='请填写提前完成原因，最多 400 字。';
+  fields.querySelector('textarea').focus();
   return;
  }
  if(kind==='project'&&hasUnfinishedDeliveries(item)){
@@ -1432,8 +1460,10 @@ function submitCompletion(form,{kind,id,password}){
  const label=kind==='project'?'确认项目完成':'确认交付完成';
  const revoke=kind==='delivery'&&item.authorization&&!item.authorization.revoked;
  const date=kind==='delivery'?item.due:item.deadline;
- const note=(serverNow()>deadlineAt(date)?'逾期完成。':'')+'项目负责人验密确认'+(revoke?'，临时传输授权已撤销':'');
- item.completion=makeTimelineEvent(label,demoActor(),note,{subject:item.batch||title,title});
+ const note=(serverNow()>deadlineAt(date)?'逾期完成。':'')+'验密确认'+(revoke?'，临时传输授权已撤销':'')+
+  (metrics?'。确认时已传 '+formatGb(metrics.sentBytes)+' / '+formatGb(metrics.targetBytes)+'，已传文件 '+metrics.sentFiles+' / '+metrics.targetFiles+' 个':'')+
+  (reason?'。提前完成原因：'+reason:'');
+ item.completion={...makeTimelineEvent(label,demoActor(),note,{subject:item.batch||title,title}),metrics,reason};
  if(kind==='delivery'){
   if(item.authorization)item.authorization.revoked=true;
   item.status='已完成';
@@ -1499,7 +1529,7 @@ const batchStatusHint={
  '已中断':'传输侧已中断，当前授权已撤销。',
  '待对账':'传输已结束，等待核对批准清单和目标写入结果。',
  '待确认完成':'对账已完成，等待项目负责人确认。',
- '已完成':'项目负责人已确认完成。',
+ '已完成':'已确认完成，操作人与确认时计量见完成记录。',
  '已拒绝':'审批已拒绝。可另行发起新的交付申请。'
 };
 function demoTime(){

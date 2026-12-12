@@ -87,14 +87,12 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-list-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px 5px}
 .dashboard-list-body:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:6px}
 .dashboard-section-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.dashboard-section-actions select{width:auto;min-height:34px;font-size:.8125rem}
 nav [data-page="notifications"]{position:relative}
 .nav-unread-count{display:inline-grid;min-width:1.35rem;height:1.35rem;padding:0 4px;place-items:center;margin-left:auto;border-radius:999px;background:#b82137;color:#fff;font-size:.69rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
 @media(max-width:720px){.nav-unread-count{position:absolute;inset:0 1px auto auto}}
 .dashboard-grid .panel{min-width:0}.dashboard-grid .head{flex-wrap:wrap;gap:6px}.dashboard-grid .head button{min-height:34px;font-size:.8125rem}
 .panel.dashboard-volume{display:grid;grid-template-columns:max-content max-content 1fr;align-items:center;gap:5px clamp(12px,2vw,28px);padding:10px 14px;overflow-x:auto;white-space:nowrap}
 .dashboard-volume .head{margin:0;gap:12px}
-.dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
 .dashboard-volume .card-progress{display:contents}
 .dashboard-volume .progress-summary{margin:0;gap:clamp(12px,1.65vw,24px)}
 .dashboard-volume .progress-stat{display:flex;flex:none;align-items:baseline;gap:6px}
@@ -126,6 +124,9 @@ nav [data-page="notifications"]{position:relative}
 .credential-group .eye-button{display:grid;place-items:center;color:var(--label);border:1px solid var(--line);padding:0}
 select{appearance:none;-webkit-appearance:none;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23546279' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:34px}
 select option{background:var(--panel);color:var(--label)}
+:is(.date-range-control,input[type="date"],input[type="time"],input[type="datetime-local"]){min-height:48px;border-radius:15px;background-color:var(--panel);font-size:.9375rem;line-height:1.25}
+.date-range-control{width:auto;max-width:100%;padding:10px 34px 10px 14px}
+:is(input[type="date"],input[type="time"],input[type="datetime-local"]){min-width:0;padding:10px 12px}
 .warning.decision-rejected-text{border-color:var(--danger);background:color-mix(in srgb,var(--danger) 9%,var(--panel))}
 .deadline-summary{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 10px;font-size:.84rem}
 .deadline-summary time{font-weight:650}
@@ -137,7 +138,6 @@ select option{background:var(--panel);color:var(--label)}
 .deadline-lane .head{margin-bottom:6px}
 .deadline-lane-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .deadline-lane-controls button{min-height:34px;text-align:center}
-.deadline-lane-controls select{min-height:34px;width:auto;font-size:.8125rem}
 .deadline-lane-track{overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;padding-bottom:5px}
 .deadline-lane-track[data-collapsed]{overflow-y:auto;max-height:calc(121px + 6.58125rem)}
 .deadline-lane:not([data-deadline-lane="projects"]) .deadline-lane-track[data-collapsed]{max-height:calc(154px + 6.58125rem)}
@@ -221,7 +221,7 @@ const facts=entries=>'<dl class="facts">'+entries.map(([key,value])=>'<div><dt>'
 const progress=(value,total)=>'<div class="track" role="progressbar" aria-label="交付进度" aria-valuenow="'+value+'" aria-valuemax="'+total+'"><i style="width:'+value/total*100+'%"></i></div>';
 function overview(){
  const recent=projects.reduce((latest,batch)=>(batchLastEvent(batch)?.at??0)>=(batchLastEvent(latest)?.at??0)?batch:latest),day=days[state.period], delta=day.total-day.known, percent=(100*delta/day.total).toFixed(state.period==='today'?0:1);
- return intro('安全概览','核对公网出流量，追踪权限使用和交付进度。','<label class="meta">统计日期 <select id="period"><option value="today" '+(state.period==='today'?'selected':'')+'>12 月 10 日</option><option value="yesterday" '+(state.period==='yesterday'?'selected':'')+'>12 月 9 日</option></select></label>')+
+ return intro('安全概览','核对公网出流量，追踪权限使用和交付进度。','<label class="meta">统计日期 <select class="date-range-control" id="period"><option value="today" '+(state.period==='today'?'selected':'')+'>12 月 10 日</option><option value="yesterday" '+(state.period==='yesterday'?'selected':'')+'>12 月 9 日</option></select></label>')+
  '<div class="metrics">'+[['公网出流量',day.total,'OSS 公网出口'],['已归属流量',day.known,'个人 AK 与业务身份'],['待核查差额',delta,'占公网出流量 '+percent+'%']].map(([label,num,note],i)=>'<div class="metric '+(i===2?'signal':'')+'"><h3>'+label+'</h3><strong>'+num+' <span>GB</span></strong><small>'+note+'</small></div>').join('')+'</div>'+
  '<div class="grid"><section class="panel"><div class="head"><h2>公网流量对账</h2>'+chip('阿里云 OSS')+'</div><div class="muted meta">相同 Bucket 范围 · 北京时间 · 响应字节</div><div class="comparison" aria-hidden="true"><i style="width:'+day.known/day.total*100+'%"></i></div><div class="between meta"><span>已归属 '+day.known+' GB</span><span>待核查 '+delta+' GB</span></div><div class="trend" role="img" aria-label="分时段公网流量 '+day.trend.join('、')+' GB">'+day.trend.map(value=>'<div class="col" title="'+value+' GB"><i style="height:'+value/26*100+'%"></i></div>').join('')+'</div><div class="axis">'+['00:00','04:00','08:00','12:00','16:00','20:00'].map(label=>'<small>'+label+'</small>').join('')+'</div></section>'+
  '<div class="stack"><section class="panel"><div class="head"><h2>差额调查</h2>'+chip(investigations[state.period].status,'warn')+'</div><p class="warning">'+delta+' GB 尚未关联到账号或交付任务。</p><div class="row"><h3>training-video / 公网</h3><small>负责人 周明 · 模拟采集截至 23:58</small></div><button class="secondary" data-action="diff">查看差额明细</button></section><section class="panel"><div class="head"><h2>最近交付</h2>'+chip(recent.status)+'</div><strong>'+escapeHtml(recent.title)+'</strong>'+progress(recent.sent,recent.total)+'<div class="between"><small>'+recent.sent+' / '+recent.total+' 个文件</small><button data-open-project="'+projects.indexOf(recent)+'">查看交付</button></div></section></div></div>';
@@ -425,7 +425,7 @@ function developerDashboardProjects(){
   .sort((a,b)=>Number(Boolean(a.project.completion))-Number(Boolean(b.project.completion))||deadlineAt(a.project.deadline)-deadlineAt(b.project.deadline));
 }
 function deadlineRangeControl(key,label){
- return '<div class="dashboard-section-actions"><select aria-label="'+label+'日期范围" data-dashboard-deadline="'+key+'">'+
+ return '<div class="dashboard-section-actions"><select class="date-range-control" aria-label="'+label+'日期范围" data-dashboard-deadline="'+key+'">'+
   dashboardDeadlineOptions.map(([days,text])=>'<option value="'+days+'" '+(days===dashboardDeadlineRanges[key]?'selected':'')+'>'+text+'</option>').join('')+
   '</select></div>';
 }
@@ -448,7 +448,7 @@ function dashboardOverview(projectsForMember,today){
   unbound:sum.unbound+totals.unbound,excess:sum.excess+totals.excess
  }),{total:0,sent:0,pending:0,unbound:0,excess:0});
  return '<section class="panel dashboard-volume"><div class="head"><h2>项目交付总览</h2>'+
-  '<select data-overview-range aria-label="项目交付总览时间范围">'+
+  '<select class="date-range-control" data-overview-range aria-label="项目交付总览时间范围">'+
   Object.entries(dashboardOverviewOptions).map(([key,label])=>'<option value="'+key+'" '+(key===dashboardOverviewRange?'selected':'')+'>'+label+'</option>').join('')+'</select></div>'+
   (selected.length?projectQuantityProgress(aggregate,'相关项目总交付量'):'<p class="muted">所选时间内暂无项目或交付活动。</p>')+'</section>';
 }
@@ -1148,7 +1148,7 @@ function showTransferEstimate(form,project){
 function openDeliveryApproval(project){
  openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['项目截止时间',escapeHtml(formatDeadline(projectDeadline(project)))],['批次交付截止时间',escapeHtml(formatDeadline(project.due))],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['批准清单',project.manifest.id],['清单实际量',formatGb(project.manifest.bytes)],['清单工时',formatHours(project.manifest.hours)],['客户接收位置',deliveryTargetMarkup(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'"><label>批次传输限速（MB/s）<input name="rate" type="number" min="1" max="10000" step="1" value="50" required></label>'+
- '<label>临时 AK 有效期<select name="hours"><option value="cycle" selected>按交付周期（至批次截止时间）</option><option value="1">1 小时</option><option value="2">2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
+ '<label>临时 AK 有效期<select class="date-range-control" name="hours"><option value="cycle" selected>按交付周期（至批次截止时间）</option><option value="1">1 小时</option><option value="2">2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
  '<p class="muted meta" data-transfer-estimate aria-live="polite"></p><p class="meta">批准后为每个目标生成独立的模拟临时 AK，各自仅能写入指定 Bucket 和目录。</p><p class="form-result" role="status"></p><button class="decision-approved-text">批准并生成临时 AK</button></form>');
  showTransferEstimate(dialog.querySelector('form'),project);
 }
@@ -1457,7 +1457,7 @@ function deadlineLane(page){
  const disclosureToggle=hiddenCount?'<button type="button" class="deadline-lane-expand" data-lane-expand-all aria-expanded="'+
   expanded+'" aria-label="'+(expanded?'收起':'展开')+'泳道中超过三条的记录"></button>':'';
  return '<section class="panel deadline-lane" data-deadline-lane="'+page+'" aria-label="'+title+'"><div class="head">'+
-  '<h2>'+title+'泳道</h2><div class="deadline-lane-controls"><select aria-label="截止日范围" data-lane-range>'+
+  '<h2>'+title+'泳道</h2><div class="deadline-lane-controls"><select class="date-range-control" aria-label="截止日范围" data-lane-range>'+
   Object.entries(deadlineLaneOptions).map(([key,label])=>'<option value="'+key+'" '+(range===key?'selected':'')+'>'+label+'</option>').join('')+
   '</select><button type="button" class="secondary" data-lane-reset>回到今天</button>'+
   '<button type="button" data-lane-direction="-1" aria-label="向左查看截止日">‹</button>'+

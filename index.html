@@ -124,8 +124,11 @@ select option{background:var(--panel);color:var(--label)}
 .deadline-lane-entry.deadline-urgent{background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
 .deadline-lane-entry:hover strong{text-decoration:underline}
 .deadline-lane-extra{display:grid;gap:6px}
-.deadline-lane-expand{display:grid;place-items:center;width:100%;min-height:32px;margin-top:8px;padding:0;border-radius:8px;background:var(--bg-grouped);color:var(--muted)}
-.deadline-lane-expand:hover{background:var(--wash);color:var(--accent)}
+.deadline-lane-expand{position:relative;display:grid;place-items:center;width:100%;min-height:32px;margin-top:8px;padding:0;border-radius:8px;background:transparent;color:var(--muted)}
+.deadline-lane-expand::before{content:"";display:none;position:absolute;inset:auto 0 100%;height:18px;background:linear-gradient(to bottom,transparent,var(--panel));pointer-events:none}
+.deadline-lane-expand[aria-expanded=true]{background:var(--bg-grouped)}
+.deadline-lane-expand[aria-expanded=true]::before{display:block}
+.deadline-lane-expand:hover{color:var(--accent)}
 .deadline-lane-expand::after{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg)}
 .deadline-lane-expand[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
 </style>

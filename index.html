@@ -1084,7 +1084,7 @@ function workCard({title,subtitle,badge,target,body,binding=''}){
   '<span class="work-card-badge">'+badge+bindingLine(binding)+'</span>'+body+'</button>';
 }
 const workFilters={
- projects:{buttons:[['all','全部'],['active','交付中'],['pending','待交付'],['approval','待审批'],['stopping','停止确认中'],['interrupted','已中断'],['confirm','待确认完成'],['complete','已完成'],['rejected','已拒绝']],placeholder:'搜索项目名称、客户或负责人'},
+ projects:{buttons:[['all','全部'],['active','交付中'],['pending','待交付'],['stopping','停止确认中'],['interrupted','已中断'],['confirm','待确认完成'],['complete','已完成']],placeholder:'搜索项目名称、客户或负责人'},
  delivery:{buttons:[['all','全部'],['active','传输中'],['approval','待审批'],['stopping','停止确认中'],['interrupted','已中断'],['confirm','待确认完成'],['complete','已完成'],['rejected','已拒绝']],placeholder:'搜索交付名称、批次、负责人或审批人'}
 };
 const workFilterState={projects:{status:'active',query:''},delivery:{status:'active',query:''}};
@@ -1103,9 +1103,10 @@ function workFilterBar(page){
 function projectFilterStatus(project){
  const {total,sent,pending}=projectDeliveryTotals(project);
  if(project.completion)return 'complete';
- if(sent>=total&&pending===0)return 'confirm';
- const statuses=projects.filter(batch=>batch.projectId===project.id).map(deliveryFilterStatus);
- return ['active','stopping','approval','interrupted','rejected'].find(status=>statuses.includes(status))||'pending';
+ if(sent>=total&&pending===0&&total>0)return 'confirm';
+ const statuses=projects.filter(batch=>batch.projectId===project.id).map(deliveryFilterStatus).filter(status=>!['approval','rejected'].includes(status));
+ if(!statuses.length)return 'pending';
+ return ['stopping','active','confirm','interrupted'].find(status=>statuses.includes(status))||'active';
 }
 function deliveryFilterStatus(batch){
  const statuses={'传输中':'active','待审批':'approval','等待传输':'active','停止确认中':'stopping','已中断':'interrupted','待对账':'confirm','待确认完成':'confirm','已完成':'complete','已拒绝':'rejected'};
@@ -1120,7 +1121,7 @@ function workFilterResults(page){
    .map(project=>{
     const status=projectFilterStatus(project),label=workFilters.projects.buttons.find(([key])=>key===status)[1];
     return workCard({title:project.name,subtitle:project.customer+' · 负责人 '+project.owner,
-     badge:status==='rejected'?deliveryStatusLabel(label):chip(label),target:'data-project-card="'+project.id+'"',body:projectProgress(project)});
+     badge:chip(label),target:'data-project-card="'+project.id+'"',body:projectProgress(project)});
    });
  }else{
   cards=visibleProjects().filter(({project:batch})=>statusMatches(deliveryFilterStatus(batch))&&
@@ -1195,6 +1196,7 @@ function deadlineLane(page){
 function positionDeadlineLane(lane){
  const track=lane.querySelector('.deadline-lane-track');
  const today=lane.querySelector('[data-lane-today]');
+ if(!track||!today)return;
  track.scrollLeft+=today.getBoundingClientRect().left-track.getBoundingClientRect().left;
 }
 function projectManagement(){

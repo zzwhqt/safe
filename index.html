@@ -73,10 +73,11 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-card-ring rect{x:3.5px;y:3.5px;width:calc(100% - 7px);height:calc(100% - 7px);rx:12.5px}
 .dashboard-ring-base{stroke:#aab1bb}
 .dashboard-ring-completed{stroke:#38976a;stroke-linecap:round}
-.dashboard-exceptions{text-align:left;color:var(--label);border:1px solid var(--line)}
+.dashboard-exceptions{color:var(--label);border:1px solid var(--line)}
 .dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
 .dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
-.dashboard-metrics .metric{min-width:0}.dashboard-metrics .metric strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dashboard-metrics .metric{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.dashboard-metrics .metric strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
 .dashboard-volume,.dashboard-grid .deadline-lane{grid-column:1 / -1}
 .dashboard-grid .deadline-lane{margin-bottom:0}

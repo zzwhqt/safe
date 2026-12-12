@@ -71,12 +71,12 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));justify-items:center}
 .dashboard-completion-count{position:relative}
 .dashboard-card-ring{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:7;pointer-events:none}
-.dashboard-card-ring circle{cx:50%;cy:50%;r:calc(50% - 3.5px)}
+.dashboard-card-ring rect{x:3.5px;y:3.5px;width:calc(100% - 7px);height:calc(100% - 7px);rx:20.5px}
 .dashboard-ring-base{stroke:#aab1bb}
-.dashboard-ring-completed{stroke:#38976a;stroke-linecap:round;transform:rotate(-90deg);transform-origin:center}
+.dashboard-ring-completed{stroke:#38976a;stroke-linecap:round}
 .dashboard-exceptions{color:var(--label);border:1px solid var(--line)}
 .dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
-.dashboard-metrics .metric{width:min(100%,clamp(156px,13vw,176px));aspect-ratio:1;min-height:0;padding:16px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.dashboard-metrics .metric{width:min(100%,clamp(156px,13vw,176px));aspect-ratio:1;min-height:0;padding:16px;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dashboard-metrics .metric h3,.dashboard-metric-label{font-size:.8125rem;font-weight:700}
 .dashboard-metrics .metric strong{font-size:1.8rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-metrics button.metric:hover{background:var(--wash)}
@@ -180,32 +180,32 @@ select option{background:var(--panel);color:var(--label)}
 <button data-page="notifications"><span class="symbol" aria-hidden="true">◉</span>通知<span class="nav-unread-count" data-nav-unread hidden></span></button>
 <button data-page="alerts"><span class="symbol" aria-hidden="true">◉</span>告警与通知</button>
 </nav><div class="foot"><small>演示环境</small></div></aside>
-<div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 赵雨</option><option value="developer-lin">开发成员 · 林晓</option></select></div></header><main id="app"></main></div>
+<div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" class="toast" role="status"></div>
 <script>
 const people = [
- {name:'林晓', team:'算法研发', cloud:'阿里云 OSS', identity:'ram/lin-xiao', key:'LTAI••••72K9', grant:'周明', approval:'陈琪', scope:'training-video/project-a/', read:28, write:1.4},
- {name:'赵雨', team:'数据研发', cloud:'阿里云 OSS', identity:'ram/zhao-yu', key:'LTAI••••66F2', grant:'周明', approval:'陈琪', scope:'training-video/project-b/', read:16, write:2.1},
- {name:'周明', team:'平台运维', cloud:'腾讯云 COS', identity:'cam/zhou-ming', key:'AKID••••08C3', grant:'陈琪', approval:'林晓', scope:'delivery-archive/project-c/', read:3, write:6.2},
+ {name:'赵佳俊', team:'算法研发', cloud:'阿里云 OSS', identity:'ram/lin-xiao', key:'LTAI••••72K9', grant:'周明', approval:'陈琪', scope:'training-video/project-a/', read:28, write:1.4},
+ {name:'王熠明', team:'数据研发', cloud:'阿里云 OSS', identity:'ram/zhao-yu', key:'LTAI••••66F2', grant:'周明', approval:'陈琪', scope:'training-video/project-b/', read:16, write:2.1},
+ {name:'周明', team:'平台运维', cloud:'腾讯云 COS', identity:'cam/zhou-ming', key:'AKID••••08C3', grant:'陈琪', approval:'赵佳俊', scope:'delivery-archive/project-c/', read:3, write:6.2},
  {name:'交付服务', team:'业务身份', cloud:'阿里云 OSS', identity:'role/delivery-worker', key:'STS••••91D8', grant:'周明', approval:'袁日正', scope:'customer-delivery/vision/batch-03/', read:52, write:52}
 ];
 const projects = [
  {name:'视觉训练数据交付', title:'视觉训练视频与标注 · 第三批', plannedAt:'2026-12-10T19:00', transferCandidates:['周明','陈琪'], customer:'客户 A', owner:'陈琪', sender:'周明', due:'2026-12-15', target:'oss://customer-a-delivery/vision/batch-03', batch:'VIS-003', total:800, sent:620, failed:2, gb:52, max:68, hours:480, status:'传输中',authorization:{id:'STS••••91D8',rate:50,hours:2,simulated:true}},
- {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨',requester:'赵雨', due:'2026-12-18', target:'cos://customer-b-delivery-1250000000/road/batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,hours:240,status:'待审批'},
- {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-15', target:'oss://customer-c-delivery/devices/batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,hours:160,status:'待确认完成',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-14',target:'cos://customer-b-delivery-1250000000/road/batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,hours:120,status:'待确认完成',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,hours:200,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'cos://customer-b-delivery-1250000000/road/supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,hours:60,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'},
+ {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['王熠明','赵佳俊'], customer:'客户 B', owner:'赵佳俊', sender:'王熠明',requester:'王熠明', due:'2026-12-18', target:'cos://customer-b-delivery-1250000000/road/batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,hours:240,status:'待审批'},
+ {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','王熠明'], customer:'客户 C', owner:'王熠明', sender:'周明', due:'2026-12-15', target:'oss://customer-c-delivery/devices/batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,hours:160,status:'待确认完成',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'赵佳俊',sender:'王熠明',due:'2026-12-14',target:'cos://customer-b-delivery-1250000000/road/batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,hours:120,status:'待确认完成',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'赵佳俊',sender:'王熠明',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,hours:200,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'赵佳俊',sender:'王熠明',requester:'王熠明',due:'2026-12-18',target:'cos://customer-b-delivery-1250000000/road/supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,hours:60,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 夜间样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T09:00',
-  customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-05',
-  batch:'ROAD-005',total:18,sent:0,failed:0,gb:0,max:1.2,hours:20,status:'待审批',requester:'赵雨'},
+  customer:'客户 B',owner:'赵佳俊',sender:'王熠明',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-05',
+  batch:'ROAD-005',total:18,sent:0,failed:0,gb:0,max:1.2,hours:20,status:'待审批',requester:'王熠明'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 雨天样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T13:00',
-  customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-06',
-  batch:'ROAD-006',total:24,sent:0,failed:0,gb:0,max:1.5,hours:24,status:'待审批',requester:'赵雨'},
+  customer:'客户 B',owner:'赵佳俊',sender:'王熠明',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-06',
+  batch:'ROAD-006',total:24,sent:0,failed:0,gb:0,max:1.5,hours:24,status:'待审批',requester:'王熠明'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 路口样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T16:00',
-  customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-07',
-  batch:'ROAD-007',total:32,sent:0,failed:0,gb:0,max:1.8,hours:30,status:'待审批',requester:'赵雨'}
+  customer:'客户 B',owner:'赵佳俊',sender:'王熠明',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-07',
+  batch:'ROAD-007',total:32,sent:0,failed:0,gb:0,max:1.8,hours:30,status:'待审批',requester:'王熠明'}
 ];
 const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',notifications:'通知',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
@@ -251,8 +251,8 @@ const memberProjects=[
 const projectDirectoryCto={name:'技术负责人',job:'CTO',account:'cto.chenming'};
 const members=[
  {name:'张浩',job:'后端开发',account:'zhang.hao'},
- {name:'林晓',job:'算法研发',account:'lin.xiao'},
- {name:'赵雨',job:'数据研发',account:'zhao.yu'},
+ {name:'赵佳俊',job:'算法研发',account:'lin.xiao'},
+ {name:'王熠明',job:'数据研发',account:'zhao.yu'},
  {name:'陈琪',job:'后端开发',account:'chen.qi'},
  {name:'周明',job:'平台运维',account:'zhou.ming'},
  projectDirectoryCto
@@ -262,7 +262,7 @@ const getProject=id=>memberProjects.find(project=>project.id===id);
 const accounts={
  cto:{label:'CTO · 技术负责人',home:'overview',pages:['overview','access','projects','delivery','alerts','permission-review']},
  ceo:{label:'CEO · 袁日正',home:'ceo-home',pages:['ceo-home','projects','delivery']},
- developer:{label:'开发成员 · 赵雨',home:'developer-home',pages:['developer-home','access','projects','delivery','notifications']}
+ developer:{label:'开发成员 · 王熠明',home:'developer-home',pages:['developer-home','access','projects','delivery','notifications']}
 };
 function demoDeveloper(){
  const member=members.find(item=>item.account===state.developerAccount);
@@ -481,8 +481,8 @@ function dashboardCompletionCard(label,items,deadlineKey,today){
  const nearby=items.filter(({project})=>Math.abs(dashboardDaysLeft(project[deadlineKey],today))<=7);
  const completed=nearby.filter(({project})=>project.completion).length;
  const ratio=nearby.length?completed/nearby.length*100:0;
- return '<div class="metric dashboard-completion-count"><svg class="dashboard-card-ring" aria-hidden="true"><circle class="dashboard-ring-base"/>'+
-  (ratio?'<circle class="dashboard-ring-completed" pathLength="100" stroke-dasharray="'+ratio+' 100"/>':'')+
+ return '<div class="metric dashboard-completion-count"><svg class="dashboard-card-ring" aria-hidden="true"><rect class="dashboard-ring-base"/>'+
+  (ratio?'<rect class="dashboard-ring-completed" pathLength="100" stroke-dasharray="'+ratio+' 100"/>':'')+
   '</svg><h3>'+label+'</h3><strong>'+completed+' / '+nearby.length+'</strong><small>完成 / 总量</small></div>';
 }
 function dashboardHighlights(related,entries,today){
@@ -1922,7 +1922,7 @@ const conclusionChoices=['归属未知，继续调查','采集延迟或统计口
 function currentInvestigationPeriod(){return state.page==='alerts'?'today':state.period;}
 function showInvestigation(period,{replace=false}={}){
  const day=days[period],record=investigations[period],today=period==='today';
- const evidence=today?'<tr><td>OSS 日志 · AK ••••72K9</td><td>林晓</td><td>28 GB</td></tr><tr><td>OSS 日志 · AK ••••66F2</td><td>赵雨</td><td>16 GB</td></tr><tr><td>交付服务 · VIS-003</td><td>任务已关联</td><td>52 GB</td></tr>':
+ const evidence=today?'<tr><td>OSS 日志 · AK ••••72K9</td><td>赵佳俊</td><td>28 GB</td></tr><tr><td>OSS 日志 · AK ••••66F2</td><td>王熠明</td><td>16 GB</td></tr><tr><td>交付服务 · VIS-003</td><td>任务已关联</td><td>52 GB</td></tr>':
   '<tr><td>OSS 日志 · 已归属汇总</td><td>个人及业务身份</td><td>87 GB</td></tr>';
  openDialog('公网差额调查 · '+record.id,facts([['资源','training-video / OSS'],['对账窗口（北京时间）',today?'12 月 10 日 00:00–24:00':'12 月 9 日 00:00–24:00'],['总量来源','OSS 公网出口监控 · '+day.total+' GB'],['已归属来源','OSS 访问日志 · '+day.known+' GB'],['待核查差额',(day.total-day.known)+' GB'],['负责人 / 状态',record.owner+' · '+record.status]])+
  '<p class="warning">当前差额仍未归属，样例记录将业务身份和交付批次合并计量。</p><div class="table-scroll"><table class="manifest-table"><thead><tr><th>模拟证据</th><th>归属</th><th>流量</th></tr></thead><tbody>'+evidence+'</tbody></table></div>'+

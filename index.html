@@ -163,21 +163,21 @@ const people = [
  {name:'交付服务', team:'业务身份', cloud:'阿里云 OSS', identity:'role/delivery-worker', key:'STS••••91D8', grant:'周明', approval:'袁日正', scope:'customer-delivery/vision/batch-03/', read:52, write:52}
 ];
 const projects = [
- {name:'视觉训练数据交付', title:'视觉训练视频与标注 · 第三批', plannedAt:'2026-12-10T19:00', transferCandidates:['周明','陈琪'], customer:'客户 A', owner:'陈琪', sender:'周明', due:'2026-12-15', target:'客户 A / OSS / vision / batch-03', batch:'VIS-003', total:800, sent:620, failed:2, gb:52, max:68, status:'传输中',authorization:{id:'STS••••91D8',rate:50,hours:2,simulated:true}},
- {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨', due:'2026-12-18', target:'客户 B / COS / road / batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,status:'待审批'},
- {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-15', target:'客户 C / OSS / devices / batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,status:'待确认完成',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-14',target:'客户 B / COS / road / batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,status:'待确认完成',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'客户 B / COS / road / supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'},
+ {name:'视觉训练数据交付', title:'视觉训练视频与标注 · 第三批', plannedAt:'2026-12-10T19:00', transferCandidates:['周明','陈琪'], customer:'客户 A', owner:'陈琪', sender:'周明', due:'2026-12-15', target:'客户 A / OSS / vision / batch-03', batch:'VIS-003', total:800, sent:620, failed:2, gb:52, max:68, hours:480, status:'传输中',authorization:{id:'STS••••91D8',rate:50,hours:2,simulated:true}},
+ {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨', due:'2026-12-18', target:'客户 B / COS / road / batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,hours:240,status:'待审批'},
+ {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-15', target:'客户 C / OSS / devices / batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,hours:160,status:'待确认完成',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-14',target:'客户 B / COS / road / batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,hours:120,status:'待确认完成',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,hours:200,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'客户 B / COS / road / supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,hours:60,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 夜间样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T09:00',
   customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-05',
-  batch:'ROAD-005',total:18,sent:0,failed:0,gb:0,max:1.2,status:'待审批'},
+  batch:'ROAD-005',total:18,sent:0,failed:0,gb:0,max:1.2,hours:20,status:'待审批'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 雨天样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T13:00',
   customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-06',
-  batch:'ROAD-006',total:24,sent:0,failed:0,gb:0,max:1.5,status:'待审批'},
+  batch:'ROAD-006',total:24,sent:0,failed:0,gb:0,max:1.5,hours:24,status:'待审批'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 路口样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T16:00',
   customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-07',
-  batch:'ROAD-007',total:32,sent:0,failed:0,gb:0,max:1.8,status:'待审批'}
+  batch:'ROAD-007',total:32,sent:0,failed:0,gb:0,max:1.8,hours:30,status:'待审批'}
 ];
 const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',notifications:'通知',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
@@ -433,7 +433,7 @@ projects.forEach((batch,index)=>{
  const id=['vision','road','devices'][index];
  batch.projectId=id;
  batch.createdOn='2026-12-05';
- const details={id,kind:'delivery',name:batch.name,customer:batch.customer,owner:batch.owner,candidates:[...batch.transferCandidates],createdOn:'2026-12-01',planBytes:[100,50,18][index]*1e9,deadline:['2026-12-31','2026-12-28','2026-12-16'][index],deliveryHours:[48,36,24][index],boardKey:['OPS-VISION','OPS-ROAD','OPS-DEVICE'][index]};
+ const details={id,kind:'delivery',name:batch.name,customer:batch.customer,owner:batch.owner,candidates:[...batch.transferCandidates],createdOn:'2026-12-01',planBytes:[100,50,18][index]*1e9,deadline:['2026-12-31','2026-12-28','2026-12-16'][index],deliveryHours:[560,800,200][index],boardKey:['OPS-VISION','OPS-ROAD','OPS-DEVICE'][index]};
  const existing=getProject(id);
  if(existing)Object.assign(existing,details);
  else memberProjects.push({...details,batches:[batch.batch]});
@@ -457,9 +457,9 @@ function boardProjectKey(project){return project.boardKey||'OPS-'+project.id.toU
 function demoBoardRecords(project){
  const base=boardProjectKey(project);
  return [
-  {id:base+'-PKG-01',version:'v2',name:'正式交付包',total:1240,bytes:245600000000,updated:'2026-12-10 14:30'},
-  {id:base+'-PKG-01',version:'v1',name:'正式交付包',total:1200,bytes:238400000000,updated:'2026-12-09 18:20'},
-  {id:base+'-SAMPLE-02',version:'v1',name:'验收样本包',total:60,bytes:12900000000,updated:'2026-12-10 10:15'}
+  {id:base+'-PKG-01',version:'v2',name:'正式交付包',total:1240,bytes:245600000000,hours:1000,updated:'2026-12-10 14:30'},
+  {id:base+'-PKG-01',version:'v1',name:'正式交付包',total:1200,bytes:238400000000,hours:960,updated:'2026-12-09 18:20'},
+  {id:base+'-SAMPLE-02',version:'v1',name:'验收样本包',total:60,bytes:12900000000,hours:60,updated:'2026-12-10 10:15'}
  ].map(item=>({...item,projectKey:base,key:item.id+'@'+item.version}));
 }
 async function fetchDemoBoardManifests(project){
@@ -505,7 +505,7 @@ function selectedBoardManifest(form){
 }
 function showBoardManifestSummary(form){
  const item=selectedBoardManifest(form);
- form.querySelector('[data-manifest-summary]').textContent=item?item.total.toLocaleString('zh-CN')+' 个文件 · '+formatGb(item.bytes)+' · 更新于 '+item.updated:'请选择要绑定的批次版本。';
+ form.querySelector('[data-manifest-summary]').textContent=item?item.total.toLocaleString('zh-CN')+' 个文件 · '+formatGb(item.bytes)+' · 交付工时 '+formatHours(item.hours)+' · 更新于 '+item.updated:'请选择要绑定的批次版本。';
 }
 async function loadBoardManifests(form,button){
  const project=deliveryApplicationProjects().find(item=>item.id===form.elements.project.value);
@@ -935,7 +935,7 @@ function showTransferEstimate(form,project){
  output.textContent='按 '+rate+' MB/s 计算，理论最短约 '+duration+'。'+(seconds>hours*3600?'当前有效期无法覆盖理论最短耗时，请调整限速或有效期。':'实际时间可能受网络和重试影响。');
 }
 function openDeliveryApproval(project){
- openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['项目截止日期',escapeHtml(projectDeadline(project))],['批次交付截止日期',escapeHtml(project.due)],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['批准清单',project.manifest.id],['清单实际量',formatGb(project.manifest.bytes)],['客户接收位置',escapeHtml(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
+ openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['项目截止日期',escapeHtml(projectDeadline(project))],['批次交付截止日期',escapeHtml(project.due)],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['批准清单',project.manifest.id],['清单实际量',formatGb(project.manifest.bytes)],['清单工时',formatHours(project.manifest.hours)],['客户接收位置',escapeHtml(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'"><label>批次传输限速（MB/s）<input name="rate" type="number" min="1" max="10000" step="1" value="50" required></label>'+
  '<label>临时 AK 有效期<select name="hours"><option value="1">1 小时</option><option value="2" selected>2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
  '<p class="muted meta" data-transfer-estimate aria-live="polite"></p><p class="meta">批准后生成该批次的模拟临时 AK，由交付服务写入批准的客户位置。</p><p class="form-result" role="status"></p><button class="decision-approved-text">批准并生成临时 AK</button></form>');
@@ -1047,6 +1047,12 @@ function batchTraffic(batch){
  return row?.batch===batch.batch&&row.manifestId===batch.manifest.id?row:null;
 }
 function batchDeliveredBytes(batch){return Math.min(batch.manifest.bytes,Math.max(0,batchTraffic(batch)?.receivedBytes||0));}
+function manifestHours(batch){return Number(batch.manifest?.hours)||0;}
+function batchDeliveredHours(batch){
+ const total=manifestHours(batch),bytes=Number(batch.manifest?.bytes)||0;
+ if(!total||!bytes)return 0;
+ return total*Math.min(1,batchDeliveredBytes(batch)/bytes);
+}
 function projectDeliveryTotals(project,source=projects){
  const batches=source.filter(batch=>batch.projectId===project.id&&!['已拒绝','已撤回'].includes(batch.status)&&!batch.rejectionReason);
  const total=project.planBytes;
@@ -1054,14 +1060,21 @@ function projectDeliveryTotals(project,source=projects){
  const sent=batches.reduce((bytes,batch)=>bytes+batchDeliveredBytes(batch),0);
  return {total,bound,sent,pending:Math.max(0,bound-sent),unbound:Math.max(0,total-bound),excess:Math.max(0,bound-total)};
 }
-function quantityProgress(total,segments,excess=0,title='目标交付量'){
- const denominator=Math.max(1,total,segments.reduce((sum,segment)=>sum+segment.bytes,0));
- const label=segments.map(segment=>segment.label+' '+formatGb(segment.bytes)).join('，');
- return '<span class="card-progress"><span class="between quantity-heading"><strong>'+title+'</strong><small>'+formatGb(total)+'</small></span>'+
+function projectHourTotals(project,source=projects){
+ const batches=source.filter(batch=>batch.projectId===project.id&&!['已拒绝','已撤回'].includes(batch.status)&&!batch.rejectionReason);
+ const total=Number(project.deliveryHours)||0;
+ const bound=batches.reduce((hours,batch)=>hours+manifestHours(batch),0);
+ const sent=batches.reduce((hours,batch)=>hours+batchDeliveredHours(batch),0);
+ return {total,bound,sent,pending:Math.max(0,bound-sent),unbound:Math.max(0,total-bound),excess:Math.max(0,bound-total)};
+}
+function quantityProgress(total,segments,excess=0,title='目标交付量',format=formatGb){
+ const denominator=Math.max(1,total,segments.reduce((sum,segment)=>sum+segment.value,0));
+ const label=segments.map(segment=>segment.label+' '+format(segment.value)).join('，');
+ return '<span class="card-progress"><span class="between quantity-heading"><strong>'+title+'</strong><small>'+format(total)+'</small></span>'+
   '<span class="progress-summary">'+segments.map(segment=>'<span class="progress-stat"><small class="progress-stat-label">'+segment.label+
-   '<i class="'+segment.tone+'" aria-hidden="true"></i></small><strong>'+formatGb(segment.bytes)+'</strong></span>').join('')+'</span>'+
-  '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.bytes>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.bytes/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+formatGb(segment.bytes)+'</span></span>').join('')+'</span>'+
-  (excess?'<small class="over-plan">绑定量超计划 '+formatGb(excess)+'</small>':'')+'</span>';
+   '<i class="'+segment.tone+'" aria-hidden="true"></i></small><strong>'+format(segment.value)+'</strong></span>').join('')+'</span>'+
+  '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.value>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.value/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+format(segment.value)+'</span></span>').join('')+'</span>'+
+  (excess?'<small class="over-plan">绑定量超计划 '+format(excess)+'</small>':'')+'</span>';
 }
 function deadlineTone(days,completed=false){
  if(completed)return 'muted';
@@ -1073,19 +1086,25 @@ function deadlineSummary(date,completed){
  return '<span class="deadline-summary '+deadlineTone(days,completed)+'"><time datetime="'+escapeHtml(date)+'">'+escapeHtml(date)+
   ' 截止</time><span>'+(completed?'已确认完成':dashboardDeadlineLabel(days))+'</span></span>';
 }
-function projectQuantityProgress({total,sent,pending,unbound,excess},title){
- return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:pending},{tone:'unbound',label:'待交付',bytes:unbound}],excess,title);
+function projectQuantityProgress({total,sent,pending,unbound,excess},title='目标交付量'){
+ return quantityProgress(total,[{tone:'delivered',label:'已传',value:sent},{tone:'inflight',label:'交付中',value:pending},{tone:'unbound',label:'待交付',value:unbound}],excess,title,formatGb);
+}
+function projectHourProgress({total,sent,pending,unbound,excess}){
+ return quantityProgress(total,[{tone:'delivered',label:'已传',value:sent},{tone:'inflight',label:'交付中',value:pending},{tone:'unbound',label:'待交付',value:unbound}],excess,'交付工时',formatHours);
 }
 function projectProgress(project){
- const totals=projectDeliveryTotals(project);
- return projectQuantityProgress(totals)+deadlineSummary(project.deadline,Boolean(project.completion));
+ return projectQuantityProgress(projectDeliveryTotals(project))+projectHourProgress(projectHourTotals(project))+deadlineSummary(project.deadline,Boolean(project.completion));
 }
 function batchQuantityProgress(batch){
  const total=batch.manifest.bytes,sent=batchDeliveredBytes(batch);
- return quantityProgress(total,[{tone:'delivered',label:'已传',bytes:sent},{tone:'inflight',label:'交付中',bytes:total-sent}]);
+ return quantityProgress(total,[{tone:'delivered',label:'已传',value:sent},{tone:'inflight',label:'交付中',value:total-sent}],0,'目标交付量',formatGb);
+}
+function batchHourProgress(batch){
+ const total=manifestHours(batch),sent=batchDeliveredHours(batch);
+ return quantityProgress(total,[{tone:'delivered',label:'已传',value:sent},{tone:'inflight',label:'交付中',value:total-sent}],0,'交付工时',formatHours);
 }
 function batchProgress(batch){
- return batchQuantityProgress(batch)+deadlineSummary(batch.due,Boolean(batch.completion));
+ return batchQuantityProgress(batch)+batchHourProgress(batch)+deadlineSummary(batch.due,Boolean(batch.completion));
 }
 function workCard({title,subtitle,badge,target,body,binding='',note=''}){
  return '<button class="work-card panel" '+target+' aria-haspopup="dialog"><span class="work-card-top"><span class="access-icon" aria-hidden="true">▤</span>'+
@@ -1203,6 +1222,7 @@ function deadlineLane(page){
   '<div class="deadline-lane-days">'+columns.join('')+'</div></div>'+disclosureToggle+'</section>';
 }
 function positionDeadlineLane(lane){
+ if(!lane)return;
  const track=lane.querySelector('.deadline-lane-track');
  const today=lane.querySelector('[data-lane-today]');
  if(!track||!today)return;
@@ -1361,9 +1381,10 @@ function demoTime(){
  return timelineTimeFormat.format(serverNow());
 }
 function formatGb(bytes){return (bytes/1e9).toLocaleString('zh-CN',{maximumFractionDigits:4})+' GB';}
+function formatHours(hours){return (Math.max(0,Number(hours)||0)).toLocaleString('zh-CN',{maximumFractionDigits:1})+' 小时';}
 function makeManifest(project,version=1){
  const source=project.sourceManifest;
- return {id:project.batch+' / v'+version,version,total:source?.total??project.total,bytes:source?.bytes??Math.round(project.max*1e9),target:project.target,source:source?{...source}:null};
+ return {id:project.batch+' / v'+version,version,total:source?.total??project.total,bytes:source?.bytes??Math.round(project.max*1e9),hours:Number(source?.hours??project.hours??0),target:project.target,source:source?{...source}:null};
 }
 function initializeBatch(project){
  project.declared=project.declared??project.max;
@@ -1397,7 +1418,7 @@ function manifestPreview(project){
   const file=String(i+1).padStart(4,'0');
   return '<tr><td>objects/sample-'+file+'.mp4</td><td>v'+manifest.version+'-'+file+'</td><td>'+(base+(i<remainder?1:0)).toLocaleString('zh-CN')+'</td></tr>';
  }).join('');
- return facts([['清单版本',manifest.id],...(manifest.source?[['来源','运维看板 API（模拟）'],['来源项目',escapeHtml(manifest.source.projectKey)]]:[]),['文件总数',manifest.total+' 个'],['清单总量',formatGb(manifest.bytes)],['客户接收位置',escapeHtml(manifest.target)]])+bindingLine(boundBatchName(project))+
+ return facts([['清单版本',manifest.id],...(manifest.source?[['来源','运维看板 API（模拟）'],['来源项目',escapeHtml(manifest.source.projectKey)]]:[]),['文件总数',manifest.total+' 个'],['清单总量',formatGb(manifest.bytes)],['清单工时',formatHours(manifest.hours)],['客户接收位置',escapeHtml(manifest.target)]])+bindingLine(boundBatchName(project))+
  '<p class="muted meta">模拟清单，预览前 '+Math.min(manifest.total,6)+' 个文件。</p><div class="table-scroll"><table class="manifest-table"><thead><tr><th>文件路径</th><th>对象版本</th><th>字节数</th></tr></thead><tbody>'+descriptions+'</tbody></table></div>';
 }
 function canOperateDelivery(project){return state.role==='cto'||state.role==='developer'&&project.sender===demoDeveloper.name;}
@@ -1431,7 +1452,7 @@ function deliveryActions(project){
  return '<div class="actions section-space">'+actions.join('')+'</div>';
 }
 function deliveryEvidence(project){
- return '<section class="row"><h3>清单与客户目标</h3>'+facts([['清单版本',project.manifest.id],['清单总量',formatGb(project.manifest.bytes)],['文件数量',project.manifest.total+' 个'],['批准依据',project.authorization&&!project.authorization.revoked?'<span class="decision-approved-text">已锁定 '+escapeHtml(project.authorization.manifestId)+'</span>':'等待有效批准']])+bindingLine(boundBatchName(project))+'</section>'+
+ return '<section class="row"><h3>清单与客户目标</h3>'+facts([['清单版本',project.manifest.id],['清单总量',formatGb(project.manifest.bytes)],['清单工时',formatHours(project.manifest.hours)],['文件数量',project.manifest.total+' 个'],['批准依据',project.authorization&&!project.authorization.revoked?'<span class="decision-approved-text">已锁定 '+escapeHtml(project.authorization.manifestId)+'</span>':'等待有效批准']])+bindingLine(boundBatchName(project))+'</section>'+
  '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.status]+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
  (project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'')+'</section>';
 }

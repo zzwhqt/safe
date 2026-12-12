@@ -118,6 +118,8 @@ select option{background:var(--panel);color:var(--label)}
 .deadline-lane-controls button{min-height:34px;text-align:center}
 .deadline-lane-controls select{min-height:34px;width:auto;font-size:.8125rem}
 .deadline-lane-track{overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;padding-bottom:5px}
+.deadline-lane-track[data-collapsed]{overflow-y:auto;max-height:calc(121px + 6.58125rem)}
+.deadline-lane:not([data-deadline-lane="projects"]) .deadline-lane-track[data-collapsed]{max-height:calc(154px + 6.58125rem)}
 .deadline-lane-days{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:170px;width:max-content;min-height:138px}
 .deadline-lane-day{position:relative;display:grid;gap:6px;align-content:start;min-width:0;border-inline-start:1px solid var(--line);padding:0 8px 8px}
 .deadline-lane-day:last-child{border-inline-end:1px solid var(--line)}
@@ -128,6 +130,7 @@ select option{background:var(--panel);color:var(--label)}
 .deadline-lane-day[data-lane-today] h3 time{background:var(--wash);color:var(--accent);font-weight:750}
 .deadline-lane-entry{display:grid;gap:4px;min-height:0;width:100%;background:var(--bg-grouped);border-radius:7px;padding:8px 10px;font-size:.8125rem;line-height:1.35}
 .deadline-lane-entry strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--label)}
+.deadline-lane-entry>span:not(.lane-hour-track){white-space:nowrap}
 .deadline-lane-entry.deadline-soon{background:var(--deadline-yellow-bg)}
 .deadline-lane-entry.deadline-urgent{background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
 .deadline-lane-entry:hover strong{text-decoration:underline}
@@ -650,12 +653,12 @@ function render(){
  badge.textContent=unread>99?'99+':String(unread);
  badge.parentElement.setAttribute('aria-label',unread?'通知，'+unread+' 条未读':'通知');
  const previousLane=app.querySelector('[data-deadline-lane="'+state.page+'"]');
- const previousScroll=previousLane?.querySelector('.deadline-lane-track').scrollLeft;
+ const previousTrack=previousLane?.querySelector('.deadline-lane-track');
  app.innerHTML=views[state.page]();
  const lane=app.querySelector('[data-deadline-lane]');
  if(lane){
-  if(previousScroll===undefined)positionDeadlineLane(lane);
-  else lane.querySelector('.deadline-lane-track').scrollLeft=previousScroll;
+  if(previousTrack)lane.querySelector('.deadline-lane-track').scrollTo(previousTrack.scrollLeft,previousTrack.scrollTop);
+  else positionDeadlineLane(lane);
  }
 }
 let toastTimer;
@@ -1317,7 +1320,7 @@ function deadlineLane(page){
   const firstRows=items.slice(0,deadlineLaneVisibleRows).join('');
   const extraRows=items.slice(deadlineLaneVisibleRows);
   hiddenCount+=extraRows.length;
-  const disclosure=extraRows.length?'<div class="deadline-lane-extra"'+(expanded?'':' hidden')+'>'+extraRows.join('')+'</div>':'';
+  const disclosure=extraRows.length?'<div class="deadline-lane-extra">'+extraRows.join('')+'</div>':'';
   columns.push('<div class="deadline-lane-day"'+(current?' data-lane-today':'')+'><h3><time datetime="'+date+'"'+
    (current?' aria-current="date"':'')+'>'+(current?'今天 ':'')+date.slice(5).replace('-','/')+'</time></h3>'+firstRows+disclosure+'</div>');
  }
@@ -1329,7 +1332,7 @@ function deadlineLane(page){
   '</select><button type="button" class="secondary" data-lane-reset>回到今天</button>'+
   '<button type="button" data-lane-direction="-1" aria-label="向左查看截止日">‹</button>'+
   '<button type="button" data-lane-direction="1" aria-label="向右查看截止日">›</button></div></div>'+
-  '<div class="deadline-lane-track" role="region" aria-label="'+title+'，可横向滚动" tabindex="0">'+
+  '<div class="deadline-lane-track"'+(hiddenCount&&!expanded?' data-collapsed':'')+' role="region" aria-label="'+title+'，可横向和纵向滚动" tabindex="0">'+
   '<div class="deadline-lane-days">'+columns.join('')+'</div></div>'+disclosureToggle+'</section>';
 }
 function positionDeadlineLane(lane){
@@ -1760,7 +1763,9 @@ document.addEventListener('click',event=>{
   const expanded=button.getAttribute('aria-expanded')!=='true';
   if(expanded)expandedDeadlineLanes.add(page);
   else expandedDeadlineLanes.delete(page);
-  lane.querySelectorAll('.deadline-lane-extra').forEach(node=>{node.hidden=!expanded;});
+  const track=lane.querySelector('.deadline-lane-track');
+  track.toggleAttribute('data-collapsed',!expanded);
+  if(!expanded)track.scrollTop=0;
   button.setAttribute('aria-expanded',String(expanded));
   button.setAttribute('aria-label',(expanded?'收起':'展开')+'泳道中超过三条的记录');
   return;

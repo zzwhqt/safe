@@ -44,7 +44,7 @@
 .work-search{width:min(100%,330px);margin-left:auto}
 @media(max-width:720px){.work-search{width:100%;margin-left:0;flex:1 0 100%}}
 .timeline-list{margin:10px 0;padding-left:20px}.timeline-list li{padding:8px 0;border-bottom:1px solid var(--line)}.timeline-list li:last-child{border:0}.timeline-list time{font-size:.8125rem;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}.business-timeline .between{flex-wrap:wrap}
-dialog[open]{display:flex;flex-direction:column}dialog.dialog-wide{max-width:min(780px,calc(100vw - 32px))}
+dialog[open]{display:flex;flex-direction:column}dialog.dialog-wide{width:min(1040px,calc(100vw - 32px));max-width:min(1040px,calc(100vw - 32px))}
 .dialog-header{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:14px clamp(16px,3vw,26px) 10px;z-index:2;background:var(--panel)}
 .dialog-header h2{min-width:0;overflow-wrap:anywhere;outline:none;user-select:none}.dialog-header button{flex:none}
 .dialog-header::after{content:"";position:absolute;inset:100% 0 auto;height:15px;background:linear-gradient(to bottom,var(--panel),transparent);pointer-events:none}
@@ -427,7 +427,7 @@ projects.forEach((batch,index)=>{
  const id=['vision','road','devices'][index];
  batch.projectId=id;
  batch.createdOn='2026-12-05';
- const details={id,kind:'delivery',name:batch.name,customer:batch.customer,owner:batch.owner,candidates:[...batch.transferCandidates],createdOn:'2026-12-01',planBytes:[100,50,18][index]*1e9,deadline:['2026-12-31','2026-12-28','2026-12-16'][index],boardKey:['OPS-VISION','OPS-ROAD','OPS-DEVICE'][index]};
+ const details={id,kind:'delivery',name:batch.name,customer:batch.customer,owner:batch.owner,candidates:[...batch.transferCandidates],createdOn:'2026-12-01',planBytes:[100,50,18][index]*1e9,deadline:['2026-12-31','2026-12-28','2026-12-16'][index],deliveryHours:[48,36,24][index],boardKey:['OPS-VISION','OPS-ROAD','OPS-DEVICE'][index]};
  const existing=getProject(id);
  if(existing)Object.assign(existing,details);
  else memberProjects.push({...details,batches:[batch.batch]});
@@ -465,18 +465,21 @@ function openProjectForm(){
  openDialog('新建交付项目','<form class="rule" data-form="new-project"><label>项目名称<input name="name" maxlength="80" required></label>'+
  '<label>项目负责人<select name="owner">'+ownerOptions+'</select></label>'+
  '<label>客户名称<input name="customer" maxlength="60" required></label>'+
- '<label>项目交付总量（GB）<input name="amount" type="number" min="0.01" max="100000" step="0.01" required></label><label>项目交付截止日期<input name="deadline" type="date" required></label>'+
+ '<label>项目交付总量（GB）<input name="amount" type="number" min="0.01" max="100000" step="0.01" required></label><label>项目交付小时数（小时）<input name="hours" type="number" min="1" max="100000" step="1" required></label><label>项目交付截止日期<input name="deadline" type="date" required></label>'+
  '<p class="form-result" role="status"></p><button class="primary">创建项目</button></form>');
 }
 function submitProjectForm(form,record){
  if(!canCreateProject())return;
- const name=record.name.trim(),customer=record.customer.trim(),deadline=record.deadline,amount=Number(record.amount);
+ const name=record.name.trim(),customer=record.customer.trim(),deadline=record.deadline,amount=Number(record.amount),hours=Number(record.hours);
  const owner=state.role==='developer'?demoDeveloper.name:record.owner;
  const result=form.querySelector('.form-result');
- if(!name||!customer||!deadline||!Number.isFinite(amount)||amount<0.01||amount>100000||!members.some(member=>member.name===owner)){
-  result.textContent='请填写项目名称、客户、负责人、项目交付总量和截止日期。';return;
+ if(!name||!customer||!deadline||!Number.isFinite(amount)||amount<0.01||amount>100000||!Number.isInteger(hours)||hours<1||hours>100000||!members.some(member=>member.name===owner)){
+  result.textContent='请填写项目名称、客户、负责人、项目交付总量、项目交付小时数和截止日期。';return;
  }
- const project={id:'project-'+nextProjectId++,kind:'delivery',name,owner,customer,deadline,planBytes:Math.round(amount*1e9),createdOn:beijingDate(),batches:[],creation:makeTimelineEvent('创建项目',demoActor(),'项目计划 '+formatGb(Math.round(amount*1e9)),{subject:name})};
+ if(memberProjects.some(item=>item.name===name)){
+  result.textContent='项目名称已存在，请换一个名称。';return;
+ }
+ const project={id:'project-'+nextProjectId++,kind:'delivery',name,owner,customer,deadline,deliveryHours:hours,planBytes:Math.round(amount*1e9),createdOn:beijingDate(),batches:[],creation:makeTimelineEvent('创建项目',demoActor(),'项目计划 '+formatGb(Math.round(amount*1e9))+' · 交付工时 '+hours+' 小时',{subject:name})};
  memberProjects.push(project);
  closeDialog();setDemoRoute('projects');openProjectDetail(project.id);notify('项目已创建');
 }
@@ -1232,9 +1235,14 @@ function completionTarget(kind,id){
  }
  return {};
 }
+const unfinishedDeliveryStatuses=['等待传输','传输中','停止确认中','待对账','待确认完成'];
+function hasUnfinishedDeliveries(project){
+ return projects.some(batch=>batch.projectId===project.id&&!batch.completion&&unfinishedDeliveryStatuses.includes(batch.status));
+}
 function openCompletionForm(kind,id){
  const {item,project,title}=completionTarget(kind,id);
  if(!item||item.completion||!canConfirmCompletion(project))return;
+ if(kind==='project'&&hasUnfinishedDeliveries(item)){notify('该项目下有未完成交付');return;}
  const label=kind==='project'?'项目':'交付';
  openDialog('确认'+label+'完成','<p>'+escapeHtml(title)+'</p><p class="muted">确认后会记录操作人和时间，已传量仍按实际计量显示。</p>'+
   '<form class="rule" data-form="completion"><input type="hidden" name="kind" value="'+kind+'"><input type="hidden" name="id" value="'+escapeHtml(id)+'">'+
@@ -1245,6 +1253,10 @@ function openCompletionForm(kind,id){
 function submitCompletion(form,{kind,id,password}){
  const {item,project,title}=completionTarget(kind,id);
  if(!item||item.completion||!canConfirmCompletion(project))return;
+ if(kind==='project'&&hasUnfinishedDeliveries(item)){
+  form.querySelector('.form-result').textContent='该项目下有未完成交付。';
+  return;
+ }
  if(password!=='123456'){
   form.elements.password.value='';
   form.querySelector('.form-result').textContent='登录密码不正确。';
@@ -1258,14 +1270,24 @@ function submitCompletion(form,{kind,id,password}){
  }
  render();invalidateDialogHistory();returnDialog();notify('已确认完成');
 }
+const projectBatchSort={};
+const batchStatusRank={'待确认完成':0,'待对账':0,'传输中':1,'等待传输':1,'待审批':2,'已完成':3,'已拒绝':4,'停止确认中':5,'已中断':5};
+function sortBatchEntries(entries,sort){
+ const lastAt=entry=>{const list=entry.project.timeline;return list.length?list[list.length-1].at:0};
+ return [...entries].sort((a,b)=>{
+  if(sort==='timeline')return lastAt(b)-lastAt(a);
+  return ((batchStatusRank[a.project.status]??6)-(batchStatusRank[b.project.status]??6))||a.project.due.localeCompare(b.project.due);
+ });
+}
 function openProjectDetail(id,{replace=false}={}){
  const project=deliveryApplicationProjects().find(item=>item.id===id);
  if(!project)return;
  const batches=visibleProjects().filter(({project:batch})=>batch.projectId===id);
- const cards=batches.map(({project:batch,index})=>batchWorkCard(batch,index)).join('');
- openDialog(escapeHtml(project.name),facts([['客户',escapeHtml(project.customer)],['项目负责人',escapeHtml(project.owner)],['项目计划总量',formatGb(project.planBytes)],['项目交付截止日期',escapeHtml(project.deadline)]])+
+ const batchSort=projectBatchSort[id]||'status';
+ const cards=sortBatchEntries(batches,batchSort).map(({project:batch,index})=>batchWorkCard(batch,index)).join('');
+ openDialog(escapeHtml(project.name),facts([['客户',escapeHtml(project.customer)],['项目负责人',escapeHtml(project.owner)],['项目计划总量',formatGb(project.planBytes)],['项目交付小时数',project.deliveryHours?project.deliveryHours+' 小时':'—'],['项目交付截止日期',escapeHtml(project.deadline)]])+
   projectProgress(project)+completionRecord(project)+completionButton('project',project.id,project)+timelineMarkup('项目时间线',[...projectCreation(project),...(project.completion?[project.completion]:[]),...batches.flatMap(({project:batch})=>batch.timeline)])+
-  '<section class="section-space"><div class="head"><h3>交付批次</h3></div><div class="work-grid modal-batch-grid">'+
+  '<section class="section-space"><div class="head"><h3>交付批次</h3><label class="muted meta">排序 <select data-batch-sort="'+escapeHtml(project.id)+'"><option value="status"'+(batchSort==='status'?' selected':'')+'>按状态</option><option value="timeline"'+(batchSort==='timeline'?' selected':'')+'>按最新事件时间</option></select></label></div><div class="work-grid modal-batch-grid">'+
   (cards||'<p class="muted">暂无交付批次。</p>')+'</div></section>'+
   (state.role==='developer'&&!project.completion?'<button class="primary section-space" data-submit-project="'+project.id+'">为该项目申请交付</button>':''),{
    wide:true,replace,refresh:()=>openProjectDetail(id,{replace:true})
@@ -1350,6 +1372,7 @@ function activeBatchAuthorization(project){
 function deliveryActions(project){
  const actions=['<button class="secondary" data-action="manifest">查看文件清单</button>'];
  if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="decision-approved-text" data-action="approve">审批交付</button>','<button class="decision-rejected-text" data-action="reject-batch">拒绝申请</button>');
+ if(state.role==='ceo'&&project.status==='等待传输')actions.push('<button data-action="revoke-approval">撤销审批</button>');
  if(canReviseDelivery(project))actions.push('<button data-action="revise-batch">变更清单或目标</button>');
  if(state.role!=='developer'&&['等待传输','传输中'].includes(project.status))actions.push('<button class="transfer-stop" data-action="stop-batch">撤销并请求停传</button>');
  if(canOperateDelivery(project)){
@@ -1382,6 +1405,12 @@ function processDeliveryAction(type,project){
   if(state.role==='developer'||!['等待传输','传输中'].includes(project.status))return true;
   openDialog('撤销并请求停传','<p class="warning">撤销后将等待传输侧确认停止。已写入客户位置的文件另行核对。</p>'+
    '<form class="rule section-space" data-form="stop-delivery"><label>撤销原因<input name="reason" required maxlength="120"></label><button class="primary">提交停止请求</button></form>');
+  return true;
+ }
+ if(type==='revoke-approval'){
+  if(state.role!=='ceo'||project.status!=='等待传输')return true;
+  openDialog('撤销交付审批','<p class="warning">撤销后该批次回到待审批，已签发的临时 AK 立即失效。</p>'+
+   '<form class="rule section-space" data-form="revoke-approval"><label>撤销原因<input name="reason" required maxlength="120" placeholder="例如客户接收位置变更，需要重新审批"></label><button class="primary">确认撤销</button></form>');
   return true;
  }
  if(['start-batch','finish-batch','simulate-traffic','confirm-stop','reconcile-batch'].includes(type)){
@@ -1436,6 +1465,13 @@ function submitDeliveryChange(form,record){
   project.status='待审批';
   project.rejectionReason=null;
   trackBatch(project,'修改并重新提交交付',previous+' → '+project.manifest.id+' · '+reason,demoActor(),boundBatchName(project));
+ }else if(form.dataset.form==='revoke-approval'){
+  if(state.role!=='ceo'||project.status!=='等待传输')return;
+  if(project.authorization)project.authorization.revoked=true;
+  project.authorization=null;
+  project.status='待审批';
+  project.rejectionReason=null;
+  trackBatch(project,'撤销交付审批','撤销原因：'+reason);
  }else{
   if(state.role==='developer'||!['等待传输','传输中'].includes(project.status))return;
   if(project.authorization)project.authorization.revoked=true;
@@ -1621,6 +1657,14 @@ app.addEventListener('change',event=>{
 });
 app.addEventListener('change',event=>{if(event.target.id==='period'){state.period=event.target.value;render();document.querySelector('#period').focus();}});
 dialog.addEventListener('change',event=>{
+ if(event.target.hasAttribute('data-batch-sort')){
+  const projectId=event.target.getAttribute('data-batch-sort'),value=event.target.value;
+  if(!['status','timeline'].includes(value))return;
+  projectBatchSort[projectId]=value;
+  openProjectDetail(projectId,{replace:true});
+  dialog.querySelector('[data-batch-sort]')?.focus({preventScroll:true});
+  return;
+ }
  const form=event.target.form;
  if(form?.dataset.form==='new-delivery'&&event.target.name==='project'){updateDeliveryAssignees(form);return;}
  if(form?.dataset.form==='new-delivery'&&event.target.name==='manifest'){showBoardManifestSummary(form);return;}
@@ -1654,7 +1698,7 @@ dialog.addEventListener('submit',event=>{
  if(event.target.dataset.form==='completion'){submitCompletion(event.target,record);return;}
  if(event.target.dataset.form==='credential-verify'){verifyDialogCredentials(event.target,record);return;}
  if(event.target.dataset.form==='investigation'){saveInvestigation(record);return;}
- if(['revise-delivery','stop-delivery'].includes(event.target.dataset.form)){submitDeliveryChange(event.target,record);return;}
+ if(['revise-delivery','stop-delivery','revoke-approval'].includes(event.target.dataset.form)){submitDeliveryChange(event.target,record);return;}
  if(event.target.dataset.form==='reject-delivery'){
   const batch=projects[state.project],reason=record.reason.trim();
   if(state.role==='ceo'&&batch.status==='待审批'){

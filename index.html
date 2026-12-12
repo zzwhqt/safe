@@ -131,6 +131,8 @@ select option{background:var(--panel);color:var(--label)}
 .deadline-lane-entry.deadline-soon{background:var(--deadline-yellow-bg)}
 .deadline-lane-entry.deadline-urgent{background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
 .deadline-lane-entry:hover strong{text-decoration:underline}
+.deadline-lane-entry .lane-hour-track{height:4px;margin:2px 0 1px}
+.lane-hour-track .segment-tooltip{bottom:calc(100% + 3px);font-size:.72rem}
 .deadline-lane-extra{display:grid;gap:6px}
 .deadline-lane-expand{position:relative;display:grid;place-items:center;width:100%;min-height:32px;margin-top:8px;padding:0;border-radius:8px;background:var(--panel);color:var(--muted)}
 .deadline-lane-expand::before{content:"";position:absolute;inset:auto 0 100%;height:34px;background:linear-gradient(to bottom,color-mix(in srgb,var(--lane-fade-to) 0%,transparent) 0%,color-mix(in srgb,var(--lane-fade-to) 55%,transparent) 45%,var(--lane-fade-to) 82%,var(--lane-fade-to) 100%);pointer-events:none;opacity:1;transition:opacity .18s linear}
@@ -1161,13 +1163,16 @@ function projectHourTotals(project){
  const pending=batches.reduce((sum,batch)=>sum+(deliveryNeedsWork(batch)?Math.max(0,manifestHours(batch)-batchDeliveredHours(batch)):0),0);
  return {total,bound,sent,pending,unbound:Math.max(0,total-sent-pending),excess:Math.max(0,sent-total)};
 }
+function quantityTrack(segments,denominator,format,classSuffix=''){
+ const label=segments.map(segment=>segment.label+' '+format(segment.value)).join('，');
+ return '<span class="split-track'+classSuffix+'" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.value>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.value/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+format(segment.value)+'</span></span>').join('')+'</span>';
+}
 function quantityProgress(total,segments,excess=0,title='目标交付量',format=formatGb){
  const denominator=Math.max(1,total,segments.reduce((sum,segment)=>sum+segment.value,0));
- const label=segments.map(segment=>segment.label+' '+format(segment.value)).join('，');
  return '<span class="card-progress"><span class="between quantity-heading"><strong>'+title+'</strong><small>'+format(total)+'</small></span>'+
   '<span class="progress-summary">'+segments.map(segment=>'<span class="progress-stat"><small class="progress-stat-label">'+segment.label+
    '<i class="'+segment.tone+'" aria-hidden="true"></i></small><strong>'+format(segment.value)+'</strong></span>').join('')+'</span>'+
-  '<span class="split-track" role="img" aria-label="'+escapeHtml(label)+'">'+segments.filter(segment=>segment.value>0).map(segment=>'<span class="split-track-segment '+segment.tone+'" style="width:'+segment.value/denominator*100+'%"><span class="segment-tooltip" aria-hidden="true">'+format(segment.value)+'</span></span>').join('')+'</span>'+
+  quantityTrack(segments,denominator,format)+
   (excess?'<small class="over-plan">实际交付量超计划 '+format(excess)+'</small>':'')+'</span>';
 }
 function deadlineTone(days,completed=false){
@@ -1192,6 +1197,17 @@ function projectProgress(project){
 function batchQuantityProgress(batch){
  const total=batch.manifest.bytes,sent=batchDeliveredBytes(batch);
  return quantityProgress(total,[{tone:'delivered',label:'已传',value:sent},{tone:'inflight',label:'交付中',value:batch.authorization&&deliveryNeedsWork(batch)?Math.max(0,total-sent):0}],Math.max(0,sent-total),'目标交付量',formatGb);
+}
+function laneHourProgress(batch){
+ const total=manifestHours(batch),sent=batchDeliveredHours(batch),remaining=Math.max(0,total-sent);
+ const active=batch.authorization&&deliveryNeedsWork(batch);
+ const segments=[
+  {tone:'delivered',label:'已传工时',value:sent},
+  {tone:active?'inflight':'unbound',label:'剩余工时',value:remaining}
+ ];
+ if(!total&&!sent)segments[1]={...segments[1],value:1};
+ const format=value=>(total||sent?value:0).toLocaleString('zh-CN',{maximumFractionDigits:1})+' h';
+ return quantityTrack(segments,Math.max(total,sent,Number.EPSILON,(!total&&!sent)?1:0),format,' lane-hour-track');
 }
 function batchHourProgress(batch){
  const total=manifestHours(batch),sent=batchDeliveredHours(batch);
@@ -1278,7 +1294,7 @@ function deadlineLane(page){
  const entries=isProject?deliveryApplicationProjects().map(project=>({
   date:project.deadline,title:project.name,completed:project.completion,target:'data-project-card="'+escapeHtml(project.id)+'"'
  })):visibleProjects().map(({project,index})=>({
-  date:project.due,title:project.title,completed:project.completion,target:'data-open-project="'+index+'"'
+  date:project.due,title:project.title,completed:project.completion,progress:laneHourProgress(project),target:'data-open-project="'+index+'"'
  }));
  const dates=new Map();
  for(const entry of entries){
@@ -1294,10 +1310,10 @@ function deadlineLane(page){
   const date=new Date(day).toISOString().slice(0,10);
   const current=date===today,days=dashboardDaysLeft(date,today);
   const records=(dates.get(date)||[]).sort((a,b)=>deadlineAt(a.date)-deadlineAt(b.date));
-  const items=records.map(({date:cutoff,title,completed,target})=>
+  const items=records.map(({date:cutoff,title,completed,target,progress=''})=>
    '<button type="button" class="deadline-lane-entry '+deadlineTone(days,completed)+'" '+target+
    ' title="'+escapeHtml(title)+'" aria-haspopup="dialog"><strong>'+escapeHtml(title)+'</strong><span>'+
-   deadlineTimeMarkup(cutoff,true)+' · '+(completed?completionStatus(cutoff,completed):dashboardDeadlineLabel(days,cutoff))+'</span></button>');
+   deadlineTimeMarkup(cutoff,true)+' · '+(completed?completionStatus(cutoff,completed):dashboardDeadlineLabel(days,cutoff))+'</span>'+progress+'</button>');
   const firstRows=items.slice(0,deadlineLaneVisibleRows).join('');
   const extraRows=items.slice(deadlineLaneVisibleRows);
   hiddenCount+=extraRows.length;

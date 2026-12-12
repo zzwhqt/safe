@@ -76,24 +76,25 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-ring-completed{stroke:#38976a;stroke-linecap:round;transform:rotate(-90deg);transform-origin:center}
 .dashboard-exceptions{color:var(--label);border:1px solid var(--line)}
 .dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
-.dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
 .dashboard-metrics .metric{width:min(100%,176px);aspect-ratio:1;min-height:0;padding:16px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dashboard-metrics .metric h3,.dashboard-metric-label{font-size:.8125rem;font-weight:700}
 .dashboard-metrics .metric strong{font-size:1.8rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-metrics button.metric:hover{background:var(--wash)}
 .dashboard-layout .deadline-lane{margin-bottom:0}
 .dashboard-section-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.dashboard-volume .progress-stat{justify-content:start}
 nav [data-page="notifications"]{position:relative}
 .nav-unread-count{display:inline-grid;min-width:1.35rem;height:1.35rem;padding:0 4px;place-items:center;margin-left:auto;border-radius:999px;background:#b82137;color:#fff;font-size:.69rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
 @media(max-width:720px){.nav-unread-count{position:absolute;inset:0 1px auto auto}}
-.panel.dashboard-volume{padding:10px 14px;overflow-x:auto}
-.dashboard-volume .head{margin-bottom:3px;white-space:nowrap}
-.dashboard-volume .card-progress{margin:0;min-width:max-content}
-.dashboard-volume .progress-summary{margin-top:3px}
-.dashboard-volume .progress-stat{gap:0;white-space:nowrap}
-.dashboard-volume .split-track{height:7px;margin:5px 0 0}
-.dashboard-volume .quantity-heading{justify-content:flex-start;align-items:baseline;flex-wrap:nowrap;gap:8px;white-space:nowrap}
+.panel.dashboard-volume{display:grid;grid-template-columns:max-content max-content 1fr;align-items:center;gap:5px clamp(12px,2vw,28px);padding:10px 14px;overflow-x:auto;white-space:nowrap}
+.dashboard-volume .head{margin:0;gap:12px}
+.dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
+.dashboard-volume .card-progress{display:contents}
+.dashboard-volume .progress-summary{margin:0;gap:clamp(12px,1.65vw,24px)}
+.dashboard-volume .progress-stat{display:flex;flex:none;align-items:baseline;gap:6px}
+.dashboard-volume .split-track,.dashboard-volume .over-plan{grid-column:1 / -1;margin:0}
+.dashboard-volume .split-track{height:7px}
+.dashboard-volume > p{grid-column:2 / -1}
+.dashboard-volume .quantity-heading{justify-content:flex-start;align-items:baseline;gap:8px}
 .dashboard-volume .quantity-heading strong{font-size:clamp(.875rem,1.2vw,1.0625rem)}
 .dashboard-volume .quantity-heading small{color:var(--label);font-size:clamp(1rem,1.55vw,1.375rem);font-weight:700;font-variant-numeric:tabular-nums}
 .dashboard-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;width:100%;padding:10px 4px;border-bottom:1px solid var(--line);border-radius:8px 8px 0}

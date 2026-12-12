@@ -67,17 +67,19 @@ button.decision-approved-text,button.decision-rejected-text{background:color-mix
 button.decision-approved-text:hover,button.decision-rejected-text:hover{background:color-mix(in srgb,currentColor 20%,var(--panel))}
 .delivery-status-text{font-size:.8125rem}.chip.approve{background:color-mix(in srgb,var(--good) 16%,var(--panel));color:var(--good)}.chip.reject{background:color-mix(in srgb,var(--danger) 14%,var(--panel));color:var(--danger)}
 .dashboard-metrics,.dashboard-grid{display:grid;gap:14px}
-.dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}
+.dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));justify-items:center;margin-bottom:14px}
 .dashboard-completion-count{position:relative}
 .dashboard-card-ring{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:7;pointer-events:none}
-.dashboard-card-ring rect{x:3.5px;y:3.5px;width:calc(100% - 7px);height:calc(100% - 7px);rx:12.5px}
+.dashboard-card-ring circle{cx:50%;cy:50%;r:calc(50% - 3.5px)}
 .dashboard-ring-base{stroke:#aab1bb}
-.dashboard-ring-completed{stroke:#38976a;stroke-linecap:round}
+.dashboard-ring-completed{stroke:#38976a;stroke-linecap:round;transform:rotate(-90deg);transform-origin:center}
 .dashboard-exceptions{color:var(--label);border:1px solid var(--line)}
 .dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
 .dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
-.dashboard-metrics .metric{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.dashboard-metrics .metric strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dashboard-metrics .metric{width:min(100%,clamp(108px,12vw,132px));aspect-ratio:1;min-height:0;padding:10px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.dashboard-metrics .metric h3,.dashboard-pending-label{font-size:.8125rem;font-weight:700}
+.dashboard-metrics .metric strong{font-size:1.8rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dashboard-metrics button.metric:hover{background:var(--wash)}
 .dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
 .dashboard-volume,.dashboard-grid .deadline-lane{grid-column:1 / -1}
 .dashboard-grid .deadline-lane{margin-bottom:0}
@@ -114,7 +116,7 @@ nav [data-page="notifications"]{position:relative}
 .dashboard-unread-dot{color:var(--accent);font-weight:650}.dashboard-notifications button:disabled{opacity:.55;cursor:default}
 
 @media(max-width:1120px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid .dashboard-notifications{grid-column:1 / -1}}
-@media(max-width:650px){.dashboard-grid,.dashboard-metrics{grid-template-columns:1fr}}
+@media(max-width:650px){.dashboard-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
 .credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
 .credential-fields{flex:1;min-width:0;margin:0}.credential-fields dd{overflow-wrap:anywhere}
@@ -475,8 +477,8 @@ function dashboardCompletionCard(label,items,deadlineKey,today){
  const nearby=items.filter(({project})=>Math.abs(dashboardDaysLeft(project[deadlineKey],today))<=7);
  const completed=nearby.filter(({project})=>project.completion).length;
  const ratio=nearby.length?completed/nearby.length*100:0;
- return '<div class="metric dashboard-completion-count"><svg class="dashboard-card-ring" aria-hidden="true"><rect class="dashboard-ring-base"/>'+
-  (ratio?'<rect class="dashboard-ring-completed" pathLength="100" stroke-dasharray="'+ratio+' 100"/>':'')+
+ return '<div class="metric dashboard-completion-count"><svg class="dashboard-card-ring" aria-hidden="true"><circle class="dashboard-ring-base"/>'+
+  (ratio?'<circle class="dashboard-ring-completed" pathLength="100" stroke-dasharray="'+ratio+' 100"/>':'')+
   '</svg><h3>'+label+'</h3><strong>'+completed+' / '+nearby.length+'</strong><small>完成 / 总量</small></div>';
 }
 function dashboardHighlights(related,entries,today){
@@ -486,7 +488,7 @@ function dashboardHighlights(related,entries,today){
  return '<section class="dashboard-metrics" aria-label="个人交付数据">'+
   dashboardCompletionCard('前后 7 日相关项目',related,'deadline',today)+
   dashboardCompletionCard('前后 7 日相关交付',entries,'due',today)+
-  '<div class="metric"><h3>我提交的待审批</h3><strong>'+pending+' <span>笔</span></strong></div>'+
+  '<button type="button" class="metric" data-page="delivery" data-work-status="approval"><span class="dashboard-pending-label">我提交的待审批</span><strong>'+pending+' <span>笔</span></strong></button>'+
   '<button type="button" class="metric dashboard-exceptions" data-action="dashboard-exceptions" aria-haspopup="dialog">'+
   '<h3><span class="dashboard-exception-icon" aria-hidden="true">!</span> 异常项</h3><strong>'+exceptions+' <span>项</span></strong></button></section>';
 }
@@ -2040,7 +2042,8 @@ document.addEventListener('click',event=>{
  if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
  if(button.dataset.page&&allowedPage(button.dataset.page)){
   const page=button.dataset.page;
-  if(button.hasAttribute('data-view-all')&&workFilterState[page])workFilterState[page]={status:'all',query:''};
+  const status=button.dataset.workStatus??(button.hasAttribute('data-view-all')?'all':null);
+  if(workFilters[page]?.buttons.some(([key])=>key===status))workFilterState[page]={status,query:''};
   setDemoRoute(page);
   if(page==='access'&&button.dataset.noticeRequest){
    document.getElementById('permission-request-'+button.dataset.noticeRequest)?.focus();

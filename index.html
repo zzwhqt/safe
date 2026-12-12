@@ -124,10 +124,8 @@ select option{background:var(--panel);color:var(--label)}
 .deadline-lane-entry.deadline-urgent{background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
 .deadline-lane-entry:hover strong{text-decoration:underline}
 .deadline-lane-extra{display:grid;gap:6px}
-.deadline-lane-expand{--lane-fade:var(--bg-grouped);display:grid;place-items:center;width:100%;min-height:28px;padding:0;border-radius:0 0 7px 7px;background:linear-gradient(to bottom,transparent,var(--lane-fade));color:var(--muted)}
-.deadline-lane-expand.deadline-soon{--lane-fade:var(--deadline-yellow-bg);color:var(--deadline-yellow)}
-.deadline-lane-expand.deadline-urgent{--lane-fade:color-mix(in srgb,var(--danger) 12%,var(--panel));color:var(--danger)}
-.deadline-lane-expand:hover{background:var(--lane-fade)}
+.deadline-lane-expand{display:grid;place-items:center;width:100%;min-height:32px;margin-top:8px;padding:0;border-radius:8px;background:var(--bg-grouped);color:var(--muted)}
+.deadline-lane-expand:hover{background:var(--wash);color:var(--accent)}
 .deadline-lane-expand::after{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg)}
 .deadline-lane-expand[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
 </style>
@@ -162,7 +160,16 @@ const projects = [
  {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-15', target:'客户 C / OSS / devices / batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,status:'待确认完成',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-14',target:'客户 B / COS / road / batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,status:'待确认完成',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
- {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'客户 B / COS / road / supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'}
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'客户 B / COS / road / supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 夜间样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T09:00',
+  customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-05',
+  batch:'ROAD-005',total:18,sent:0,failed:0,gb:0,max:1.2,status:'待审批'},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 雨天样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T13:00',
+  customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-06',
+  batch:'ROAD-006',total:24,sent:0,failed:0,gb:0,max:1.5,status:'待审批'},
+ {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 路口样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T16:00',
+  customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'客户 B / COS / road / batch-07',
+  batch:'ROAD-007',total:32,sent:0,failed:0,gb:0,max:1.8,status:'待审批'}
 ];
 const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',notifications:'通知',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
@@ -1003,7 +1010,10 @@ const deliveryHistoryFixtures={
  'ROAD-001':{requested:'2026-12-05T09:15:00'},
  'ROAD-002':{requested:'2026-12-07T10:15:00',approved:'2026-12-07T14:20:00',started:'2026-12-10T10:00:00',completed:'2026-12-10T11:35:00'},
  'ROAD-003':{requested:'2026-12-10T15:05:00',approved:'2026-12-10T16:10:00',started:'2026-12-11T09:00:00'},
- 'ROAD-004':{requested:'2026-12-09T09:20:00',rejected:'2026-12-09T11:40:00'}
+ 'ROAD-004':{requested:'2026-12-09T09:20:00',rejected:'2026-12-09T11:40:00'},
+ 'ROAD-005':{requested:'2026-12-11T09:15:00'},
+ 'ROAD-006':{requested:'2026-12-11T09:20:00'},
+ 'ROAD-007':{requested:'2026-12-11T09:25:00'}
 };
 
 const deliveryTraffic=new Map();
@@ -1124,7 +1134,7 @@ function refreshWorkFilter(){
 const deadlineLaneOptions={days:'最近30天',quarter:'最近三个月',year:'最近一年'};
 const deadlineLaneRanges={projects:'days',delivery:'days'};
 const deadlineLaneVisibleRows=3;
-const expandedDeadlineDays=new Set();
+const expandedDeadlineLanes=new Set();
 function deadlineLaneBounds(today,range){
  const center=new Date(today+'T00:00:00Z');
  if(range==='days')return [center.getTime()-30*calendarDay,center.getTime()+30*calendarDay];
@@ -1148,7 +1158,9 @@ function deadlineLane(page){
   dates.get(entry.date).push(entry);
  }
  const today=beijingDate(),title=isProject?'项目截止日':'交付截止日',range=deadlineLaneRanges[page];
+ const expanded=expandedDeadlineLanes.has(page);
  const [start,end]=deadlineLaneBounds(today,range),columns=[];
+ let hiddenCount=0;
  for(let day=start;day<=end;day+=calendarDay){
   const date=new Date(day).toISOString().slice(0,10);
   const current=date===today,days=dashboardDaysLeft(date,today);
@@ -1158,15 +1170,14 @@ function deadlineLane(page){
    ' title="'+escapeHtml(title)+'" aria-haspopup="dialog"><strong>'+escapeHtml(title)+'</strong><span>'+
    (completed?'已确认完成':dashboardDeadlineLabel(days))+'</span></button>');
   const firstRows=items.slice(0,deadlineLaneVisibleRows).join('');
-  const extraRows=items.slice(deadlineLaneVisibleRows).join('');
-  const disclosureId='lane-'+page+'-'+date,expanded=expandedDeadlineDays.has(disclosureId);
-  const disclosure=extraRows?'<div class="deadline-lane-extra" id="'+disclosureId+'"'+(expanded?'':' hidden')+'>'+extraRows+'</div>'+
-   '<button type="button" class="deadline-lane-expand '+deadlineTone(days,records[deadlineLaneVisibleRows-1].completed)+
-   '" data-lane-expand aria-expanded="'+expanded+'" aria-controls="'+disclosureId+'" aria-label="'+
-   (expanded?'收起':'展开')+date+'的更多记录"></button>':'';
+  const extraRows=items.slice(deadlineLaneVisibleRows);
+  hiddenCount+=extraRows.length;
+  const disclosure=extraRows.length?'<div class="deadline-lane-extra"'+(expanded?'':' hidden')+'>'+extraRows.join('')+'</div>':'';
   columns.push('<div class="deadline-lane-day"'+(current?' data-lane-today':'')+'><h3><time datetime="'+date+'"'+
    (current?' aria-current="date"':'')+'>'+(current?'今天 ':'')+date.slice(5).replace('-','/')+'</time></h3>'+firstRows+disclosure+'</div>');
  }
+ const disclosureToggle=hiddenCount?'<button type="button" class="deadline-lane-expand" data-lane-expand-all aria-expanded="'+
+  expanded+'" aria-label="'+(expanded?'收起':'展开')+'泳道中超过三条的记录"></button>':'';
  return '<section class="panel deadline-lane" data-deadline-lane="'+page+'" aria-label="'+title+'"><div class="head">'+
   '<h2>'+title+'泳道</h2><div class="deadline-lane-controls"><select aria-label="截止日范围" data-lane-range>'+
   Object.entries(deadlineLaneOptions).map(([key,label])=>'<option value="'+key+'" '+(range===key?'selected':'')+'>'+label+'</option>').join('')+
@@ -1174,7 +1185,7 @@ function deadlineLane(page){
   '<button type="button" data-lane-direction="-1" aria-label="向左查看截止日">‹</button>'+
   '<button type="button" data-lane-direction="1" aria-label="向右查看截止日">›</button></div></div>'+
   '<div class="deadline-lane-track" role="region" aria-label="'+title+'，可横向滚动" tabindex="0">'+
-  '<div class="deadline-lane-days">'+columns.join('')+'</div></div></section>';
+  '<div class="deadline-lane-days">'+columns.join('')+'</div></div>'+disclosureToggle+'</section>';
 }
 function positionDeadlineLane(lane){
  const track=lane.querySelector('.deadline-lane-track');
@@ -1513,14 +1524,14 @@ document.addEventListener('click',event=>{
  if(button.dataset.accessCard){openAccessDetail(button.dataset.accessCard);return;}
  if(button.hasAttribute('data-credential-toggle')){toggleDialogCredentials();return;}
  if(button.dataset.submitProject&&state.role==='developer'){openDeliveryForm(button.dataset.submitProject);return;}
- if(button.hasAttribute('data-lane-expand')){
-  const id=button.getAttribute('aria-controls'),expanded=button.getAttribute('aria-expanded')!=='true';
-  if(expanded)expandedDeadlineDays.add(id);
-  else expandedDeadlineDays.delete(id);
-  document.getElementById(id).hidden=!expanded;
+ if(button.hasAttribute('data-lane-expand-all')){
+  const lane=button.closest('.deadline-lane'),page=lane.dataset.deadlineLane;
+  const expanded=button.getAttribute('aria-expanded')!=='true';
+  if(expanded)expandedDeadlineLanes.add(page);
+  else expandedDeadlineLanes.delete(page);
+  lane.querySelectorAll('.deadline-lane-extra').forEach(node=>{node.hidden=!expanded;});
   button.setAttribute('aria-expanded',String(expanded));
-  const date=button.closest('.deadline-lane-day').querySelector('time').dateTime;
-  button.setAttribute('aria-label',(expanded?'收起':'展开')+date+'的更多记录');
+  button.setAttribute('aria-label',(expanded?'收起':'展开')+'泳道中超过三条的记录');
   return;
  }
  if(button.hasAttribute('data-lane-reset')){

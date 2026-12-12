@@ -1248,20 +1248,20 @@ function completionTarget(kind,id){
  }
  return {};
 }
-const unfinishedDeliveryStatuses=['待审批','等待传输','传输中','停止确认中','待对账','待确认完成'];
+const unfinishedDeliveryStatuses=['待审批','传输中','停止确认中','待确认完成'];
 function hasUnfinishedDeliveries(project){
  return projects.some(batch=>batch.projectId===project.id&&!batch.completion&&unfinishedDeliveryStatuses.includes(batch.status));
 }
 function openCompletionForm(kind,id){
  const {item,project,title}=completionTarget(kind,id);
  if(!item||item.completion||!canConfirmCompletion(project))return;
- if(kind==='delivery'&&['待审批','已拒绝'].includes(item.status)){
+ if(kind==='delivery'&&item.status==='待审批'){
   openDialog('无法确认交付完成','<p class="muted">该交付尚未通过审批，不能确认完成。</p>'+
    '<div class="notice-actions"><button class="primary" data-action="dismiss-notice">知道了</button></div>',{notice:true});
   return;
  }
  if(kind==='project'&&hasUnfinishedDeliveries(item)){
-  openDialog('无法确认项目完成','<p class="muted">该项目下有未完成交付，请先处理处于待审批、等待传输、传输中、停止确认中、待对账或待确认完成的交付批次。</p>'+
+  openDialog('无法确认项目完成','<p class="muted">该项目下有未完成交付，请先处理处于待审批、传输中、停止确认中或待确认完成的交付批次。</p>'+
    '<div class="notice-actions"><button class="primary" data-action="dismiss-notice">知道了</button></div>',{notice:true});
   return;
  }
@@ -1275,7 +1275,7 @@ function openCompletionForm(kind,id){
 function submitCompletion(form,{kind,id,password}){
  const {item,project,title}=completionTarget(kind,id);
  if(!item||item.completion||!canConfirmCompletion(project))return;
- if(kind==='delivery'&&['待审批','已拒绝'].includes(item.status)){
+ if(kind==='delivery'&&item.status==='待审批'){
   form.querySelector('.form-result').textContent='该交付尚未通过审批，不能确认完成。';
   return;
  }

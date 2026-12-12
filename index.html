@@ -70,7 +70,8 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}
 .dashboard-metrics .metric{min-width:0}.dashboard-metrics .metric strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
-.dashboard-volume{grid-column:1 / -1}
+.dashboard-volume,.dashboard-grid .deadline-lane{grid-column:1 / -1}
+.dashboard-grid .deadline-lane{margin-bottom:0}
 .dashboard-list-card{display:flex;flex-direction:column;height:clamp(24rem,43vh,38rem)}
 .dashboard-list-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px 5px}
 .dashboard-list-body:focus-visible{outline:2px solid var(--blue);outline-offset:1px;border-radius:6px}
@@ -416,6 +417,7 @@ function developerHome(){
   '<div class="dashboard-grid">'+
   '<section class="panel dashboard-volume"><div class="head"><h2>项目交付总览</h2></div>'+
   (projectsForMember.length?projectQuantityProgress(aggregate,'相关项目总交付量'):'<p class="muted">暂无相关项目。</p>')+'</section>'+
+  deadlineLane('developer-home')+
   '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期项目</h2><small>'+dueProjects.length+' 个</small></div>'+deadlineRangeControl('projects','临期项目')+'<button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
   '<p class="muted dashboard-note">含已逾期的未完成项目。</p><div class="dashboard-list-body" role="region" aria-label="临期项目列表" tabindex="0">'+
   (dueProjects.length?dueProjects.map(({project,totals})=>dashboardProjectRow(project,totals,today)).join(''):'<p class="muted">暂无临期项目。</p>')+'</div></section>'+
@@ -1258,7 +1260,7 @@ function refreshWorkFilter(){
  results.innerHTML=workFilterResults(page);
 }
 const deadlineLaneOptions={days:'最近30天',quarter:'最近三个月',year:'最近一年'};
-const deadlineLaneRanges={projects:'days',delivery:'days'};
+const deadlineLaneRanges={projects:'days',delivery:'days','developer-home':'days'};
 const deadlineLaneVisibleRows=3;
 const expandedDeadlineLanes=new Set();
 function deadlineLaneBounds(today,range){

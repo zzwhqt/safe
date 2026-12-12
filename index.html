@@ -125,9 +125,9 @@ nav [data-page="notifications"]{position:relative}
 select{appearance:none;-webkit-appearance:none;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23546279' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:34px}
 select option{background:var(--panel);color:var(--label)}
 .date-picker-field{display:grid;gap:6px;min-width:0}
-.date-picker-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
-.date-picker-input input::-webkit-calendar-picker-indicator{display:none}
-.date-picker-input button{min-height:50px;border-radius:15px;white-space:nowrap}
+.date-picker-trigger{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:50px;padding:10px 12px;border:1px solid var(--line);border-radius:15px;background:var(--panel)}
+.date-picker-trigger[aria-invalid="true"]{border-color:var(--danger)}
+.date-picker-trigger small{color:var(--accent)}
 .date-picker-panel{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}
 .date-picker-month,.date-picker-time,.date-picker-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .date-picker-month button,.date-picker-days button{min-height:36px;padding:3px;text-align:center}
@@ -614,9 +614,10 @@ async function fetchDemoBoardManifests(project){
  return demoBoardRecords(project);
 }
 function dateTimeField(name,label){
- return '<div class="date-picker-field"><label for="date-'+name+'">'+label+'</label><div class="date-picker-input">'+
-  '<input id="date-'+name+'" name="'+name+'" type="datetime-local" step="60" required>'+
-  '<button type="button" class="secondary" data-date-picker-toggle aria-expanded="false" aria-controls="picker-'+name+'" aria-label="选择'+label+'">选择</button></div>'+
+ return '<div class="date-picker-field"><label id="date-label-'+name+'" for="date-trigger-'+name+'">'+label+'</label>'+
+  '<input name="'+name+'" type="datetime-local" step="60" required hidden>'+
+  '<button type="button" class="date-picker-trigger" id="date-trigger-'+name+'" data-date-picker-toggle aria-expanded="false" aria-controls="picker-'+name+'" aria-labelledby="date-label-'+name+' date-value-'+name+'">'+
+  '<span id="date-value-'+name+'" data-date-picker-value>选择日期和时间</span><small aria-hidden="true">选择</small></button>'+
   '<div class="date-picker-panel" id="picker-'+name+'" data-date-picker-panel hidden></div></div>';
 }
 function renderDatePicker(picker){
@@ -645,12 +646,13 @@ function closeDatePicker(field){
  field.querySelector('[data-date-picker-toggle]').setAttribute('aria-expanded','false');
 }
 dialog.addEventListener('click',event=>{
- const target=event.target,field=target.closest('.date-picker-field');
+ const trigger=event.target.closest('[data-date-picker-toggle]');
+ const target=trigger||event.target,field=target.closest('.date-picker-field');
  if(!field)return;
  const input=field.querySelector('input'),picker=field.querySelector('[data-date-picker-panel]');
  const toggle=field.querySelector('[data-date-picker-toggle]');
- if(target===toggle||target===input){
-  if(!picker.hidden){if(target===toggle)closeDatePicker(field);return;}
+ if(target===toggle){
+  if(!picker.hidden){closeDatePicker(field);return;}
   dialog.querySelectorAll('.date-picker-field').forEach(closeDatePicker);
   const [date,time='00:00']=(input.value||beijingDate()).split('T');
   Object.assign(picker.dataset,{month:date.slice(0,7),date,hour:time.slice(0,2),minute:time.slice(3,5)});
@@ -666,6 +668,8 @@ dialog.addEventListener('click',event=>{
  const minute=picker.querySelector('[data-date-picker-minute]').value;
  if(target.hasAttribute('data-date-picker-apply')){
   input.value=picker.dataset.date+'T'+hour+':'+minute;
+  toggle.querySelector('[data-date-picker-value]').textContent=formatDeadline(input.value);
+  toggle.removeAttribute('aria-invalid');
   closeDatePicker(field);
   input.dispatchEvent(new Event('change',{bubbles:true}));
   toggle.focus();
@@ -682,6 +686,16 @@ dialog.addEventListener('click',event=>{
   picker.querySelector('[data-date-picker-month="'+offset+'"]').focus({preventScroll:true});
  }
 });
+dialog.addEventListener('invalid',event=>{
+ const input=event.target;
+ const toggle=input.closest('.date-picker-field')?.querySelector('[data-date-picker-toggle]');
+ if(!toggle)return;
+ event.preventDefault();
+ toggle.setAttribute('aria-invalid','true');
+ if(input.form.querySelector(':invalid')!==input)return;
+ if(toggle.getAttribute('aria-expanded')==='false')toggle.click();
+ toggle.focus({preventScroll:true});
+},true);
 function openProjectForm(){
  if(!canCreateProject())return;
  const owner=members.find(member=>member.account===currentAccountId());

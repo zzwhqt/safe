@@ -153,7 +153,7 @@ select option{background:var(--panel);color:var(--label)}
 <button data-page="notifications"><span class="symbol" aria-hidden="true">◉</span>通知<span class="nav-unread-count" data-nav-unread hidden></span></button>
 <button data-page="alerts"><span class="symbol" aria-hidden="true">◉</span>告警与通知</button>
 </nav><div class="foot"><small>演示环境</small></div></aside>
-<div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 赵雨</option></select></div></header><main id="app"></main></div>
+<div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 赵雨</option><option value="developer-lin">开发成员 · 林晓</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" class="toast" role="status"></div>
 <script>
@@ -184,7 +184,8 @@ const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','p
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
 const initialPage=location.hash.slice(1);
 const requestedRole=new URLSearchParams(location.search).get('role');
-const state={role:['cto','ceo','developer'].includes(requestedRole)?requestedRole:'cto',page:Object.hasOwn(titles,initialPage)?initialPage:'overview',person:0,project:0,period:'today',query:'',grants:[],rules:[]};
+const requestedMember=new URLSearchParams(location.search).get('member');
+const state={developerAccount:requestedMember==='lin.xiao'?'lin.xiao':'zhao.yu',role:['cto','ceo','developer'].includes(requestedRole)?requestedRole:'cto',page:Object.hasOwn(titles,initialPage)?initialPage:'overview',person:0,project:0,period:'today',query:'',grants:[],rules:[]};
 const days={today:{total:100,known:96,trend:[12,9,14,24,18,23]},yesterday:{total:88,known:87,trend:[10,8,15,20,15,20]}};
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const chip=(label,tone='')=>'<span class="chip '+tone+'">'+label+'</span>';
@@ -236,11 +237,14 @@ const accounts={
  ceo:{label:'CEO · 袁日正',home:'ceo-home',pages:['ceo-home','projects','delivery']},
  developer:{label:'开发成员 · 赵雨',home:'developer-home',pages:['developer-home','access','projects','delivery','notifications']}
 };
-const demoDeveloper={name:'赵雨',person:1,member:2};
+function demoDeveloper(){
+ const member=members.find(item=>item.account===state.developerAccount);
+ return {...member,person:people.findIndex(person=>person.name===member.name)};
+}
 function allowedPage(page){return accounts[state.role].pages.includes(page);}
 function visibleProjects(){
  return projects.map((project,index)=>({project,index})).filter(({project})=>state.role!=='developer'||
-  [project.owner,project.sender,project.requester].includes(demoDeveloper.name)||
+  [project.owner,project.sender,project.requester].includes(demoDeveloper().name)||
   developerCanSeeProject(getProject(project.projectId)));
 }
 function formatPlannedAt(value){return value?value.replace('T',' '):'—';}
@@ -284,6 +288,7 @@ function dashboardProjectRow(project,totals,today){
   progress(Math.min(totals.sent,totals.total),totals.total)+'<small>已传 '+formatGb(totals.sent)+' / '+formatGb(totals.total)+'</small></span></button>';
 }
 const readDashboardNotices=new Set(),deletedDashboardNotices=new Set();
+const noticeStateKey=id=>currentAccountId()+':'+id;
 let dashboardNoticeLimit=5;
 function dashboardNotifications(entries,related,grants,today){
  const notices=[];
@@ -327,19 +332,19 @@ function dashboardNotifications(entries,related,grants,today){
    tone:pending?'pending':refused?'decision-rejected-text':'decision-approved-text',
    rank:pending?2:1,order:at||0,at});
  });
- return notices.filter(notice=>!deletedDashboardNotices.has(notice.id))
+ return notices.filter(notice=>!deletedDashboardNotices.has(noticeStateKey(notice.id)))
   .sort((a,b)=>a.rank-b.rank||b.order-a.order||a.id.localeCompare(b.id));
 }
 function currentDeveloperNotices(){
  const entries=visibleProjects(),related=developerDashboardProjects();
- return dashboardNotifications(entries,related,state.grants.filter(grant=>grant.person===demoDeveloper.person),beijingDate());
+ return dashboardNotifications(entries,related,state.grants.filter(grant=>grant.person===demoDeveloper().person),beijingDate());
 }
 function notificationPage(){
  return intro('通知','查看审批结果、截止提醒和交付状态。')+dashboardNoticeList(currentDeveloperNotices(),true);
 }
 function dashboardNoticeList(notices,full=false){
- const unread=notices.filter(notice=>!readDashboardNotices.has(notice.id));
- const read=notices.filter(notice=>readDashboardNotices.has(notice.id));
+ const unread=notices.filter(notice=>!readDashboardNotices.has(noticeStateKey(notice.id)));
+ const read=notices.filter(notice=>readDashboardNotices.has(noticeStateKey(notice.id)));
  const shown=full?[...unread,...read]:unread.slice(0,dashboardNoticeLimit);
  const controls=full?'<button class="secondary" data-notices-read-all '+(unread.length?'':'disabled')+'>全部标为已读</button>'+
   '<button class="secondary" data-notices-delete-read '+(read.length?'':'disabled')+'>删除全部已读</button>':
@@ -352,7 +357,7 @@ function dashboardNoticeList(notices,full=false){
   (shown.length?shown.map(notice=>{
    const destination=notice.target==='project'?' data-project-card="'+escapeHtml(notice.key)+'"':
     notice.target==='delivery'?' data-open-project="'+notice.key+'"':' data-page="access" data-notice-request="'+notice.key+'"';
-   const isUnread=!readDashboardNotices.has(notice.id);
+   const isUnread=!readDashboardNotices.has(noticeStateKey(notice.id));
    return '<button class="dashboard-row dashboard-notice" data-dashboard-notice="'+escapeHtml(notice.id)+'"'+(isUnread?' data-unread':'')+destination+
     (notice.target==='permission'?'':' aria-haspopup="dialog"')+'>'+
     '<span class="dashboard-row-main"><strong class="'+notice.tone+'">'+escapeHtml(notice.caption)+'</strong><small>'+escapeHtml(notice.title)+'</small></span>'+
@@ -370,7 +375,7 @@ function deadlineRangeControl(key,label){
   '</select></div>';
 }
 function developerHome(){
- const {name,job}=members[demoDeveloper.member];
+ const {name,job}=demoDeveloper();
  const today=beijingDate(),entries=visibleProjects(),batches=entries.map(({project})=>project);
  const projectsForMember=developerDashboardProjects();
  const aggregate=projectsForMember.reduce((sum,{totals})=>({
@@ -413,15 +418,19 @@ function setDemoRoute(page){
  state.page=page;
  const url=new URL(location.href);
  url.searchParams.set('role',state.role);
+ if(state.role==='developer'&&state.developerAccount==='lin.xiao')url.searchParams.set('member',state.developerAccount);
+ else url.searchParams.delete('member');
  url.hash=page;
  history.replaceState(null,'',url);
  render();window.scrollTo(0,0);
 }
-function switchDemoAccount(role){
+function switchDemoAccount(account){
+ const role=account==='developer-lin'?'developer':account;
  if(!Object.hasOwn(accounts,role))return;
  if(dialog.open)closeDialog();
  state.role=role;
- state.person=role==='developer'?demoDeveloper.person:0;
+ if(role==='developer')state.developerAccount=account==='developer-lin'?'lin.xiao':'zhao.yu';
+ state.person=role==='developer'?demoDeveloper().person:0;
  state.project=role==='cto'?0:1;
  state.query='';
  setDemoRoute(accounts[role].home);
@@ -460,7 +469,7 @@ function transferCandidatesFor(project){
 function developerCanSeeProject(project){
  return Boolean(project)&&(
   projectOwnerAccount(project)===currentAccountId()||projectMemberAccounts(project).includes(currentAccountId())||
-  projects.some(batch=>batch.projectId===project.id&&[batch.sender,batch.requester].includes(demoDeveloper.name))
+  projects.some(batch=>batch.projectId===project.id&&[batch.sender,batch.requester].includes(demoDeveloper().name))
  );
 }
 function deliveryApplicationProjects(){
@@ -610,13 +619,13 @@ function submitDeliveryForm(form,record){
 
 function render(){
  if(!allowedPage(state.page))state.page=accounts[state.role].home;
- if(state.role==='developer'){state.person=demoDeveloper.person;if(!visibleProjects().some(({index})=>index===state.project))state.project=visibleProjects()[0]?.index??0;}
- document.querySelector('#demo-account').value=state.role;
+ if(state.role==='developer'){state.person=demoDeveloper().person;if(!visibleProjects().some(({index})=>index===state.project))state.project=visibleProjects()[0]?.index??0;}
+ document.querySelector('#demo-account').value=state.role==='developer'&&state.developerAccount==='lin.xiao'?'developer-lin':state.role;
  const views={overview,access,projects:projectManagement,delivery,alerts,notifications:notificationPage,'ceo-home':ceoHome,'developer-home':developerHome,'permission-review':permissionReview};
  document.querySelector('#crumb').textContent=titles[state.page];
  document.querySelectorAll('nav button').forEach(button=>{button.hidden=!allowedPage(button.dataset.page);if(button.dataset.page===state.page)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
  const badge=document.querySelector('[data-nav-unread]');
- const unread=state.role==='developer'?currentDeveloperNotices().filter(notice=>!readDashboardNotices.has(notice.id)).length:0;
+ const unread=state.role==='developer'?currentDeveloperNotices().filter(notice=>!readDashboardNotices.has(noticeStateKey(notice.id))).length:0;
  badge.hidden=!unread;
  badge.textContent=unread>99?'99+':String(unread);
  badge.parentElement.setAttribute('aria-label',unread?'通知，'+unread+' 条未读':'通知');
@@ -702,6 +711,8 @@ const ramPolicies=[
  {name:'CustomerDeliveryProjectBWrite',type:'Custom',service:'oss',title:'上传指定目录',description:'oss:PutObject · 上传对象',scope:'customer-delivery / project-b/*'}
 ];
 const ramAccounts=[
+ {id:'ram-lin-xiao',name:'lin-xiao',person:0,active:true,grantedBy:demoCtoAccount,maskedKey:'LTAI••••72K9',
+  policies:['AliyunOSSReadOnlyAccess'],policyGrants:{AliyunOSSReadOnlyAccess:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-31'}}},
  {id:'ram-zhao-yu',name:'zhao-yu',person:1,active:true,grantedBy:demoCtoAccount,maskedKey:'LTAI••••66F2',
   policies:['AliyunECSReadOnlyAccess','TrainingVideoProjectBReadOnly'],
   policyGrants:{AliyunECSReadOnlyAccess:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-31'},TrainingVideoProjectBReadOnly:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-15'}}},
@@ -718,14 +729,14 @@ const demoAutoDLAccess={id:'autodl-zhao-yu',account:'zhao-yu',service:'autodl',s
  permission:'使用容器实例并查看已分配的实例',scope:'项目研发实例',
  from:'2026-12-01',until:'2027-01-31',grantedBy:'zhou.ming',source:'AutoDL 主账号授权'};
 function developerAccessCards(){
- const cards=ownedRamAccounts({person:demoDeveloper.person}).flatMap(account=>[
+ const cards=ownedRamAccounts({person:demoDeveloper().person}).flatMap(account=>[
   {id:account.id,service:'ram',account:account.name,summary:'子账号 · '+account.policies.length+' 条策略',identity:account},
   ...account.policies.filter(name=>ramPolicies.find(policy=>policy.name===name)?.service==='oss').map(name=>{
    const policy=ramPolicies.find(item=>item.name===name);
    return {id:account.id+'-'+name,service:'oss',account:account.name,summary:policy.title||policy.description,identity:account,policy};
   })
  ]);
- return [...cards,demoAutoDLAccess];
+ return state.developerAccount==='zhao.yu'?[...cards,demoAutoDLAccess]:cards;
 }
 function developerAccessCard(card){
  const display=accessServices[card.service];
@@ -733,7 +744,7 @@ function developerAccessCard(card){
   '<span class="access-card-heading"><strong>'+display.name+' · '+escapeHtml(card.account)+'</strong><small>'+escapeHtml(card.summary)+'</small></span><span class="access-chevron" aria-hidden="true">›</span></button>';
 }
 function developerAccess(){
- const cards=developerAccessCards(),requests=state.grants.filter(request=>request.person===demoDeveloper.person);
+ const cards=developerAccessCards(),requests=state.grants.filter(request=>request.person===demoDeveloper().person);
  return intro('我的权限与密钥','按账号和服务查看权限、凭据及授权期限。','<button class="primary" data-action="grant">提交账号或权限申请</button>')+
  '<section aria-label="我的账号与授权"><div class="access-grid">'+cards.map(developerAccessCard).join('')+'</div></section>'+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>';
@@ -858,7 +869,7 @@ function submitAccountRequest(form,record){
  if(!Object.hasOwn(accountRequestTypes,record.operation)||!content){
   form.querySelector('.form-result').textContent='请选择申请类型，并填写申请内容。';return;
  }
- state.grants.push({id:state.grants.length+1,person:demoDeveloper.person,operation:record.operation,content,status:'待 CTO 审批',requestedAt:serverNow()});
+ state.grants.push({id:state.grants.length+1,person:demoDeveloper().person,operation:record.operation,content,status:'待 CTO 审批',requestedAt:serverNow()});
  closeDialog();render();notify('申请已提交给 CTO');
 }
 function renderAccountRequest(request,index){
@@ -960,7 +971,7 @@ function deliveryCredentials(project){
   key:{label:'AccessKey ID',value:'DEMO-STS-AK-'+suffix,masked:authorization.id},
   secret:{label:'AccessKey Secret',value:'DEMO-STS-SECRET-'+suffix}
  },canReveal:Boolean(activeBatchAuthorization(project))&&
-  (state.role==='cto'||state.role==='ceo'||project.sender===demoDeveloper.name)};
+  (state.role==='cto'||state.role==='ceo'||project.sender===demoDeveloper().name)};
 }
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
@@ -1031,7 +1042,10 @@ const timelineTimeFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shangha
 let eventSequence=0;
 function demoActor(role=state.role){
  if(role==='ceo')return '袁日正 · yuan.rizheng';
- if(role==='developer')return '赵雨 · zhao.yu';
+ if(role==='developer'){
+  const {name,account}=demoDeveloper();
+  return name+' · '+account;
+ }
  return '技术负责人 · '+demoCtoAccount;
 }
 function makeTimelineEvent(label,actor,note,{at=serverNow(),subject='',title=subject,binding='',source=demoClock.source}={}){
@@ -1492,10 +1506,10 @@ function manifestPreview(project){
  return facts([['清单版本',manifest.id],...(manifest.source?[['来源','运维看板 API（模拟）'],['来源项目',escapeHtml(manifest.source.projectKey)]]:[]),['文件总数',manifest.total+' 个'],['清单总量',formatGb(manifest.bytes)],['清单工时',formatHours(manifest.hours)],['客户接收位置',escapeHtml(manifest.target)]])+bindingLine(boundBatchName(project))+
  '<p class="muted meta">模拟清单，预览前 '+Math.min(manifest.total,6)+' 个文件。</p><div class="table-scroll"><table class="manifest-table"><thead><tr><th>文件路径</th><th>对象版本</th><th>字节数</th></tr></thead><tbody>'+descriptions+'</tbody></table></div>';
 }
-function canOperateDelivery(project){return state.role==='cto'||state.role==='developer'&&project.sender===demoDeveloper.name;}
+function canOperateDelivery(project){return state.role==='cto'||state.role==='developer'&&project.sender===demoDeveloper().name;}
 function canReviseDelivery(project){
  return ['待审批','等待传输','已中断'].includes(project.status)&&
-  (state.role==='cto'||state.role==='developer'&&project.requester===demoDeveloper.name);
+  (state.role==='cto'||state.role==='developer'&&project.requester===demoDeveloper().name);
 }
 function activeBatchAuthorization(project){
  const approval=project.authorization;
@@ -1732,17 +1746,17 @@ document.addEventListener('click',event=>{
   return;
  }
  if(button.hasAttribute('data-notices-delete-read')){
-  currentDeveloperNotices().filter(notice=>readDashboardNotices.has(notice.id)).forEach(notice=>deletedDashboardNotices.add(notice.id));
+  currentDeveloperNotices().filter(notice=>readDashboardNotices.has(noticeStateKey(notice.id))).forEach(notice=>deletedDashboardNotices.add(noticeStateKey(notice.id)));
   render();app.querySelector('.dashboard-notice')?.focus();
   return;
  }
  if(button.hasAttribute('data-notices-read-all')){
-  currentDeveloperNotices().forEach(notice=>readDashboardNotices.add(notice.id));
+  currentDeveloperNotices().forEach(notice=>readDashboardNotices.add(noticeStateKey(notice.id)));
   render();app.querySelector('.dashboard-notice')?.focus();
   return;
  }
  if(button.dataset.dashboardNotice&&button.hasAttribute('data-unread')){
-  readDashboardNotices.add(button.dataset.dashboardNotice);
+  readDashboardNotices.add(noticeStateKey(button.dataset.dashboardNotice));
   render();
  }
  if(button.dataset.completeKind){openCompletionForm(button.dataset.completeKind,button.dataset.completeId);return;}

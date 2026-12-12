@@ -66,8 +66,9 @@ dialog.dialog-notice .notice-actions{display:flex;justify-content:flex-end;margi
 button.decision-approved-text,button.decision-rejected-text{background:color-mix(in srgb,currentColor 12%,var(--panel));padding-inline:16px;font-weight:650}
 button.decision-approved-text:hover,button.decision-rejected-text:hover{background:color-mix(in srgb,currentColor 20%,var(--panel))}
 .delivery-status-text{font-size:.8125rem}.chip.approve{background:color-mix(in srgb,var(--good) 16%,var(--panel));color:var(--good)}.chip.reject{background:color-mix(in srgb,var(--danger) 14%,var(--panel));color:var(--danger)}
-.dashboard-metrics,.dashboard-grid{display:grid;gap:14px}
-.dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));justify-items:center;margin-bottom:14px}
+.dashboard-layout,.dashboard-metrics,.dashboard-grid{display:grid;gap:14px}
+.dashboard-layout{--dashboard-metric-size:clamp(156px,13vw,176px);grid-template-columns:minmax(0,1fr) var(--dashboard-metric-size);align-items:start}
+.dashboard-metrics{grid-column:2;grid-row:1;grid-template-columns:minmax(0,1fr);justify-items:center}
 .dashboard-completion-count{position:relative}
 .dashboard-card-ring{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:7;pointer-events:none}
 .dashboard-card-ring circle{cx:50%;cy:50%;r:calc(50% - 3.5px)}
@@ -76,11 +77,11 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-exceptions{color:var(--label);border:1px solid var(--line)}
 .dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
 .dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
-.dashboard-metrics .metric{width:min(100%,clamp(108px,12vw,132px));aspect-ratio:1;min-height:0;padding:10px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.dashboard-metrics .metric{width:min(100%,var(--dashboard-metric-size));aspect-ratio:1;min-height:0;padding:16px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dashboard-metrics .metric h3,.dashboard-pending-label{font-size:.8125rem;font-weight:700}
 .dashboard-metrics .metric strong{font-size:1.8rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-metrics button.metric:hover{background:var(--wash)}
-.dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+.dashboard-grid{grid-column:1;grid-row:1;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
 .dashboard-volume,.dashboard-grid .deadline-lane{grid-column:1 / -1}
 .dashboard-grid .deadline-lane{margin-bottom:0}
 .dashboard-list-card{display:flex;flex-direction:column;height:clamp(24rem,43vh,38rem)}
@@ -115,7 +116,8 @@ nav [data-page="notifications"]{position:relative}
 .dashboard-notice[data-read] .dashboard-unread-dot{color:var(--muted);font-weight:400}
 .dashboard-unread-dot{color:var(--accent);font-weight:650}.dashboard-notifications button:disabled{opacity:.55;cursor:default}
 
-@media(max-width:1120px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid .dashboard-notifications{grid-column:1 / -1}}
+@media(max-width:1260px){.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid .dashboard-notifications{grid-column:1 / -1}}
+@media(max-width:900px){.dashboard-layout{grid-template-columns:minmax(0,1fr)}.dashboard-metrics,.dashboard-grid{grid-area:auto}.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.dashboard-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
 .credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
@@ -500,7 +502,7 @@ function developerHome(){
  const dueBatches=entries.filter(({project})=>deliveryNeedsWork(project)&&soon(project.due,'delivery'))
   .sort((a,b)=>deadlineAt(a.project.due)-deadlineAt(b.project.due));
  return intro('我的工作台',escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today))+
-  dashboardHighlights(projectsForMember,entries,today)+'<div class="dashboard-grid">'+
+  '<div class="dashboard-layout">'+dashboardHighlights(projectsForMember,entries,today)+'<div class="dashboard-grid">'+
   dashboardOverview(projectsForMember,today)+
   deadlineLane('developer-home')+
   '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期项目</h2><small>'+dueProjects.length+' 个</small></div>'+deadlineRangeControl('projects','临期项目')+'<button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
@@ -511,7 +513,7 @@ function developerHome(){
   (dueBatches.length?dueBatches.map(entry=>{
    const days=dashboardDaysLeft(entry.project.due,today);
    return dashboardDeliveryRow(entry,'<small class="'+deadlineTone(days)+'">'+deadlineTimeMarkup(entry.project.due)+' · '+dashboardDeadlineLabel(days,entry.project.due)+'</small>');
-  }).join(''):'<p class="muted">暂无临期交付。</p>')+'</div></section>'+dashboardNoticeList(currentDeveloperNotices())+'</div>';
+  }).join(''):'<p class="muted">暂无临期交付。</p>')+'</div></section>'+dashboardNoticeList(currentDeveloperNotices())+'</div></div>';
 }
 function permissionReview(){
  return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+

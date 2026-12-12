@@ -67,7 +67,16 @@ button.decision-approved-text,button.decision-rejected-text{background:color-mix
 button.decision-approved-text:hover,button.decision-rejected-text:hover{background:color-mix(in srgb,currentColor 20%,var(--panel))}
 .delivery-status-text{font-size:.8125rem}.chip.approve{background:color-mix(in srgb,var(--good) 16%,var(--panel));color:var(--good)}.chip.reject{background:color-mix(in srgb,var(--danger) 14%,var(--panel));color:var(--danger)}
 .dashboard-metrics,.dashboard-grid{display:grid;gap:14px}
-.dashboard-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}
+.dashboard-metrics{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px}
+.dashboard-project-count{display:flex;align-items:center;gap:12px}
+.dashboard-square-ring{position:relative;display:grid;place-items:center;width:72px;aspect-ratio:1;flex:none}
+.dashboard-square-ring svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:8}
+.dashboard-ring-base{stroke:var(--line)}
+.dashboard-ring-completed{stroke:#38976a;stroke-linecap:round}
+.dashboard-metrics .dashboard-square-ring strong{font-size:1rem;white-space:nowrap}
+.dashboard-exceptions{text-align:left;color:var(--label);border:1px solid var(--line)}
+.dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
+.dashboard-volume .head select{width:auto;min-height:32px;font-size:.8125rem}
 .dashboard-metrics .metric{min-width:0}.dashboard-metrics .metric strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
 .dashboard-volume,.dashboard-grid .deadline-lane{grid-column:1 / -1}
@@ -105,7 +114,7 @@ nav [data-page="notifications"]{position:relative}
 .dashboard-unread-dot{color:var(--accent);font-weight:650}.dashboard-notifications button:disabled{opacity:.55;cursor:default}
 
 @media(max-width:1120px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid .dashboard-notifications{grid-column:1 / -1}}
-@media(max-width:650px){.dashboard-grid{grid-template-columns:1fr}}
+@media(max-width:650px){.dashboard-grid,.dashboard-metrics{grid-template-columns:1fr}}
 @media(max-width:520px){.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
 .credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
 .credential-fields{flex:1;min-width:0;margin:0}.credential-fields dd{overflow-wrap:anywhere}
@@ -178,20 +187,20 @@ const people = [
 ];
 const projects = [
  {name:'视觉训练数据交付', title:'视觉训练视频与标注 · 第三批', plannedAt:'2026-12-10T19:00', transferCandidates:['周明','陈琪'], customer:'客户 A', owner:'陈琪', sender:'周明', due:'2026-12-15', target:'oss://customer-a-delivery/vision/batch-03', batch:'VIS-003', total:800, sent:620, failed:2, gb:52, max:68, hours:480, status:'传输中',authorization:{id:'STS••••91D8',rate:50,hours:2,simulated:true}},
- {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨', due:'2026-12-18', target:'cos://customer-b-delivery-1250000000/road/batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,hours:240,status:'待审批'},
+ {name:'道路场景标注交付', title:'道路场景标注 · 第一批', plannedAt:'2026-12-16T10:00', transferCandidates:['赵雨','林晓'], customer:'客户 B', owner:'林晓', sender:'赵雨',requester:'赵雨', due:'2026-12-18', target:'cos://customer-b-delivery-1250000000/road/batch-01', batch:'ROAD-001', total:360, sent:0, failed:0, gb:0,max:24,hours:240,status:'待审批'},
  {name:'设备采集样本交付', title:'设备采集样本 · 第二批', plannedAt:'2026-12-08T14:00', transferCandidates:['周明','赵雨'], customer:'客户 C', owner:'赵雨', sender:'周明', due:'2026-12-15', target:'oss://customer-c-delivery/devices/batch-02', batch:'DEV-002',total:240,sent:240,failed:0,gb:18,max:18,hours:160,status:'待确认完成',authorization:{id:'STS••••28E2',rate:40,hours:2,simulated:true}},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第二批',createdOn:'2026-12-07',plannedAt:'2026-12-10T10:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-14',target:'cos://customer-b-delivery-1250000000/road/batch-02',batch:'ROAD-002',total:160,sent:160,failed:0,gb:8,max:8,hours:120,status:'待确认完成',authorization:{id:'STS••••2D86',rate:25,hours:2,simulated:true}},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 第三批',createdOn:'2026-12-08',plannedAt:'2026-12-11T09:00',customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-03',batch:'ROAD-003',total:200,sent:80,failed:0,gb:4,max:10,hours:200,status:'传输中',authorization:{id:'STS••••3A45',rate:25,hours:2,simulated:true}},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 补充样本',createdOn:'2026-12-09',plannedAt:'2026-12-12T11:00',customer:'客户 B',owner:'林晓',sender:'赵雨',requester:'赵雨',due:'2026-12-18',target:'cos://customer-b-delivery-1250000000/road/supplement',batch:'ROAD-004',total:100,sent:0,failed:0,gb:0,max:5,hours:60,status:'已拒绝',rejectionReason:'请确认客户接收前缀。'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 夜间样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T09:00',
   customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-05',
-  batch:'ROAD-005',total:18,sent:0,failed:0,gb:0,max:1.2,hours:20,status:'待审批'},
+  batch:'ROAD-005',total:18,sent:0,failed:0,gb:0,max:1.2,hours:20,status:'待审批',requester:'赵雨'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 雨天样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T13:00',
   customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-06',
-  batch:'ROAD-006',total:24,sent:0,failed:0,gb:0,max:1.5,hours:24,status:'待审批'},
+  batch:'ROAD-006',total:24,sent:0,failed:0,gb:0,max:1.5,hours:24,status:'待审批',requester:'赵雨'},
  {projectId:'road',name:'道路场景标注交付',title:'道路场景标注 · 路口样本',createdOn:'2026-12-11',plannedAt:'2026-12-12T16:00',
   customer:'客户 B',owner:'林晓',sender:'赵雨',due:'2026-12-13',target:'cos://customer-b-delivery-1250000000/road/batch-07',
-  batch:'ROAD-007',total:32,sent:0,failed:0,gb:0,max:1.8,hours:30,status:'待审批'}
+  batch:'ROAD-007',total:32,sent:0,failed:0,gb:0,max:1.8,hours:30,status:'待审批',requester:'赵雨'}
 ];
 const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',notifications:'通知',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
@@ -414,32 +423,81 @@ function deadlineRangeControl(key,label){
   dashboardDeadlineOptions.map(([days,text])=>'<option value="'+days+'" '+(days===dashboardDeadlineRanges[key]?'selected':'')+'>'+text+'</option>').join('')+
   '</select></div>';
 }
-function developerHome(){
- const {name,job}=demoDeveloper();
- const today=beijingDate(),entries=visibleProjects(),batches=entries.map(({project})=>project);
- const projectsForMember=developerDashboardProjects();
- const aggregate=projectsForMember.reduce((sum,{totals})=>({
+const dashboardOverviewOptions={today:'今天',yesterday:'昨天',week:'一周内',month:'一月内',quarter:'三月内',year:'一年内'};
+let dashboardOverviewRange='week';
+function dashboardOverview(projectsForMember,today){
+ const lengths={today:1,yesterday:1,week:7,month:30,quarter:90,year:365};
+ const end=Date.parse(today)-(dashboardOverviewRange==='yesterday'?calendarDay:0);
+ const start=end-(lengths[dashboardOverviewRange]-1)*calendarDay;
+ const inRange=event=>{
+  if(!event)return false;
+  const date=Date.parse(beijingDate(event.at));
+  return date>=start&&date<=end;
+ };
+ const selected=projectsForMember.filter(({project})=>
+  inRange(project.creation)||inRange(project.completion)||
+  projects.some(batch=>batch.projectId===project.id&&batch.timeline.some(inRange)));
+ const aggregate=selected.reduce((sum,{totals})=>({
   total:sum.total+totals.total,sent:sum.sent+totals.sent,pending:sum.pending+totals.pending,
   unbound:sum.unbound+totals.unbound,excess:sum.excess+totals.excess
  }),{total:0,sent:0,pending:0,unbound:0,excess:0});
- const unfinished=batches.filter(deliveryNeedsWork);
- const pending=batches.filter(batch=>batch.status==='待审批');
+ return '<section class="panel dashboard-volume"><div class="head"><h2>项目交付总览</h2>'+
+  '<select data-overview-range aria-label="项目交付总览时间范围">'+
+  Object.entries(dashboardOverviewOptions).map(([key,label])=>'<option value="'+key+'" '+(key===dashboardOverviewRange?'selected':'')+'>'+label+'</option>').join('')+'</select></div>'+
+  (selected.length?projectQuantityProgress(aggregate,'相关项目总交付量'):'<p class="muted">所选时间内暂无项目或交付活动。</p>')+'</section>';
+}
+function dashboardExceptions(related,entries,now=serverNow()){
+ const issues=[];
+ for(const {project,totals} of related){
+  const reasons=[];
+  if(!project.completion&&deadlineAt(project.deadline)<now)reasons.push('项目已逾期');
+  if(totals.excess>0)reasons.push('超出计划 '+formatGb(totals.excess));
+  if(reasons.length)issues.push({title:project.name,reasons,target:'data-project-card="'+escapeHtml(project.id)+'"'});
+ }
+ for(const {project:batch,index} of entries){
+  const reasons=[];
+  if(deliveryNeedsWork(batch)&&deadlineAt(batch.due)<now)reasons.push('交付已逾期');
+  if(batch.status==='传输中'&&batch.authorization?.expiresAt<=now)reasons.push('传输 AK 已到期');
+  if(batch.receipt?.result==='存在差异')reasons.push('交付对账存在差异');
+  if(reasons.length)issues.push({title:batch.title,reasons,target:'data-open-project="'+index+'"'});
+ }
+ return issues;
+}
+function openDashboardExceptions(){
+ if(state.role!=='developer')return;
+ const rows=dashboardExceptions(developerDashboardProjects(),visibleProjects());
+ openDialog('异常项',rows.length?rows.map(({title,reasons,target})=>
+  '<button class="dashboard-row" '+target+' aria-haspopup="dialog"><span class="dashboard-row-main"><strong>'+escapeHtml(title)+'</strong>'+
+  '<small class="decision-rejected-text">'+escapeHtml(reasons.join(' · '))+'</small></span><span class="access-chevron" aria-hidden="true">›</span></button>').join(''):
+  '<p class="muted">暂无需要注意的异常。</p>');
+}
+function dashboardHighlights(related,entries,today){
+ const nearby=related.filter(({project})=>Math.abs(dashboardDaysLeft(project.deadline,today))<=7);
+ const completed=nearby.filter(({project})=>project.completion).length;
+ const ratio=nearby.length?completed/nearby.length*100:0;
+ const actor=demoDeveloper();
+ const pending=entries.filter(({project:batch})=>batch.status==='待审批'&&(batch.requesterAccount?batch.requesterAccount===actor.account:batch.requester===actor.name)).length;
+ const exceptions=dashboardExceptions(related,entries).length;
+ return '<section class="dashboard-metrics" aria-label="个人交付数据">'+
+  '<div class="metric dashboard-project-count"><div class="dashboard-square-ring">'+
+  '<svg viewBox="0 0 100 100" aria-hidden="true"><rect class="dashboard-ring-base" x="7" y="7" width="86" height="86" rx="18"/>'+
+  (ratio?'<rect class="dashboard-ring-completed" x="7" y="7" width="86" height="86" rx="18" pathLength="100" stroke-dasharray="'+ratio+' 100"/>':'')+
+  '</svg><strong>'+completed+' / '+nearby.length+'</strong></div>'+
+  '<div><h3>前后 7 日相关项目</h3><small>完成 / 总量</small></div></div>'+
+  '<div class="metric"><h3>我提交的待审批</h3><strong>'+pending+' <span>笔</span></strong></div>'+
+  '<button type="button" class="metric dashboard-exceptions" data-action="dashboard-exceptions" aria-haspopup="dialog">'+
+  '<h3><span class="dashboard-exception-icon" aria-hidden="true">!</span> 异常项</h3><strong>'+exceptions+' <span>项</span></strong></button></section>';
+}
+function developerHome(){
+ const {name,job}=demoDeveloper();
+ const today=beijingDate(),entries=visibleProjects(),projectsForMember=developerDashboardProjects();
  const soon=(date,key)=>dashboardDaysLeft(date,today)<=dashboardDeadlineRanges[key];
  const dueProjects=projectsForMember.filter(({project})=>!project.completion&&soon(project.deadline,'projects'));
  const dueBatches=entries.filter(({project})=>deliveryNeedsWork(project)&&soon(project.due,'delivery'))
   .sort((a,b)=>deadlineAt(a.project.due)-deadlineAt(b.project.due));
- const metrics=[
-  ['相关项目',projectsForMember.length,'个','我负责或参与的交付项目'],
-  ['未完成交付',unfinished.length,'个','尚未由项目负责人确认完成'],
-  ['待审批',pending.length,'个','等待交付审批'],
-  ['累计已传',formatGb(aggregate.sent),'','相关项目全部批次的 AK 实际计量']
- ];
  return intro('我的工作台',escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today))+
-  '<section class="dashboard-metrics" aria-label="个人交付数据">'+metrics.map(([label,value,unit,note])=>
-   '<div class="metric"><h3>'+label+'</h3><strong>'+value+(unit?' <span>'+unit+'</span>':'')+'</strong><small>'+note+'</small></div>').join('')+'</section>'+
-  '<div class="dashboard-grid">'+
-  '<section class="panel dashboard-volume"><div class="head"><h2>项目交付总览</h2></div>'+
-  (projectsForMember.length?projectQuantityProgress(aggregate,'相关项目总交付量'):'<p class="muted">暂无相关项目。</p>')+'</section>'+
+  dashboardHighlights(projectsForMember,entries,today)+'<div class="dashboard-grid">'+
+  dashboardOverview(projectsForMember,today)+
   deadlineLane('developer-home')+
   '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期项目</h2><small>'+dueProjects.length+' 个</small></div>'+deadlineRangeControl('projects','临期项目')+'<button class="secondary" data-page="projects" data-view-all>查看全部项目</button></div>'+
   '<p class="muted dashboard-note">含已逾期的未完成项目。</p><div class="dashboard-list-body" role="region" aria-label="临期项目列表" tabindex="0">'+
@@ -1880,6 +1938,7 @@ function action(button){
  if(type==='close'){closeDialog();return;}
  if(type==='return-dialog'){returnDialog();return;}
  if(type==='dismiss-notice'){dialogHistory.length?returnDialog():closeDialog();return;}
+ if(type==='dashboard-exceptions'){openDashboardExceptions();return;}
  if(type==='new-project'){openProjectForm();return;}
  if(type==='fetch-board-manifests'){
   if(button.form?.dataset.form==='new-delivery')loadBoardManifests(button.form,button);
@@ -2004,6 +2063,15 @@ app.addEventListener('change',event=>{
  const lane=app.querySelector('[data-deadline-lane]');
  positionDeadlineLane(lane);
  lane.querySelector('[data-lane-range]').focus({preventScroll:true});
+});
+app.addEventListener('change',event=>{
+ if(!event.target.hasAttribute('data-overview-range')||!Object.hasOwn(dashboardOverviewOptions,event.target.value))return;
+ dashboardOverviewRange=event.target.value;
+ const updated=document.createElement('template');
+ updated.innerHTML=dashboardOverview(developerDashboardProjects(),beijingDate());
+ const overview=updated.content.firstElementChild;
+ app.querySelector('.dashboard-volume').replaceWith(overview);
+ overview.querySelector('[data-overview-range]').focus({preventScroll:true});
 });
 app.addEventListener('change',event=>{
  const key=event.target.dataset.dashboardDeadline;

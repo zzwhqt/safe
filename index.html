@@ -158,7 +158,7 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .deadline-lane-controls button{min-height:34px;text-align:center}
 .deadline-lane-track{overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;padding-bottom:5px}
 .deadline-lane-track[data-collapsed]{overflow-y:auto;max-height:calc(121px + 6.58125rem)}
-.deadline-lane:not([data-deadline-lane="projects"]) .deadline-lane-track[data-collapsed]{max-height:calc(154px + 6.58125rem)}
+.deadline-lane[data-lane-kind="delivery"] .deadline-lane-track[data-collapsed]{max-height:calc(154px + 6.58125rem)}
 .deadline-lane-days{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:170px;width:max-content;min-height:138px}
 .deadline-lane-day{position:relative;display:grid;gap:6px;align-content:start;min-width:0;border-inline-start:1px solid var(--line);padding:0 8px 8px}
 .deadline-lane-day:last-child{border-inline-end:1px solid var(--line)}
@@ -280,7 +280,7 @@ const demoDate='2026-12-10';
 const getProject=id=>memberProjects.find(project=>project.id===id);
 const accounts={
  cto:{label:'CTO · 技术负责人',home:'overview',pages:['overview','access','projects','delivery','alerts','permission-review']},
- ceo:{label:'CEO · 袁日正',home:'ceo-home',pages:['ceo-home','projects','delivery']},
+ ceo:{label:'CEO · 袁日正',home:'ceo-home',pages:['ceo-home']},
  developer:{label:'开发成员 · 王熠明',home:'developer-home',pages:['developer-home','access','projects','delivery','notifications']}
 };
 function demoDeveloper(){
@@ -295,15 +295,13 @@ function visibleProjects(){
 }
 function formatPlannedAt(value){return value?value.replace('T',' '):'—';}
 function deliveryRows(rows){
- return rows.map(({project,index})=>'<div class="row"><div class="between"><div><strong class="delivery-title">'+escapeHtml(project.title)+'</strong><p class="muted">'+escapeHtml(project.name)+' · '+escapeHtml(project.batch)+' · '+escapeHtml(project.customer)+' · '+project.max+' GB</p><small>传输负责人 '+escapeHtml(project.sender)+' · 预计 '+escapeHtml(formatPlannedAt(project.plannedAt))+' · 项目截止 '+escapeHtml(formatDeadline(projectDeadline(project)))+' · 批次截止 '+escapeHtml(formatDeadline(project.due))+'</small></div>'+deliveryStatusLabel(project.status)+'</div>'+bindingLine(boundBatchName(project))+'<button class="secondary" data-open-project="'+index+'">查看批次</button></div>').join('')||'<p class="muted">暂无批次。</p>';
+ return rows.map(({project,index})=>'<div class="row"><div class="between"><div><strong class="delivery-title">'+escapeHtml(project.title)+'</strong><p class="muted">'+escapeHtml(project.name)+' · '+escapeHtml(project.batch)+' · '+escapeHtml(project.customer)+' · '+project.max+' GB</p><small>传输负责人 '+escapeHtml(project.sender)+' · 预计 '+escapeHtml(formatPlannedAt(project.plannedAt))+' · 项目截止 '+escapeHtml(formatDeadline(projectDeadline(project)))+' · 批次截止 '+escapeHtml(formatDeadline(project.due))+'</small></div>'+(project.status==='待审批'?deliveryStatusLabel(project.status):chip('待审批 AK 延期','warn'))+'</div>'+bindingLine(boundBatchName(project))+'<button class="secondary" data-open-project="'+index+'">查看批次</button></div>').join('')||'<p class="muted">暂无批次。</p>';
 }
 function ceoHome(){
- const entries=visibleProjects(), pending=entries.filter(({project})=>project.status==='待审批');
- const extensions=entries.filter(({project})=>pendingAkExtension(project));
- return intro('交付审批工作台','袁日正 · 查看待审批批次、AK 延期与交付进度。')+
- (extensions.length?'<section class="panel section-space"><div class="head"><h2>待审批 AK 延期</h2></div>'+deliveryRows(extensions)+'</section>':'')+
- '<div class="metrics">'+[['待审批',pending.length],['传输中',entries.filter(({project})=>deliveryFilterStatus(project)==='active').length],['已完成',entries.filter(({project})=>deliveryFilterStatus(project)==='complete').length]].map(([name,count])=>'<div class="metric"><h3>'+name+'</h3><strong>'+count+' <span>批</span></strong></div>').join('')+'</div>'+
- '<div class="grid"><section class="panel"><div class="head"><h2>待我审批</h2></div>'+deliveryRows(pending)+'</section><section class="panel"><div class="head"><h2>所有交付</h2></div>'+deliveryRows(entries)+'</section></div>';
+ const pending=visibleProjects().filter(({project})=>project.status==='待审批'||pendingAkExtension(project));
+ return '<div class="intro"><h1>交付工作台</h1></div>'+
+  deadlineLane('ceo-projects',true)+deadlineLane('ceo-delivery')+
+  '<section class="panel"><div class="head"><h2>待我审批</h2></div>'+deliveryRows(pending)+'</section>';
 }
 const dashboardFollowupDays=5;
 const dashboardDeadlineRanges={projects:3};
@@ -542,6 +540,7 @@ function permissionReview(){
  '<section class="panel">'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。切换为开发成员提交后，可以在这里处理。</p>')+'</section>';
 }
 function setDemoRoute(page){
+ if(!allowedPage(page))page=accounts[state.role].home;
  if(page!==state.page)notificationVisitOrder=undefined;
  state.page=page;
  const url=new URL(location.href);
@@ -871,14 +870,15 @@ function render(){
  badge.hidden=!unread;
  badge.textContent=unread>99?'99+':String(unread);
  badge.parentElement.setAttribute('aria-label',unread?'通知，'+unread+' 条未读':'通知');
- const previousLane=app.querySelector('[data-deadline-lane="'+state.page+'"]');
- const previousTrack=previousLane?.querySelector('.deadline-lane-track');
- const previousScroll=previousTrack?[previousTrack.scrollLeft,previousTrack.scrollTop]:null;
- const resetToToday=dialog.open&&dialog.dataset.sourceLane===state.page;
+ const previousScroll=new Map();
+ for(const lane of app.querySelectorAll('[data-deadline-lane]')){
+  const track=lane.querySelector('.deadline-lane-track');
+  previousScroll.set(lane.dataset.deadlineLane,[track.scrollLeft,track.scrollTop]);
+ }
  app.innerHTML=views[state.page]();
- const lane=app.querySelector('[data-deadline-lane]');
- if(lane){
-  if(previousScroll&&!resetToToday)lane.querySelector('.deadline-lane-track').scrollTo(...previousScroll);
+ for(const lane of app.querySelectorAll('[data-deadline-lane]')){
+  const key=lane.dataset.deadlineLane,scroll=previousScroll.get(key);
+  if(scroll&&!(dialog.open&&dialog.dataset.sourceLane===key))lane.querySelector('.deadline-lane-track').scrollTo(...scroll);
   else positionDeadlineLane(lane);
  }
 }
@@ -1283,8 +1283,7 @@ async function synchronizeDemoClock(){
    Object.assign(demoClock,{milliseconds,anchor:performance.now(),source:'预览服务器时间'});
    if(previousDate!==beijingDate()){
     render();
-    const lane=app.querySelector('[data-deadline-lane]');
-    if(lane)positionDeadlineLane(lane);
+    app.querySelectorAll('[data-deadline-lane]').forEach(positionDeadlineLane);
    }
   }
  }catch{/* The standalone demo uses its fixed sample clock. */}
@@ -1537,7 +1536,7 @@ function refreshWorkFilter(){
  results.innerHTML=workFilterResults(page);
 }
 const deadlineLaneOptions={days:'最近30天',quarter:'最近三个月',year:'最近一年'};
-const deadlineLaneRanges={projects:'days',delivery:'days','developer-home':'days'};
+const deadlineLaneRanges={projects:'days',delivery:'days','developer-home':'days','ceo-projects':'days','ceo-delivery':'days'};
 const deadlineLaneVisibleRows=3;
 const expandedDeadlineLanes=new Set();
 function deadlineLaneBounds(today,range){
@@ -1550,8 +1549,7 @@ function deadlineLaneBounds(today,range){
   return Date.UTC(year,month,Math.min(center.getUTCDate(),daysInMonth));
  });
 }
-function deadlineLane(page){
- const isProject=page==='projects';
+function deadlineLane(page,isProject=page==='projects'){
  const entries=isProject?deliveryApplicationProjects().map(project=>({
   date:project.deadline,title:project.name,completed:project.completion,target:'data-project-card="'+escapeHtml(project.id)+'"'
  })):visibleProjects().filter(({project})=>!['待审批','已撤回','已拒绝'].includes(project.status)).map(({project,index})=>({
@@ -1584,7 +1582,7 @@ function deadlineLane(page){
  }
  const disclosureToggle=hiddenCount?'<button type="button" class="deadline-lane-expand" data-lane-expand-all aria-expanded="'+
   expanded+'" aria-label="'+(expanded?'收起':'展开')+'泳道中超过三条的记录"></button>':'';
- return '<section class="panel deadline-lane" data-deadline-lane="'+page+'" aria-label="'+title+'"><div class="head">'+
+ return '<section class="panel deadline-lane" data-deadline-lane="'+page+'" data-lane-kind="'+(isProject?'projects':'delivery')+'" aria-label="'+title+'"><div class="head">'+
   '<h2>'+title+'泳道</h2><div class="deadline-lane-controls"><select class="date-range-control" aria-label="截止日范围" data-lane-range>'+
   Object.entries(deadlineLaneOptions).map(([key,label])=>'<option value="'+key+'" '+(range===key?'selected':'')+'>'+label+'</option>').join('')+
   '</select><button type="button" class="secondary" data-lane-reset>回到今天</button>'+
@@ -2205,7 +2203,7 @@ document.addEventListener('click',event=>{
   render();
  }
  if(button.dataset.completeKind){openCompletionForm(button.dataset.completeKind,button.dataset.completeId);return;}
- if(button.classList.contains('deadline-lane-entry'))dialog.dataset.sourceLane=state.page;
+ if(button.classList.contains('deadline-lane-entry'))dialog.dataset.sourceLane=button.closest('[data-deadline-lane]').dataset.deadlineLane;
  if(button.dataset.projectCard){openProjectDetail(button.dataset.projectCard);return;}
  if(button.dataset.openProject!==undefined){
   const index=Number(button.dataset.openProject);
@@ -2243,9 +2241,13 @@ app.addEventListener('change',event=>{
 });
 app.addEventListener('change',event=>{
  if(!event.target.hasAttribute('data-lane-range')||!Object.hasOwn(deadlineLaneOptions,event.target.value))return;
- deadlineLaneRanges[state.page]=event.target.value;
- render();
- const lane=app.querySelector('[data-deadline-lane]');
+ const previous=event.target.closest('[data-deadline-lane]');
+ const key=previous.dataset.deadlineLane;
+ deadlineLaneRanges[key]=event.target.value;
+ const updated=document.createElement('template');
+ updated.innerHTML=deadlineLane(key,previous.dataset.laneKind==='projects');
+ const lane=updated.content.firstElementChild;
+ previous.replaceWith(lane);
  positionDeadlineLane(lane);
  lane.querySelector('[data-lane-range]').focus({preventScroll:true});
 });
@@ -2353,7 +2355,8 @@ projects.forEach(initializeBatch);
 synchronizeDemoClock();
 if(!initialPage)state.page=accounts[state.role].home;
 if(state.role==='ceo')state.project=1;
-render();
+if(initialPage&&!allowedPage(initialPage))setDemoRoute(accounts[state.role].home);
+else render();
 </script>
 </body>
 </html>

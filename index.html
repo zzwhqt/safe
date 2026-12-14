@@ -209,6 +209,17 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .rights-link{border:0;background:#f4f8ff;color:var(--accent);font-size:.86rem;font-weight:600;cursor:pointer;width:100%;padding:10px}
 .rights-actions{display:flex;align-items:stretch}
 .rights-actions .rights-link+.rights-link{border-left:1px solid var(--line)}
+ .member-picker{min-width:0;border:0;padding:0;margin:0}
+.member-picker legend{font-weight:600;padding:0;margin-bottom:6px}
+.member-options{max-height:188px;overflow:auto;border-radius:14px;background:var(--bg-grouped)}
+.member-option{display:flex;align-items:center;gap:10px;padding:11px 14px}
+.member-option+.member-option{border-top:1px solid var(--line)}
+.member-option>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.member-option small{display:block}
+.member-option select{margin-top:5px;background:white;width:100%}
+.member-option button{font-weight:600;min-width:78px;padding:8px 12px;border:0;border-radius:10px;cursor:pointer}
+.member-option button[aria-pressed=true]{background:#e5e9ef;color:#344456}
+[data-member-diff] p{margin:4px 0}
 .member-add,.member-remove{padding:10px 12px;border-radius:12px;overflow-wrap:anywhere}
 .member-add{background:#eaf8f1;color:#136e46}
 .member-remove{background:#fff0f0;color:#b12f39}
@@ -1134,24 +1145,50 @@ function editMembers(id){
  const r=ossRequests.find(x=>x.id===id);
  if(!r||!ownsGroup(r)||pendingGroup(r))return;
  const leader=groupLeader(r),leaderId=r.ids.find(key=>accountById(key).person===leader);
- const choices=people.map((person,i)=>{
-  if(i===leader)return '';
-  const current=r.ids.find(key=>accountById(key).person===i);
+ const existing=new Set(r.ids.map(key=>accountById(key).person));
+ function option(i,accounts,kind){
+  const name=escapeHtml(people[i].name),add=kind==='add';
+  const account=accounts.length===1?'<small>RAM · '+escapeHtml(accounts[0].name)+'</small>':
+   '<select aria-label="'+name+' 的 RAM 账号">'+accounts.map(a=>'<option value="'+a.id+'">'+escapeHtml(a.name)+'</option>').join('')+'</select>';
+  return '<div class="member-option"><span><strong>'+name+'</strong>'+account+'</span>'+
+   '<button type="button" class="member-'+kind+'" data-pick="'+kind+'" data-person-index="'+i+'" value="'+accounts[0].id+'" aria-pressed="false">'+(add?'＋ 添加':'− 移除')+'</button></div>';
+ }
+ const add=people.map((person,i)=>{
   const accounts=ownedRamAccounts({person:i});
-  if(!current&&!accounts.length)return '';
-  return '<label>'+escapeHtml(person.name)+(current?' · 已加入':'')+'<select data-group-person="'+i+'"><option value="">'+(current?'移出项目组':'不加入')+'</option>'+
-   accounts.map(a=>'<option value="'+a.id+'" '+(current===a.id?'selected':'')+'>'+escapeHtml(a.name)+'</option>').join('')+'</select></label>';
+  return existing.has(i)||!accounts.length?'':option(i,accounts,'add');
  }).join('');
- openDialog('管理项目成员','<form class="rule" data-form="group-members"><h3>'+escapeHtml(r.name)+'</h3><small>负责人　'+escapeHtml(memberText([leaderId]))+'</small>'+
-  '<p>选择要加入的 RAM 账号，或将已有成员移出。CTO 批准后才会改变项目共享权限。</p>'+choices+
-  '<div data-member-diff aria-live="polite"></div><label>变更原因<textarea required name="reason" maxlength="500" rows="2"></textarea></label>'+
+ const remove=r.ids.filter(key=>key!==leaderId).map(key=>{
+  const a=accountById(key);
+  return option(a.person,[a],'remove');
+ }).join('');
+ const section=(label,rows,empty)=>'<fieldset class="member-picker"><legend>'+label+'</legend>'+
+  (rows?'<div class="member-options">'+rows+'</div>':'<small>'+empty+'</small>')+'</fieldset>';
+ openDialog('管理项目成员','<form class="rule" data-form="group-members"><div><h3>'+escapeHtml(r.name)+'</h3><small>负责人 · '+escapeHtml(people[leader].name)+'　变更经 CTO 批准后生效</small></div>'+
+  section('添加成员',add,'暂无可添加的成员')+section('移除成员',remove,'目前只有项目负责人')+
+  '<div data-member-diff aria-live="polite"></div><label>变更原因<textarea required name="reason" maxlength="500" rows="2" placeholder="说明本次人员调整的原因"></textarea></label>'+
   '<p class="form-result" role="alert"></p><button class="primary">提交给 CTO</button></form>');
  const f=dialog.querySelector('[data-form="group-members"]');
  function preview(){
-  const ids=[leaderId,...Array.from(f.querySelectorAll('[data-group-person]'),el=>el.value).filter(Boolean)];
-  f.querySelector('[data-member-diff]').innerHTML=memberDiff(r.ids,ids)||'<small>成员名单尚未改变</small>';
-  return ids;
+  const ids=new Set(r.ids);
+  for(const b of f.querySelectorAll('[data-pick][aria-pressed="true"]')){
+   const key=b.closest('.member-option').querySelector('select')?.value||b.value;
+   if(b.dataset.pick==='add')ids.add(key);
+   else ids.delete(key);
+  }
+  const next=[...ids],summary=memberDiff(r.ids,next);
+  f.querySelector('[data-member-diff]').innerHTML=summary?'<strong>本次变更</strong>'+summary:'';
+  f.querySelector('.primary').disabled=!summary;
+  f.querySelector('.form-result').textContent='';
+  return next;
  }
+ f.onclick=e=>{
+  const b=e.target.closest('[data-pick]');
+  if(!b)return;
+  const selected=b.getAttribute('aria-pressed')==='true';
+  b.setAttribute('aria-pressed',String(!selected));
+  b.textContent=(selected?(b.dataset.pick==='add'?'＋ ':'− '):'取消')+(b.dataset.pick==='add'?'添加':'移除');
+  preview();
+ };
  f.onchange=preview;preview();
  f.onsubmit=e=>{
   e.preventDefault();e.stopPropagation();

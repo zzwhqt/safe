@@ -1,0 +1,126 @@
+package safe;
+
+import java.nio.file.*;
+import java.util.*;
+import java.security.*;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.boot.*;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.userdetails.*;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.filter.OncePerRequestFilter;
+import jakarta.servlet.*;
+import jakarta.servlet.http.*;
+
+@SpringBootApplication
+@RestController
+public class SafeApplication {
+    public static void main(String[] args) throws Exception {
+        Path path = Path.of(System.getProperty("user.home"),"Library/Application Support/SafeReview");
+        Files.createDirectories(path,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        SpringApplication.run(SafeApplication.class,args);
+    }
+
+    // Compatible with the original local Werkzeug password digests.
+    @Bean PasswordEncoder passwords() {
+        return new PasswordEncoder() {
+            String hash(CharSequence value,String salt) {
+                try {
+                    var key = new PBEKeySpec(value.toString().toCharArray(),salt.getBytes(StandardCharsets.UTF_8),600000,256);
+                    return HexFormat.of().formatHex(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(key).getEncoded());
+                } catch (GeneralSecurityException e) { throw new IllegalStateException(e); }
+            }
+            public String encode(CharSequence raw) {
+                String salt=UUID.randomUUID().toString();
+                return "pbkdf2:sha256:600000$"+salt+"$"+hash(raw,salt);
+            }
+            public boolean matches(CharSequence raw,String encoded) {
+                String[] parts=encoded.split("[$]");
+                return raw!=null && raw.length()<=128 && parts.length==3 && parts[0].equals("pbkdf2:sha256:600000")
+                        && MessageDigest.isEqual(hash(raw,parts[1]).getBytes(StandardCharsets.UTF_8),
+                            parts[2].getBytes(StandardCharsets.UTF_8));
+            }
+        };
+    }
+
+    @Bean UserDetailsService users(JdbcTemplate db) {
+        return id -> db.query("select * from users where id=?", (rs,n) ->
+                User.withUsername(rs.getString("id")).password(rs.getString("password"))
+                    .roles(rs.getString("role")).build(),id).stream().findFirst()
+                .orElseThrow(()->new UsernameNotFoundException("unknown user"));
+    }
+
+    private final AtomicInteger failures=new AtomicInteger();
+    private volatile long lockedUntil;
+    @Bean SecurityFilterChain security(HttpSecurity http) throws Exception {
+        http.addFilterBefore(new OncePerRequestFilter(){
+            protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
+                    throws ServletException,java.io.IOException {
+                String host="127.0.0.1:"+req.getLocalPort();
+                if(!host.equals(req.getHeader("Host")) ||
+                  (!Set.of("GET","HEAD").contains(req.getMethod()) && !("http://"+host).equals(req.getHeader("Origin")))){
+                    res.sendError(403);return;
+                }
+                if(req.getContentLengthLong()>131072){res.sendError(413);return;}
+                if(req.getRequestURI().equals("/api/login") && lockedUntil>System.currentTimeMillis()){
+                    res.setStatus(429);return;
+                }
+                chain.doFilter(req,res);
+            }
+        }, UsernamePasswordAuthenticationFilter.class);
+        return http.authorizeHttpRequests(auth->auth
+            .requestMatchers("/login.html","/login.js","/api/csrf","/error").permitAll()
+            .requestMatchers("/api/my-ram").hasRole("cto")
+            .anyRequest().authenticated())
+          .formLogin(f->f.loginPage("/login.html").loginProcessingUrl("/api/login")
+            .successHandler((r,s,a)->{failures.set(0);s.setStatus(204);})
+            .failureHandler((r,s,e)->{
+                if(failures.incrementAndGet()>=12){lockedUntil=System.currentTimeMillis()+60000;failures.set(0);}
+                s.setStatus(401);
+            }).permitAll())
+          .logout(l->l.logoutUrl("/api/logout").logoutSuccessHandler((r,s,a)->s.setStatus(204)))
+          .exceptionHandling(ex->ex.authenticationEntryPoint((r,s,e)->{
+              if(r.getRequestURI().startsWith("/api/"))s.setStatus(401);
+              else s.sendRedirect("/login.html");
+          })).build();
+    }
+
+    @GetMapping("/api/csrf") Map<String,String> csrf(CsrfToken token){
+        return Map.of("token",token.getToken());
+    }
+
+    @Bean ApplicationRunner initialize(JdbcTemplate db, PasswordEncoder encoder, Ledger ledger,
+                                        @Value("${safe.home}") String home){
+        return args->{
+            db.execute("CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,role TEXT,password TEXT)");
+            db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,title TEXT UNIQUE,owner TEXT,version INTEGER,spec TEXT)");
+            db.execute("CREATE TABLE IF NOT EXISTS java_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT, data TEXT)");
+            db.execute("CREATE TABLE IF NOT EXISTS java_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT,action TEXT,target TEXT,at TEXT, snapshot TEXT)");
+            db.execute("CREATE TABLE IF NOT EXISTS java_keys(actor TEXT,k TEXT,fp TEXT,PRIMARY KEY(actor,k))");
+            if(db.queryForObject("SELECT count(*) FROM users",Integer.class)==0){
+                Path file=Path.of(home,"本机登录.txt");
+                Files.createFile(file,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+                for(var e:Ledger.NAMES.entrySet()){
+                    String id=e.getKey(),pass=UUID.randomUUID().toString();
+                    String role=Set.of("cto","ceo").contains(id)?id:"developer";
+                    Files.writeString(file,e.getValue()+"  "+role+"  "+id+"  "+pass+"\n",StandardOpenOption.APPEND);
+                    db.update("INSERT INTO users VALUES(?,?,?,?)",id,e.getValue(),role,encoder.encode(pass));
+                }
+            }
+            ledger.bootstrap();
+        };
+    }
+}

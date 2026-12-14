@@ -5,3 +5,4 @@ __pycache__/
 
 *.sqlite3*
 本机登录.txt
+java/target/

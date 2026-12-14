@@ -288,6 +288,7 @@ const projects = [
 const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','permission-review':'权限审批',overview:'安全概览',access:'权限与密钥',projects:'项目管理',delivery:'交付管理',notifications:'通知',alerts:'告警与通知'};
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
 const initialPage=location.hash.slice(1);
+const javaMode=location.origin==='http://127.0.0.1:18779';
 const requestedRole=new URLSearchParams(location.search).get('role');
 const requestedMember=new URLSearchParams(location.search).get('member');
 const state={developerAccount:requestedMember==='lin.xiao'?'lin.xiao':'zhao.yu',role:['cto','ceo','developer'].includes(requestedRole)?requestedRole:'cto',page:Object.hasOwn(titles,initialPage)?initialPage:'overview',person:0,project:0,period:'today',query:'',grants:[],rules:[]};
@@ -501,7 +502,7 @@ function dashboardNotifications(entries,related,grants,today){
  }
  grants.forEach(grant=>{
   const pending=grant.status==='待 CTO 审批';
-  const refused=grant.status==='已退回';
+  const refused=['已退回','已驳回'].includes(grant.status);
   const at=pending?grant.requestedAt:grant.reviewedAt;
   notices.push({id:'permission:'+grant.id+':'+grant.status,key:grant.id,target:'permission',title:accountRequestTypes[grant.operation],
    caption:pending?'权限申请待 CTO 审批':refused?'权限申请已拒绝':'权限申请已通过',
@@ -642,7 +643,7 @@ function developerHome(){
 }
 function permissionReview(){
  return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+
- personalHistory()+ossHistory()+'<section class="panel section-space"><h2>其他账号申请</h2>'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。切换为开发成员提交后，可以在这里处理。</p>')+'</section>';
+ personalHistory()+ossHistory()+'<section class="panel section-space"><h2>其他账号申请</h2>'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。开发成员提交后，可以在这里处理。</p>')+'</section>';
 }
 function setDemoRoute(page){
  if(!allowedPage(page))page=accounts[state.role].home;
@@ -657,6 +658,7 @@ function setDemoRoute(page){
  render();window.scrollTo(0,0);
 }
 function switchDemoAccount(account){
+ if(javaMode)return;
  const role=account==='developer-lin'?'developer':account;
  if(!Object.hasOwn(accounts,role))return;
  notificationVisitOrder=undefined;
@@ -808,7 +810,7 @@ dialog.addEventListener('invalid',event=>{
 function openProjectForm(){
  if(!canCreateProject())return;
  const owner=members.find(member=>member.account===currentAccountId());
- const memberOptions=members.filter(member=>member.account!==owner.account).map(member=>
+ const memberOptions=members.filter(member=>member.account!==owner.account&&(!javaMode||Object.values(reviewBridge.aliases).includes(member.account))).map(member=>
   '<label class="permission-action"><input type="checkbox" name="projectMember" value="'+escapeHtml(member.account)+'"><span>'+
   escapeHtml(member.name)+' <small>'+escapeHtml(member.account)+'</small></span></label>').join('');
  openDialog('新建交付项目','<form class="rule" data-form="new-project"><label>项目名称<input name="name" maxlength="80" required></label>'+
@@ -831,6 +833,7 @@ function submitProjectForm(form,record){
  if(memberProjects.some(item=>item.name===name)){
   result.textContent='项目名称已存在，请换一个名称。';return;
  }
+ if(javaMode)return reviewBridge.send('project',{name,customer,memberIds:selectedMembers.map(login=>Object.keys(reviewBridge.aliases).find(id=>reviewBridge.aliases[id]===login)),deadline:new Date(deadlineAt(deadline)).toISOString(),targetBytes:Math.round(amount*1e9),targetSeconds:hours*3600},form);
  const project={id:'project-'+nextProjectId++,kind:'delivery',name,owner:owner.name,ownerAccount:owner.account,projectMemberAccounts:selectedMembers,customer,deadline,deliveryHours:hours,planBytes:Math.round(amount*1e9),createdOn:beijingDate(),batches:[],creation:makeTimelineEvent('创建项目',demoActor(),'项目计划 '+formatGb(Math.round(amount*1e9))+' · 交付工时 '+hours+' 小时 · 项目成员 '+(selectedMembers.join('、')||'无'),{subject:name})};
  memberProjects.push(project);
  workFilterState.projects={status:'pending',query:''};
@@ -979,7 +982,7 @@ function submitDeliveryForm(form,record){
 function render(){
  if(!allowedPage(state.page))state.page=accounts[state.role].home;
  if(state.role==='developer'){state.person=demoDeveloper().person;if(!visibleProjects().some(({index})=>index===state.project))state.project=visibleProjects()[0]?.index??0;}
- document.querySelector('#demo-account').value=state.role==='developer'&&state.developerAccount==='lin.xiao'?'developer-lin':state.role;
+ if(!javaMode)document.querySelector('#demo-account').value=state.role==='developer'&&state.developerAccount==='lin.xiao'?'developer-lin':state.role;
  const views={overview,access,projects:projectManagement,delivery,alerts,notifications:notificationPage,'ceo-home':ceoHome,'developer-home':developerHome,'permission-review':permissionReview};
  document.querySelector('#crumb').textContent=titles[state.page];
  document.querySelectorAll('nav button').forEach(button=>{button.hidden=!allowedPage(button.dataset.page);if(button.dataset.page===state.page)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
@@ -994,6 +997,20 @@ function render(){
   previousScroll.set(lane.dataset.deadlineLane,[track.scrollLeft,track.scrollTop]);
  }
  app.innerHTML=views[state.page]();
+ if(javaMode){
+  const hint=document.createElement('p');
+  hint.className='muted java-hint';
+  hint.textContent=['access','permission-review'].includes(state.page)?'本机审批台账 · 所有方案均未下发，示例身份与真实 RAM 相互独立。':'项目建档保存到本机 · 交付操作、监控和通知为演示，刷新后重置。';
+  app.prepend(hint);
+  if(state.page==='access'&&state.role==='cto'){
+   const head=app.querySelector('[aria-label="个人账号"] .head');
+   head.insertAdjacentHTML('beforeend','<button class="secondary" id="live-read">查询本机 RAM · 只读</button>');
+   head.querySelector('#live-read').onclick=()=>{
+    if(!document.querySelector('#real-slot'))head.insertAdjacentHTML('afterend',livePanel());
+    loadLiveRam();
+   };
+  }
+ }
  if(state.page==='access'&&location.origin==='http://127.0.0.1:8765'){
   app.querySelector('[aria-label="个人账号"] .head').insertAdjacentHTML('afterend',livePanel());
   loadLiveRam();
@@ -1031,6 +1048,13 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
  dialog.innerHTML='<header class="dialog-header"><h2 id="dialog-title" tabindex="-1">'+title+'</h2><button data-action="'+
   (back?'return-dialog':'close')+'" aria-label="'+(back?'返回上一级':'关闭对话框')+'">'+(back?'返回':'关闭')+
   '</button></header><div class="dialog-content">'+body+'</div>';
+ if(javaMode){
+  reviewBridge.addProof(dialog.querySelector("form"));
+  const hint=dialog.querySelector('.oss-editor > .muted');
+  if(hint)hint.textContent='仅更新本机审批记录和权限预览，阿里云不会发生任何变更。';
+  const opts=dialog.querySelector('[data-approval-settings] legend');
+  if(opts)opts.textContent='拟定 RAM 方案 · 仅记录，不执行';
+ }
  if(!wasOpen)dialog.showModal();
  dialog.querySelector('#dialog-title').focus({preventScroll:true});
 }
@@ -1204,6 +1228,7 @@ function editMembers(id){
   if(!ownsGroup(r)||pendingGroup(r))return fail('项目已有更新，请重新打开。');
   if(!purpose||!memberDiff(r.ids,ids))return fail('请调整成员并填写原因。');
   if(!validRoster(r,ids))return fail('请核对成员和有效账号。');
+  if(javaMode)return reviewBridge.send('roster',{base:r.id,ids,name:r.name,purpose,personal:false},f);
   ossRequests.unshift({id:ossRequests.length+1,root:r.root,previous:r.id,submitOrder:++permissionOrder,membership:true,personal:false,name:r.name,
    purpose,ids,owner:people[leader].name,creator:leader,created:demoTime(),rules:r.final,status:'待审批'});
   closeDialog();render();notify('已提交给 CTO，当前成员权限保持不变');
@@ -1232,6 +1257,7 @@ function membershipDetail(r){
   const approve=e.submitter?.value==='approve',note=f.elements.note.value.trim(),fail=m=>f.querySelector('.form-result').textContent=m;
   if(!approve&&!note)return fail('请填写驳回原因。');
   if(approve&&(latestGrant(r)!==base||r.creator!==groupLeader(base)||!validRoster(base,r.ids)))return fail('共享权限或成员账号已变化，请驳回后重新提交。');
+  if(javaMode)return reviewBridge.send('ossReview',{id:r.id,approve,note},f);
   Object.assign(r,{decisionOrder:++permissionOrder,by:demoCtoAccount,reviewer:demoCtoAccount,at:demoTime(),note,status:approve?'已批准':'已驳回',final:approve?base.final:null});
   closeDialog();render();notify(approve?'成员与项目共享授权已同步':'已驳回，成员保持不变');
  };
@@ -1380,6 +1406,7 @@ function ossEditor({review,base,personal=false}={}){
    if(reject&&!note)return error('请填写驳回原因。');
    if(!reject&&review.previous&&latestGrant(review)?.id!==review.previous)return error('授权版本已更新，请驳回并重新申请。');
    if(!reject&&(!rows||!review.ids.every(id=>accountById(id)?.active)))return error('请检查规则和成员账号是否有效。');
+   if(javaMode)return reviewBridge.send('ossReview',{id:review.id,approve:!reject,note,rules:reject?[]:rows},f);
    Object.assign(review,{decisionOrder:++permissionOrder,by:demoCtoAccount,reviewer:demoCtoAccount,at:demoTime(),note,status:reject?'已驳回':'已批准',final:reject?null:rows});
   }else{
    if(!direct&&(state.role!=='developer'||demoDeveloper().person!==who))return;
@@ -1389,6 +1416,7 @@ function ossEditor({review,base,personal=false}={}){
    if(!ids.every(id=>accountById(id)?.active)||(!direct&&!ids.some(id=>accountById(id).person===who)))return error('申请人和成员须有有效的 RAM 账号。');
    if(!personal&&!base&&ossRequests.some(r=>!r.personal&&r.name===name&&r.status!=='已驳回'))return error('项目名已存在，请从原项目申请变更。');
    if(base&&pendingGroup(base)&&(!direct||pendingGroup(base).membership))return error('已有待审批的变更。');
+   if(javaMode)return reviewBridge.send('oss',{base:base?.id||0,personal,name,purpose,ids,rules:rows},f);
    const id=ossRequests.length+1;
    ossRequests.unshift({id,direct,submitOrder:++permissionOrder,root:base?.root||id,previous:base?.id,personal,name,purpose,ids,owner:direct?demoCtoAccount:demoDeveloper().name,creator:direct?base.creator:who,created:demoTime(),rules:rows,status:direct?'已批准':'待审批',...(direct?{decisionOrder:++permissionOrder,by:demoCtoAccount,at:demoTime(),final:rows,note:purpose}:{})});
   }
@@ -1402,7 +1430,7 @@ function ramCard(account){
 }
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- return intro('我的权限与密钥','点击账号查看详情。申请与审批使用模拟账号，刷新后重置。','<div class="oss-buttons"><button class="secondary" data-action="grant">其他账号申请</button><button class="secondary" data-oss-new="personal">个人 OSS 申请</button></div>')+
+ return intro('我的权限与密钥','点击账号查看详细权限和授权来源。','<div class="oss-buttons"><button class="secondary" data-action="grant">其他账号申请</button><button class="secondary" data-oss-new="personal">个人 OSS 申请</button></div>')+
  rightsBoard()+personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>';
 }
@@ -1529,6 +1557,7 @@ function personalEditor(id,review){
   if(!reason)return fail('请填写原因或意见。');
   if(!reject&&(stale()||review&&review.status!=='待审批'))return fail('授权已变化。');
   if(!reject&&value.length===before.length&&value.every(x=>before.includes(x)))return fail('请更改个人直接策略。');
+  if(javaMode)return review?reviewBridge.send('personalReview',{id:review.id,approve:!reject,note:reason,policies:value},f):reviewBridge.send('personal',{account:id,policies:value,reason},f);
   const r=review||{id:personalChanges.length+1,person:a.person,account:id,title,actor:demoActor(),created:demoTime(),before,requested:value,reason,status:'待审批'};
   if(!review)personalChanges.unshift(r);
   if(cto){
@@ -1644,6 +1673,7 @@ function submitAccountRequest(form,record){
  if(!Object.hasOwn(accountRequestTypes,record.operation)||!content){
   form.querySelector('.form-result').textContent='请选择申请类型，并填写申请内容。';return;
  }
+ if(javaMode)return reviewBridge.send('account',{operation:record.operation,content},form);
  state.grants.push({id:state.grants.length+1,person:demoDeveloper().person,operation:record.operation,content,status:'待 CTO 审批',requestedAt:serverNow()});
  closeDialog();render();notify('申请已提交给 CTO');
 }
@@ -1705,6 +1735,7 @@ function submitAccountReview(form,record){
  const fail=message=>{form.querySelector('.form-result').textContent=message;};
  if(!note){fail('请填写处理意见。');return;}
  const policies=[...new Set(new FormData(form).getAll('policy'))],direction=record.direction||'attach';
+ if(javaMode)return reviewBridge.send('accountReview',{id:request.id,approve:record.decision==='approve',note,account:record.account||'',newName:record.newName||'',direction,policies},form);
  let accountName='';
  if(record.decision==='approve'){
   if(!policies.every(name=>ramPolicyChoices(request,record.account,direction).some(policy=>policy.name===name))){
@@ -2151,6 +2182,7 @@ function mayConfirmCompletion(kind,item,project){
  return Boolean(item&&!item.completion&&(kind==='delivery'?canConfirmDeliveryCompletion(item,project):canConfirmCompletion(project)));
 }
 function completionButton(kind,id,item,project=item){
+ if(javaMode&&project?.stored)return '';
  if(!mayConfirmCompletion(kind,item,project))return '';
  return '<button class="primary" data-complete-kind="'+kind+'" data-complete-id="'+escapeHtml(id)+'">确认完成</button>';
 }
@@ -2283,6 +2315,7 @@ function projectBatchCards(projectId,sort){
  }).join('');
 }
 function canDeleteProject(project){
+ if(javaMode&&project?.stored)return false;
  return Boolean(project&&!project.deletedAt&&project.kind==='delivery'&&projectOwnerAccount(project)===currentAccountId()&&
   projectFilterStatus(project)==='pending'&&
   ![...deliveryTraffic.values()].some(row=>row.projectId===project.id)&&
@@ -2309,7 +2342,7 @@ function openProjectDetail(id,{replace=false}={}){
  if(!project)return;
  const batches=visibleProjects().filter(({project:batch})=>batch.projectId===id);
  const batchSort=projectBatchSort[id]||'status';
- openDialog(escapeHtml(project.name),facts([['客户',escapeHtml(project.customer)],['项目负责人',escapeHtml(project.owner)],['项目成员',escapeHtml(members.filter(member=>projectMemberAccounts(project).includes(member.account)).map(member=>member.name).join('、')||'无')],['项目计划总量',formatGb(project.planBytes)],['项目交付小时数',project.deliveryHours?project.deliveryHours+' 小时':'—'],['项目交付截止时间',escapeHtml(formatDeadline(project.deadline))]])+
+ openDialog(escapeHtml(project.name),(javaMode&&project.stored?'<p class="muted">项目已在本机建档。交付申请仅在当前页面演示，不会发送给 CEO。</p>':'')+facts([['客户',escapeHtml(project.customer)],['项目负责人',escapeHtml(project.owner)],['项目成员',escapeHtml(members.filter(member=>projectMemberAccounts(project).includes(member.account)).map(member=>member.name).join('、')||'无')],['项目计划总量',formatGb(project.planBytes)],['项目交付小时数',project.deliveryHours?project.deliveryHours+' 小时':'—'],['项目交付截止时间',escapeHtml(formatDeadline(project.deadline))]])+
   projectProgress(project)+completionRecord(project)+completionButton('project',project.id,project)+timelineMarkup('项目时间线',[...projectCreation(project),...(project.completion?[project.completion]:[]),...batches.flatMap(({project:batch})=>batch.timeline)])+
   '<section class="section-space"><div class="head"><h3>交付批次</h3><label class="muted meta">排序 <select data-batch-sort="'+escapeHtml(project.id)+'"><option value="status"'+(batchSort==='status'?' selected':'')+'>按状态</option><option value="timeline"'+(batchSort==='timeline'?' selected':'')+'>按最新事件时间</option><option value="created"'+(batchSort==='created'?' selected':'')+'>按提交时间</option></select></label></div><div data-batch-cards="'+escapeHtml(project.id)+'">'+
   projectBatchCards(project.id,batchSort)+'</div></section>'+
@@ -2958,11 +2991,19 @@ dialog.addEventListener('submit',event=>{
 });
 seedProjectHistory();
 projects.forEach(initializeBatch);
-synchronizeDemoClock();
+if(!javaMode)synchronizeDemoClock();
+if(javaMode){
+ document.querySelector('.account-control').hidden=true;
+ const bridge=document.createElement('script');
+ bridge.src='/review.js';
+ bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
+ document.body.appendChild(bridge);
+}else{
 if(!initialPage)state.page=accounts[state.role].home;
 if(state.role==='ceo')state.project=1;
 if(initialPage&&!allowedPage(initialPage))setDemoRoute(accounts[state.role].home);
 else render();
+}
 </script>
 </body>
 </html>

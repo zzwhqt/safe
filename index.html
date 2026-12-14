@@ -200,6 +200,13 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .oss-record span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
 .oss-record small{display:block;margin-top:5px}
 .oss-record:hover strong{color:var(--accent)}
+.scope-switch{display:flex;gap:4px;background:var(--bg-grouped);padding:4px;border-radius:14px;margin:14px 0 10px}
+.scope-switch button{flex:1;min-width:0;padding:9px 2px;border:0;border-radius:11px;background:transparent;color:var(--secondary);font-weight:600;cursor:pointer}
+.scope-switch button[aria-pressed=true]{color:var(--accent);background:white;box-shadow:0 1px 5px #24365616}
+.scope-switch small{font-size:12px;margin-left:5px;color:inherit}
+.scope-content[hidden]{display:none}
+.scope-content>p{margin:6px 0 14px;font-size:.9rem}
+.scope-content .row{overflow-wrap:anywhere}
 #real-slot{margin:14px 0}
 
 #live-ram .head{flex-wrap:wrap;gap:12px}
@@ -270,6 +277,13 @@ function overview(){
  '<div class="grid"><section class="panel"><div class="head"><h2>公网流量对账</h2>'+chip('阿里云 OSS')+'</div><div class="muted meta">相同 Bucket 范围 · 北京时间 · 响应字节</div><div class="comparison" aria-hidden="true"><i style="width:'+day.known/day.total*100+'%"></i></div><div class="between meta"><span>已归属 '+day.known+' GB</span><span>待核查 '+delta+' GB</span></div><div class="trend" role="img" aria-label="分时段公网流量 '+day.trend.join('、')+' GB">'+day.trend.map(value=>'<div class="col" title="'+value+' GB"><i style="height:'+value/26*100+'%"></i></div>').join('')+'</div><div class="axis">'+['00:00','04:00','08:00','12:00','16:00','20:00'].map(label=>'<small>'+label+'</small>').join('')+'</div></section>'+
  '<div class="stack"><section class="panel"><div class="head"><h2>差额调查</h2>'+chip(investigations[state.period].status,'warn')+'</div><p class="warning">'+delta+' GB 尚未关联到账号或交付任务。</p><div class="row"><h3>training-video / 公网</h3><small>负责人 周明 · 模拟采集截至 23:58</small></div><button class="secondary" data-action="diff">查看差额明细</button></section><section class="panel"><div class="head"><h2>最近交付</h2>'+(recent?chip(recent.status):'')+'</div>'+(recent?'<strong>'+escapeHtml(recent.title)+'</strong>'+progress(recent.sent,recent.total)+'<div class="between"><small>'+recent.sent+' / '+recent.total+' 个文件</small><button data-open-project="'+projects.indexOf(recent)+'">查看交付</button></div>':'<p class="muted">暂无交付。</p>')+'</section></div></div>'+deliverySessionOverview();
 }
+function permissionSections(groups){
+ const active=Math.max(0,groups.findIndex(g=>g.items.length));
+ return '<div class="scope-view"><div class="scope-switch" role="group" aria-label="权限分类">'+
+ groups.map((g,i)=>'<button type="button" data-scope-index="'+i+'" aria-pressed="'+(i===active)+'">'+g.title+'<small>'+(g.unavailable?'—':g.items.length)+'</small></button>').join('')+'</div>'+
+ groups.map((g,i)=>'<section class="scope-content" aria-label="'+g.title+'权限" '+(i===active?'':'hidden')+'><p class="muted">'+g.note+'</p>'+
+ (g.items.join('')||'<p class="muted">'+(g.empty||'暂无'+g.title+'权限')+'</p>')+(g.extra||'')+'</section>').join('')+'</div>';
+}
 function livePanel(){
  return '<div id="real-slot" class="access-grid" aria-label="本机真实授权"></div>';
 }
@@ -293,10 +307,15 @@ async function loadLiveRam(){
   const list=box.querySelector('#ram-list'),search=box.querySelector('input');
   function filter(){
    const matches=data.policies.filter(p=>JSON.stringify(p).toLowerCase().includes(search.value.trim().toLowerCase()));
-   list.innerHTML=matches.map(p=>{
+   const items=matches.map(p=>{
     const sources=p.sources.map(s=>e(s.source)+' · '+e(s.scope)+(s.date?' · '+e(fmt(s.date)):'')).join('<br>');
     return '<details class="branch"><summary><strong>'+e(p.name)+'</strong>　'+(p.type==='System'?'系统':'自定义')+'策略 '+e(p.version||'')+'<small>'+sources+'</small></summary><div class="branch-body"><p>'+e(p.description||'暂无描述')+'</p><pre>'+e(p.document?JSON.stringify(p.document,null,2):'策略正文不可用')+'</pre></div></details>';
-   }).join('')||'<p>没有匹配的策略</p>';
+   });
+   list.innerHTML=permissionSections([
+    {title:'项目',items:[],unavailable:true,note:'项目组需要与 RAM 用户组建立对应关系。',empty:'本机接口尚未关联项目，用户组策略暂列在「用户」中。'},
+    {title:'用户',items,note:'账号直接绑定及通过用户组继承的策略。展开查看来源、资源范围和条件。',empty:search.value?'没有匹配的策略':'未查到绑定策略'},
+    {title:'临时',items:[],unavailable:true,note:'交付角色和临时会话单独生效。',empty:'当前接口未查询临时会话，无法判断是否存在。'}
+   ]);
   }
   search.oninput=filter;filter();
   };
@@ -1057,7 +1076,7 @@ const accessServices={
  oss:{name:'阿里云 OSS',icon:'OSS',tone:'green'},
  autodl:{name:'AutoDL',icon:'GPU',tone:'orange'}
 };
-const demoAutoDLAccess={id:'autodl-zhao-yu',account:'zhao-yu',service:'autodl',summary:'研发容器使用权',
+const demoAutoDLAccess={id:'autodl-zhao-yu',account:'zhao-yu',service:'autodl',summary:'模拟账号 · 王熠明',
  login:'zhao-yu-demo',password:'DEMO-AutoDL-Only!',
  permission:'使用容器实例并查看已分配的实例',scope:'项目研发实例',
  from:'2026-12-01',until:'2027-01-31',grantedBy:'zhou.ming',source:'AutoDL 主账号授权'};
@@ -1089,8 +1108,8 @@ function policySummary(rules){
 function policyJSON(rules,label='策略 JSON'){
  return '<details class="branch"><summary>'+label+'</summary><pre class="access-json">'+escapeHtml(JSON.stringify(policyDoc(rules),null,2))+'</pre></details>';
 }
-function grantDetails(id){
- return accountGrants(id).map(r=>'<section class="row"><h3>'+escapeHtml(r.name)+' · '+(r.personal?'个人授权':'项目组继承')+'</h3><small>授权人 '+escapeHtml(r.by)+' · '+r.at+' · 版本 '+r.id+'</small>'+policySummary(r.final)+policyJSON(r.final)+'</section>').join('');
+function grantDetails(id,personal){
+ return accountGrants(id).filter(r=>r.personal===personal).map(r=>'<section class="row"><h3>'+escapeHtml(r.name)+' · '+(r.personal?'个人授权':'项目组继承')+'</h3><small>授权人 '+escapeHtml(r.by)+' · '+r.at+' · 版本 '+r.id+'</small>'+policySummary(r.final)+policyJSON(r.final)+'</section>');
 }
 function ossHistory(){
  const rows=myRequests();
@@ -1198,7 +1217,7 @@ function ossEditor({review,base,personal=false}={}){
 
 
 function ramCard(account){
- return {id:account.id,service:'ram',account:account.name,summary:'模拟 · '+account.policies.length+' 项原授权 · '+accountGrants(account.id).length+' 项新增授权',identity:account};
+ return {id:account.id,service:'ram',account:account.name,summary:'模拟账号 · '+people[account.person].name,identity:account};
 }
 function developerAccessCards(){
  const cards=ownedRamAccounts({person:demoDeveloper().person}).map(ramCard);
@@ -1239,7 +1258,26 @@ function accessPolicyDetails(card,payload){
    facts([['具体权限',escapeHtml(result.Description)],['策略类型',result.PolicyType==='System'?'系统策略':'自定义策略'],
     ['适用范围',escapeHtml(policy.scope)],['权限下发账号',escapeHtml(grant?.by||'待同步')]])+
    accessExpiry(grant?.from,grant?.until)+'</section>';
- }).join('')||'<p class="muted">当前 RAM 用户没有直接绑定策略。</p>';
+ });
+}
+// Demo-only association. Production must use the RAM identity saved at issuance.
+const demoSessionAccounts={'王熠明':'ram-zhao-yu-delivery','赵佳俊':'ram-lin-xiao'};
+function accountSections(card){
+ const ram=!!card.identity;
+ const data=ram?demoRamPolicyApi(card):{accountId:card.id,permission:card.permission,resourceScope:card.scope,source:card.source};
+ const userItems=ram?[...grantDetails(card.id,true),...accessPolicyDetails(card,data)]:
+  ['<section class="row">'+facts([['具体权限',escapeHtml(card.permission)],['适用范围',escapeHtml(card.scope)],['权限下发账号',escapeHtml(card.grantedBy)]])+accessExpiry(card.from,card.until)+'</section>'];
+ const sessions=ram?projects.filter(batch=>batch.authorization?.ramAccountId===card.id).map(batch=>{
+  const status=activeBatchAuthorization(batch)?'生效中':batch.completion?'已完成':batch.authorization.revoked?'已撤销':batch.authorization.expiresAt&&batch.authorization.expiresAt<=serverNow()?'已过期':'未生效';
+  const title=escapeHtml(batch.title||batch.name);
+  const rows=transferAuthorizationFacts(batch).filter(([label])=>label!=='授权状态');
+  return '<section class="row"><h3>'+title+' · '+status+'</h3><p>绑定批次　'+escapeHtml(boundBatchName(batch))+'</p>'+facts(rows)+'</section>';
+ }):[];
+ return permissionSections([
+  {title:'项目',items:ram?grantDetails(card.id,false):[],note:'由项目组共享，按项目展示当前批准版本。个人权限不受项目变更影响。'},
+  {title:'用户',items:userItems,note:'直接授予此账号的权限。设有期限的授权会显示到期时间。',extra:'<details class="branch"><summary>'+(ram?'模拟 API 返回 · ListPoliciesForUser':'模拟 API 返回 · 工作台适配层')+'</summary><div class="branch-body"><pre class="access-json">'+escapeHtml(JSON.stringify(data,null,2))+'</pre></div></details>'},
+  {title:'临时',items:sessions,note:'本账号关联的交付会话，含失效记录。仅在对应会话中使用，不叠加到日常权限。'}
+ ]);
 }
 function accessCredentials(card){
  if(card.service==='autodl')return {login:{label:'登录账号',value:card.login},password:{label:'登录密码',value:card.password}};
@@ -1308,7 +1346,7 @@ function verifyDialogCredentials(form,record){
 function openAccessDetail(id){
  if(state.role==='cto'){
   const a=ownedRamAccounts({person:state.person}).find(a=>a.id===id);
-  if(a)openDialog(escapeHtml(a.name)+' · 模拟 RAM',grantDetails(id)+accessPolicyDetails(ramCard(a),demoRamPolicyApi(ramCard(a))),{wide:true});
+  if(a)openDialog(escapeHtml(a.name)+' · 模拟 RAM',accountSections(ramCard(a)),{wide:true});
   return;
  }
  if(state.role!=='developer')return;
@@ -1316,15 +1354,9 @@ function openAccessDetail(id){
  if(!card)return;
  const credentials=accessCredentials(card);
  const ram=card.service!=='autodl';
- const data=ram?demoRamPolicyApi(card):{accountId:card.id,permission:card.permission,resourceScope:card.scope,source:card.source};
- const permissions=ram?grantDetails(id)+accessPolicyDetails(card,data):'<section class="row">'+facts([['具体权限',escapeHtml(data.permission)],['适用范围',escapeHtml(data.resourceScope)],
-  ['权限下发账号',escapeHtml(card.grantedBy)]])+accessExpiry(card.from,card.until)+'</section>';
  openDialog(accessServices[card.service].name+' · '+escapeHtml(card.account),
-  '<section aria-label="凭据"><h3>'+(card.service==='oss'?'API 凭据':'登录凭据')+'</h3>'+credentialGroup(credentials)+'</section>'+
-  '<section class="section-space"><h3>具体权限</h3>'+
-  (ram?'<p class="muted meta">所属身份 · RAM 用户 '+escapeHtml(card.identity.name)+(card.service==='ram'?' · 账号开通人 '+escapeHtml(card.identity.grantedBy||'待同步'):'')+'</p>':'')+
-  permissions+'<details class="branch"><summary>'+ (ram?'模拟 API 返回 · ListPoliciesForUser':'模拟 API 返回 · 工作台适配层')+
-  '</summary><div class="branch-body"><pre class="access-json">'+escapeHtml(JSON.stringify(data,null,2))+'</pre></div></details></section>',{credentials});
+  (ram?'<p class="muted meta">账号开通人 '+escapeHtml(card.identity.grantedBy||'待同步')+'</p>':'')+
+  accountSections(card)+'<section class="section-space" aria-label="凭据"><h3>账号与凭据</h3>'+credentialGroup(credentials)+'</section>',{credentials,wide:true});
 }
 
 function openAccountRequest(){
@@ -1485,7 +1517,7 @@ function approveDelivery(form,record){
  if(!readScopes.length){form.querySelector('.form-result').textContent=invalidDeliverySource;return;}
  if(!scopes.length){form.querySelector('.form-result').textContent=invalidDeliveryTarget;return;}
  const suffix=project.batch.replace(/[^A-Z0-9]/gi,'').slice(-6);
- project.authorization={id:'DEMO-STS••••'+suffix+'-V'+project.manifest.version,hours:expiresAt===null?null:Math.round((expiresAt-now)/3600000*100)/100,expiryMode:record.hours,expiresAt,simulated:true,manifestId:project.manifest.id,source:deliverySourceAddress(project),readScopes,target:project.target,scopes};
+ project.authorization={ramAccountId:demoSessionAccounts[project.sender],id:'DEMO-STS••••'+suffix+'-V'+project.manifest.version,hours:expiresAt===null?null:Math.round((expiresAt-now)/3600000*100)/100,expiryMode:record.hours,expiresAt,simulated:true,manifestId:project.manifest.id,source:deliverySourceAddress(project),readScopes,target:project.target,scopes};
  project.status='传输中';
  delete project.stage;
  recordApprovalEvidence(project);
@@ -2071,6 +2103,7 @@ function initializeBatch(project){
  if(fixture){project.createdOn=fixture.requested.slice(0,10);project.timeline.push(sampleTimelineEvent('创建交付申请',submitter,description,fixture.requested,project.batch,project.title,boundBatchName(project)));}
  else trackBatch(project,'创建交付申请',description,submitter,boundBatchName(project));
  if(project.authorization){
+  project.authorization.ramAccountId=demoSessionAccounts[project.sender];
   project.authorization.manifestId=project.manifest.id;
   project.authorization.target=project.target;
   project.authorization.source=deliverySourceAddress(project);
@@ -2421,6 +2454,12 @@ function action(button){
 document.addEventListener('click',event=>{
  const button=event.target.closest('button');
  if(!button)return;
+ if(button.hasAttribute('data-scope-index')){
+  const view=button.closest('.scope-view');
+  view.querySelectorAll('[data-scope-index]').forEach(b=>b.setAttribute('aria-pressed',b===button));
+  view.querySelectorAll('.scope-content').forEach((panel,i)=>panel.hidden=i!==Number(button.dataset.scopeIndex));
+  return;
+ }
  if(button.hasAttribute('data-activity'))return openActivity();
  if(button.dataset.ossNew)return ossEditor({personal:button.dataset.ossNew==='personal'});
  if(button.dataset.ossId)return ossOpen(Number(button.dataset.ossId));

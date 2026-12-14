@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAFE · 从员工入职到客户交付</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#182738;font:15px/1.75 system-ui,"PingFang SC",sans-serif}main{max-width:1180px;margin:auto;padding:32px 4% 80px}header,nav,.flow,summary{display:flex;align-items:center;gap:10px}header{justify-content:space-between;color:#53677b}b.logo{letter-spacing:3px;color:#1858bb}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,40px);margin-top:24px;letter-spacing:-1px}p,small{color:#52647a}button,input,select{font:inherit;color:inherit;background:white;border:1px solid #dce3ea;padding:7px 13px;border-radius:11px;cursor:pointer}input{cursor:text;width:300px;max-width:100%}button:hover,button[aria-pressed=true]{background:#e6efff;color:#104592;border-color:#accafa}.flow{flex-wrap:wrap;margin:22px 0}.flow button{font-weight:600}.flow span{color:#7891a8}nav{flex-wrap:wrap;margin:24px 0 12px}.board{display:grid;grid-template-columns:245px minmax(0,1fr);gap:32px}aside{align-self:start;position:sticky;top:18px}aside button{display:block;text-align:left;width:100%;position:relative;padding:13px 16px;border-left:4px solid var(--c)}aside small{display:block;font-size:13px}.tree{margin:0 0 0 18px;padding-left:18px;border-left:2px solid #ced9e7}.tree button{margin:16px 0}.tree button:before{content:'';position:absolute;left:-22px;top:50%;width:18px;border-top:2px solid #ced9e7}.group{margin-bottom:26px}.group>h2{font-size:21px;color:var(--c)}.group>p{margin:2px 0 12px}details{background:white;border-radius:14px;margin:9px 0;border:1px solid #e1e7ef;overflow:hidden}summary{cursor:pointer;padding:15px 18px;list-style:none}summary::-webkit-details-marker{display:none}summary:after{content:'＋';color:var(--c);font-size:18px}details[open]>summary:after{content:'−'}summary b{flex:1}em{font:500 12px/1.8 system-ui;padding:1px 9px;border-radius:7px;color:#4b5974;background:#eff2f7;white-space:nowrap}em[data-s="真实只读"]{color:#03604d;background:#daf6ec}em[data-s="待讨论"]{color:#85490a;background:#fff0d6}em[data-s="演示"]{color:#1953a4;background:#e8f1ff}.body{padding:0 18px 18px}.body p{margin:8px 0}.body strong{color:#283e55;margin-right:10px}.test{padding:10px 14px;border-left:3px solid var(--c);background:#f6f8fb}.note{border-radius:16px;padding:18px 22px;background:#e9eff8;margin:16px 0}.note p{margin-top:6px}#count{font-size:13px;color:#53677b}footer{color:#52647a;padding-top:15px}a{color:#1858bb}
+@media(max-width:800px){.board{display:block}aside{position:static}.tree{display:grid;grid-template-columns:1fr 1fr;gap:6px;border:0;margin:6px 0 22px;padding:0}.tree button{margin:0;padding:8px}.tree button:before{display:none}input{width:100%}main{padding-top:15px}summary{padding:12px;font-size:14px}header{font-size:12px}}
+@media print{aside,nav,.flow,button,#count{display:none}.board{display:block}main{padding:0}body{background:white;font-size:11pt}details{break-inside:avoid}summary:after{display:none}}
+</style>
+<main>
+<header><div><b class="logo">SAFE</b>　产品需求地图　/　2026.12.14</div><button id="print">打印 / 存为 PDF</button></header>
+<h1>从员工入职到客户交付</h1>
+<p>用一个视频转码项目看懂三个模块。点流程看例子，点下方分支查规则和验收方法。</p>
+<div class="flow" id="flow"></div>
+<div class="note" id="story" aria-live="polite"></div>
+<nav><input type="search" id="q" placeholder="搜索，例如  撤回、AK、项目组" aria-label="搜索全部模块"><select id="stage" aria-label="按进度筛选"><option value="">全部进度</option></select><button id="expand">展开本页</button><button id="reset">重置</button><span id="count" aria-live="polite"></span></nav>
+<div class="board"><aside id="menu"></aside><div id="list"></div></div>
+<footer>状态说明　真实只读＝接入云端查询　·　演示＝模拟操作　·　已定待做＝确认需求　·　待讨论＝尚未定案　·　暂缓＝本期不开发。<br>本文件离线可用，不读取公司账号或密钥。详细字段和接口见 <a href="成员职责开发设计.md">统一开发文档</a>。</footer>
+</main>
+<script>
+const stories=[
+['入职','王熠明入职','CTO 新建员工。公司账号用于登录 SAFE，关联的阿里云子账号用于操作云资源。入职不会送一台服务器，也不默认开放公司视频。'],
+['申请权限','申请读原片、写成片','他需要读取 A 项目的原片目录、向成片目录上传结果。给 CTO 的申请写清用途、目录和期限即可。团队共用的权限是否通过项目组申请，仍在评估。'],
+['立交付项目','承诺交付 50 GB','王熠明创建交付项目，把赵佳俊加入项目成员。赵佳俊可以发起交付，但不会因此获得下载原片的云权限。'],
+['提交交付','这一次交 10 GB','赵佳俊绑定运维看板批次，指定传输负责人、来源目录、客户接收位置和本次截止时间。CEO 核对这次交付。'],
+['执行与核对','三次交付分别传了 5 GB','假设三次各获批 10 GB，每次已有效传完 5 GB。项目共 50 GB，已传 15 GB、获批待传 15 GB、未安排 20 GB。三段相加恰好 50 GB。'],
+['确认完成','把客户收到的内容与计划核对','进度满了也要负责人手动确认。若客户同意提前结束，记录实际完成量和原因。最后处理临时权限和遗留机器，保留记录供查询。']
+];
+const groups=[
+['01　权限管理','谁可以使用哪些资源？','#175bb9','当前优先。先让员工看清自己的权限，再让审批结果能安全下发。',[
+['员工入职与账号绑定','已定待做','CTO','新建员工时关联一个 RAM 子账号。已有员工可选择本人已有账号。强制首次改密和多因素认证，不发长期密钥，不默认授予 ECS 或 OSS 权限。','公司账号用于登录平台，RAM 是阿里云身份系统。旧账号带来的历史权限要单独检查。','重复提交不重复开户。云端创建失败时显示失败原因，不能把平台账号创建成功当成全部完成。'],
+['我的权限与密钥','真实只读','使用本机凭证的员工','进入权限与密钥，查看当前 RAM 用户、所属组、直接授权和继承策略。可搜索策略、操作或资源，展开查看原始 JSON。','策略是一张规则表，写明允许或拒绝什么操作、涉及哪些资源。当前查询只覆盖本机身份的绑定策略，未接公司多人登录。','同一策略来自两个组时保留两条来源。查询失败显示缺项。模拟切换员工不会换掉真实身份。'],
+['个人申请与 CTO 审批','演示','开发成员 → CTO','员工选择创建账号、权限变更或注销账号，写用途。CTO 选择目标身份和具体策略，决定通过或拒绝。入职自动开户上线后不重复建号。','例如申请读取视频，审批时指定桶和目录。给整个存储服务的管理权限可能同时允许删除无关数据。','能区分审批结果和执行结果。现有演示仅更新模拟记录，生产接入后还需回读云端确认。'],
+['项目组立项与三种申请方式','待讨论','申请人、项目成员、CTO、运维','候选方案为填写项目背景和成员，再选一种方式：勾选预设策略、自写 JSON、用自然语言描述并由 AI 起草。运维可协助调整，CTO 最终审批。','审批页并排显示原始需求、草案和风险。改动后重新评估。后台校验最终版本，AI 无权直接写入云端。','只申请下载却包含删除时应提醒。组内成员共享授权，先确认所有人是否需要同样的权限，以及成员可加入的组数是否足够。'],
+['人员、资源与授权来源','待讨论','CTO','从员工查可用服务器、存储目录和操作。也可选一个目录反查谁能访问。历史授权找不到开通人时显示未知。','例如移除一个项目组后，员工可能还通过其他组保留下载权限。服务器系统账号也需要另查。','撤掉一条授权后再次核对其他来源。查不到完整证据时显示待核实，不能直接显示无权访问。'],
+['密钥到期、离组与离职','待讨论','CTO、员工、程序负责人','区分个人密钥、后台程序身份和临时交付凭证。登记用途、负责人、有效期。离组撤项目权限，离职核查账号、密钥和机器登录方式。','AK 是程序调用云服务的凭证。同一 RAM 用户的多把长期 AK 共享该用户权限。先确认服务依赖再停用。','员工离职后能查到回收结果，程序有独立身份。真实接口不提供旧密钥明文，演示的密码查看不可当作生产能力。']
+]],
+
+['02　交付管理','给谁交，交什么，交到哪？','#007764','项目记录总承诺，交付记录一次执行，批次是运维看板提供的文件清单。一个项目可以分多次交付。',[
+['创建项目与分工','演示','CTO 或开发成员','填写项目名、客户、总量 GB、目标时长和截止日期时间。创建人就是项目负责人，可选零名或多名成员。负责人和成员可以在项目下新建交付。','项目状态只有待交付、交付中、已停止、已完成。只提交申请仍为待交付，首笔批准后才进入交付中。','只有负责人可删除待交付且从未记过流量的项目。存在流量记录即使数值为零也不能删。删除保留审计。'],
+['交付申请与绑定批次','演示','项目负责人或成员','填写标题、传输负责人、计划开始时间、批次截止时间、可读 OSS 目录和客户接收目录。选择运维批次，系统汇总文件数和字节数。','批次截止与项目截止分别保存。跨项目允许复用批次。同项目重复或批次晚于项目截止时红字提醒，验密确认后留记录。','切换项目清除旧批次和客户位置。审批保存当时清单，后续看板更新不应悄悄改变已批准内容。真实看板接口尚未联调。'],
+['CEO 审批、撤回与重新申报','演示','CEO、申请人、项目负责人','CEO 核对清单、来源、目标和期限，可批准或写理由拒绝。待审批时申请人或项目负责人可以写原因撤回。被拒绝后另开新单。','交付共六种状态：待审批、传输中、已停止、已完成、已拒绝、已撤回。批准后开始计量，等待传输也归传输中。','批准、拒绝、撤回分别呈现绿、红、黄。待审批不显示进度条。撤回后不得审批，旧拒绝单不能改成通过。'],
+['本次交付授权与延期','演示','CEO、传输负责人、项目负责人','批准后为这次交付提供独立的临时身份。期限可指定时间或持续到确认完成。负责人填写理由和延长时长，CEO 决定是否续期。','一个交付可有多个目标。界面可合并展示，但跨云写入需要客户另行授权。STS 是会到期的临时凭证，延长业务期限还要换发凭证。','同一交付只允许一笔待审延期。完成、撤销或变更后旧延期作废。修改清单或目标须重新审批。'],
+['自行开机、打包、发送与停传','待讨论','传输负责人、运维','保留员工自行开机、从内网读取数据、处理打包后发往客户指定目录的习惯。统一传输工具暂不推进。','待验证的是如何让每台机器归属唯一交付、统一管理出口、获取客户回执。单靠云账号无法确认某台机器的网络流量属于谁。','会话过期后机器仍可能运行。停传操作要分别记录撤权结果、传输是否真正停止、剩余机器谁接管。本期不设机器数量或流量额度。'],
+['进度条与截止排期','演示','所有相关人员','项目卡片蓝色表示已传，浅绿表示已批准但还没传完，灰色表示尚未安排。交付卡片只有蓝绿两段。悬停看数量，泳道显示小时进度。','项目默认看交付中，交付默认看传输中。全部按状态排序，可改创建或最近事件时间。可搜索名称、批次、负责人和审批人。','截止精确到分钟，剩余 7 天内黄、3 天内红，过期单独标记。待审批、拒绝和撤回不进入交付泳道。传超目标保留实际值。'],
+['手动完成与结项','演示','传输负责人或项目负责人','获批交付由任一负责人验密确认。未传完要说明原因。项目必须由项目负责人单独确认，先处理所有未结束的交付。','完成时保存当时的已传量、目标量、文件数、工时、操作人、时间和原因，不能随最新数据改写历史。','达到 100% 不自动完成。提前完成仍显示真实数量，逾期后完成要标注。交付结束应回收临时授权并核查遗留资源。']
+]],
+['03　监控预警','发生了什么，哪里需要核查？','#a35414','本期暂缓。已有样例界面，真实采集、预警和外部通知尚未接通。',[
+['按人、项目和交付统计','暂缓','CTO、项目负责人','内网读取、处理后公网发送、客户实际收到分别统计。用交付编号关联操作人、实例、网卡、出口和客户回执。','原始视频 100 GB，打包后 80 GB，因重传公网发送 90 GB。三项数字不同可以完全正常。','没有客户回执时显示待核实。不能把 90 GB 公网流量直接记为客户已收到 90 GB。'],
+['公网对账与差额调查','暂缓','CTO、调查负责人','相同时间、地域、出口口径下，公网总出流 100 GB，已归属 96 GB，剩余 4 GB 进入核查。可分派调查、记录证据和结论。','先排查日志延迟、共享出口、重复统计和未关联机器。差额本身不足以认定数据泄漏。','同一笔流量同时关联人员和交付也只算一次。调查结论不能覆盖原始计量。'],
+['异常规则与通知','暂缓','CTO、指定接收人','候选规则包括未授权目标、超计划、完成后仍在发送、到期后机器未回收。设置观察周期、阈值、接收人和渠道。','业务通知告诉员工审批结果。运行预警提醒负责人核查异常。权限申请环节的风险提示也单独处理。','演示规则不真实发消息。正式接入需记录触发样本、投递结果、重试和处理人。']
+]],
+['共用功能','不同角色怎么协作？','#6751a2','工作台、通知和审计贯穿三个模块，不增加第四个业务模块。',[
+['三种角色与工作台','演示','开发成员、CTO、CEO','开发成员看本人项目、待办、申请和交付。CTO 管理授权、审批权限、查看全局资源。CEO 只看交付工作台上的两条泳道和待审批列表。','项目负责人、项目成员、传输负责人是某个项目内的分工。同一员工换项目可以换职责，无需再注册账号。','普通成员不能通过改页面地址审批。演示切换账号仅用于体验，正式版需服务端核验身份和范围。'],
+['工作台、临期与站内通知','演示','开发成员','顶部看前后 7 日项目与交付完成数、我提交的待审批和异常项。下方看总量、泳道、临期项目、审批情况和少量未读通知。','临期项目默认三日内。审批区显示全部待审批和最近 48 小时的批准、拒绝。导航红点提示未读数。','通知点击后原地变灰，下次进通知页再把已读排到后面。可删除已读通知，不能删除审批原始记录。'],
+['时间线与责任追溯','演示','相关人员、审计人员','项目时间线串联项目创建和全部交付。单笔交付只显示项目创建和本次有关的事件。记录谁申请、谁批准、谁传输、谁停止和谁确认。','默认折叠，事件按服务器时间排序，以北京时间显示。绑定批次单独一行，从项目打开交付可逐级返回。','同项目两笔申请一批一拒，项目里看到两条，单笔不会混入另一笔。拒绝理由和操作人不能丢失。']
+]],
+['开发顺序','第一次开发先做什么？','#45576d','以下是建议的实施顺序，尚未排期。先跑通一个员工的一次授权，再扩展到项目与交付。',[
+['第一步　登录和真实查询','待讨论','先把一个人认准','用测试员工登录，后台查出他的 RAM 账号。复用当前只读接口，显示权限、来源和更新时间。','准备两个测试员工和一个测试桶。公司身份与模拟角色切换分开。','甲能看自己的策略，换成乙登录后只返回乙的数据。查询失败有错误提示。'],
+['第二步　一次权限申请走到底','待讨论','建议作为第一个可用版本','员工申请读取测试目录，CTO 审批，后台执行、回读、通知、记录。再测试拒绝、到期回收和失败重试。','先手工选定测试策略。自动开户可并行验证，AI 和项目组先不阻塞基本流程。','获批后能读指定目录，其他目录和删除操作仍无权。撤销后复核，失败时不显示成功。'],
+['第三步　验证交付中的难点','待讨论','小规模联调后再扩大','一笔测试交付、两台测试机、一个客户测试目录。跑通看板清单、审批、换证、传输、回执、停传和收尾。','需明确谁提供客户授权，谁负责机器回收，拿不到回执时如何显示进度。','即使有重传和中途过期，也能说明发送量、实际成功量、遗留机器和负责人。之后再考虑正式监控预警。']
+]]
+];
+
+const el=id=>document.getElementById(id),q=el('q'),stage=el('stage'),list=el('list');
+let branch=-1,expanded=false;
+function story(i){
+ el('story').innerHTML='<b>0'+(i+1)+'　'+stories[i][1]+'</b><p>'+stories[i][2]+'</p>';
+ [...el('flow').querySelectorAll('button')].forEach((b,k)=>b.setAttribute('aria-pressed',k===i));
+}
+el('flow').innerHTML=stories.map((s,i)=>'<button onclick="story('+i+')">'+s[0]+'</button>').join('<span>→</span>');
+story(0);
+for(const status of new Set(groups.flatMap(g=>g[4].map(r=>r[1]))))stage.add(new Option(status,status));
+function choose(i){
+ branch=i;q.value='';stage.value='';expanded=i!==-1;render();
+}
+function render(){
+ const word=q.value.trim().toLowerCase();
+ el('menu').innerHTML='<button onclick="choose(-1)" aria-pressed="'+(branch===-1)+'">SAFE · 全部需求</button><div class="tree">'+groups.map(([name,sub,color],i)=>'<button style="--c:'+color+'" aria-pressed="'+(branch===i)+'" onclick="choose('+i+')"><b>'+name+'</b><small>'+sub+'</small></button>').join('')+'</div>';
+ let count=0;
+ list.innerHTML=groups.map(([name,sub,color,intro,rows],i)=>{
+  if(branch!==-1&&branch!==i)return '';
+  const selected=rows.filter(r=>(!stage.value||stage.value===r[1])&&[name,sub,...r].join(' ').toLowerCase().includes(word));
+  count+=selected.length;
+  if(!selected.length)return '';
+  return '<section class="group" style="--c:'+color+'"><h2>'+name+'</h2><p>'+intro+'</p>'+selected.map(([title,status,who,what,why,test])=>
+   '<details '+(expanded?'open':'')+'><summary><b>'+title+'</b><em data-s="'+status+'">'+status+'</em></summary><div class="body"><p><strong>谁来做</strong>'+who+'</p><p><strong>怎么用</strong>'+what+'</p><p><strong>要注意</strong>'+why+'</p><div class="test"><strong>怎么验收</strong>'+test+'</div></div></details>').join('')+'</section>';
+ }).join('')||'<p>没有匹配项，请更换关键词或重置。</p>';
+ el('count').textContent='共 '+count+' 项';
+ el('expand').textContent=expanded?'收起本页':'展开本页';
+}
+q.oninput=()=>{branch=-1;expanded=!!q.value;render()};
+stage.onchange=()=>{branch=-1;expanded=true;render()};
+el('expand').onclick=()=>{expanded=!expanded;render()};
+el('reset').onclick=()=>{choose(-1);story(0)};
+let closed=[];
+window.onbeforeprint=()=>{closed=[...document.querySelectorAll('details:not([open])')];closed.forEach(d=>d.open=true)};
+window.onafterprint=()=>closed.forEach(d=>d.open=false);
+el('print').onclick=()=>window.print();
+render();
+</script></html>

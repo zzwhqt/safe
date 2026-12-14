@@ -386,9 +386,9 @@ function dashboardNotifications(entries,related,grants,today){
    id:'delivery-pending:'+batch.batch+':'+batch.manifest.id,key:index,target,title:batch.title,
    caption:'交付申请待袁日正审批',tone:'pending',rank:2,order:last.at
   });
-  if(['待对账','待确认完成','已中断','停止确认中'].includes(batch.status))notices.push({
+  if(batch.stage||batch.status==='已停止')notices.push({
    id:'delivery-followup:'+batch.batch+':'+last.sequence,key:index,target,title:batch.title,
-   caption:{'待对账':'传输结束，待对账','待确认完成':'对账完成，待项目负责人确认','已中断':'传输已中断','停止确认中':'等待确认停止传输'}[batch.status],
+   caption:batchStatusHint[batch.stage||batch.status],
    tone:'pending',rank:2,order:last.at
   });
   for(const event of batch.timeline){
@@ -1278,6 +1278,7 @@ function approveDelivery(form,record){
  const suffix=project.batch.replace(/[^A-Z0-9]/gi,'').slice(-6);
  project.authorization={id:'DEMO-STS••••'+suffix+'-V'+project.manifest.version,hours:expiresAt===null?null:Math.round((expiresAt-now)/3600000*100)/100,expiryMode:record.hours,expiresAt,simulated:true,manifestId:project.manifest.id,source:deliverySourceAddress(project),readScopes,target:project.target,scopes};
  project.status='传输中';
+ delete project.stage;
  recordApprovalEvidence(project);
  recordBatchTraffic(project,0);
  trackBatch(project,'批准交付申请','签发本批临时交付会话 · '+(expiresAt===null?'确认完成后归还 AK':'到期 '+timelineTimeFormat.format(expiresAt)),demoActor('ceo'),boundBatchName(project));
@@ -1467,8 +1468,8 @@ function workCard({title,subtitle,badge,target,body,binding='',note=''}){
   '<span class="work-card-badge">'+badge+bindingLine(binding)+(note?'<span class="binding-line"><span class="muted">'+escapeHtml(note)+'</span></span>':'')+'</span>'+body+'</button>';
 }
 const workFilters={
- projects:{buttons:[['all','全部'],['active','交付中'],['pending','待交付'],['stopping','停止确认中'],['interrupted','已中断'],['confirm','待确认完成'],['complete','已完成']],placeholder:'搜索项目名称、客户或负责人'},
- delivery:{buttons:[['all','全部'],['active','传输中'],['approval','待审批'],['stopping','停止确认中'],['interrupted','已中断'],['confirm','待确认完成'],['complete','已完成'],['rejected','已拒绝'],['withdrawn','已撤回']],placeholder:'搜索交付名称、批次、负责人或审批人'}
+ projects:{buttons:[['all','全部'],['active','交付中'],['pending','待交付'],['stopped','已停止'],['complete','已完成']],placeholder:'搜索项目名称、客户或负责人'},
+ delivery:{buttons:[['all','全部'],['active','传输中'],['approval','待审批'],['stopped','已停止'],['complete','已完成'],['rejected','已拒绝'],['withdrawn','已撤回']],placeholder:'搜索交付名称、批次、负责人或审批人'}
 };
 const workFilterState={projects:{status:'active',query:''},delivery:{status:'active',query:''}};
 function matchWorkQuery(query,values){
@@ -1507,16 +1508,14 @@ function workFilterBar(page){
   '<div data-work-results>'+workFilterResults(page)+'</div>';
 }
 function projectFilterStatus(project){
- const {total,sent,pending}=projectDeliveryTotals(project);
  if(project.completion)return 'complete';
- if(sent>=total&&pending===0&&total>0&&!hasUnfinishedDeliveries(project))return 'confirm';
- const statuses=approvedProjectBatches(project).map(deliveryFilterStatus).filter(status=>!['approval','rejected','withdrawn'].includes(status));
- if(!statuses.length)return 'pending';
- return ['stopping','active','confirm','interrupted'].find(status=>statuses.includes(status))||'active';
+ const statuses=approvedProjectBatches(project).map(deliveryFilterStatus);
+ if(statuses.includes('active'))return 'active';
+ if(statuses.includes('stopped'))return 'stopped';
+ return statuses.includes('complete')?'active':'pending';
 }
 function deliveryFilterStatus(batch){
- const statuses={'传输中':'active','待审批':'approval','等待传输':'active','停止确认中':'stopping','已中断':'interrupted','待对账':'confirm','待确认完成':'confirm','已完成':'complete','已拒绝':'rejected','已撤回':'withdrawn'};
- return statuses[batch.status]||'other';
+ return workFilters.delivery.buttons.find(([,label])=>label===batch.status)?.[0]??'other';
 }
 function workFilterResults(page){
  const filter=workFilterState[page],{status,query}=filter;
@@ -1732,12 +1731,13 @@ function submitCompletion(form,{kind,id,password,reason=''}){
   cancelPendingAkExtension(item);
   if(item.authorization)item.authorization.revoked=true;
   item.status='已完成';
+  delete item.stage;
   item.timeline.push(item.completion);
  }
  render();invalidateDialogHistory();returnDialog();notify('已确认完成');
 }
 const projectBatchSort={};
-const batchStatusOrder=['待确认完成','待对账','传输中','等待传输','待审批','已完成','已拒绝','停止确认中','已中断','已撤回'];
+const batchStatusOrder=workFilters.delivery.buttons.slice(1).map(([,label])=>label);
 function batchLastEvent(batch){return batch.timeline.length?batch.timeline[batch.timeline.length-1]:null;}
 function batchSubmittedAt(batch){
  const event=batch.timeline.find(item=>item.label==='创建交付申请'||item.label==='提交交付申请');
@@ -1829,7 +1829,8 @@ const batchStatusHint={
  '等待传输':'批准范围已锁定，传输负责人可以开始传输。',
  '传输中':'传输服务正在按当前批次授权写入客户位置。',
  '停止确认中':'停止请求已记录，等待传输侧确认。',
- '已中断':'传输侧已中断，当前授权已撤销。',
+ '已停止':'传输已停止，当前授权已撤销。',
+ '已撤回':'申请人或项目负责人已撤回申请。',
  '待对账':'传输已结束，等待核对批准清单和目标写入结果。',
  '待确认完成':'对账已完成，等待项目负责人确认。',
  '已完成':'已确认完成，操作人与确认时计量见完成记录。',
@@ -1845,6 +1846,13 @@ function makeManifest(project,version=1){
  return {id:project.batch+' / v'+version,version,total:source?.total??project.total,bytes:source?.bytes??Math.round(project.max*1e9),hours:Number(source?.hours??project.hours??0),target:project.target,source:source?{...source}:null};
 }
 function initializeBatch(project){
+ if(['等待传输','待对账','待确认完成'].includes(project.status)){
+  project.stage=project.status;
+  project.status='传输中';
+ }else if(['停止确认中','已中断'].includes(project.status)){
+  if(project.status==='停止确认中')project.stage=project.status;
+  project.status='已停止';
+ }
  project.declared=project.declared??project.max;
  project.manifest=makeManifest(project);
  const fixture=deliveryHistoryFixtures[project.batch],projectName=getProject(project.projectId)?.name||project.name;
@@ -1865,7 +1873,7 @@ function initializeBatch(project){
  if(fixture?.approved)project.timeline.push(sampleTimelineEvent('批准交付申请',demoActor('ceo'),'锁定文件清单',fixture.approved,project.batch,project.title,boundBatchName(project)));
  if(fixture?.rejected)project.timeline.push(sampleTimelineEvent('拒绝交付申请',demoActor('ceo'),project.rejectionReason,fixture.rejected,project.batch,project.title));
  if(fixture?.started)project.timeline.push(sampleTimelineEvent('启动传输',project.sender,'开始向客户目标写入',fixture.started,project.batch,project.title));
- if(project.status==='待确认完成'){
+ if(project.stage==='待确认完成'){
   project.receipt={files:project.sent,bytes:project.manifest.bytes,result:'已核对一致',by:'交付服务'};
   project.timeline.push(sampleTimelineEvent('完成交付对账','交付服务','目标文件与批准清单一致',fixture.completed,project.batch,project.title));
  }
@@ -1885,7 +1893,7 @@ function manifestPreview(project){
 }
 function canOperateDelivery(project){return state.role==='cto'||state.role==='developer'&&project.sender===demoDeveloper().name;}
 function canReviseDelivery(project){
- return ['待审批','等待传输','已中断'].includes(project.status)&&
+ return (project.status==='待审批'||project.stage==='等待传输'||(project.status==='已停止'&&!project.stage))&&
   (state.role==='cto'||state.role==='developer'&&project.requester===demoDeveloper().name);
 }
 function activeBatchAuthorization(project){
@@ -1942,7 +1950,7 @@ function pendingAkExtension(batch){
 }
 function canRenewAk(batch){
  return Boolean(batch?.authorization&&batch.authorization.expiryMode!=='completion'&&!batch.authorization.revoked&&!batch.completion&&
-  ['传输中','等待传输','待对账','待确认完成'].includes(batch.status)&&batch.authorization.manifestId===batch.manifest.id);
+  batch.status==='传输中'&&batch.authorization.manifestId===batch.manifest.id);
 }
 function canRequestAkExtension(batch){
  return canRenewAk(batch)&&!pendingAkExtension(batch)&&(
@@ -2014,11 +2022,11 @@ function deliveryActions(project){
  if(canWithdrawApplication(project))actions.push('<button data-action="withdraw-application">撤回申请</button>');
  if(project.status==='已拒绝'&&canCreateDelivery(getProject(project.projectId)))actions.push('<button data-action="resubmit-rejected">重新发起交付申请</button>');
  if(canReviseDelivery(project))actions.push('<button data-action="revise-batch">变更清单或目标</button>');
- if(state.role!=='developer'&&['等待传输','传输中'].includes(project.status))actions.push('<button class="transfer-stop" data-action="stop-batch">撤销并请求停传</button>');
+ if(state.role!=='developer'&&project.status==='传输中')actions.push('<button class="transfer-stop" data-action="stop-batch">撤销并请求停传</button>');
  if(canOperateDelivery(project)){
-  if(project.status==='传输中')actions.unshift('<button class="secondary" data-action="finish-batch">结束传输并进入对账</button>');
-  if(project.status==='停止确认中')actions.unshift('<button class="primary" data-action="confirm-stop">确认中断</button>');
-  if(project.status==='待对账')actions.unshift('<button class="primary" data-action="reconcile-batch">核对交付结果</button>');
+  if(project.status==='传输中'&&!['待对账','待确认完成'].includes(project.stage))actions.unshift('<button class="secondary" data-action="finish-batch">结束传输并进入对账</button>');
+  if(project.stage==='停止确认中')actions.unshift('<button class="primary" data-action="confirm-stop">确认停传</button>');
+  if(project.stage==='待对账')actions.unshift('<button class="primary" data-action="reconcile-batch">核对交付结果</button>');
  }
  if(state.role==='cto'&&project===projects[0])actions.push('<button class="secondary" data-action="linked-access">查看关联云账号</button>');
  return '<div class="actions section-space">'+actions.join('')+'</div>';
@@ -2029,7 +2037,7 @@ function recordApprovalEvidence(project){
 }
 function deliveryEvidence(project){
  return '<section class="row"><h3>清单与客户目标</h3>'+facts([['该交付修改次数',(project.manifest.version-1)+' 次'],['清单总量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['文件数量',project.manifest.total+' 个'],['批准依据',project.approvalEvidence?'<span class="decision-approved-text">'+(project.approvalEvidence.manifestId===project.manifest.id?'已批准':'修改前已批准')+'</span>':'尚未批准']])+bindingLine(boundBatchName(project))+'</section>'+
- '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.status]+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
+ '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.stage||project.status]+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
  (project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'')+'</section>';
 }
 function processDeliveryAction(type,project){
@@ -2049,7 +2057,7 @@ function processDeliveryAction(type,project){
   return true;
  }
  if(type==='stop-batch'){
-  if(state.role==='developer'||!['等待传输','传输中'].includes(project.status))return true;
+  if(state.role==='developer'||project.status!=='传输中')return true;
   openDialog('撤销并请求停传','<p class="warning">撤销后将等待传输侧确认停止。已写入客户位置的文件另行核对。</p>'+
    '<form class="rule section-space" data-form="stop-delivery"><label>撤销原因<input name="reason" required maxlength="120"></label><button class="primary">提交停止请求</button></form>');
   return true;
@@ -2064,19 +2072,19 @@ function processDeliveryAction(type,project){
   if(!canOperateDelivery(project))return true;
   if(type==='finish-batch'&&project.status==='传输中'){
    if(!activeBatchAuthorization(project)){notify('交付会话已失效');return true;}
-   project.status='待对账';
+   project.stage='待对账';
    trackBatch(project,'传输结束',project.sent+' 个文件，等待对账');
-  }else if(type==='confirm-stop'&&project.status==='停止确认中'){
-   project.status='已中断';
-   trackBatch(project,'确认中断','已发送 '+project.sent+' 个文件 / '+project.gb+' GB','模拟传输服务');
-  }else if(type==='reconcile-batch'&&project.status==='待对账'){
+  }else if(type==='confirm-stop'&&project.stage==='停止确认中'){
+   delete project.stage;
+   trackBatch(project,'确认停传','已发送 '+project.sent+' 个文件 / '+project.gb+' GB','模拟传输服务');
+  }else if(type==='reconcile-batch'&&project.stage==='待对账'){
    project.receipt={files:project.sent,bytes:Math.round(project.gb*1e9),result:'已核对一致',by:'模拟传输服务'};
    if(project.receipt.files!==project.manifest.total||project.receipt.bytes<project.manifest.bytes){
     project.receipt.result='存在差异';
     trackBatch(project,'对账发现差异','待补充目标文件记录','模拟传输服务');
    }else{
     if(project.receipt.bytes>project.manifest.bytes)project.receipt.result='已收到清单文件，AK 流量超过计划';
-    project.status='待确认完成';
+    project.stage='待确认完成';
     trackBatch(project,'完成对账',project.receipt.result,'模拟传输服务');
    }
   }else return true;
@@ -2107,6 +2115,7 @@ function submitDeliveryChange(form,record){
   project.sent=0;project.failed=0;project.gb=0;project.receipt=null;
   project.manifest=makeManifest(project,project.manifest.version+1);
   project.status='待审批';
+  delete project.stage;
   project.rejectionReason=null;
   trackBatch(project,'修改并重新提交交付','第 '+(project.manifest.version-1)+' 次修改 · '+reason,demoActor(),boundBatchName(project));
   if(exceptions.length)trackBatch(project,'确认例外并绑定',exceptions.join(' ')+' 已通过登录密码确认。',demoActor(),boundBatchName(project));
@@ -2116,11 +2125,12 @@ function submitDeliveryChange(form,record){
   project.rejectionReason=null;
   trackBatch(project,'撤回交付申请','撤回原因：'+reason);
  }else{
-  if(state.role==='developer'||!['等待传输','传输中'].includes(project.status))return;
+  if(state.role==='developer'||project.status!=='传输中')return;
   cancelPendingAkExtension(project);
   if(project.authorization)project.authorization.revoked=true;
-  project.status='停止确认中';
-  trackBatch(project,'撤销授权并请求中断',reason);
+  project.status='已停止';
+  project.stage='停止确认中';
+  trackBatch(project,'撤销授权并请求停传',reason);
  }
  render();invalidateDialogHistory();returnDialog();
 }

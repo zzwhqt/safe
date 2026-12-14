@@ -200,13 +200,17 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .oss-record span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
 .oss-record small{display:block;margin-top:5px}
 .oss-record:hover strong{color:var(--accent)}
-.scope-switch{display:flex;gap:4px;background:var(--bg-grouped);padding:4px;border-radius:14px;margin:14px 0 10px}
-.scope-switch button{flex:1;min-width:0;padding:9px 2px;border:0;border-radius:11px;background:transparent;color:var(--secondary);font-weight:600;cursor:pointer}
-.scope-switch button[aria-pressed=true]{color:var(--accent);background:white;box-shadow:0 1px 5px #24365616}
-.scope-switch small{font-size:12px;margin-left:5px;color:inherit}
-.scope-content[hidden]{display:none}
-.scope-content>p{margin:6px 0 14px;font-size:.9rem}
-.scope-content .row{overflow-wrap:anywhere}
+.rights-group{margin:24px 0}
+.rights-group .head{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.rights-group h2 small{font-weight:500;margin-left:5px}
+.rights-card{padding:0;overflow:hidden;min-width:0}
+.rights-card .access-card{border:none;background:transparent;box-shadow:none}
+.rights-card:hover{box-shadow:0 5px 20px #33496712}
+.rights-link{border:0;background:#f4f8ff;color:var(--accent);font-size:.86rem;font-weight:600;cursor:pointer;width:100%;padding:10px}
+.rights-link:hover{background:#e6efff}
+.rights-preview{margin:14px 0;padding:14px;background:var(--bg-grouped);border-radius:14px;overflow-wrap:anywhere}
+.rights-preview small,.permission-action small{display:block}
+.rights-preview>div{padding-top:10px}
 #real-slot{margin:14px 0}
 
 #live-ram .head{flex-wrap:wrap;gap:12px}
@@ -277,13 +281,6 @@ function overview(){
  '<div class="grid"><section class="panel"><div class="head"><h2>公网流量对账</h2>'+chip('阿里云 OSS')+'</div><div class="muted meta">相同 Bucket 范围 · 北京时间 · 响应字节</div><div class="comparison" aria-hidden="true"><i style="width:'+day.known/day.total*100+'%"></i></div><div class="between meta"><span>已归属 '+day.known+' GB</span><span>待核查 '+delta+' GB</span></div><div class="trend" role="img" aria-label="分时段公网流量 '+day.trend.join('、')+' GB">'+day.trend.map(value=>'<div class="col" title="'+value+' GB"><i style="height:'+value/26*100+'%"></i></div>').join('')+'</div><div class="axis">'+['00:00','04:00','08:00','12:00','16:00','20:00'].map(label=>'<small>'+label+'</small>').join('')+'</div></section>'+
  '<div class="stack"><section class="panel"><div class="head"><h2>差额调查</h2>'+chip(investigations[state.period].status,'warn')+'</div><p class="warning">'+delta+' GB 尚未关联到账号或交付任务。</p><div class="row"><h3>training-video / 公网</h3><small>负责人 周明 · 模拟采集截至 23:58</small></div><button class="secondary" data-action="diff">查看差额明细</button></section><section class="panel"><div class="head"><h2>最近交付</h2>'+(recent?chip(recent.status):'')+'</div>'+(recent?'<strong>'+escapeHtml(recent.title)+'</strong>'+progress(recent.sent,recent.total)+'<div class="between"><small>'+recent.sent+' / '+recent.total+' 个文件</small><button data-open-project="'+projects.indexOf(recent)+'">查看交付</button></div>':'<p class="muted">暂无交付。</p>')+'</section></div></div>'+deliverySessionOverview();
 }
-function permissionSections(groups){
- const active=Math.max(0,groups.findIndex(g=>g.items.length));
- return '<div class="scope-view"><div class="scope-switch" role="group" aria-label="权限分类">'+
- groups.map((g,i)=>'<button type="button" data-scope-index="'+i+'" aria-pressed="'+(i===active)+'">'+g.title+'<small>'+(g.unavailable?'—':g.items.length)+'</small></button>').join('')+'</div>'+
- groups.map((g,i)=>'<section class="scope-content" aria-label="'+g.title+'权限" '+(i===active?'':'hidden')+'><p class="muted">'+g.note+'</p>'+
- (g.items.join('')||'<p class="muted">'+(g.empty||'暂无'+g.title+'权限')+'</p>')+(g.extra||'')+'</section>').join('')+'</div>';
-}
 function livePanel(){
  return '<div id="real-slot" class="access-grid" aria-label="本机真实授权"></div>';
 }
@@ -311,11 +308,8 @@ async function loadLiveRam(){
     const sources=p.sources.map(s=>e(s.source)+' · '+e(s.scope)+(s.date?' · '+e(fmt(s.date)):'')).join('<br>');
     return '<details class="branch"><summary><strong>'+e(p.name)+'</strong>　'+(p.type==='System'?'系统':'自定义')+'策略 '+e(p.version||'')+'<small>'+sources+'</small></summary><div class="branch-body"><p>'+e(p.description||'暂无描述')+'</p><pre>'+e(p.document?JSON.stringify(p.document,null,2):'策略正文不可用')+'</pre></div></details>';
    });
-   list.innerHTML=permissionSections([
-    {title:'项目',items:[],unavailable:true,note:'项目组需要与 RAM 用户组建立对应关系。',empty:'本机接口尚未关联项目，用户组策略暂列在「用户」中。'},
-    {title:'用户',items,note:'账号直接绑定及通过用户组继承的策略。展开查看来源、资源范围和条件。',empty:search.value?'没有匹配的策略':'未查到绑定策略'},
-    {title:'临时',items:[],unavailable:true,note:'交付角色和临时会话单独生效。',empty:'当前接口未查询临时会话，无法判断是否存在。'}
-   ]);
+   list.innerHTML='<p class="muted">包含直接和用户组授权，尚未关联平台项目及临时会话。</p>'+items.join('');
+   if(!items.length)list.textContent='没有匹配的策略';
   }
   search.oninput=filter;filter();
   };
@@ -329,9 +323,7 @@ function access(){
  const p=people[state.person];
  return intro('权限与密钥','按人员追查云身份、授权来源与拉取、上传活动。','<button class="primary" data-page="permission-review">查看权限审批</button>')+
  '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>'+
- '<section class="panel"><h2>'+p.name+'</h2><div class="access-grid section-space">'+
- ownedRamAccounts({person:state.person}).map(a=>developerAccessCard(ramCard(a))).join('')+
- '<button class="access-card panel" data-activity><span class="access-icon green">流量</span><span class="access-card-heading"><strong>'+p.cloud+'</strong><small>'+p.identity+' · 模拟活动</small></span>›</button></div></section></div>'+ossHistory();
+ '<div><div class="head"><h2>'+p.name+'</h2><button class="secondary" data-activity>查看模拟活动</button></div>'+rightsBoard()+'</div></div>';
 }
 function openActivity(){
  if(state.role!=='cto')return;
@@ -627,7 +619,7 @@ function developerHome(){
 }
 function permissionReview(){
  return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+
- ossHistory()+'<section class="panel section-space"><h2>其他账号申请</h2>'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。切换为开发成员提交后，可以在这里处理。</p>')+'</section>';
+ personalHistory()+ossHistory()+'<section class="panel section-space"><h2>其他账号申请</h2>'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。切换为开发成员提交后，可以在这里处理。</p>')+'</section>';
 }
 function setDemoRoute(page){
  if(!allowedPage(page))page=accounts[state.role].home;
@@ -980,7 +972,7 @@ function render(){
  }
  app.innerHTML=views[state.page]();
  if(state.page==='access'&&location.origin==='http://127.0.0.1:8765'){
-  app.querySelector('.intro').insertAdjacentHTML('afterend',livePanel());
+  app.querySelector('[aria-label="个人账号"] .head').insertAdjacentHTML('afterend',livePanel());
   loadLiveRam();
  }
  for(const lane of app.querySelectorAll('[data-deadline-lane]')){
@@ -1081,7 +1073,8 @@ const demoAutoDLAccess={id:'autodl-zhao-yu',account:'zhao-yu',service:'autodl',s
  permission:'使用容器实例并查看已分配的实例',scope:'项目研发实例',
  from:'2026-12-01',until:'2027-01-31',grantedBy:'zhou.ming',source:'AutoDL 主账号授权'};
 // Permission projects are separate from delivery projects. This adapter never calls cloud write APIs.
-const ossRequests=[];
+const seedRules=[{bucket:'training-video',path:'project-b/',actions:['GetObject','ListObjects'],effect:'Allow',all:false}];
+const ossRequests=[{id:1,root:1,personal:false,name:'训练视频处理',purpose:'共享训练视频读取与文件列表，演示个人与项目权限重叠。',ids:['ram-zhao-yu','ram-lin-xiao'],owner:'王熠明',creator:1,created:'2026-12-01 10:00',at:'2026-12-01 10:30',status:'已批准',by:demoCtoAccount,rules:seedRules,final:seedRules}];
 const ossOps={ListObjects:'列出文件',GetObject:'下载',PutObject:'上传 / 覆盖',DeleteObject:'删除'};
 const accountById=id=>ramAccounts.find(a=>a.id===id);
 const memberText=ids=>ids.map(id=>{const a=accountById(id);return people[a.person].name+' · '+a.name}).join('、');
@@ -1120,12 +1113,12 @@ function ossOpen(id){
  const r=myRequests().find(x=>x.id===id);
  if(!r)return;
  if(state.role==='cto'&&r.status==='待审批')return ossEditor({review:r});
- const change=state.role==='developer'&&r.creator===demoDeveloper().person&&latestGrant(r)===r&&!ossRequests.some(x=>x.root===r.root&&x.status==='待审批');
+ const change=latestGrant(r)===r;
  openDialog(escapeHtml(r.name),'<div class="rule"><p>'+escapeHtml(r.purpose)+'</p><small>申请人 '+escapeHtml(r.owner)+' · '+r.created+'</small><p>'+escapeHtml(memberText(r.ids))+'</p><h3>'+r.status+'</h3>'+
  (r.by?'<p>'+escapeHtml(r.by)+' · '+r.at+'　'+escapeHtml(r.note)+'</p>':'')+
  (r.final?'<h3>批准版本'+(latestGrant(r)!==r?' · 已被替换':'')+'</h3>'+policySummary(r.final)+policyJSON(r.final):'')+
  '<h3>申请原稿</h3>'+policySummary(r.rules)+policyJSON(r.rules)+
- (change?'<button class="primary" data-oss-change="'+id+'">申请变更权限</button>':'')+'</div>',{wide:true});
+ (change?'<button class="primary" data-oss-change="'+id+'">'+(state.role==='cto'?'直接编辑权限':'申请变更权限')+'</button>':'')+'</div>',{wide:true});
 }
 function ruleBlock(r={}){
  return '<fieldset class="oss-block"><legend>OSS 规则</legend><div class="oss-fields"><label>效果<select data-effect><option value="Allow">允许 Allow</option><option value="Deny" '+(r.effect==='Deny'?'selected':'')+'>拒绝 Deny</option></select></label>'+
@@ -1136,10 +1129,10 @@ function ruleBlock(r={}){
  '</div><button class="secondary" type="button" data-remove>移除规则</button></fieldset>';
 }
 function ossEditor({review,base,personal=false}={}){
- const source=review||base;
- if(review?state.role!=='cto'||review.status!=='待审批':state.role!=='developer')return;
+ const source=review||base,direct=!!base&&state.role==='cto';
+ if(review?state.role!=='cto'||review.status!=='待审批':!direct&&state.role!=='developer')return;
  const who=demoDeveloper().person;
- if(base&&(base.creator!==who||latestGrant(base)!==base))return;
+ if(base&&(!myRequests().includes(base)||latestGrant(base)!==base))return;
  personal=source?.personal??personal;
  const choices=people.map((p,i)=>{
   const ac=ownedRamAccounts({person:i});
@@ -1149,18 +1142,19 @@ function ossEditor({review,base,personal=false}={}){
  }).join('');
  const prior=base||(review&&review.root!==review.id?latestGrant(review):null);
  const rules=review?.rules||base?.final||[{}];
- openDialog(review?'审核 OSS 权限':base?'申请权限变更':personal?'个人 OSS 申请':'新建权限项目',
- '<form class="rule oss-editor" data-form="oss-project"><p class="muted">演示环境 · '+(review?'可修改规则后批准，或填写原因驳回。':'批准后同步至选中的模拟 RAM 账号。')+'</p>'+
+ openDialog(direct?(personal?'编辑个人 OSS 规则':'编辑项目共享权限'):review?'审核 OSS 权限':base?'申请权限变更':personal?'个人 OSS 申请':'新建权限项目',
+ '<form class="rule oss-editor" data-form="oss-project"><p class="muted">演示环境 · '+(direct?'保存后立即更新该来源的模拟授权。':review?'可修改规则后批准，或填写原因驳回。':'批准后同步至选中的模拟 RAM 账号。')+'</p>'+
  (source?'<h3>'+escapeHtml(source.name)+'</h3><small>申请人 '+escapeHtml(source.owner)+'</small><p>'+escapeHtml(memberText(source.ids))+'</p>':
  ('<label>'+(personal?'申请标题':'项目名称')+'<input name="title" maxlength="64" placeholder="例如 视频转码"></label><h3>'+(personal?'我的 RAM 账号':'项目成员 · 每人选一个 RAM 账号')+'</h3><div class="oss-fields">'+choices+'</div>'))+
  (review?'<p>'+escapeHtml(review.purpose)+'</p><details class="branch"><summary>申请原稿 · '+review.created+'</summary>'+policySummary(review.rules)+policyJSON(review.rules)+'</details>':
  '<label>'+(base?'变更原因':'用途说明')+'<textarea name="purpose" rows="2" maxlength="500" placeholder="说明业务需要和数据范围"></textarea></label>')+
+ (source&&!personal?'<p class="oss-risk">项目共享 · 变更影响上列全部 '+source.ids.length+' 位成员，不修改个人策略。</p>':'')+
  (prior?'<details class="branch"><summary>当前生效版本</summary>'+policySummary(prior.final)+policyJSON(prior.final)+'</details>':'')+
  '<datalist id="oss-buckets"><option value="training-video"><option value="customer-delivery"><option value="demo-bucket"></datalist>'+
  '<div data-blocks>'+rules.map(ruleBlock).join('')+'</div><button class="secondary" type="button" data-add>＋ 添加规则</button>'+
  '<div data-preview></div><details class="branch"><summary>实时 JSON 预览</summary><pre class="access-json" data-json></pre></details>'+
  (review?'<label>审核意见<textarea name="note" rows="2" placeholder="驳回时必填" maxlength="500"></textarea></label>':'')+
- '<p class="form-result" role="alert"></p><div class="oss-buttons">'+(review?'<button class="primary" value="approve">批准并同步</button><button class="secondary oss-reject" value="reject">驳回</button>':'<button class="primary">提交给 CTO</button>')+'</div></form>',{wide:true});
+ '<p class="form-result" role="alert"></p><div class="oss-buttons">'+(direct?'<button class="primary">保存变更</button>':review?'<button class="primary" value="approve">批准并同步</button><button class="secondary oss-reject" value="reject">驳回</button>':'<button class="primary">提交给 CTO</button>')+'</div></form>',{wide:true});
  const f=dialog.querySelector('.oss-editor'),find=s=>f.querySelector(s),blocks=find('[data-blocks]');
  const error=msg=>{find('.form-result').textContent=msg};
  function preview(){
@@ -1178,6 +1172,11 @@ function ossEditor({review,base,personal=false}={}){
   const edited=review&&JSON.stringify(policyDoc(rows))!==JSON.stringify(policyDoc(review.rules));
   find('[data-preview]').innerHTML=invalid?'<small>请填写有效桶名、指定目录或勾选整个桶，并选择操作。目录不接受通配符。</small>':
    (edited?'<b>已修改申请原稿 · 以下为拟批准范围</b>':'')+policySummary(rows)+(denies?'<p class="oss-risk">显式拒绝可能影响成员通过其他项目获得的权限，请核对范围。</p>':'')+(high?'<p class="oss-risk">注意：包含整桶对象访问或删除操作，请确认必要性。</p>':'');
+  if(!rows.length&&prior)find('[data-preview]').innerHTML='<p class="oss-risk">保存后将移除此来源的所有规则，其他来源不变。</p>';
+  if(prior&&!invalid)for(const id of prior.ids){
+   const a=accountById(id);
+   find('[data-preview]').innerHTML+='<b>'+escapeHtml(a.name)+' · 变更后</b>'+rightsSummary(a,a.policies,{root:prior.root,rules:rows});
+  }
   find('[data-json]').textContent=invalid?'规则未填写完整':JSON.stringify(policyDoc(rows),null,2);
   return invalid?null:rows;
  }
@@ -1185,7 +1184,7 @@ function ossEditor({review,base,personal=false}={}){
  f.onclick=e=>{
   if(e.target.matches('[data-add]'))blocks.insertAdjacentHTML('beforeend',ruleBlock());
   else if(e.target.matches('[data-remove]')){
-   if(blocks.children.length===1)return error('至少保留一条规则。');
+   if(blocks.children.length===1&&!prior)return error('新申请至少保留一条规则。');
    e.target.closest('fieldset').remove();
   }else return;
   preview();
@@ -1198,20 +1197,21 @@ function ossEditor({review,base,personal=false}={}){
    if(state.role!=='cto'||review.status!=='待审批')return;
    const reject=e.submitter?.value==='reject';
    if(reject&&!note)return error('请填写驳回原因。');
+   if(!reject&&review.previous&&latestGrant(review)?.id!==review.previous)return error('授权版本已更新，请驳回并重新申请。');
    if(!reject&&(!rows||!review.ids.every(id=>accountById(id)?.active)))return error('请检查规则和成员账号是否有效。');
    Object.assign(review,{by:demoCtoAccount,at:demoTime(),note,status:reject?'已驳回':'已批准',final:reject?null:rows});
   }else{
-   if(state.role!=='developer'||demoDeveloper().person!==who)return;
+   if(!direct&&(state.role!=='developer'||demoDeveloper().person!==who))return;
    const ids=base?.ids||[...f.querySelectorAll('[data-member]')].map(s=>s.value).filter(Boolean);
    const name=base?.name||String(data.get('title')||'').trim(),purpose=data.get('purpose').trim();
    if(!name||!purpose||!rows)return error('请填写名称、用途或变更原因，并补全 OSS 规则。');
-   if(!ids.every(id=>accountById(id)?.active)||!ids.some(id=>accountById(id).person===who))return error('申请人和成员须有有效的 RAM 账号。');
+   if(!ids.every(id=>accountById(id)?.active)||(!direct&&!ids.some(id=>accountById(id).person===who)))return error('申请人和成员须有有效的 RAM 账号。');
    if(!personal&&!base&&ossRequests.some(r=>!r.personal&&r.name===name&&r.status!=='已驳回'))return error('项目名已存在，请从原项目申请变更。');
-   if(base&&ossRequests.some(r=>r.root===base.root&&r.status==='待审批'))return error('已有待审批的变更。');
+   if(!direct&&base&&ossRequests.some(r=>r.root===base.root&&r.status==='待审批'))return error('已有待审批的变更。');
    const id=ossRequests.length+1;
-   ossRequests.unshift({id,root:base?.root||id,personal,name,purpose,ids,owner:demoDeveloper().name,creator:who,created:demoTime(),rules:rows,status:'待审批'});
+   ossRequests.unshift({id,root:base?.root||id,previous:base?.id,personal,name,purpose,ids,owner:direct?demoCtoAccount:demoDeveloper().name,creator:direct?base.creator:who,created:demoTime(),rules:rows,status:direct?'已批准':'待审批',...(direct?{by:demoCtoAccount,at:demoTime(),final:rows,note:purpose}:{})});
   }
-  closeDialog();render();notify(review?review.status==='已批准'?'已同步至成员模拟 RAM 账号':'已驳回，原权限不变':'已提交给 CTO');
+  closeDialog();render();notify(direct?'已更新模拟授权':review?review.status==='已批准'?'已同步至成员模拟 RAM 账号':'已驳回，原权限不变':'已提交给 CTO');
  };
 }
 
@@ -1219,19 +1219,10 @@ function ossEditor({review,base,personal=false}={}){
 function ramCard(account){
  return {id:account.id,service:'ram',account:account.name,summary:'模拟账号 · '+people[account.person].name,identity:account};
 }
-function developerAccessCards(){
- const cards=ownedRamAccounts({person:demoDeveloper().person}).map(ramCard);
- return state.developerAccount==='zhao.yu'?[...cards,demoAutoDLAccess]:cards;
-}
-function developerAccessCard(card){
- const display=accessServices[card.service];
- return '<button class="access-card panel" data-access-card="'+escapeHtml(card.id)+'" aria-haspopup="dialog"><span class="access-icon '+display.tone+'" aria-hidden="true">'+display.icon+'</span>'+
-  '<span class="access-card-heading"><strong>'+display.name+' · '+escapeHtml(card.account)+'</strong><small>'+escapeHtml(card.summary)+'</small></span><span class="access-chevron" aria-hidden="true">›</span></button>';
-}
 function developerAccess(){
- const cards=developerAccessCards(),requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- return intro('我的权限与密钥','点击账号查看详情。申请与审批使用模拟账号，刷新后重置。','<div class="oss-buttons"><button class="secondary" data-action="grant">其他账号申请</button><button class="secondary" data-oss-new="personal">个人 OSS 申请</button><button class="primary" data-oss-new="project">新建权限项目</button></div>')+
- '<section aria-label="我的账号与授权"><div class="access-grid">'+cards.map(developerAccessCard).join('')+'</div></section>'+ossHistory()+
+ const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
+ return intro('我的权限与密钥','点击账号查看详情。申请与审批使用模拟账号，刷新后重置。','<div class="oss-buttons"><button class="secondary" data-action="grant">其他账号申请</button><button class="secondary" data-oss-new="personal">个人 OSS 申请</button></div>')+
+ rightsBoard()+personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>';
 }
 function demoRamPolicyApi(card){
@@ -1260,25 +1251,125 @@ function accessPolicyDetails(card,payload){
    accessExpiry(grant?.from,grant?.until)+'</section>';
  });
 }
-// Demo-only association. Production must use the RAM identity saved at issuance.
+const personalChanges=[];
 const demoSessionAccounts={'王熠明':'ram-zhao-yu-delivery','赵佳俊':'ram-lin-xiao'};
-function accountSections(card){
- const ram=!!card.identity;
- const data=ram?demoRamPolicyApi(card):{accountId:card.id,permission:card.permission,resourceScope:card.scope,source:card.source};
- const userItems=ram?[...grantDetails(card.id,true),...accessPolicyDetails(card,data)]:
-  ['<section class="row">'+facts([['具体权限',escapeHtml(card.permission)],['适用范围',escapeHtml(card.scope)],['权限下发账号',escapeHtml(card.grantedBy)]])+accessExpiry(card.from,card.until)+'</section>'];
- const sessions=ram?projects.filter(batch=>batch.authorization?.ramAccountId===card.id).map(batch=>{
-  const status=activeBatchAuthorization(batch)?'生效中':batch.completion?'已完成':batch.authorization.revoked?'已撤销':batch.authorization.expiresAt&&batch.authorization.expiresAt<=serverNow()?'已过期':'未生效';
-  const title=escapeHtml(batch.title||batch.name);
-  const rows=transferAuthorizationFacts(batch).filter(([label])=>label!=='授权状态');
-  return '<section class="row"><h3>'+title+' · '+status+'</h3><p>绑定批次　'+escapeHtml(boundBatchName(batch))+'</p>'+facts(rows)+'</section>';
- }):[];
- return permissionSections([
-  {title:'项目',items:ram?grantDetails(card.id,false):[],note:'由项目组共享，按项目展示当前批准版本。个人权限不受项目变更影响。'},
-  {title:'用户',items:userItems,note:'直接授予此账号的权限。设有期限的授权会显示到期时间。',extra:'<details class="branch"><summary>'+(ram?'模拟 API 返回 · ListPoliciesForUser':'模拟 API 返回 · 工作台适配层')+'</summary><div class="branch-body"><pre class="access-json">'+escapeHtml(JSON.stringify(data,null,2))+'</pre></div></details>'},
-  {title:'临时',items:sessions,note:'本账号关联的交付会话，含失效记录。仅在对应会话中使用，不叠加到日常权限。'}
- ]);
+const audience=()=>state.role==='cto'?state.person:demoDeveloper().person;
+const autoAccess={id:demoAutoDLAccess.id,name:demoAutoDLAccess.account,person:1,policies:['AutoDL研发容器'],active:true};
+function currentCards(){
+ const person=audience();
+ return [...ownedRamAccounts({person}).map(ramCard),...(person===autoAccess.person?[demoAutoDLAccess]:[])];
 }
+function currentProjects(){
+ return ossRequests.filter(r=>!r.personal&&r.status==='已批准'&&latestGrant(r)===r&&r.ids.some(id=>accountById(id).person===audience()));
+}
+function currentSessions(){
+ const ids=currentCards().map(c=>c.id);
+ return projects.map((batch,index)=>({batch,index})).filter(({batch})=>batch.authorization&&ids.includes(batch.authorization.ramAccountId));
+}
+function rightsCard(icon,color,title,detail,attr,action,label){
+ return '<article class="panel rights-card"><button class="access-card" '+attr+' aria-haspopup="dialog"><span class="access-icon '+color+'">'+icon+'</span><span class="access-card-heading"><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(detail)+'</small></span><span class="access-chevron">›</span></button><button class="rights-link" '+action+'>'+label+'</button></article>';
+}
+function rightsBoard(){
+ const cto=state.role==='cto',change=cto?'编辑权限':'申请变更';
+ const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
+ const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',change)});
+ const shared=currentProjects().map(r=>rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-oss-id="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change));
+ const temp=currentSessions().map(({batch:b,index:i})=>{
+  const status=activeBatchAuthorization(b)?'生效中':b.completion?'已完成':b.authorization.revoked?'已撤销':'未生效或已过期';
+  const can=!cto&&canRequestAkExtension(b);
+  const reapply=!cto&&!pendingAkExtension(b)&&canCreateDelivery(getProject(b.projectId))&&!b.completion;
+  return rightsCard('STS','orange',b.title||b.name,accountById(b.authorization.ramAccountId).name+' · '+status,'data-session-view="'+i+'"',can||reapply?'data-session-extend="'+i+'"':'data-session-view="'+i+'"',can||reapply?'申请变更':pendingAkExtension(b)?'延期待审批':'查看交付');
+ });
+ return section('个人账号','单独授予账号的权限，变更只影响本人。',users)+
+ section('参与项目','项目组共享权限，修改会影响所有成员。',shared,cto?'':'<button class="primary" data-oss-new="project">新建权限项目</button>')+
+ section('临时权限','交付会话单独使用，延期由 CEO 审批。',temp);
+}
+// Summarize the supported demo OSS actions without flattening the source records.
+function rightsSummary(a,policies=a.policies,override=null){
+ const rows=[];
+ const add=(source,rules)=>rules.forEach(r=>r.actions.forEach(op=>rows.push({source,bucket:r.bucket,path:r.path,op,deny:r.effect==='Deny'})));
+ const sources={
+  TrainingVideoProjectBReadOnly:['training-video','project-b/',['GetObject']],
+  CustomerDeliveryProjectBWrite:['customer-delivery','project-b/',['PutObject']],
+  AliyunOSSReadOnlyAccess:['*','',['ListObjects','GetObject']],
+  AliyunOSSFullAccess:['*','',Object.keys(ossOps)],AdministratorAccess:['*','',Object.keys(ossOps)]
+ };
+ for(const name of policies){
+  if(!sources[name])continue;
+  const [bucket,path,actions]=sources[name];add('个人 · '+name,[{bucket,path,actions}]);
+ }
+ for(const r of accountGrants(a.id))add((r.personal?'个人 · ':'项目 · ')+r.name,override?.root===r.root?override.rules:r.final);
+ const targets=new Map(rows.map(r=>[JSON.stringify([r.bucket,r.path,r.op]),r]));
+ if(!targets.size)return '';
+ return '<section class="rights-preview"><b>OSS 来源核对 · 模拟</b><small>同一范围合并展示，移除一个来源后，其他授权仍保留。仅核对编辑器支持的四项操作。</small>'+
+ [...targets.values()].map(t=>{
+  const matches=rows.filter(r=>r.op===t.op&&(r.bucket==='*'||r.bucket===t.bucket)&&t.path.startsWith(r.path));
+  const blocked=matches.some(m=>m.deny);
+  const partial=rows.some(r=>r.deny&&r.op===t.op&&(t.bucket==='*'||r.bucket===t.bucket)&&r.path.startsWith(t.path));
+  return '<div><strong>'+ossOps[t.op]+' · '+escapeHtml(t.bucket+'/'+t.path+'*')+'</strong><small>'+(blocked?'显式拒绝':partial?'部分范围受限':'允许')+'　'+matches.map(m=>(m.deny?'拒绝 ':'')+escapeHtml(m.source)).join('、')+'</small></div>';
+ }).join('')+'</section>';
+}
+function personalHistory(){
+ const rows=personalChanges.filter(r=>state.role==='cto'||r.person===audience());
+ if(!rows.length)return '';
+ return '<section class="panel section-space"><h2>个人权限变更记录</h2>'+rows.map(r=>'<button class="oss-record" data-personal-record="'+r.id+'"><span><strong>'+escapeHtml(r.title)+'</strong><small>'+escapeHtml(r.actor)+' · '+r.created+'</small></span>'+chip(r.status,r.status==='已批准'?'good':'warn')+'</button>').join('')+'</section>';
+}
+function personalRecord(id){
+ const r=personalChanges.find(x=>x.id===id);
+ if(!r||state.role!=='cto'&&r.person!==audience())return;
+ if(state.role==='cto'&&r.status==='待审批')return personalEditor(r.account,r);
+ openDialog('个人权限变更',facts([['账号',escapeHtml(r.title)],['提交人',escapeHtml(r.actor)],['变更前',escapeHtml(r.before.join('、')||'无')],['申请内容',escapeHtml(r.requested.join('、')||'移除个人策略')],['原因',escapeHtml(r.reason)],['结果',escapeHtml(r.status)],['处理人',escapeHtml(r.by||'—')],['审核意见',escapeHtml(r.note||'—')],['批准版本',escapeHtml(r.final?.join('、')??'—')]]));
+}
+function personalEditor(id,review){
+ const cto=state.role==='cto';
+ const a=id===autoAccess.id?autoAccess:accountById(id);
+ if(!a||!review&&!currentCards().some(c=>c.id===id)||review&&(!cto||review.status!=='待审批'))return;
+ const before=[...a.policies],title=(a===autoAccess?'AutoDL':'RAM')+' · '+a.name;
+ const choices=a===autoAccess?[{name:'AutoDL研发容器',description:demoAutoDLAccess.permission}]:ramPolicies;
+ const extra=accountGrants(id).filter(r=>r.personal);
+ const stale=()=>!a.active||review&&JSON.stringify(review.before)!==JSON.stringify(a.policies);
+ openDialog(review?'审批个人权限':cto?'编辑个人权限':'申请个人权限变更',
+ '<form class="rule" data-form="personal-edit"><h3>'+escapeHtml(people[a.person].name+' · '+title)+'</h3><p class="muted">只调整个人直接策略。取消勾选不会删除项目授权。</p>'+
+ (review?'<p>申请原因　'+escapeHtml(review.reason)+'</p><small>原申请　'+escapeHtml(review.requested.join('、')||'移除全部直接策略')+'</small>':'')+
+ (extra.length&&!review?'<h3>个人 OSS 自定义规则</h3>'+extra.map(r=>'<button type="button" class="secondary" data-oss-change="'+r.id+'">'+escapeHtml(r.name)+' · 变更规则</button>').join(''):'')+
+ '<h3>个人直接策略</h3>'+choices.map((p,i)=>'<label class="permission-action"><input type="checkbox" value="'+i+'" '+((review?.requested||before).includes(p.name)?'checked':'')+'><span>'+escapeHtml(p.name)+'<small style="display:block">'+escapeHtml(p.description)+(before.includes(p.name)?' · 当前授权':'')+'</small></span></label>').join('')+
+ '<div data-retained></div><label>'+(review?'审批意见':'变更原因')+'<textarea name="reason" rows="2" maxlength="500" required></textarea></label><p role="alert" class="form-result"></p><div class="oss-buttons"><button class="primary">'+(review?'批准变更':cto?'保存个人权限':'提交给 CTO')+'</button>'+(review?'<button value="reject" class="secondary oss-reject">驳回</button>':'')+'</div></form>',{wide:true});
+ const f=dialog.querySelector('[data-form="personal-edit"]');
+ const selected=()=>[...f.querySelectorAll('input:checked')].map(i=>choices[i.value].name);
+ const update=()=>{
+  const value=selected(),risk=value.some(n=>!before.includes(n)&&/FullAccess|AdministratorAccess/.test(n));
+  f.querySelector('[data-retained]').innerHTML=(stale()?'<p class="oss-risk">原有授权已变化，请驳回后重新申请。</p>':'')+(risk?'<p class="oss-risk">含新增管理权限，请核对授权范围。</p>':'')+rightsSummary(a,value);
+ };
+ f.onchange=update;update();
+ f.onsubmit=e=>{
+  e.preventDefault();e.stopPropagation();
+  const reason=f.elements.reason.value.trim(),value=selected(),reject=review&&e.submitter?.value==='reject';
+  const fail=m=>f.querySelector('.form-result').textContent=m;
+  if(!reason)return fail('请填写原因或意见。');
+  if(!reject&&(stale()||review&&review.status!=='待审批'))return fail('授权已变化。');
+  if(!reject&&value.length===before.length&&value.every(x=>before.includes(x)))return fail('请更改个人直接策略。');
+  const r=review||{id:personalChanges.length+1,person:a.person,account:id,title,actor:demoActor(),created:demoTime(),before,requested:value,reason,status:'待审批'};
+  if(!review)personalChanges.unshift(r);
+  if(cto){
+   Object.assign(r,{status:reject?'已驳回':'已批准',by:demoCtoAccount,note:reason,at:demoTime()});
+   if(!reject){
+    if(a.policyGrants){
+     for(const n of before)if(!value.includes(n))delete a.policyGrants[n];
+     for(const n of value)if(!before.includes(n))a.policyGrants[n]={by:demoCtoAccount,attachedAt:new Date(serverNow()).toISOString()};
+    }
+    a.policies=value;r.final=value.slice();
+   }
+  }
+  closeDialog();render();notify(cto?reject?'已驳回':'个人权限已更新，项目权限不变':'已提交给 CTO');
+ };
+}
+function accountSections(card){
+ if(!card.identity)return autoAccess.policies.length?facts([['个人权限',escapeHtml(card.permission)],['适用范围',escapeHtml(card.scope)],['权限下发账号',escapeHtml(card.grantedBy)]])+accessExpiry(card.from,card.until):'<p>暂无个人权限</p>';
+ const data=demoRamPolicyApi(card);
+ return '<h3>个人直接授权</h3>'+([...grantDetails(card.id,true),...accessPolicyDetails(card,data)].join('')||'<p class="muted">暂无个人直接授权</p>')+
+ rightsSummary(card.identity)+'<details class="branch"><summary>模拟 API 返回 · ListPoliciesForUser</summary><pre class="access-json">'+escapeHtml(JSON.stringify(data,null,2))+'</pre></details>';
+}
+
 function accessCredentials(card){
  if(card.service==='autodl')return {login:{label:'登录账号',value:card.login},password:{label:'登录密码',value:card.password}};
  if(card.service==='ram')return {...(card.identity.maskedKey?accessCredentials({...card,service:'oss'}):{}),login:{label:'登录账号',value:card.identity.name+'@demo-company.onaliyun.com'},
@@ -1345,12 +1436,12 @@ function verifyDialogCredentials(form,record){
 
 function openAccessDetail(id){
  if(state.role==='cto'){
-  const a=ownedRamAccounts({person:state.person}).find(a=>a.id===id);
-  if(a)openDialog(escapeHtml(a.name)+' · 模拟 RAM',accountSections(ramCard(a)),{wide:true});
+  const c=currentCards().find(c=>c.id===id);
+  if(c)openDialog(escapeHtml(c.account)+' · 个人权限',accountSections(c),{wide:true});
   return;
  }
  if(state.role!=='developer')return;
- const card=developerAccessCards().find(item=>item.id===id);
+ const card=currentCards().find(item=>item.id===id);
  if(!card)return;
  const credentials=accessCredentials(card);
  const ram=card.service!=='autodl';
@@ -2454,11 +2545,26 @@ function action(button){
 document.addEventListener('click',event=>{
  const button=event.target.closest('button');
  if(!button)return;
- if(button.hasAttribute('data-scope-index')){
-  const view=button.closest('.scope-view');
-  view.querySelectorAll('[data-scope-index]').forEach(b=>b.setAttribute('aria-pressed',b===button));
-  view.querySelectorAll('.scope-content').forEach((panel,i)=>panel.hidden=i!==Number(button.dataset.scopeIndex));
+ if(button.hasAttribute('data-new-scope')){
+  const batch=projects[state.project];
+  if(state.role==='developer'&&batch&&canCreateDelivery(getProject(batch.projectId)))openDeliveryForm(batch.projectId,batch);
   return;
+ }
+ if(button.dataset.personalEdit)return personalEditor(button.dataset.personalEdit);
+ if(button.dataset.personalRecord)return personalRecord(Number(button.dataset.personalRecord));
+ if(button.dataset.sessionView||button.dataset.sessionExtend){
+  const i=Number(button.dataset.sessionView??button.dataset.sessionExtend);
+  if(!currentSessions().some(s=>s.index===i))return;
+  state.project=i;
+  if(button.dataset.sessionExtend){
+   const batch=projects[i];
+   const renew=canRequestAkExtension(batch),reapply=canCreateDelivery(getProject(batch.projectId))&&!batch.completion;
+   openDialog('申请临时权限变更','<div class="rule"><h3>'+escapeHtml(batch.title)+'</h3>'+bindingLine(boundBatchName(batch))+
+    (renew?'<button class="primary" data-action="request-ak-extension">延长有效期 · 提交 CEO</button>':'')+
+    (reapply?'<p class="muted">变更来源或客户目录需单独发起交付，重新绑定批次并由 CEO 审批。原交付不会自动停止。</p><button class="secondary" data-new-scope>按原目录新建交付申请</button>':'<p class="muted">变更交付目录需由项目负责人或项目成员重新申请。</p>')+'</div>');
+   return;
+  }
+  return openDeliveryDetail(i);
  }
  if(button.hasAttribute('data-activity'))return openActivity();
  if(button.dataset.ossNew)return ossEditor({personal:button.dataset.ossNew==='personal'});

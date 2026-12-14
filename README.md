@@ -17,8 +17,21 @@ python3 -m http.server 8000 --bind 127.0.0.1
 | 账号 | 演示入口 |
 |---|---|
 | CTO | `/?role=cto`，审批云权限、管理交付项目、调查公网流量差额。 |
-| CEO | `/?role=ceo`，查看交付清单和客户目标，审批限速与临时凭证有效期。 |
+| CEO | `/?role=ceo`，查看交付清单和客户目标，审批交付与临时凭证有效期。 |
 | 开发成员 | `/?role=developer`，提交账号与权限申请、新建项目、绑定清单并提交交付。 |
+
+## 后端接口设计与回归
+
+[业务约束和接口目录](成员职责开发设计.md#生产接口) · [OpenAPI 3.1 JSON](api/openapi.json)
+
+后端契约处于评审阶段。以下命令从统一文档生成可导入文件并执行离线测试。测试使用合成数据和临时 SQLite，无需生产网络或凭证。GitHub Actions 在推送和合并请求时运行同一测试，不自动替换生成文件。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r api/requirements.txt
+.venv/bin/python api/build.py
+.venv/bin/python -m unittest discover -s api -v
+```
 
 ## 开发文档
 

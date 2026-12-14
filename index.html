@@ -170,6 +170,7 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .deadline-lane-entry{display:grid;gap:4px;min-height:0;width:100%;background:var(--bg-grouped);border-radius:7px;padding:8px 10px;font-size:.8125rem;line-height:1.35}
 .deadline-lane-entry strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--label)}
 .deadline-lane-entry>span:not(.lane-hour-track){white-space:nowrap}
+.deadline-lane-entry.deadline-distant{background:var(--good-bg);color:var(--good)}
 .deadline-lane-entry.deadline-soon{background:var(--deadline-yellow-bg)}
 .deadline-lane-entry.deadline-urgent{background:color-mix(in srgb,var(--danger) 12%,var(--panel))}
 .deadline-lane-entry:hover strong{text-decoration:underline}
@@ -1571,7 +1572,7 @@ function deadlineLane(page){
   const current=date===today,days=dashboardDaysLeft(date,today);
   const records=(dates.get(date)||[]).sort((a,b)=>deadlineAt(a.date)-deadlineAt(b.date));
   const items=records.map(({date:cutoff,title,completed,target,progress=''})=>
-   '<button type="button" class="deadline-lane-entry '+deadlineTone(days,completed)+'" '+target+
+   '<button type="button" class="deadline-lane-entry '+(!completed&&days>deadlineSoonDays?'deadline-distant':deadlineTone(days,completed))+'" '+target+
    ' title="'+escapeHtml(title)+'" aria-haspopup="dialog"><strong>'+escapeHtml(title)+'</strong><span>'+
    deadlineTimeMarkup(cutoff,true)+' · '+(completed?completionStatus(cutoff,completed):dashboardDeadlineLabel(days,cutoff))+'</span>'+progress+'</button>');
   const firstRows=items.slice(0,deadlineLaneVisibleRows).join('');

@@ -126,6 +126,8 @@ public class Ledger {
         result.put("version",version());
         if(test.enabled){
             result.put("sandbox",true);
+            result.put("tickets",db.queryForList("select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
+                    Instant.now().getEpochSecond(),id,cto?1:0));
             result.put("cloudState",test.status());
             result.put("connected",test.operator!=null&&!java.nio.file.Files.exists(test.home.resolve("pending.json")));
             if(person>=0||cto)result.put("targets",test.targets(db).values().stream().map(a->{
@@ -156,6 +158,63 @@ public class Ledger {
                 strings(x.path("spec").path("memberIds")).contains(id)).toList());
         return result;
     }
+    record Issue(int grant,String target,String proof){}
+    record Collect(String ticket,String proof){}
+    @Transactional
+    @PostMapping("/api/test-sessions")
+    Map<String,Object> issue(Principal p,@RequestBody Issue input,@RequestHeader("X-Confirm-Cloud") String confirm){
+        allow(test.enabled&&p.getName().equals("cto")&&"test-ram".equals(confirm));
+        recheck("cto",input.proof());
+        ObjectNode g=find("oss",input.grant());
+        current(latest(g.get("root").asInt()).equals(g));
+        check(input.target()!=null&&TestRam.IDS.contains(input.target())&&strings(g.get("ids")).contains(input.target()));
+        String actor=PEOPLE.get(RAM.get(input.target()));
+        current(db.queryForObject("select count(*) from session_tickets where actor=? and grant_id=? and used=0 and deadline>?",
+                Integer.class,actor,input.grant(),Instant.now().getEpochSecond())==0);
+        var ticket=mapper.createObjectNode().put("id",UUID.randomUUID().toString()).put("status","已批准")
+                .put("target",input.target()).put("grant",input.grant());
+        test.apply(this,"session",ticket);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+                "cto","sessionIssued",actor,Instant.now().toString(),ticket.toString());
+        return workspace(p);
+    }
+    @Transactional(noRollbackFor=Problem.class)
+    @PostMapping("/api/test-sessions/collect")
+    ObjectNode collect(Principal p,@RequestBody Collect input){
+        String actor=p.getName();
+        allow(test.enabled&&PEOPLE.contains(actor));
+        recheck(actor,input.proof());
+        long now=Instant.now().getEpochSecond();
+        var rows=db.queryForList("select * from session_tickets where id=? and actor=? and deadline>? and used=0",
+                input.ticket(),actor,now);
+        current(rows.size()==1);
+        var t=rows.getFirst();
+        var g=find("oss",((Number)t.get("grant_id")).intValue());
+        current(latest(g.get("root").asInt()).equals(g));
+        String id=TestRam.IDS.get(PEOPLE.indexOf(actor));
+        var target=test.targets(db).get(id);
+        allow(target!=null&&target.get("uid").asText().equals(t.get("uid")));
+        current(!java.nio.file.Files.exists(test.home.resolve("pending.json")));
+        test.verifyOperator();
+        test.checkBinding(this,g,id);
+        String role=db.queryForObject("select role from session_roles where policy=?",String.class,g.get("cloudPolicy").asText());
+        current(test.names(TestRam.Op.ListPoliciesForRole,"RoleName",role,"Policies","Policy")
+                .equals(Set.of("Custom/"+g.get("cloudPolicy").asText())));
+        current(db.update("update session_tickets set used=1 where id=? and used=0 and deadline>?",
+                input.ticket(),Instant.now().getEpochSecond())==1);
+        try{
+            var credentials=test.assume(role,actor,g,input.ticket());
+            db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",actor,
+                "sessionCollected",input.ticket(),Instant.now().toString(),mapper.createObjectNode()
+                    .put("expires",credentials.get("Expiration").asText()).put("grant",g.get("id").asInt()).toString());
+            return credentials;
+        }catch(Problem error){
+            db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",actor,
+                    "sessionFailed",input.ticket(),Instant.now().toString(),"{}");
+            throw error;
+        }
+    }
+
     public record Command(int version,String action,ObjectNode data,String proof){}
     private final Map<String,ArrayDeque<Long>> attempts=new HashMap<>();
     synchronized void recheck(String actor,String proof){
@@ -218,6 +277,11 @@ public class Ledger {
                 case "grants"->{
                     allow(person>=0);fields(data,"operation content");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
+                    if(test.enabled){
+                        boolean exists=test.targets(db).containsKey(TestRam.IDS.get(person));
+                        current(exists!=data.get("operation").asText().equals("create"));
+                        for(var item:list("grants"))current(item.path("person").asInt()!=person||!item.path("status").asText().startsWith("待"));
+                    }
                     row.put("person",person).put("operation",data.get("operation").asText())
                        .put("content",text(data,"content",1000)).put("requestedAt",System.currentTimeMillis()).put("status","待 CTO 审批");
                 }

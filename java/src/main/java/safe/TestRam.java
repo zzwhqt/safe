@@ -19,7 +19,7 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
-        GetCallerIdentity,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
+        GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
     }
@@ -32,7 +32,7 @@ class TestRam {
     String key;
     char[] secret;
     String operator;
-    String initialUid;
+    String operatorArn;
     String pin;
     boolean writing;
     final List<String> receipts=new ArrayList<>();
@@ -54,17 +54,16 @@ class TestRam {
             key=new String(console.readPassword("测试控制用户 AccessKey ID（隐藏）: ")).strip();
             secret=console.readPassword("测试控制用户 AccessKey Secret（隐藏）: ");
             verifyOperator();
-            var target=call(Op.GetUser,"UserName","ceshi").path("User");
-            require(target.path("UserName").asText().equals("ceshi")&&!target.path("UserId").asText().isBlank(),"请核对测试目标身份");
-            direct("ceshi");
-            initialUid=target.get("UserId").asText();
+            var target=call(Op.GetUser,"UserName",operator).path("User");
+            require(target.path("UserName").asText().equals(operator)&&!target.path("UserId").asText().isBlank(),"请核对测试控制身份");
+            direct(operator);
         }
     }
     static Problem blocked(String detail){return new Problem(409,detail);}
     static void require(boolean ok,String reason){if(!ok)throw blocked(reason);}
     JsonNode call(Op op,String... args) {
         require(enabled&&secret!=null,"未连接测试控制用户。请先核对测试环境配置。");
-        boolean sts=op==Op.GetCallerIdentity;
+        boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
         var p=new TreeMap<String,String>();
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
         p.putAll(Map.of("Version",sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
@@ -96,14 +95,14 @@ class TestRam {
             String arn=identity.path("Arn").asText(),prefix="acs:ram::"+uid+":user/";
             require(hash.equals(pin)&&arn.startsWith(prefix)&&identity.path("IdentityType").asText().equals("RAMUser"),"控制用户不属于已核实的测试账号");
             String name=arn.substring(prefix.length());
-            require(!name.equalsIgnoreCase("ceshi")&&!name.startsWith("safe-lab-"),"控制身份必须与被授权用户分开");
+            require(name.equals("ceshi"),"仅允许指定的测试控制身份");
             require(operator==null||operator.equals(name),"控制身份已变化");
-            operator=name;
+            operator=name;operatorArn=arn;
         }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
     String status(){
         if(Files.exists(home.resolve("pending.json")))return "上次执行结果需人工核对，已暂停写入";
-        return operator==null?"未连接控制用户，暂不能下发":"已连接测试控制用户";
+        return operator==null?"未连接控制用户，暂不能下发":"已连接控制账号 "+operator;
     }
     ObjectNode document(JsonNode rules){
         var doc=json.createObjectNode().put("Version","1");
@@ -149,6 +148,7 @@ class TestRam {
         call(op,args);
     }
     void changeSystem(String name,Set<String> before,Set<String> after){
+        require(name.startsWith("safe-lab-")&&!name.equalsIgnoreCase(operator),"不能修改控制用户");
         require(SYSTEM.containsAll(before)&&SYSTEM.containsAll(after),"仅支持测试白名单中的系统策略");
         var original=direct(name);
         var expected=new HashSet<>(original);
@@ -162,11 +162,16 @@ class TestRam {
     }
     void initialize(org.springframework.jdbc.core.JdbcTemplate db){
         db.execute("create table if not exists test_targets(id text primary key,name text unique,uid text,created integer,policies text)");
-        db.update("insert or ignore into test_targets values('ram-zhao-yu','ceshi','',0,'[]')");
-        if(initialUid!=null){
-            db.update("update test_targets set uid=? where name='ceshi' and uid=''",initialUid);
-            require(initialUid.equals(targets(db).get("ram-zhao-yu").get("uid").asText()),"测试目标身份已变动");
+        // The former demo mapping never represented a managed RAM user.
+        if(db.queryForObject("select count(*) from test_targets where name='ceshi'",Integer.class)>0){
+            require(db.queryForObject("select count(*) from java_requests",Integer.class)==0,
+                    "旧身份存在历史申请，需核对后迁移");
+            db.update("delete from test_targets where name='ceshi' and created=0 and policies='[]'");
         }
+        require(db.queryForObject("select count(*) from test_targets where lower(name)='ceshi'",Integer.class)==0,
+                "控制用户不能用作成员");
+        db.execute("create table if not exists session_roles(policy text primary key,role text unique)");
+        db.execute("create table if not exists session_tickets(id text primary key,actor text,grant_id integer,uid text,deadline integer,used integer)");
     }
     Map<String,ObjectNode> targets(org.springframework.jdbc.core.JdbcTemplate db){
         Map<String,ObjectNode> out=new TreeMap<>();
@@ -182,7 +187,7 @@ class TestRam {
         var t=targets(ledger.db).get(id);
         require(t!=null,"该成员还没有测试 RAM 账号");
         String name=t.get("name").asText();
-        require(!name.equalsIgnoreCase(operator),"不能修改控制用户");
+        require(t.get("created").asBoolean()&&name.startsWith("safe-lab-")&&!name.equalsIgnoreCase(operator),"只能修改系统创建的测试用户");
         var user=call(Op.GetUser,"UserName",name).path("User");
         String uid=user.path("UserId").asText();
         require(!uid.isBlank()&&name.equals(user.path("UserName").asText()),"无法确认目标用户");
@@ -281,6 +286,69 @@ class TestRam {
         db.update("update test_targets set policies=? where id=?",json.valueToTree(after).toString(),id);
         row.put("cloudTarget",name);
     }
+    String sessionPolicy(ObjectNode grant){
+        String policy=grant.path("cloudPolicy").asText();
+        require(policy.matches("safe-lab-p-[0-9]+"),"没有已下发的 OSS 策略");
+        String doc=document(grant.path("final")).toString();
+        require(doc.getBytes(UTF_8).length<2048,"会话策略过长，请缩小范围");
+        require(doc.contains("\"Effect\":\"Allow\""),"策略没有允许的操作");
+        return doc;
+    }
+    void checkBinding(Ledger ledger,ObjectNode grant,String id){
+        sessionPolicy(grant);
+        require(strings(grant.get("ids")).contains(id),"不属于该授权范围");
+        String name=checkUser(ledger,id);
+        String policy="Custom/"+grant.get("cloudPolicy").asText();
+        if(grant.get("personal").asBoolean()){
+            require(direct(name).contains(policy),"账号已解绑该策略");
+        }else{
+            String g=group(grant);
+            require(names(Op.ListUsersForGroup,"GroupName",g,"Users","User").contains(name)
+                &&names(Op.ListPoliciesForGroup,"GroupName",g,"Policies","Policy").equals(Set.of(policy)),
+                "云端成员或授权已变化");
+        }
+    }
+    ObjectNode trust(){
+        var doc=json.createObjectNode().put("Version","1");
+        var stmt=doc.putArray("Statement").addObject().put("Effect","Allow").put("Action","sts:AssumeRole");
+        stmt.putObject("Principal").putArray("RAM").add(operatorArn);
+        return doc;
+    }
+    void prepare(Ledger ledger,ObjectNode ticket){
+        var g=ledger.find("oss",ticket.get("grant").asInt());
+        String id=ticket.get("target").asText();
+        checkBinding(ledger,g,id);
+        String policy=g.get("cloudPolicy").asText();
+        var db=ledger.db;
+        var roles=db.queryForList("select role from session_roles where policy=?",String.class,policy);
+        String role;
+        if(roles.isEmpty()){
+            role="safe-lab-sts-"+UUID.randomUUID().toString().substring(0,12);
+            write(Op.CreateRole,"RoleName",role,"AssumeRolePolicyDocument",trust().toString());
+            write(Op.AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",policy);
+            db.update("insert into session_roles values(?,?)",policy,role);
+        }else role=roles.getFirst();
+        require(names(Op.ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+policy)),
+                "角色策略回读不一致");
+        long until=Instant.now().plusSeconds(600).getEpochSecond();
+        db.update("insert into session_tickets values(?,?,?,?,?,0)",ticket.get("id").asText(),
+                PEOPLE.get(RAM.get(id)),g.get("id").asInt(),targets(db).get(id).get("uid").asText(),until);
+        ticket.put("role",role).put("deadline",until);
+    }
+    ObjectNode assume(String role,String actor,ObjectNode grant,String ticket){
+        String arn=operatorArn.substring(0,operatorArn.indexOf(":user/"))+":role/"+role;
+        var result=call(Op.AssumeRole,"RoleArn",arn,"RoleSessionName","safe-"+actor+"-"+ticket.substring(0,12),
+                        "DurationSeconds","900","Policy",sessionPolicy(grant));
+        var creds=result.path("Credentials");
+        var out=json.createObjectNode();
+        for(String field:List.of("AccessKeyId","AccessKeySecret","SecurityToken","Expiration")){
+            require(!creds.path(field).asText().isBlank(),"STS 返回不完整");
+            out.put(field,creds.get(field).asText());
+        }
+        require(!out.get("AccessKeyId").asText().equals(key),"异常凭证");
+        return out;
+    }
+
     void apply(Ledger ledger,String family,ObjectNode row){
         if(!enabled||!row.path("status").asText().equals("已批准"))return;
         verifyOperator();
@@ -293,7 +361,8 @@ class TestRam {
         receipts.clear();
         writing=true;
         try{
-            if(family.equals("oss"))syncOss(ledger,row);
+            if(family.equals("session"))prepare(ledger,row);
+            else if(family.equals("oss"))syncOss(ledger,row);
             else account(ledger,family,row);
             row.put("cloudOperator",operator).put("cloudAt",Instant.now().toString()).set("receipts",json.valueToTree(receipts));
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

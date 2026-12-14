@@ -28,6 +28,13 @@ class TestRamTest {
                     }
                     case AttachPolicyToUser -> {writes.add(op);policies.add(args[5]);}
                     case DetachPolicyFromUser -> {writes.add(op);policies.remove(args[5]);}
+                    case AssumeRole -> {
+                        assertEquals("acs:ram::123:role/safe-lab-sts-a",args[1]);
+                        assertEquals("900",args[5]);
+                        assertTrue(args[7].contains("example-bucket/images/*"));
+                        result.putObject("Credentials").put("AccessKeyId","sample").put("AccessKeySecret","fake")
+                            .put("SecurityToken","test").put("Expiration","2030-01-01T00:00:00Z");
+                    }
                     default -> fail("未预期调用 "+op);
                 }
                 return result;
@@ -36,21 +43,34 @@ class TestRamTest {
     }
     @Test void identityAndLimits() throws Exception {
         assertThrows(Ledger.Problem.class,()->fake("999:user/admin").verifyOperator());
-        assertThrows(Ledger.Problem.class,()->fake("123:user/ceshi").verifyOperator());
-        var t=fake("123:user/control");
+        assertThrows(Ledger.Problem.class,()->fake("123:user/other").verifyOperator());
+        var t=fake("123:user/ceshi");
         t.verifyOperator();
-        assertThrows(Ledger.Problem.class,()->t.changeSystem("ceshi",Set.of(),Set.of("AdministratorAccess")));
-        assertThrows(Ledger.Problem.class,()->t.changeSystem("ceshi",Set.of("AliyunECSReadOnlyAccess"),Set.of()));
+        assertThrows(Ledger.Problem.class,()->t.changeSystem("safe-lab-wang",Set.of(),Set.of("AdministratorAccess")));
+        assertThrows(Ledger.Problem.class,()->t.changeSystem("safe-lab-wang",Set.of("AliyunECSReadOnlyAccess"),Set.of()));
+        assertThrows(Ledger.Problem.class,()->t.changeSystem("ceshi",Set.of(),Set.of("AliyunECSReadOnlyAccess")));
         assertTrue(writes.isEmpty());
         t.writing=true;
         var target=Set.of("AliyunOSSReadOnlyAccess");
-        t.changeSystem("ceshi",Set.of(),target);
-        t.changeSystem("ceshi",target,Set.of());
+        t.changeSystem("safe-lab-wang",Set.of(),target);
+        t.changeSystem("safe-lab-wang",target,Set.of());
         assertEquals(List.of(TestRam.Op.AttachPolicyToUser,TestRam.Op.DetachPolicyFromUser),writes);
         assertTrue(policies.isEmpty());
     }
+    @Test void boundedSession() throws Exception {
+        var t=fake("123:user/ceshi");
+        t.verifyOperator();
+        assertEquals("acs:ram::123:user/ceshi",t.trust().at("/Statement/0/Principal/RAM/0").asText());
+        var grant=(ObjectNode)json.readTree("""
+            {"cloudPolicy":"safe-lab-p-2","final":[{"bucket":"example-bucket","effect":"Allow","path":"images/","all":false,"actions":["GetObject"]}]}
+            """);
+        var response=t.assume("safe-lab-sts-a","wang",grant,UUID.randomUUID().toString());
+        assertEquals("sample",response.get("AccessKeyId").asText());
+        grant.remove("cloudPolicy");
+        assertThrows(Ledger.Problem.class,()->t.sessionPolicy(grant));
+    }
     @Test void scopedPolicy() throws Exception {
-        var t=fake("123:user/control");
+        var t=fake("123:user/ceshi");
         var rules=json.readTree("""
              [{"bucket":"example-bucket","effect":"Allow","path":"images/","all":false,"actions":["GetObject","ListObjects"]}]
              """);

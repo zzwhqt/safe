@@ -35,7 +35,7 @@ const reviewBridge=(()=>{
   }
   if(ramTest){
    if(!data.sandbox)throw Error('测试环境未启用');
-   state.cloudState=data.cloudState;state.connected=data.connected;
+   state.tickets=data.tickets||[];state.cloudState=data.cloudState;state.connected=data.connected;
    for(const a of ramAccounts){
     const target=data.targets?.find(t=>t.id===a.id);
     a.active=!!target;a.policies=target?.policies||[];a.policyGrants={};
@@ -126,6 +126,63 @@ const reviewBridge=(()=>{
   await synchronizeDemoClock();
   setDemoRoute(allowedPage(initialPage)?initialPage:accounts[data.role].home);
  }
- return {start,send,addProof,aliases};
+ function sessionCards(){
+  const cto=state.role==='cto', cards=[];
+  for(const a of currentCards()){
+   for(const g of accountGrants(a.id)){
+    if(!g.cloudPolicy||!g.final?.some(rule=>rule.effect==='Allow'))continue;
+    const ticket=state.tickets.find(t=>t.grant_id===g.id&&aliases[t.actor]===members.find(m=>m.name===people[audience()].name)?.account);
+    if(!cto&&!ticket)continue;
+    const action=ticket?(cto?'查看待领取':'领取临时凭证'):'下发临时会话';
+    const info=ticket?'领取截止 '+timelineTimeFormat.format(ticket.deadline*1000):a.account+' · 有效期 15 分钟';
+    const attr='data-sts="'+g.id+'" data-target="'+a.id+'" data-ticket="'+(ticket?.id||'')+'"';
+    cards.push(rightsCard('STS','orange',g.name,info,attr,attr,action));
+   }
+  }
+  return cards;
+ }
+ function sessionDialog(button){
+  const {sts,target,ticket}=button.dataset;
+  const g=ossRequests.find(r=>r.id===Number(sts)),a=accountById(target),cto=state.role==='cto';
+  if(!g||!a)return;
+  const action=cto?'下发临时会话':'领取临时凭证';
+  openDialog(action,'<h3>'+escapeHtml(g.name)+'</h3><p>'+escapeHtml(people[a.person].name+' · '+a.name)+'</p>'+
+   policySummary(g.final)+policyJSON(g.final)+'<p class="warning">仅限以上 OSS 范围。10 分钟内领取一次，领取后有效 15 分钟。已领取的凭证可能持续有效至到期。</p>'+
+   (cto&&ticket?'<p>等待员工本人领取</p>':'<form class="rule" data-sts-form><label>复验本机登录密码<input type="password" autocomplete="current-password" required maxlength="128"></label><p role="alert" class="form-result"></p><button class="primary">'+action+'</button></form>'));
+  const f=dialog.querySelector('[data-sts-form]');
+  if(!f)return;
+  f.onsubmit=async e=>{
+   e.preventDefault();e.stopPropagation();
+   if(busy||!state.connected)return;
+   if(cto&&!confirm('确认在测试账号创建或复用专用角色，并允许 '+a.name+' 领取以上范围的临时凭证？'))return;
+   const field=f.querySelector('input'),proof=field.value;
+   field.value='';busy=true;f.querySelector('button').disabled=true;
+   try{
+    const result=await api('/api/test-sessions'+(cto?'':'/collect'),{method:'POST',
+     headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf,'X-Confirm-Cloud':'test-ram'},
+     body:JSON.stringify(cto?{grant:g.id,target,proof}:{ticket,proof})});
+    if(cto){
+     apply(result);if(f.isConnected)closeDialog();render();notify('已下发，请员工在 10 分钟内领取');
+    }else{
+     state.tickets=state.tickets.filter(t=>t.id!==ticket);
+     if(f.isConnected){
+      closeDialog();
+      openDialog('临时凭证 · 仅展示一次','<p>失效时间（北京） '+escapeHtml(timelineTimeFormat.format(Date.parse(result.Expiration)))+'</p><p class="warning">请妥善保管，关闭后无法再查看。</p><textarea readonly rows="10" aria-label="STS 临时凭证"></textarea>');
+      dialog.querySelector('textarea').value=JSON.stringify(result,null,2);
+     }
+     apply(await api('/api/workspace'));render();
+    }
+   }catch(error){
+    if(f.isConnected)f.querySelector('.form-result').textContent=error.message;
+    else notify(error.message,'bad');
+   }finally{busy=false;f.querySelector('button').disabled=false}
+  };
+ }
+ if(ramTest)app.addEventListener('click',e=>{
+  const button=e.target.closest('[data-sts]');
+  if(button)sessionDialog(button);
+ });
+
+ return {start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

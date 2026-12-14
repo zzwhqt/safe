@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAFE · 权限工作台</title><link rel="stylesheet" href="/ui.css"><script defer src="/ui.js"></script></head>
+<body><header><strong>◇　SAFE</strong><small>本机联调　/　云端只读</small><span id="who"></span><button id="exit" hidden>退出</button></header>
+<main>
+<section id="login" class="panel" hidden><h1>登录工作台</h1><p>使用本机测试账号。请勿输入阿里云密码或密钥。</p>
+<form><label>账号<input name="user" autocomplete="username" required></label>
+<label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+<button class="primary">登录</button></form></section>
+<div id="work" hidden><nav></nav><p class="banner">申请和审批记录保存在本机。批准仅记录决定，不会开通、修改或回收云权限。</p><div id="view"></div></div>
+<p id="message" role="alert"></p></main>
+<dialog><header><strong id="title"></strong><button id="close">关闭</button></header><div id="body"></div><p id="error" role="alert"></p></dialog>
+</body></html>

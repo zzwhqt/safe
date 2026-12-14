@@ -2,7 +2,21 @@
 
 [交互式需求地图](需求地图.html) 可下载后用浏览器离线打开，按模块、关键词或实现进度查找功能及验收示例。候选方案与开发顺序仅供讨论。
 
-一个可交互的静态 Demo，用于评审项目交付、云权限管理、客户交付与公网出流量溯源。
+## 本机后端 · 仅记录审批，不执行授权
+
+独立入口 http://127.0.0.1:18767/ 。仅在单人 Mac 上联调，不要转发端口、反代或用于共享部署。原静态 Demo 仍独立运行，不读取真实审批台账。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+.venv/bin/python -m backend
+```
+
+默认不连接云平台。需用钥匙串查询时运行 `.venv/bin/python -m backend --ram-read` 或双击「启动本机后端.command」。仅 CTO 本机测试账号可手动查询当前凭证身份，后台没有授权执行器和云写入队列。
+
+首次启动生成的 SQLite 和测试账号文件「本机登录.txt」位于 `~/Library/Application Support/SafeReview/`，由当前系统用户独占。请勿分享该文件。使用 wang 发起立项，退出后用 cto 登录，打开申请，检查风险，再次输入本机测试密码确认。可在权限项目下查看本地名单。不要输入云密码、AK 或客户密钥。
+
+运行接口回归用 `.venv/bin/python -m unittest backend.test_api -v`。测试使用独立临时目录和模拟只读查询，无需钥匙串。
 
 ## 本地预览
 

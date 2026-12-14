@@ -27,7 +27,9 @@ public class Ledger {
     final ObjectMapper mapper;
     final PasswordEncoder encoder;
     final UserDetailsService users;
-    Ledger(JdbcTemplate db,ObjectMapper mapper,PasswordEncoder encoder,UserDetailsService users){
+    final TestRam test;
+    Ledger(JdbcTemplate db,ObjectMapper mapper,PasswordEncoder encoder,UserDetailsService users,TestRam test){
+        this.test=test;
         this.db=db;this.mapper=mapper;this.encoder=encoder;this.users=users;
     }
 
@@ -81,6 +83,7 @@ public class Ledger {
         return input;
     }
     void bootstrap(){
+        if(test.enabled){test.initialize(db);return;}
         if(db.queryForObject("select count(*) from java_requests",Integer.class)==0){
             String seed="""
              {"id":1,"root":1,"personal":false,"name":"训练视频处理","purpose":"示例项目 · 共享训练视频读取",
@@ -121,6 +124,16 @@ public class Ledger {
         boolean cto=id.equals("cto");
         var result=new HashMap<String,Object>(session(p));
         result.put("version",version());
+        if(test.enabled){
+            result.put("sandbox",true);
+            result.put("cloudState",test.status());
+            result.put("connected",test.operator!=null&&!java.nio.file.Files.exists(test.home.resolve("pending.json")));
+            if(person>=0||cto)result.put("targets",test.targets(db).values().stream().map(a->{
+                if(!cto&&RAM.get(a.get("id").asText())!=person)a.putArray("policies");
+                a.remove("uid");
+                return a;
+            }).toList());
+        }
         if(person>=0||cto){
             var timeline=list("oss");
             // Include only roots whose current approved roster includes the caller.
@@ -157,7 +170,8 @@ public class Ledger {
     }
     @Transactional
     @PostMapping("/api/workspace/commands")
-    Map<String,Object> change(Principal p,@RequestHeader("Idempotency-Key") UUID key,@RequestBody Command cmd) throws Exception{
+    Map<String,Object> change(Principal p,@RequestHeader("Idempotency-Key") UUID key,@RequestBody Command cmd,
+                              @RequestHeader(value="X-Confirm-Cloud",required=false) String confirmation) throws Exception{
         String actor=p.getName(),action=cmd.action();
         ObjectNode data=cmd.data();
         check(action!=null&&data!=null&&data.toString().length()<=32000);
@@ -172,8 +186,12 @@ public class Ledger {
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
         allow(reviewer||person>=0);
-        if(reviewer&&!"project".equals(action))recheck(actor,cmd.proof());
-        int next=db.queryForObject("select max(id)+1 from java_requests",Integer.class);
+        if(reviewer&&!"project".equals(action)){
+            recheck(actor,cmd.proof());
+            if(test.enabled&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
+                allow("test-ram".equals(confirmation));
+        }
+        int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
             case "oss","roster","ossReview"->"oss";
             case "personal","personalReview"->"personal";
@@ -187,8 +205,10 @@ public class Ledger {
             row=find(family,data.path("id").asInt());
             current(row.path("status").asText().startsWith("待"));
             decide(family,row,data);
+            test.apply(this,family,row);
             db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
         }else if("project".equals(action)){
+            allow(!test.enabled);
             row=addProject(actor,data);
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
@@ -202,6 +222,8 @@ public class Ledger {
                        .put("content",text(data,"content",1000)).put("requestedAt",System.currentTimeMillis()).put("status","待 CTO 审批");
                 }
             }
+            if(test.enabled&&family.equals("oss"))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
+            test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
         }
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
@@ -251,11 +273,17 @@ public class Ledger {
                 .put("decisionOrder",version()+1).put("note",purpose).set("final",r.get("rules"));
     }
 
-    static void checkPolicies(String id,JsonNode policies){
+    void checkPolicies(String id,JsonNode policies){
         List<String> names=strings(policies);
+        if(test.enabled)check(TestRam.SYSTEM.containsAll(names));
         check(("autodl-zhao-yu".equals(id)?Set.of("AutoDL研发容器"):POLICIES).containsAll(names));
     }
     List<String> personalPolicies(String account){
+        if(test.enabled){
+            var target=test.targets(db).get(account);
+            allow(target!=null);
+            return strings(target.get("policies"));
+        }
         for(var r:list("personal"))
             if(account.equals(r.path("account").asText())&&r.has("final"))return strings(r.get("final"));
         return switch(account){

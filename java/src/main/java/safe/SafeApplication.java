@@ -102,7 +102,7 @@ public class SafeApplication {
         return Map.of("token",token.getToken());
     }
 
-    @Bean ApplicationRunner initialize(JdbcTemplate db, PasswordEncoder encoder, Ledger ledger,
+    @Bean ApplicationRunner initialize(JdbcTemplate db, PasswordEncoder encoder, Ledger ledger, TestRam test,
                                         @Value("${safe.home}") String home){
         return args->{
             db.execute("CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,role TEXT,password TEXT)");
@@ -114,6 +114,7 @@ public class SafeApplication {
                 Path file=Path.of(home,"本机登录.txt");
                 Files.createFile(file,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
                 for(var e:Ledger.NAMES.entrySet()){
+                    if(test.enabled&&e.getKey().equals("ceo"))continue;
                     String id=e.getKey(),pass=UUID.randomUUID().toString();
                     String role=Set.of("cto","ceo").contains(id)?id:"developer";
                     Files.writeString(file,e.getValue()+"  "+role+"  "+id+"  "+pass+"\n",StandardOpenOption.APPEND);

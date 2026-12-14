@@ -1,3 +1,7 @@
+if(location.port==='18780'){
+ document.querySelector('h1').textContent='RAM 测试工作台';
+ document.querySelector('small').textContent='独立测试环境 · 使用测试版本机账号';
+}
 document.querySelector('form').onsubmit=async e=>{
  e.preventDefault();
  const form=e.currentTarget,button=form.querySelector('button'),message=document.querySelector('#message');

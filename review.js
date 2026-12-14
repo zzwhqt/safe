@@ -33,6 +33,22 @@ const reviewBridge=(()=>{
    if(a.policyGrants)for(const key of r.final)if(!a.policies.includes(key))a.policyGrants[key]={by:r.by};
    a.policies=[...r.final];
   }
+  if(ramTest){
+   if(!data.sandbox)throw Error('测试环境未启用');
+   state.cloudState=data.cloudState;state.connected=data.connected;
+   for(const a of ramAccounts){
+    const target=data.targets?.find(t=>t.id===a.id);
+    a.active=!!target;a.policies=target?.policies||[];a.policyGrants={};
+    a.name=target?.name||'未绑定';
+   }
+   for(const [i,person] of people.entries()){
+    person.cloud=ownedRamAccounts({person:i})[0]?.name||'未绑定';
+    person.identity=person.cloud;person.key='';
+   }
+   ramPolicies.splice(0,ramPolicies.length,...ramPolicies.filter(p=>['AliyunECSReadOnlyAccess','AliyunOSSReadOnlyAccess'].includes(p.name)));
+   accounts.developer.pages=['access'];accounts.developer.home='access';
+   accounts.cto.pages=['access','permission-review'];accounts.cto.home='access';
+  }
   for(const p of data.projects){
    const s=p.spec;
    if(getProject(p.id))continue;
@@ -46,7 +62,13 @@ const reviewBridge=(()=>{
  function addProof(form){
   if(!form||state.role!=='cto'||!['personal-edit','oss-project','member-review','account-review'].includes(form.dataset.form))return;
   const approval=form.querySelector('[value=approve]:is(button)');
-  if(approval)approval.textContent='批准并记录';
+  if(approval)approval.textContent=ramTest?'批准并下发':'批准并记录';
+  if(ramTest){
+   const note=document.createElement('p');
+   note.className='warning';
+   note.textContent=state.connected?'确认后将实际修改测试云账号。驳回不触发云操作。':'控制用户未就绪，仅可驳回。';
+   form.querySelector('.form-result').before(note);
+  }
   const label=document.createElement('label');
   label.innerHTML='复验本机 CTO 密码<input type="password" required maxlength="128" autocomplete="current-password" data-proof>';
   form.querySelector('.form-result').before(label);
@@ -56,12 +78,23 @@ const reviewBridge=(()=>{
   busy=true;
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
+  const cloud=ramTest&&field&&data.approve!==false;
+  if(cloud){
+   if(!state.connected){
+    busy=false;
+    form.querySelector('.form-result').textContent=state.cloudState;
+    return;
+   }
+   const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
+   const target=data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
+   if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+'\n请确认表单里的策略和成员范围。')){busy=false;return}
+  }
   const buttons=[...form.querySelectorAll('button')].filter(x=>!x.disabled);
   buttons.forEach(b=>b.disabled=true);
   const source=dialogView;
   try{
    const result=await api('/api/workspace/commands',{method:'POST',headers:{'Content-Type':'application/json',
-    'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action,data,proof})});
+    ...(cloud?{'X-Confirm-Cloud':'test-ram'}:{}),'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action,data,proof})});
    const unchanged=source===dialogView;
    apply(result);
    if(unchanged)closeDialog();
@@ -70,7 +103,7 @@ const reviewBridge=(()=>{
     const saved=data.name&&memberProjects.find(x=>x.stored&&x.name===data.name);
     if(saved&&unchanged)openProjectDetail(saved.id);
    }else render();
-   notify(action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
+   notify(cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
   }catch(err){
    const area=form.querySelector('.form-result');
    if(area&&form.isConnected)area.textContent=err.message;
@@ -87,7 +120,7 @@ const reviewBridge=(()=>{
   control.querySelector('#signout').onclick=async()=>{
     await api('/api/logout',{method:'POST',headers:{'X-CSRF-TOKEN':csrf}});location.replace('/login.html');
   };
-  document.querySelector('aside .foot').innerHTML='<small>Java 本机版 · 云端只读</small>';
+  document.querySelector('aside .foot').innerHTML=ramTest?'<small>RAM 测试环境 · 独立台账</small>':'<small>Java 本机版 · 云端只读</small>';
   if(data.role==='ceo')state.project=1;
   if(data.role==='developer')accounts.developer.label='开发成员 · '+data.name;
   await synchronizeDemoClock();

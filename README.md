@@ -25,3 +25,9 @@ python3 -m http.server 8000 --bind 127.0.0.1
 ## 提交约定
 
 每次新增、修改或删除功能，都在同一次提交更新开发文档对应内容。验证后用中文说明提交并推送到 GitHub 的 `main` 分支。
+
+## 本机真实 RAM 授权
+
+macOS 上运行 `/usr/bin/python3 ram_demo.py`，浏览器会自动打开「权限与密钥」。仅供单人本机查看，按 Ctrl+C 停止。只做接口核验可加 `--check`。需已在登录钥匙串配置服务 `safe.aliyun.ram.audit`、账户 `safe-reader` 的凭据（值格式为 AccessKey ID、英文冒号、AccessKey Secret）。建议使用最小查询权限。请勿将凭证写入仓库。
+
+本机服务只监听 127.0.0.1:8765。使用启动时打开的浏览器会话，勿共享启动链接或浏览器。普通静态预览继续使用模拟数据。

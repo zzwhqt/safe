@@ -183,6 +183,13 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .deadline-lane-expand:hover{color:var(--accent)}
 .deadline-lane-expand::after{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg)}
 .deadline-lane-expand[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
+#live-ram{margin-bottom:24px}
+#live-ram .head{flex-wrap:wrap;gap:12px}
+#live-ram summary{cursor:pointer;overflow-wrap:anywhere;line-height:1.7}
+#live-ram summary small{display:block;margin-left:18px}
+#live-ram pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:16px;border-radius:14px;max-height:360px;overflow:auto;font-size:13px}
+#live-ram input{max-width:100%;margin:12px 0}
+#live-ram .ram-warning{color:#a13b16}
 </style>
 </head>
 <body>
@@ -244,6 +251,36 @@ function overview(){
  '<div class="metrics">'+[['公网出流量',day.total,'OSS 公网出口'],['已归属流量',day.known,'个人 AK 与业务身份'],['待核查差额',delta,'占公网出流量 '+percent+'%']].map(([label,num,note],i)=>'<div class="metric '+(i===2?'signal':'')+'"><h3>'+label+'</h3><strong>'+num+' <span>GB</span></strong><small>'+note+'</small></div>').join('')+'</div>'+
  '<div class="grid"><section class="panel"><div class="head"><h2>公网流量对账</h2>'+chip('阿里云 OSS')+'</div><div class="muted meta">相同 Bucket 范围 · 北京时间 · 响应字节</div><div class="comparison" aria-hidden="true"><i style="width:'+day.known/day.total*100+'%"></i></div><div class="between meta"><span>已归属 '+day.known+' GB</span><span>待核查 '+delta+' GB</span></div><div class="trend" role="img" aria-label="分时段公网流量 '+day.trend.join('、')+' GB">'+day.trend.map(value=>'<div class="col" title="'+value+' GB"><i style="height:'+value/26*100+'%"></i></div>').join('')+'</div><div class="axis">'+['00:00','04:00','08:00','12:00','16:00','20:00'].map(label=>'<small>'+label+'</small>').join('')+'</div></section>'+
  '<div class="stack"><section class="panel"><div class="head"><h2>差额调查</h2>'+chip(investigations[state.period].status,'warn')+'</div><p class="warning">'+delta+' GB 尚未关联到账号或交付任务。</p><div class="row"><h3>training-video / 公网</h3><small>负责人 周明 · 模拟采集截至 23:58</small></div><button class="secondary" data-action="diff">查看差额明细</button></section><section class="panel"><div class="head"><h2>最近交付</h2>'+(recent?chip(recent.status):'')+'</div>'+(recent?'<strong>'+escapeHtml(recent.title)+'</strong>'+progress(recent.sent,recent.total)+'<div class="between"><small>'+recent.sent+' / '+recent.total+' 个文件</small><button data-open-project="'+projects.indexOf(recent)+'">查看交付</button></div>':'<p class="muted">暂无交付。</p>')+'</section></div></div>'+deliverySessionOverview();
+}
+function livePanel(){
+ return '<section id="live-ram" class="panel" aria-label="本机真实授权"><div class="head"><h2>阿里云 RAM · 本机真实授权</h2><button class="secondary" id="ram-refresh">刷新授权</button></div><div aria-live="polite" id="ram-results"></div></section><h2>模拟数据 · 以下申请不会下发到阿里云</h2>';
+}
+async function loadLiveRam(){
+ const box=document.getElementById('ram-results'), refresh=document.getElementById('ram-refresh');
+ refresh.onclick=loadLiveRam;
+ refresh.disabled=true;
+ box.textContent='正在核对本机 RAM 身份、用户组与授权策略…';
+ try{
+  const res=await fetch('/api/my-ram',{cache:'no-store',headers:{'X-Safe-Read':'1'}});
+  if(!res.ok)throw Error();
+  const data=await res.json(),e=escapeHtml;
+  if(!box.isConnected)return;
+  const fmt=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+  box.innerHTML='<h2>'+e(data.user)+' · '+data.policies.length+' 项策略</h2><p>所属用户组　'+e(data.groups.join('、')||'—')+'</p><small>北京时间 '+e(fmt(data.time))+' · 仅显示当前凭证身份的绑定策略，不随模拟成员切换。最终可用权限还受资源策略、拒绝规则等影响。</small>'+
+   data.warnings.map(w=>'<p class="ram-warning">'+e(w)+'</p>').join('')+
+   '<input type="search" aria-label="筛选真实策略" placeholder="搜索策略、用户组、操作或资源"><div id="ram-list"></div>';
+  const list=box.querySelector('#ram-list'),search=box.querySelector('input');
+  function filter(){
+   const matches=data.policies.filter(p=>JSON.stringify(p).toLowerCase().includes(search.value.trim().toLowerCase()));
+   list.innerHTML=matches.map(p=>{
+    const sources=p.sources.map(s=>e(s.source)+' · '+e(s.scope)+(s.date?' · '+e(fmt(s.date)):'')).join('<br>');
+    return '<details class="branch"><summary><strong>'+e(p.name)+'</strong>　'+(p.type==='System'?'系统':'自定义')+'策略 '+e(p.version||'')+'<small>'+sources+'</small></summary><div class="branch-body"><p>'+e(p.description||'暂无描述')+'</p><pre>'+e(p.document?JSON.stringify(p.document,null,2):'策略正文不可用')+'</pre></div></details>';
+   }).join('')||'<p>没有匹配的策略</p>';
+  }
+  search.oninput=filter;filter();
+ }catch{
+  box.textContent='无法读取真实授权。请检查本机钥匙串、网络和 RAM 查询权限，或重新运行 ram_demo.py。';
+ }finally{refresh.disabled=false}
 }
 function access(){
  if(state.role==='developer')return developerAccess();
@@ -893,6 +930,10 @@ function render(){
   previousScroll.set(lane.dataset.deadlineLane,[track.scrollLeft,track.scrollTop]);
  }
  app.innerHTML=views[state.page]();
+ if(state.page==='access'&&location.origin==='http://127.0.0.1:8765'){
+  app.insertAdjacentHTML('afterbegin',livePanel());
+  loadLiveRam();
+ }
  for(const lane of app.querySelectorAll('[data-deadline-lane]')){
   const key=lane.dataset.deadlineLane,scroll=previousScroll.get(key);
   if(scroll&&!(dialog.open&&dialog.dataset.sourceLane===key))lane.querySelector('.deadline-lane-track').scrollTo(...scroll);

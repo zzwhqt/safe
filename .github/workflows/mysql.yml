@@ -1,0 +1,28 @@
+name: 数据库约束验证
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: safe_ci
+          MYSQL_ROOT_PASSWORD: ci-only-local
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 空库建表及业务约束回归
+        env:
+          DB_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          for file in db/mysql/schema.sql db/mysql/smoke.sql; do
+            docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' < "$file"
+          done

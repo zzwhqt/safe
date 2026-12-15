@@ -28,6 +28,8 @@ public class Ledger {
     final PasswordEncoder encoder;
     final UserDetailsService users;
     final TestRam test;
+    @org.springframework.beans.factory.annotation.Value("${safe.mysql:false}") boolean mysql;
+    boolean usesMySql(){return mysql;}
     Ledger(JdbcTemplate db,ObjectMapper mapper,PasswordEncoder encoder,UserDetailsService users,TestRam test){
         this.test=test;
         this.db=db;this.mapper=mapper;this.encoder=encoder;this.users=users;
@@ -152,7 +154,7 @@ public class Ledger {
             for(String family:List.of("personal","grants"))
                 result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).toList());
         }
-        var projects=db.query("select id,owner,spec from projects order by rowid",(rs,i)->{
+        var projects=db.query("select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
             ObjectNode record=parse(rs.getString("spec"));
             return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
         });
@@ -249,7 +251,7 @@ public class Ledger {
         check(action!=null&&data!=null&&data.toString().length()<=32000);
         String fp=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
              .digest((cmd.version()+":"+action+":"+data).getBytes(StandardCharsets.UTF_8)));
-        int inserted=db.update("insert or ignore into java_keys values(?,?,?)",actor,key.toString(),fp);
+        int inserted=db.update(mysql?"insert ignore into java_keys values(?,?,?)":"insert or ignore into java_keys values(?,?,?)",actor,key.toString(),fp);
         if(inserted==0){
             current(fp.equals(db.queryForObject("select fp from java_keys where actor=? and k=?",String.class,actor,key.toString())));
             return workspace(p);
@@ -301,13 +303,19 @@ public class Ledger {
                 case "grants"->{
                     allow(person>=0);fields(data,"operation content");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
+                    String content=text(data,"content",1000);
+                    for(var item:list("grants")){
+                        if(item.path("person").asInt()!=person||!item.path("status").asText().startsWith("待"))continue;
+                        if(test.enabled || (item.path("operation").equals(data.get("operation")) &&
+                                content.equals(item.path("content").asText())))
+                            throw new Problem(409,"申请 #"+item.path("id").asInt()+" 正在等待 CTO 审批，请勿重复提交。");
+                    }
                     if(test.enabled){
                         boolean exists=test.targets(db).containsKey(TestRam.IDS.get(person));
                         current(exists!=data.get("operation").asText().equals("create"));
-                        for(var item:list("grants"))current(item.path("person").asInt()!=person||!item.path("status").asText().startsWith("待"));
                     }
                     row.put("person",person).put("operation",data.get("operation").asText())
-                       .put("content",text(data,"content",1000)).put("requestedAt",System.currentTimeMillis()).put("status","待 CTO 审批");
+                       .put("content",content).put("requestedAt",System.currentTimeMillis()).put("status","待 CTO 审批");
                 }
             }
             if(test.enabled&&family.equals("oss"))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
@@ -472,7 +480,11 @@ public class Ledger {
         String id=UUID.randomUUID().toString();
         ObjectNode project=mapper.createObjectNode().put("createdAt",Instant.now().toString());
         project.set("spec",d);
-        current(db.update("insert or ignore into projects values(?,?,?,1,?)",id,name.toLowerCase(Locale.ROOT),actor,project.toString())==1);
+        try {
+            db.update("insert into projects values(?,?,?,1,?)",id,name.toLowerCase(Locale.ROOT),actor,project.toString());
+        } catch(org.springframework.dao.DuplicateKeyException duplicate){
+            throw new Problem(409,"项目名称已经存在");
+        }
         return project.put("id",id);
     }
 }

@@ -49,6 +49,22 @@ class WorkflowTest {
         mvc.perform(post("/api/login").header("Host",HOST).header("Origin","http://"+HOST).with(csrf())
            .param("username","wang").param("password",password("wang"))).andExpect(status().isNoContent());
     }
+    @Test void repeatedAccountRequest() throws Exception {
+        String request="""
+            {"operation":"change","content":"申请读取项目目录"}
+            """;
+        String id=key();
+        send("wang",0,"account",request,"",id,200);
+        send("wang",0,"account",request,"",id,200);
+        send("wang",1,"account",request,"",key(),409);
+        String reject="""
+            {"id":2,"approve":false,"note":"请补充用途"}
+            """;
+        send("cto",1,"accountReview",reject,password("cto"),key(),200);
+        send("cto",2,"accountReview",reject,password("cto"),key(),409);
+        send("wang",2,"account",request,"",key(),200);
+        assertEquals(2,db.queryForObject("select count(*) from java_requests where family='grants'",Integer.class));
+    }
     @Test void approvals() throws Exception {
         String id=key(),pw=password("cto");
         String roster="""

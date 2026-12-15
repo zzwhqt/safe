@@ -1,5 +1,12 @@
 name: 数据库约束验证
-on: [push, pull_request]
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main]
+concurrency:
+  group: mysql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -13,7 +20,7 @@ jobs:
           MYSQL_DATABASE: safe_ci
           MYSQL_ROOT_PASSWORD: ci-only-local
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-cmd="mysql -h 127.0.0.1 -uroot -pci-only-local safe_ci -e 'SELECT 1'"
           --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v4
@@ -26,3 +33,5 @@ jobs:
           for file in db/mysql/schema.sql db/mysql/smoke.sql; do
             docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' < "$file"
           done
+          docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -e "CREATE DATABASE safe_workspace CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"'
+          docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot safe_workspace' < db/mysql/workspace.sql

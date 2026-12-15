@@ -13,7 +13,7 @@ document.querySelector('form').onsubmit=async e=>{
   form.elements.password.value='';
   const response=await fetch('/api/login',{method:'POST',headers:{'X-CSRF-TOKEN':csrf.token},body:data});
   if(response.status===204)location.replace('/');
-  else message.textContent=response.status===429?'请稍后再试':'登录失败，请核对本机账号和密码';
- }catch{message.textContent='无法连接本机服务。'}
+  else message.textContent=response.status===429?'请稍后再试':'登录失败，请核对工作台账号和密码';
+ }catch{message.textContent='无法连接工作台服务。'}
  finally{button.disabled=false}
 };

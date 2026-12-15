@@ -57,7 +57,7 @@ final class Delivery {
                 i.withArray("entries").addObject().put("label",label).put("note",note).put("when",time());
             }
         }
-        l.db.update("insert or replace into preferences values(?,?)",user,p.toString());
+        l.db.update("replace into preferences values(?,?)",user,p.toString());
         return p.put("id",user);
     }
     static long stamp(String date){

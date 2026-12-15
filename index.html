@@ -289,7 +289,7 @@ const titles={'ceo-home':'交付工作台','developer-home':'我的工作台','p
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');
 const initialPage=location.hash.slice(1);
 const ramTest=!location.pathname.startsWith('/demo/')&&location.origin==='http://127.0.0.1:18780';
-const javaMode=ramTest||location.origin==='http://127.0.0.1:18779';
+const javaMode=ramTest||(!location.pathname.startsWith('/demo/')&&(location.protocol==='https:'||['http://127.0.0.1:18779','http://127.0.0.1:18781','http://127.0.0.1:18782'].includes(location.origin)));
 const requestedRole=new URLSearchParams(location.search).get('role');
 const requestedMember=new URLSearchParams(location.search).get('member');
 const state={developerAccount:requestedMember==='lin.xiao'?'lin.xiao':'zhao.yu',role:['cto','ceo','developer'].includes(requestedRole)?requestedRole:'cto',page:Object.hasOwn(titles,initialPage)?initialPage:'overview',person:0,project:0,period:'today',query:'',grants:[],rules:[]};
@@ -1689,7 +1689,10 @@ function openAccessDetail(id){
 
 function openAccountRequest(){
  if(state.role!=='developer')return;
- openDialog('提交账号或权限申请','<form class="rule" data-form="account-request"><label>申请类型<select name="operation" required><option value="">请选择申请类型</option>'+
+ const pending=state.grants.filter(g=>g.person===demoDeveloper().person&&g.status==='待 CTO 审批');
+ const notice=pending.map(g=>'<div class="row"><strong>申请 #'+escapeHtml(String(g.id))+' · '+escapeHtml(accountRequestTypes[g.operation])+'</strong><p class="request-note">'+escapeHtml(g.content)+'</p><small>等待 CTO 审批，请勿重复提交。</small></div>').join('');
+ if(ramTest&&pending.length)return openDialog('已有待审批申请',notice);
+ openDialog('提交账号或权限申请',notice+'<form class="rule" data-form="account-request"><label>申请类型<select name="operation" required><option value="">请选择申请类型</option>'+
   Object.entries(accountRequestTypes).filter(([k])=>!ramTest||(k==='create')===!currentCards().length).map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></label>'+
   '<label>申请内容<textarea name="content" rows="5" maxlength="1000" required placeholder="说明业务用途；已有账号的相关信息可写在这里。"></textarea></label>'+
   '<p class="form-result" role="status"></p><button class="primary">提交给 CTO</button></form>');
@@ -1699,6 +1702,10 @@ function submitAccountRequest(form,record){
  const content=record.content.trim();
  if(!Object.hasOwn(accountRequestTypes,record.operation)||!content){
   form.querySelector('.form-result').textContent='请选择申请类型，并填写申请内容。';return;
+ }
+ const duplicate=state.grants.find(g=>g.person===demoDeveloper().person&&g.status==='待 CTO 审批'&&g.operation===record.operation&&g.content.trim()===content);
+ if(duplicate){
+  form.querySelector('.form-result').textContent='申请 #'+duplicate.id+' 正在等待 CTO 审批，请勿重复提交。';return;
  }
  if(javaMode)return reviewBridge.send('account',{operation:record.operation,content},form);
  state.grants.push({id:state.grants.length+1,person:demoDeveloper().person,operation:record.operation,content,status:'待 CTO 审批',requestedAt:serverNow()});

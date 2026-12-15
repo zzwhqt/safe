@@ -107,7 +107,8 @@ final class ProjectRoles {
     void save(ObjectNode r,String actor,String action){
         r.put("updated",time());
         r.withArray("history").addObject().put("at",time()).put("actor",LOGIN.get(actor)).put("action",action).put("status",r.path("status").asText());
-        l.db.update("insert into java_requests values(?,?,?) on conflict(id) do update set data=excluded.data",
+        l.db.update(l.mysql?"insert into java_requests values(?,?,?) as incoming on duplicate key update data=incoming.data":
+            "insert into java_requests values(?,?,?) on conflict(id) do update set data=excluded.data",
             r.get("id").asInt(),FAMILY,r.toString());
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",actor,action,r.get("role").asText(),Instant.now().toString(),r.toString());
     }

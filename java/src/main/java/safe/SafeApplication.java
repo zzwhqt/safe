@@ -65,13 +65,13 @@ public class SafeApplication {
 
     private final AtomicInteger failures=new AtomicInteger();
     private volatile long lockedUntil;
-    @Bean SecurityFilterChain security(HttpSecurity http) throws Exception {
+    @Bean SecurityFilterChain security(HttpSecurity http,@Value("${safe.public-origin:}") String origin) throws Exception {
         http.addFilterBefore(new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
                     throws ServletException,java.io.IOException {
                 String host="127.0.0.1:"+req.getLocalPort();
                 if(!host.equals(req.getHeader("Host")) ||
-                  (!Set.of("GET","HEAD").contains(req.getMethod()) && !("http://"+host).equals(req.getHeader("Origin")))){
+                  (!Set.of("GET","HEAD").contains(req.getMethod()) && !(origin.isEmpty()?"http://"+host:origin).equals(req.getHeader("Origin")))){
                     res.sendError(403);return;
                 }
                 if(req.getContentLengthLong()>131072){res.sendError(413);return;}
@@ -106,11 +106,16 @@ public class SafeApplication {
     @Bean ApplicationRunner initialize(JdbcTemplate db, PasswordEncoder encoder, Ledger ledger, TestRam test,
                                         @Value("${safe.home}") String home){
         return args->{
+            if(ledger.usesMySql()){
+                if(test.enabled)throw new IllegalStateException("公网验收库禁止启用真实 RAM 控制");
+            }else{
             db.execute("CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,role TEXT,password TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,title TEXT UNIQUE,owner TEXT,version INTEGER,spec TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT, data TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT,action TEXT,target TEXT,at TEXT, snapshot TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_keys(actor TEXT,k TEXT,fp TEXT,PRIMARY KEY(actor,k))");
+            Delivery.init(db);
+            }
             if(db.queryForObject("SELECT count(*) FROM users",Integer.class)==0){
                 Path file=Path.of(home,"本机登录.txt");
                 Files.createFile(file,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
@@ -122,7 +127,6 @@ public class SafeApplication {
                     db.update("INSERT INTO users VALUES(?,?,?,?)",id,e.getValue(),role,encoder.encode(pass));
                 }
             }
-            Delivery.init(db);
             if(db.queryForObject("select count(*) from users where id='ceo'",Integer.class)==0){
                 String pass=UUID.randomUUID().toString();
                 Files.writeString(Path.of(home,"本机登录.txt"),"袁日正  ceo  ceo  "+pass+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);

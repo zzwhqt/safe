@@ -189,7 +189,7 @@ const reviewBridge=(()=>{
   control.querySelector('#signout').onclick=async()=>{
     await api('/api/logout',{method:'POST',headers:{'X-CSRF-TOKEN':csrf}});location.replace('/login.html');
   };
-  document.querySelector('aside .foot').innerHTML=ramTest?'<small>RAM 测试环境 · 独立台账</small>':'<small>Java 本机版 · 云端只读</small>';
+  document.querySelector('aside .foot').innerHTML=ramTest?'<small>RAM 测试环境 · 独立台账</small>':'<small>验收环境 · 云操作模拟</small>';
   if(data.role==='ceo')state.project=0;
   if(data.role==='developer')accounts.developer.label='开发成员 · '+data.name;
   if(ramTest)document.querySelector('aside .foot').innerHTML='<a href="/demo/" target="_blank" rel="noopener">查看原版示例</a>';

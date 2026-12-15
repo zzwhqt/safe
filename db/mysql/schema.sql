@@ -120,6 +120,7 @@ CREATE TABLE permission_projects (
   name VARCHAR(200) NOT NULL,
   delivery_id BIGINT UNIQUE COMMENT '普通权限项目为空，每个获批交付独立一个',
   archived_at DATETIME(6),
+  UNIQUE(id,delivery_id),
   FOREIGN KEY(delivery_id) REFERENCES deliveries(id)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
@@ -141,6 +142,7 @@ CREATE TABLE approvals (
   delivery_id BIGINT,
   revision INT UNSIGNED,
   requested JSON NOT NULL,
+  request_key VARBINARY(128) NOT NULL COMMENT '服务端规范化的申请目标及变更指纹，重试时保持一致',
   risk_report JSON,
   decision ENUM('PENDING','APPROVED','REJECTED','WITHDRAWN') NOT NULL DEFAULT 'PENDING',
   reviewer_id BIGINT,
@@ -148,6 +150,14 @@ CREATE TABLE approvals (
   reason TEXT,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   decided_at DATETIME(6),
+  pending_key VARBINARY(128) GENERATED ALWAYS AS (IF(decision='PENDING',request_key,NULL)) STORED,
+  pending_delivery BIGINT GENERATED ALWAYS AS (IF(kind='DELIVERY' AND decision='PENDING',delivery_id,NULL)) STORED,
+  UNIQUE(applicant_id,kind,pending_key),
+  UNIQUE(pending_delivery,revision),
+  UNIQUE(id,decision),
+  CHECK(OCTET_LENGTH(request_key)>0),
+  FOREIGN KEY(scope_id,delivery_id) REFERENCES permission_projects(id,delivery_id),
+  CHECK(kind<>'EXTENSION' OR scope_id IS NOT NULL),
   FOREIGN KEY(applicant_id) REFERENCES members(id),
   FOREIGN KEY(reviewer_id) REFERENCES members(id),
   FOREIGN KEY(scope_id) REFERENCES permission_projects(id),
@@ -200,7 +210,9 @@ CREATE TABLE principal_bindings (
     REFERENCES principals(id,member_id,cloud_uid,kind),
   CHECK((target_kind IN ('ROLE','CONSOLE_GROUP') AND account_kind='PERSON_CONSOLE')
      OR (target_kind='API_GROUP' AND account_kind='PERSON_API')),
-  FOREIGN KEY(approval_id) REFERENCES approvals(id)
+  approval_state ENUM('PENDING','APPROVED','REJECTED','WITHDRAWN') NOT NULL DEFAULT 'APPROVED',
+  CHECK(approval_state='APPROVED'),
+  FOREIGN KEY(approval_id,approval_state) REFERENCES approvals(id,decision)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE policy_grants (
@@ -215,7 +227,9 @@ CREATE TABLE policy_grants (
   revoked_at DATETIME(6),
   CHECK(expires_at IS NULL OR expires_at>valid_from),
   FOREIGN KEY(principal_id) REFERENCES principals(id),
-  FOREIGN KEY(approval_id) REFERENCES approvals(id),
+  approval_state ENUM('PENDING','APPROVED','REJECTED','WITHDRAWN') NOT NULL DEFAULT 'APPROVED',
+  CHECK(approval_state='APPROVED'),
+  FOREIGN KEY(approval_id,approval_state) REFERENCES approvals(id,decision),
   INDEX(principal_id,revoked_at,expires_at)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
@@ -245,7 +259,9 @@ CREATE TABLE cloud_jobs (
   attempts INT UNSIGNED NOT NULL DEFAULT 0,
   next_attempt DATETIME(6) NOT NULL,
   result_ref VARCHAR(255),
-  FOREIGN KEY(approval_id) REFERENCES approvals(id),
+  approval_state ENUM('PENDING','APPROVED','REJECTED','WITHDRAWN') NOT NULL DEFAULT 'APPROVED',
+  CHECK(approval_state='APPROVED'),
+  FOREIGN KEY(approval_id,approval_state) REFERENCES approvals(id,decision),
   INDEX(state,next_attempt)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 

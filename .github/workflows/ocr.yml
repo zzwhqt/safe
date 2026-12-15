@@ -5,13 +5,13 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions: {}
 concurrency:
-  group: ocr-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   review:
     name: Open Code Review
-    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.actor != 'dependabot[bot]'
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.event.pull_request.user.type == 'User' && !endsWith(github.actor, '[bot]')
     environment: 测试
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -30,7 +30,7 @@ jobs:
           set -eu
           test -n "$TOKEN" || { echo "::error::测试环境缺少 OCR_LLM_TOKEN"; exit 1; }
           test -n "$MODEL" || { echo "::error::测试环境缺少 OCR_LLM_MODEL"; exit 1; }
-          [[ "$ENDPOINT" == https://* ]] || { echo "::error::测试环境需配置 HTTPS OCR_LLM_URL"; exit 1; }
+          [[ "$ENDPOINT" == 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' ]] || { echo "::error::审查地址不在已确认的方舟接口范围内"; exit 1; }
       - name: 审查变更并发布中文意见
         id: ocr
         uses: alibaba/open-code-review@67f613e11083bd87d4382a7fecb8d349bb03d592

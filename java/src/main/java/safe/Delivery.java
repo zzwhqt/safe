@@ -99,7 +99,7 @@ final class Delivery {
         b.remove(List.of("authorization","receipt","stage","rejectionReason"));
         return exception;
     }
-    ObjectNode run(String proof){
+    ObjectNode run(String proof,String confirmation){
         if(Set.of("notices","rule","assign","investigation").contains(op))return preferences();
         String pid=text(d,"project",64);
         var p=l.db.query("select owner,spec from projects where id=?",(r,i)->l.parse(r.getString(2)).put("ownerId",r.getString(1)),pid)
@@ -221,6 +221,7 @@ final class Delivery {
                 }
                 default -> throw new Problem(422,"不支持的操作");
                 }
+                new ProjectRoles(l).delivery(b,op,user,proof,confirmation);
                 if(ext!=null&&!"传输中".equals(b.path("status").asText()))ext.put("status","已失效");
             }
             b.withArray("timeline").add(event(b,label,note));

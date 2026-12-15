@@ -124,6 +124,7 @@ public class Ledger {
         boolean cto=id.equals("cto");
         var result=new HashMap<String,Object>(session(p));
         result.put("version",version());
+        result.put("projectRoles",new ProjectRoles(this).visible(id));
         result.put("prefs",Delivery.prefs(this,id));
         if(test.enabled){
             result.put("sandbox",true);
@@ -256,8 +257,13 @@ public class Ledger {
         current(cmd.version()==version());
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("projectRole".equals(action)){
+            allow(reviewer||person>=0);
+            new ProjectRoles(this).command(actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
         if("flow".equals(action)){
-            ObjectNode snapshot=new Delivery(this,actor,data).run(cmd.proof());
+            ObjectNode snapshot=new Delivery(this,actor,data).run(cmd.proof(),confirmation);
             db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                     actor,data.get("op").asText(),snapshot.get("id").asText(),Instant.now().toString(),snapshot.toString());
             return workspace(p);
@@ -404,6 +410,7 @@ public class Ledger {
                 if(!approve)return;
                 if(r.has("previous"))current(latest(r.get("root").asInt()).get("id").equals(r.get("previous")));
                 if(r.path("membership").asBoolean()){
+                    new ProjectRoles(this).guard(r.get("root").asInt(),strings(r.get("ids")),null);
                     check(!d.has("rules"));
                     r.set("final",r.get("rules"));
                 }else r.set("final",rules(d.path("rules"),r.has("previous")));
@@ -432,6 +439,7 @@ public class Ledger {
                         var before=personalPolicies(account);
                         for(String policy:changes)check(before.contains(policy)==direction.equals("detach"));
                     }else if(operation.equals("close")){
+                        new ProjectRoles(this).guard(0,List.of(),account);
                         check(changes.isEmpty());
                         for(var item:list("oss"))
                             if(!item.path("personal").asBoolean()&&"已批准".equals(item.path("status").asText())

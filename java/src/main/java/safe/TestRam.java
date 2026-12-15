@@ -19,7 +19,7 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
-        GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
+        CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
     }
@@ -364,7 +364,8 @@ class TestRam {
         receipts.clear();
         writing=true;
         try{
-            if(family.equals("session"))prepare(ledger,row);
+            if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
+            else if(family.equals("session"))prepare(ledger,row);
             else if(family.equals("oss"))syncOss(ledger,row);
             else account(ledger,family,row);
             row.put("cloudOperator",operator).put("cloudAt",Instant.now().toString()).set("receipts",json.valueToTree(receipts));

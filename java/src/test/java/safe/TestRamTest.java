@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TestRamTest {
@@ -80,5 +81,39 @@ class TestRamTest {
         assertEquals("oss:GetObject",doc.at("/Statement/1/Action/0").asText());
         ((ObjectNode)rules.get(0)).put("path","*/");
         assertThrows(Ledger.Problem.class,()->t.document(rules));
+    }
+    @Test void consoleRoleIsBoundToOneMember() throws Exception {
+        var trace=new ArrayList<List<String>>();
+        var t=new TestRam(json,true,fake("123:user/ceshi").home.toString(),18780,false){
+            @Override Map<String,ObjectNode> targets(JdbcTemplate db){
+                return Map.of("ram-lin-xiao",json.createObjectNode().put("uid","001"));
+            }
+            @Override String checkUser(Ledger l,String id){
+                assertEquals("ram-lin-xiao",id);return "safe-lab-zhao";
+            }
+            @Override void write(Op op,String... args){
+                writes.add(op);trace.add(List.of(args));
+            }
+            @Override Set<String> names(Op op,String key,String value,String collection,String element){
+                return writes.contains(Op.DetachPolicyFromRole)?Set.of():Set.of("Custom/safe-project-9-test-access");
+            }
+            @Override Set<String> direct(String user){
+                return writes.contains(Op.DetachPolicyFromUser)?Set.of():Set.of("Custom/safe-project-9-test-switch");
+            }
+        };
+        t.operatorArn="acs:ram::123:user/ceshi";
+        var l=new Ledger(null,json,null,null,t);
+        var r=json.createObjectNode().put("role","safe-project-9-test").put("tag","project-9").put("target","ram-lin-xiao").put("until",1900000000000L);
+        r.putArray("permissions").add("view").add("create");
+        ProjectRoles.sync(t,l,r);
+        assertEquals("acs:ram::123:user/safe-lab-zhao",json.readTree(trace.get(0).get(3)).at("/Statement/0/Principal/RAM/0").asText());
+        var doc=json.readTree(trace.get(2).get(3)).at("/Statement/0");
+        assertEquals("sts:AssumeRole",doc.at("/Action/0").asText());
+        assertEquals("acs:ram::123:role/safe-project-9-test",doc.get("Resource").asText());
+        assertTrue(doc.at("/Condition/DateLessThan/acs:CurrentTime").isTextual());
+        assertEquals("safe-project-9-test-switch",trace.get(4).get(5));
+        r.put("revoke",true);ProjectRoles.sync(t,l,r);
+        assertEquals(TestRam.Op.DetachPolicyFromRole,writes.get(5));
+        assertEquals(TestRam.Op.DetachPolicyFromUser,writes.get(6));
     }
 }

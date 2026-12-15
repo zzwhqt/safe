@@ -644,7 +644,7 @@ function developerHome(){
 }
 function permissionReview(){
  return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+
- personalHistory()+ossHistory()+'<section class="panel section-space"><h2>其他账号申请</h2>'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。开发成员提交后，可以在这里处理。</p>')+'</section>';
+ (javaMode?reviewBridge.roleReview():'')+personalHistory()+ossHistory()+'<section class="panel section-space"><h2>其他账号申请</h2>'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。开发成员提交后，可以在这里处理。</p>')+'</section>';
 }
 function setDemoRoute(page){
  if(!allowedPage(page))page=accounts[state.role].home;
@@ -1331,7 +1331,7 @@ function openPermissionProject(id){
  openDialog(escapeHtml(r.name),'<div class="group-overview">'+
   '<section><h3>当前项目成员 · '+r.ids.length+'</h3><div class="roster-summary">'+roster+'</div></section>'+
   '<section><h3>共享权限</h3>'+(policySummary(r.final)||'<small>暂无共享权限</small>')+'</section>'+
-  timelineMarkup('操作时间线',projectPermissionEvents(r))+policyJSON(r.final)+'</div>',{wide:true});
+  (javaMode?reviewBridge.groupRoles(r):'')+timelineMarkup('操作时间线',projectPermissionEvents(r))+policyJSON(r.final)+'</div>',{wide:true});
 }
 function ossOpen(id){
  const r=myRequests().find(x=>x.id===id);
@@ -1502,6 +1502,7 @@ function rightsBoard(){
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
  const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',change)});
  const shared=currentProjects().map(r=>rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
+ if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{
   const status=activeBatchAuthorization(b)?'生效中':b.completion?'已完成':b.authorization.revoked?'已撤销':'未生效或已过期';
   const can=!cto&&canRequestAkExtension(b);
@@ -1838,7 +1839,7 @@ function approvalExpiry(project,option,now=serverNow()){
 function openDeliveryApproval(project){
  openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['项目截止时间',escapeHtml(formatDeadline(projectDeadline(project)))],['批次交付截止时间',escapeHtml(formatDeadline(project.due))],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['该交付修改次数',(project.manifest.version-1)+' 次'],['清单实际量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['内网 OSS 读取目录',deliveryTargetMarkup(deliverySourceAddress(project))],['甲方公网接收位置',deliveryTargetMarkup(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'">'+
- '<label>交付授权有效期<select class="date-range-control" name="hours"><option value="cycle" selected>至 '+escapeHtml(formatDeadline(project.due))+'</option><option value="completion">确认完成归还 AK（不设固定期限）</option><option value="1">1 小时</option><option value="2">2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
+ (javaMode?reviewBridge.approvalRole(project):'')+'<label>交付授权有效期<select class="date-range-control" name="hours"><option value="cycle" selected>至 '+escapeHtml(formatDeadline(project.due))+'</option><option value="completion">确认完成归还 AK（不设固定期限）</option><option value="1">1 小时</option><option value="2">2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
  '<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、从内网读取批准的 OSS 目录、打包并上传到已批准的客户目标。平台记录机器及流量用量。</p><p class="form-result" role="status"></p><button class="decision-approved-text">批准并签发交付会话</button></form>');
 }
 function approveDelivery(form,record){
@@ -2397,7 +2398,7 @@ function openDeliveryDetail(index,{replace=false}={}){
  openDialog(escapeHtml(p.title),'<div class="between"><span class="muted">'+escapeHtml(p.batch)+'</span>'+deliveryStatusLabel(p.status)+'</div>'+
  facts([['项目',escapeHtml(p.name)],['项目负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['项目截止时间',escapeHtml(formatDeadline(projectDeadline(p)))],['批次交付截止时间',deliveryDeadlineFact(p)],['内网 OSS 读取目录',deliveryTargetMarkup(deliverySourceAddress(p))],['甲方公网接收位置',deliveryTargetMarkup(p.target)]])+
  (p.status==='待审批'?'':batchQuantityProgress(p)+batchHourProgress(p))+completionRecord(p)+completionButton('delivery',index,p,getProject(p.projectId))+
- deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本批交付会话</h3>'+facts(transferAuthorizationFacts(p))+
+ (javaMode?reviewBridge.deliveryRole(p):'')+deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本批交付会话</h3>'+facts(transferAuthorizationFacts(p))+
   (credentials.canReveal?credentialGroup(credentials.fields,true)+'<p class="muted meta">验密后获取整组示例凭证。真实 STS 凭证可配置到阿里云 CLI 或 SDK，在批准范围内自行操作。</p>':'')+'</section>':'')+
  (p.authorization||p.sessionUsage||p.approvalEvidence?'<section class="row"><h3>交付监控</h3>'+deliverySessionStats(p)+'</section>':'')+
  deliveryActions(p),
@@ -2550,6 +2551,7 @@ function openAkExtensionForm(batch,review){
  openDialog(review?'审批 AK 延期':'申请延长 AK 有效期',context+(review?
   facts([['申请人',escapeHtml(request.actor)],['延长时限',request.hours+' 小时'],['申请理由',escapeHtml(request.reason)]])+
   '<form class="rule" data-form="ak-extension-review">'+batchField+'<label>审批意见<textarea name="note" maxlength="400" rows="3"></textarea></label>'+
+  (ramTest?'<label>批准角色延期时复验 CEO 密码<input name="password" type="password" autocomplete="current-password"></label>':'')+
   '<p class="form-result" role="status"></p><div class="actions"><button class="decision-approved-text" name="decision" value="approve">通过并延期</button>'+
   '<button class="decision-rejected-text" name="decision" value="reject">拒绝延期</button></div></form>':
   '<form class="rule" data-form="ak-extension-request">'+batchField+'<label>延长时限（小时）<input name="hours" type="number" min="1" step="1" required></label>'+

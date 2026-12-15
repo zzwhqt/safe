@@ -16,7 +16,7 @@ const reviewBridge=(()=>{
  function apply(data){
   if(identity&&identity!==data.id){location.reload();return}
   identity=data.id;version=data.version;
-  state.role=data.role;
+  state.role=data.role;state.projectRoles=data.projectRoles||[];
   state.developerAccount=data.role==='developer'?data.account:'zhao.yu';
   state.person=state.role==='developer'?demoDeveloper().person:state.person;
   ossRequests.splice(0,ossRequests.length,...(data.oss||[]));
@@ -84,12 +84,15 @@ const reviewBridge=(()=>{
   const {password,exceptionPassword,...fields}=record;
   const data={...fields,op,project,batch:op==='new-delivery'?undefined:b?.batch,manifest:record.sourceVersion||record.manifest};
   const proof=password||exceptionPassword;
+  const liveRole=ramTest&&(op==='delivery-approval'||roleBy(b?.roleId)?.arn&&
+    (op==='ak-extension-review'&&record.decision==='approve'||['stop-delivery','completion'].includes(op)));
+  if(liveRole&&!confirm('本次操作会同步创建、更新或撤销阿里云测试账号中的交付角色。确认继续？'))return;
   if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
   busy=true;
   const source=dialogView;
   try{
    const response=await api('/api/workspace/commands',{method:'POST',headers:{'Content-Type':'application/json',
-    'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action:'flow',data,proof})});
+    ...(liveRole?{'X-Confirm-Cloud':'test-ram'}:{}),'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action:'flow',data,proof})});
    if(op==='notices'){version=response.version;return}
    apply(response);
    if(dialogView===source)closeDialog();
@@ -146,13 +149,13 @@ const reviewBridge=(()=>{
   if(field)field.value='';
   const cloud=ramTest&&field&&data.approve!==false;
   if(cloud){
-   if(!state.connected){
+   if(!state.connected&&action!=='projectRole'){
     busy=false;
     form.querySelector('.form-result').textContent=state.cloudState;
     return;
    }
    const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
-   const target=data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
+   const target=accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
    if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+'\n请确认表单里的策略和成员范围。')){busy=false;return}
   }
   const buttons=[...form.querySelectorAll('button')].filter(x=>!x.disabled);
@@ -169,7 +172,7 @@ const reviewBridge=(()=>{
     const saved=data.name&&memberProjects.find(x=>x.stored&&x.name===data.name);
     if(saved&&unchanged)openProjectDetail(saved.id);
    }else render();
-   notify(cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
+   notify(action==='projectRole'?'项目角色记录已更新，请查看状态':cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
   }catch(err){
    const area=form.querySelector('.form-result');
    if(area&&form.isConnected)area.textContent=err.message;
@@ -250,6 +253,77 @@ const reviewBridge=(()=>{
   if(button)sessionDialog(button);
  });
 
- return {flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ const roleOptions={view:'查看实例和监控',create:'创建实例',operate:'启动、停止与重启',release:'释放实例',image:'制作镜像',scale:'查看、启停及修改伸缩组'};
+ const roleList=()=>state.projectRoles||[];
+ const roleBy=id=>roleList().find(r=>r.id===Number(id));
+ function roleMember(r){
+  const a=accountById(r.target);
+  return (people[a?.person]?.name||'待绑定')+' · '+(r.username||a?.name||'未绑定');
+ }
+ function roleRows(rows){
+  return rows.map(r=>'<button class="oss-record" data-role-info="'+r.id+'"><span><strong>'+escapeHtml(r.project)+'</strong><small>'+escapeHtml(roleMember(r))+' · '+escapeHtml(r.batch||r.tag)+'</small></span>'+chip(escapeHtml(r.status),r.status==='已生效'?'good':'')+'</button>').join('');
+ }
+ function roleReview(){
+  const rows=roleList().slice().sort((a,b)=>Number(b.status.startsWith('待'))-Number(a.status.startsWith('待')));
+  return '<section class="panel section-space"><h2>项目角色</h2>'+(roleRows(rows)||'<p class="muted">暂无角色申请</p>')+'</section>';
+ }
+ function groupRoles(group){
+  const rows=roleList().filter(r=>r.root===group.root);
+  return '<section><div class="head"><h3>项目角色</h3>'+((state.role==='cto'||ownsGroup(group))?'<button class="secondary" data-role-new="'+group.id+'">创建角色</button>':'')+'</div>'+
+   (roleRows(rows)||'<small>可为指定成员单独设置工作台权限。</small>')+'</section>';
+ }
+ function deliveryCards(){
+  return roleList().filter(r=>r.batch&&accountById(r.target)?.person===audience()&&!['已撤销','已驳回'].includes(r.status))
+   .map(r=>rightsCard('RAM','blue',r.project,r.batch+' · '+r.status,'data-role-info="'+r.id+'"','data-role-info="'+r.id+'"','查看角色'));
+ }
+ function deliveryRole(b){
+  const r=roleBy(b.roleId);
+  return r?'<section class="row"><h3>交付工作台角色</h3>'+roleRows([r])+'</section>':'';
+ }
+ function roleProof(){return '<label>复验工作台密码<input type="password" data-proof required autocomplete="current-password" maxlength="128"></label>'}
+ function roleDialog(g,r){
+  const cto=state.role==='cto',pending=r?.status==='待审批',edit=!r||cto&&pending;
+  const tag=r?.tag||'project-'+g.root;
+  const action=!r?'request':pending?'approve':['待连接','待绑定账号'].includes(r.status)?'retry':'revoke';
+  const buttons=!r?'<button class="primary">'+(cto?'创建并下发':'提交给 CTO')+'</button>':!cto||['已撤销','已驳回'].includes(r.status)?'':
+    pending?'<label>驳回原因<textarea name="note" maxlength="400"></textarea></label><div class="actions"><button class="primary" value="approve">批准并创建</button><button class="secondary oss-reject" value="reject">驳回</button></div>':
+    '<div class="actions">'+(action==='retry'?'<button class="primary" value="retry">重新下发</button>':'')+'<button class="secondary oss-reject" value="revoke">撤销角色授权</button></div>';
+  const target=r?'':'<label>指定项目成员<select name="target">'+g.ids.map(id=>'<option value="'+id+'">'+escapeHtml(roleMember({target:id}))+'</option>').join('')+'</select></label>';
+  const info=r?facts([['成员账号',escapeHtml(roleMember(r))],['状态',escapeHtml(r.status)],['角色名称',escapeHtml(r.role)],['审批人',escapeHtml(r.by||'待审批')],['有效期',r.until?timelineTimeFormat.format(r.until):r.batch?'至停传或完成':'至撤销'],['申请原因',escapeHtml(r.purpose||'交付审批自动配置')]])+
+    (r.note?'<p>'+escapeHtml(r.note)+'</p>':'')+
+    (r.arn?'<p class="mono">'+escapeHtml(r.arn)+'</p>':''):'';
+  const rights=edit?Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join(''):'<p>'+r.permissions.map(key=>roleOptions[key]).join('、')+'</p>';
+  openDialog(r?'项目角色详情':'创建项目角色','<h3>'+escapeHtml(r?.project||g.name)+'</h3>'+info+
+   '<p class="muted">资源标签　<code>SafeProject = '+escapeHtml(tag)+'</code></p>'+
+   '<p class="muted">登录阿里云控制台后从头像菜单切换身份，按角色名称选择。创建实例时必须填写上述标签。角色不会自动标记已有资源。</p>'+
+   '<form class="rule" data-form="project-role">'+target+'<h3>角色权限</h3>'+rights+
+   (r?'<details class="branch"><summary>策略 JSON</summary><pre class="access-json">'+escapeHtml(JSON.stringify(r.policy,null,2))+'</pre></details>'+
+    '<details class="branch"><summary>操作记录</summary>'+r.history.map(h=>'<p>'+escapeHtml(h.at+' · '+h.actor+' · '+h.action+' · '+h.status)+'</p>').join('')+'</details>':
+   '<label>用途说明<textarea required maxlength="400" name="purpose"></textarea></label>'+dateTimeField('until','有效期至（可选，留空至撤销）'))+
+   (buttons&&cto?roleProof():'')+'<p class="form-result" role="alert"></p>'+buttons+'</form>',{wide:true});
+  const f=dialog.querySelector('form');
+  if(f.elements.until)f.elements.until.required=false;
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   if(!buttons)return;
+   const fd=new FormData(f),operation=e.submitter?.value||action,permissions=fd.getAll('right');
+   const fail=msg=>f.querySelector('.form-result').textContent=msg;
+   if(operation==='reject'&&!fd.get('note')?.trim())return fail('请填写驳回原因');
+   if(['approve','request'].includes(operation)&&!permissions.length)return fail('请选择角色权限');
+   send('projectRole',{operation,id:r?.id,root:g?.root,target:r?.target||fd.get('target'),purpose:fd.get('purpose'),until:fd.get('until'),permissions,note:fd.get('note'),approve:operation!=='reject'},f);
+  };
+ }
+ document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-role-new],[data-role-info]');
+  if(!b)return;
+  const g=currentProjects().find(x=>x.id===Number(b.dataset.roleNew)),r=roleBy(b.dataset.roleInfo);
+  if(g||r)roleDialog(g,r);
+ });
+ function approvalRole(b){
+  return '<section class="rule"><h3>自动创建交付角色</h3><p>'+escapeHtml(b.sender)+' · SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+'</p><p>'+Object.values(roleOptions).join('、')+'</p><small>测试环境将实际配置 RAM 角色。没有绑定账号或未连接时保留为待下发。交付 AK 和传输仍为模拟。</small></section>'+
+   (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
+ }
+
+ return {groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

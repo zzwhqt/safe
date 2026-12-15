@@ -96,18 +96,47 @@ class WorkflowTest {
         String approve=common+"delivery-approval\",\"hours\":\"4\"}";
         send(sender,2,"flow",approve,"",key(),403);
         send("ceo",2,"flow",approve,"",key(),200);
-        send(owner,3,"flow",common+"delete-project\"}","",key(),409);
-        send(sender,3,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
-        send("ceo",4,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),200);
-        send(sender,5,"flow",common+"progress\",\"gb\":\"5\",\"sent\":\"12\"}","",key(),200);
-        send(owner,6,"flow",common+"complete-project\"}",password(owner),key(),409);
-        send(sender,6,"flow",common+"completion\"}",password(sender),key(),422);
-        send(sender,6,"flow",common+"completion\",\"reason\":\"客户已验收\"}",password(sender),key(),200);
-        send(owner,7,"flow",common+"complete-project\"}",password(owner),key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
+             .andExpect(jsonPath("$.projectRoles[0].tag").value("delivery-req-2"))
+             .andExpect(jsonPath("$.projectRoles[0].target").value("ram-lin-xiao"))
+             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[1].Condition.StringEquals['acs:RequestTag/SafeProject']").value("delivery-req-2"));
+        send(owner,4,"flow",common+"delete-project\"}","",key(),409);
+        send(sender,4,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
+        send("ceo",5,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),200);
+        send(sender,7,"flow",common+"progress\",\"gb\":\"5\",\"sent\":\"12\"}","",key(),200);
+        send(owner,8,"flow",common+"complete-project\"}",password(owner),key(),409);
+        send(sender,8,"flow",common+"completion\"}",password(sender),key(),422);
+        send(sender,8,"flow",common+"completion\",\"reason\":\"客户已验收\"}",password(sender),key(),200);
+        send(owner,10,"flow",common+"complete-project\"}",password(owner),key(),200);
+        mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
+                .andExpect(jsonPath("$.projectRoles[0].status").value("已撤销"))
                 .andExpect(jsonPath("$.projects[0].deliveries[0].completion.metrics.sentBytes").value(5000000000L))
                 .andExpect(jsonPath("$.projects[0].deliveries[0].status").value("已完成"))
                 .andExpect(jsonPath("$.projects[0].completion.label").value("确认项目完成"));
+    }
+    @Test void projectRoleReview() throws Exception {
+        String request="""
+         {"operation":"request","root":1,"target":"ram-lin-xiao","purpose":"监控项目","permissions":["view","operate"]}
+         """;
+        send("zhao",0,"projectRole",request,"",key(),403);
+        send("wang",0,"projectRole",request.replace("ram-lin-xiao","ram-zhou-ming"),"",key(),422);
+        send("wang",0,"projectRole",request.replace("operate","admin"),"",key(),422);
+        String once=key();
+        send("wang",0,"projectRole",request,"",once,200);
+        send("wang",0,"projectRole",request,"",once,200);
+        send("wang",1,"projectRole",request,"",key(),409);
+        String approve="{\"operation\":\"approve\",\"id\":2,\"permissions\":[\"view\"]}";
+        send("wang",1,"projectRole",approve,"",key(),403);
+        send("cto",1,"projectRole",approve,password("cto"),key(),200);
+        mvc.perform(get("/api/workspace").header("Host",HOST).with(user("zhao")))
+           .andExpect(jsonPath("$.projectRoles[0].permissions.length()").value(1))
+           .andExpect(jsonPath("$.projectRoles[0].requested.length()").value(2))
+           .andExpect(jsonPath("$.projectRoles[0].policy.Statement[0].Condition.StringEquals['acs:ResourceTag/SafeProject']").value("project-1"));
+        mvc.perform(get("/api/workspace").header("Host",HOST).with(user("zhou")))
+           .andExpect(jsonPath("$.projectRoles").isEmpty());
+        send("cto",2,"projectRole","{\"operation\":\"revoke\",\"id\":2}",password("cto"),key(),200);
+        send("wang",3,"projectRole",request,"",key(),200);
+        send("cto",4,"projectRole","{\"operation\":\"reject\",\"id\":3,\"note\":\"重复\"}",password("cto"),key(),200);
     }
     @Test void encryptedLogin() throws Exception {
         byte[] nonce=ConsoleLogin.random(12);

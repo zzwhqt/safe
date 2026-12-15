@@ -37,7 +37,8 @@ class TestRamTest {
                         policies.forEach(p->items.addObject().put("PolicyType",p.startsWith("Custom/")?"Custom":"System").put("PolicyName",p.replaceFirst("^Custom/","")));
                     }
                     case AttachPolicyToUser -> {writes.add(op);policies.add((args[3].equals("Custom")?"Custom/":"")+args[5]);}
-                    case DetachPolicyFromUser -> {writes.add(op);policies.remove(args[5]);}
+                    case CreatePolicy -> {writes.add(op);assertTrue(args[3].contains("ecs:DescribeInstances"));}
+                    case DetachPolicyFromUser -> {writes.add(op);policies.remove((args[3].equals("Custom")?"Custom/":"")+args[5]);}
                     case AssumeRole -> {
                         assertEquals("acs:ram::123:role/safe-lab-sts-a",args[1]);
                         assertEquals("900",args[5]);
@@ -77,6 +78,30 @@ class TestRamTest {
         ram.attachProgramPolicies(name,both);
         assertEquals(both,policies);
         assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies(name,both));
+    }
+    @Test void mixedDocumentReplacesOnlyOwnedPolicies() throws Exception {
+        var ram=fake("123:user/ceshi");
+        ram.writing=true;
+        var doc=json.readTree("""
+            {"Version":"1","Statement":[
+             {"Effect":"Allow","Action":"ecs:DescribeInstances","Resource":"*"},
+             {"Effect":"Allow","Action":["oss:GetObject"],"Resource":["acs:oss:*:*:sample/input/*"]}]}
+            """);
+        PolicyDraft.validate(doc,false);
+        var row=json.createObjectNode().put("id",91);
+        row.set("approvedDocument",doc);
+        policies.addAll(Set.of("Custom/project","AliyunOSSFullAccess"));
+        ram.replaceDocument("safe-lab-member",Set.of("AliyunOSSFullAccess"),row,false);
+        assertEquals(Set.of("Custom/project","Custom/safe-lab-json-91"),policies);
+        assertThrows(Ledger.Problem.class,()->ram.replaceDocument("safe-lab-api-2",Set.of(),row,true));
+        policies.clear();
+        ram.replaceDocument("safe-lab-api-2",Set.of(),row,true);
+        row.put("id",92);
+        ram.replaceDocument("safe-lab-api-2",Set.of("Custom/safe-lab-json-91"),row,true);
+        assertEquals(Set.of("Custom/safe-lab-json-92"),policies);
+        assertFalse(writes.contains(TestRam.Op.CreateAccessKey));
+        ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
     }
     @Test void identityAndLimits() throws Exception {
         assertThrows(Ledger.Problem.class,()->fake("999:user/admin").verifyOperator());

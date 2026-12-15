@@ -13,22 +13,41 @@ final class ProgramKeys {
     static List<ObjectNode> visible(Ledger l,String actor){
         return l.list("program").stream().filter(r->actor.equals("cto")||r.path("applicant").asText().equals(actor)).toList();
     }
+    static ObjectNode active(Ledger l,int id,String actor){
+        var base=l.find("program",id);
+        allow(actor.equals(base.path("applicant").asText())&&!base.has("targetKey"));
+        current("Active".equals(base.path("keyState").asText()));
+        if(base.path("root").asInt()>0)owned(l,base.get("root").asInt(),actor);
+        return base;
+    }
+    static ObjectNode latest(Ledger l,ObjectNode base){
+        return l.list("program").stream().filter(x->x.path("targetKey").asInt()==base.get("id").asInt()
+                &&x.has("bindings")).findFirst().orElse(base);
+    }
     static void command(Ledger l,String actor,ObjectNode d,String proof,String confirm){
         String action=text(d,"operation",20);
         ObjectNode row;
         if(action.equals("request")){
             allow(PEOPLE.contains(actor));
             String purpose=text(d,"reason",500);
-            int root=d.path("root").asInt();
+            var base=d.has("targetKey")?active(l,d.path("targetKey").asInt(),actor):null;
+            int root=base==null?d.path("root").asInt():base.path("root").asInt();
             check(root>=0);
             if(root>0)owned(l,root,actor);
-            for(var r:visible(l,actor))current(r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText()));
+            for(var r:visible(l,actor))current(r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText())
+                ||r.path("targetKey").asInt()!=d.path("targetKey").asInt());
             var requested=strings(d.path("requestedPolicies"));
-            check(!requested.isEmpty());
             l.test.validateConsole(requested);
             int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
             row=l.mapper.createObjectNode().put("id",id).put("applicant",actor).put("purpose",purpose)
                 .put("status","待审批").put("created",time()).put("root",root).put("name","safe-lab-api-"+id);
+            if(base!=null){
+                var last=latest(l,base);
+                row.put("targetKey",base.get("id").asInt()).put("name",base.get("name").asText())
+                    .put("masked",base.get("masked").asText()).put("previousGrant",last.get("id").asInt());
+                row.set("before",last.has("bindings")?last.get("bindings"):last.get("policies"));
+            }
+            PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
             row.set("requestedPolicies",d.get("requestedPolicies"));
             if(root>0)row.put("project",l.latest(root).path("name").asText());
             l.db.update("insert into java_requests values(?,?,?)",id,"program",row.toString());
@@ -47,7 +66,7 @@ final class ProgramKeys {
                         current(row.path("status").asText().equals("待审批"));
                         if(root>0)owned(l,root,row.get("applicant").asText());
                         var policies=strings(d.path("policies"));
-                        check(!policies.isEmpty());
+                        PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
                         l.test.validateConsole(policies);
                         row.set("policies",d.get("policies"));
                     }
@@ -81,6 +100,17 @@ final class ProgramKeys {
     static void execute(TestRam ram,Ledger l,ObjectNode row){
         String name=row.get("name").asText(),owner=row.get("applicant").asText();
         int id=row.get("id").asInt(),root=row.path("root").asInt();
+        if(row.has("targetKey")){
+            int target=row.get("targetKey").asInt();
+            var base=active(l,target,owner);
+            current(latest(l,base).path("id").asInt()==row.path("previousGrant").asInt());
+            current(name.equals("safe-lab-api-"+target));
+            var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",target);
+            current("Active".equals(rec.get("state"))&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
+            current("Active".equals(status(ram,name,decrypt(l,rec).path("AccessKeyId").asText())));
+            ram.replaceDocument(name,new TreeSet<>(strings(row.path("before"))),row,true);
+            return;
+        }
         require(name.equals("safe-lab-api-"+id),"程序身份不匹配");
         if(row.get("operation").asText().equals("approve")){
             Long scope=root==0?null:owned(l,root,owner);
@@ -89,7 +119,7 @@ final class ProgramKeys {
             ram.write(CreateUser,"UserName",name);
             String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
             require(!uid.isBlank(),"未取得云用户编号");
-            ram.attachProgramPolicies(name,policies);
+            ram.replaceDocument(name,Set.of(),row,true);
             var key=ram.call(CreateAccessKey,"UserName",name).path("AccessKey");
             String kid=key.path("AccessKeyId").asText();
             require(kid.length()>8&&!key.path("AccessKeySecret").asText().isBlank()&&status(ram,name,kid).equals("Active"),"密钥回读不一致");

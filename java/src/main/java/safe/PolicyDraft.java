@@ -1,0 +1,40 @@
+package safe;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static safe.Ledger.*;
+
+final class PolicyDraft {
+    static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty){
+        var doc=input.path("document");
+        validate(doc,empty);
+        row.set(approved?"approvedDocument":"requestedDocument",doc.deepCopy());
+    }
+    static void validate(JsonNode doc,boolean empty){
+        fields(doc,"Version Statement");
+        if(!"1".equals(doc.path("Version").textValue())||!doc.path("Statement").isArray()
+                ||(!empty&&doc.path("Statement").isEmpty()))
+            throw new Problem(422,"请提供 Version 为字符串 1 的策略及有效 Statement 列表");
+        if(doc.toString().getBytes(UTF_8).length>6144)throw new Problem(422,"策略超出 6144 字节，请缩小范围");
+        for(var s:doc.path("Statement")){
+            fields(s,"Effect Action Resource Condition");
+            check(java.util.Set.of("Allow","Deny").contains(s.path("Effect").asText()));
+            values(s.path("Action"));values(s.path("Resource"));
+            if(s.has("Condition")){
+                var conditions=s.get("Condition");
+                check(conditions.isObject()&&!conditions.isEmpty());
+                for(var group:conditions){
+                    check(group.isObject()&&!group.isEmpty());
+                    group.forEach(PolicyDraft::values);
+                }
+            }
+        }
+    }
+    static void values(JsonNode n){
+        if(n.isArray()){
+            check(!n.isEmpty());
+            for(var v:n)check(v.isTextual()&&!v.textValue().isBlank());
+        }else check(n.isTextual()&&!n.textValue().isBlank());
+    }
+}

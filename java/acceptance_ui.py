@@ -52,13 +52,16 @@ with sync_playwright() as playwright:
                             ak.locator("input[type=search]").fill(name)
                             ak.locator(f'[data-pick="{name}"]').check()
                         assert ak.locator("[name=policy]").count()==2
+                        ak.locator(".primary:enabled").wait_for()
+                        doc=ak.locator("[data-document]").input_value().lower()
+                        assert "oss:" in doc and "ecs:" in doc
                     page.keyboard.press("Escape")
                     if page.locator('[data-personal-edit]').count():
                         page.locator('[data-personal-edit]').first.click()
                         picker=page.locator('#ram-change [data-add]')
                     elif not any(g['status']=='待 CTO 审批' for g in result.value.json()['grants']):
                         page.locator('[data-action="grant"]').click()
-                        page.locator("#ram-create .primary:enabled").wait_for()
+                        page.locator("#ram-create [data-document]").wait_for()
                         picker=page.locator('#ram-create .catalog-picker')
                     else:
                         picker=None

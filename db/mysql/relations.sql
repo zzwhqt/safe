@@ -56,11 +56,19 @@ BEGIN
     CALL sync_console(who,(SELECT uid FROM test_targets WHERE id=who),(SELECT policies FROM test_targets WHERE id=who));
   END IF;
   IF aid IS NOT NULL AND NEW.family='program' AND item->>'$.operation'='approve' THEN
-    SELECT p.id INTO pid FROM principals p JOIN program_secrets k ON k.uid=p.external_id WHERE k.request_id=NEW.id;
+    SELECT p.id INTO pid FROM principals p JOIN program_secrets k ON k.uid=p.external_id
+      WHERE k.request_id=COALESCE(CAST(item->>'$.targetKey' AS UNSIGNED),NEW.id);
+    IF item->>'$.targetKey' IS NOT NULL THEN
+      UPDATE policy_grants SET revoked_at=UTC_TIMESTAMP(6) WHERE principal_id=pid AND revoked_at IS NULL
+        AND policy_version IN ('System','DirectCustom');
+    END IF;
     INSERT INTO policy_grants(principal_id,approval_id,policy_name,policy_version,document,valid_from)
       SELECT pid,aid,n,IF(n LIKE 'Custom/%','DirectCustom','System'),
         JSON_OBJECT('PolicyName',IF(n LIKE 'Custom/%',SUBSTRING(n,8),n),'PolicyType',IF(n LIKE 'Custom/%','Custom','System')),UTC_TIMESTAMP(6)
-      FROM JSON_TABLE(item,'$.policies[*]' COLUMNS(n VARCHAR(200) PATH '$')) pol;
+      FROM JSON_TABLE(COALESCE(item->'$.bindings',item->'$.policies'),'$[*]' COLUMNS(n VARCHAR(200) PATH '$')) pol;
+  END IF;
+  IF aid IS NOT NULL AND item->'$.approvedDocument' IS NOT NULL THEN
+    UPDATE policy_grants SET document=item->'$.approvedDocument' WHERE approval_id=aid AND policy_version='DirectCustom';
   END IF;
 END//
 CREATE PROCEDURE normalize_group(IN rid INT,IN item JSON)

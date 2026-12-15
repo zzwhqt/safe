@@ -198,6 +198,11 @@ public class Ledger {
     @Transactional(readOnly=true)
     JsonNode policyDocument(Principal p,@RequestParam String key) throws java.io.IOException{
         allow(test.enabled&&(p.getName().equals("cto")||PEOPLE.contains(p.getName())));
+        if(key.startsWith("Custom/safe-lab-json-")&&!p.getName().equals("cto")){
+            String account=TestRam.IDS.get(PEOPLE.indexOf(p.getName()));
+            var target=test.targets(db).get(account);
+            allow(target!=null&&strings(target.path("policies")).contains(key));
+        }
         var policy=test.catalog(false).get(key);
         check(policy!=null&&!policy.version().isBlank());
         var doc=test.call(TestRam.Op.GetPolicyVersion,"PolicyType",policy.type(),"PolicyName",policy.name(),
@@ -217,7 +222,7 @@ public class Ledger {
         allow(test.enabled&&(actor.equals("cto")||PEOPLE.contains(actor)));
         var result=new HashMap<String,Object>();
         var catalog=test.catalog(refresh);
-        result.put("catalog",catalog.values());
+        result.put("catalog",catalog.values().stream().filter(v->!v.key().startsWith("Custom/safe-lab-json-")).toList());
         var available=catalog.values().stream().filter(x->!x.managed()).map(TestRam.Policy::key).toList();
         result.put("available",available);
         if(account.isEmpty())return result;
@@ -230,7 +235,7 @@ public class Ledger {
             test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
         var actual=test.direct(name);
         var local=strings(target.get("policies"));
-        var attached=available.stream().filter(key->actual.contains(TestRam.binding(key))&&local.contains(key)).toList();
+        var attached=local.stream().filter(key->actual.contains(TestRam.binding(key))).sorted().toList();
         result.put("attached",attached);
         result.put("other",actual.stream().filter(item->attached.stream().noneMatch(key->item.equals(TestRam.binding(key)))).sorted().toList());
         result.put("available",available.stream().filter(key->attached.contains(key)||!actual.contains(TestRam.binding(key))).toList());
@@ -480,10 +485,10 @@ public class Ledger {
                 case "oss"->submitOss(actor,data,row,action.equals("roster"));
                 case "personal"->submitPersonal(actor,data,row);
                 case "grants"->{
-                    allow(person>=0);fields(data,"operation content requestedPolicies");
+                    allow(person>=0);fields(data,"operation content requestedPolicies document");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
                     if(test.enabled&&"create".equals(data.path("operation").asText()))
-                        check(data.path("requestedPolicies").isArray()&&!data.path("requestedPolicies").isEmpty());
+                        PolicyDraft.save(data,row,false,false);
                     if(data.has("requestedPolicies")){
                         check("create".equals(data.path("operation").asText()));
                         var requested=strings(data.path("requestedPolicies"));
@@ -509,6 +514,13 @@ public class Ledger {
             if(test.enabled&&family.equals("oss"))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
             test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
+            if(live()&&family.equals("personal")&&row.has("approvedDocument")){
+                String account=row.path("account").asText();
+                var t=test.targets(db).get(account);
+                db.update("call sync_console(?,?,?)",account,t.path("uid").asText(),t.get("policies").toString());
+                db.update("update policy_grants g join approvals a on g.approval_id=a.id set g.document=? where a.request_id=? and g.policy_version='DirectCustom'",
+                    row.get("approvedDocument").toString(),next);
+            }
         }
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                 actor,action,row.get("id").asText(),Instant.now().toString(),row.toString());
@@ -579,7 +591,7 @@ public class Ledger {
         };
     }
     void submitPersonal(String actor,ObjectNode d,ObjectNode r){
-        fields(d,"account policies reason");
+        fields(d,"account policies reason document");
         String id=text(d,"account",80);
         int person="autodl-zhao-yu".equals(id)?1:RAM.getOrDefault(id,-1);
         allow(person>=0&&(actor.equals("cto")||person==PEOPLE.indexOf(actor)));
@@ -596,7 +608,10 @@ public class Ledger {
                 current(before.contains(policy)||!actual.contains(TestRam.binding(policy)));
             r.put("ramName",name).put("targetUid",t.path("uid").asText());
         }
-        check(!new HashSet<>(before).equals(new HashSet<>(strings(d.get("policies")))));
+        if(test.enabled){
+            PolicyDraft.save(d,r,false,!before.isEmpty());
+            if(actor.equals("cto"))PolicyDraft.save(d,r,true,!before.isEmpty());
+        }else check(!new HashSet<>(before).equals(new HashSet<>(strings(d.get("policies")))));
         for(var x:list("personal"))current(!id.equals(x.path("account").asText())||!"待审批".equals(x.path("status").asText()));
         r.put("account",id).put("title",id).put("actor",NAMES.get(actor)).put("person",person)
                 .put("reason",text(d,"reason",500)).set("requested",d.get("policies"));
@@ -605,7 +620,7 @@ public class Ledger {
                 .put("status","已批准").set("final",r.get("requested"));
     }
     void decide(String family,ObjectNode r,ObjectNode d){
-        fields(d,"id approve note rules policies account direction newName");
+        fields(d,"id approve note rules policies account direction newName document");
         check(d.path("approve").isBoolean());
         boolean approve=d.get("approve").asBoolean();
         String note=d.path("note").asText("").strip();
@@ -628,6 +643,7 @@ public class Ledger {
                 if(test.enabled&&r.has("targetUid"))current(r.path("targetUid").equals(test.targets(db).getOrDefault(account,mapper.createObjectNode()).path("uid")));
                 checkPolicies(account,d.path("policies"));
                 current(personalPolicies(account).equals(strings(r.get("before"))));
+                if(test.enabled)PolicyDraft.save(d,r,true,true);
                 r.set("final",d.get("policies"));
             }
             case "grants"->{
@@ -635,6 +651,7 @@ public class Ledger {
                 decision.putArray("policies");
                 if(approve){
                     String operation=r.get("operation").asText();
+                    if(test.enabled&&operation.equals("create"))PolicyDraft.save(d,r,true,false);
                     String account=text(d,operation.equals("create")?"newName":"account",64);
                     if(operation.equals("create"))check(account.matches("[A-Za-z0-9_.@-]+"));
                     else allow(RAM.getOrDefault(account,-1)==r.get("person").asInt());

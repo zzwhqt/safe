@@ -149,7 +149,7 @@ class TestRam {
     }
     record Policy(String key,String name,String type,String description,String version,boolean managed){}
     private Map<String,Policy> catalog=Map.of();
-    private long catalogUntil;
+    private volatile long catalogUntil;
     synchronized Map<String,Policy> catalog(boolean refresh){
         if(!refresh&&System.nanoTime()<catalogUntil&&!catalog.isEmpty())return catalog;
         verifyOperator();
@@ -313,6 +313,36 @@ class TestRam {
         require(names(query,kind,target,"Policies","Policy").equals(expected),"云端绑定回读不一致");
         row.put("cloudPolicy",next).put("cloudTarget",target);
     }
+    Set<String> replaceDocument(String name,Set<String> before,ObjectNode row,boolean api){
+        require(!name.equalsIgnoreCase(operator)&&(api?name.matches("safe-lab-api-[1-9][0-9]*"):
+            name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")),"授权目标不匹配");
+        var doc=row.path("approvedDocument");
+        PolicyDraft.validate(doc,!before.isEmpty());
+        var expected=new HashSet<>(direct(name));
+        var owned=new HashSet<String>();
+        for(var key:before)owned.add(binding(key));
+        require(expected.containsAll(owned)&&(!api||expected.equals(owned)),"原授权已变化，请刷新核对");
+        String policy="safe-lab-json-"+row.get("id").asInt();
+        boolean clear=doc.path("Statement").isEmpty();
+        if(!clear){
+            require(!expected.contains("Custom/"+policy),"策略名称冲突");
+            write(Op.CreatePolicy,"PolicyName",policy,"PolicyDocument",doc.toString());
+            catalogUntil=0;
+        }
+        for(var key:owned){
+            var pair=key.split("/",2);
+            write(Op.DetachPolicyFromUser,"UserName",name,"PolicyType",pair[0],"PolicyName",pair[1]);
+            expected.remove(key);
+        }
+        if(!clear){
+            write(Op.AttachPolicyToUser,"UserName",name,"PolicyType","Custom","PolicyName",policy);
+            expected.add("Custom/"+policy);
+        }
+        require(expected.equals(direct(name)),"云端授权回读不一致");
+        Set<String> result=clear?Set.of():Set.of("Custom/"+policy);
+        row.set("bindings",json.valueToTree(result));
+        return result;
+    }
     void account(Ledger ledger,String family,ObjectNode row){
         boolean personal=family.equals("personal");
         String action=personal?"personal":row.get("operation").asText();
@@ -357,7 +387,10 @@ class TestRam {
                 if(review.get("direction").asText().equals("attach"))after.addAll(selected);else after.removeAll(selected);
             }
         }
-        changeConsole(name,before,after);
+        if(row.has("approvedDocument")){
+            after=replaceDocument(name,before,row,false);
+            if(personal)row.set("final",row.get("bindings"));
+        }else changeConsole(name,before,after);
         if(action.equals("create"))ConsoleLogin.create(this,db,id);
         db.update("update test_targets set policies=? where id=?",json.valueToTree(after).toString(),id);
         row.put("cloudTarget",name);

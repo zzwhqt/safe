@@ -387,6 +387,59 @@ const reviewBridge=(()=>{
  function policySummary(doc,title){
   return doc?'<details><summary>'+title+'</summary><pre class="access-json">'+escapeHtml(JSON.stringify(doc,null,2))+'</pre></details>':'';
  }
+ // MySQL JSON may reorder object keys. Preserve arrays and compare statements by content.
+ function statementKey(s){
+  return JSON.stringify(s,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+   Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+ }
+ async function reviewDetails(f,r){
+  if(!r)return;
+  const panel=document.createElement('section');
+  panel.className='review-changes';
+  const chosen=r.requestedPolicies||r.requested||[];
+  panel.innerHTML='<h3>申请 #'+Number(r.id)+' · '+escapeHtml(r.actor||nameOf(r.applicant)||people[r.person]?.name||'')+'</h3>'+
+   '<p>申请时间　'+escapeHtml(r.created||'—')+'</p>'+
+   '<p>申请人勾选　'+escapeHtml(chosen.join('、')||(r.requestedDocument?'直接填写 JSON':'旧申请未记录勾选项'))+'</p>'+
+   '<div data-delta></div>';
+  f.prepend(panel);
+  const delta=panel.querySelector('[data-delta]');
+  if(!r.requestedDocument)return;
+  const before=r.before||[],next=r.requestedDocument.Statement;
+  const scopes=new Map();
+  for(const s of next){
+   if(s.Effect!=='Allow')continue;
+   for(const arn of [s.Resource].flat()){
+    const m=/^acs:oss:\*:\*:([a-z0-9-]+)(?:\/(.*)\*)?$/.exec(arn);
+    if(!m)continue;
+    const prefix=m[2]??String([s.Condition?.StringLike?.['oss:Prefix']||''].flat()[0]||'').replace(/\*$/,'');
+    const scope=m[1]+'/'+prefix;
+    if(!scopes.has(scope))scopes.set(scope,new Set());
+    for(const action of [s.Action].flat())scopes.get(scope).add(action);
+   }
+  }
+  for(const [scope,ops] of scopes){
+   const group=document.createElement('div');
+   group.innerHTML='<p>OSS 范围　'+escapeHtml(scope)+'</p><div class="oss-buttons">'+
+    [['GetObject','下载'],['ListObjects','列举'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([k,label])=>
+    '<label><input type="checkbox" disabled '+(ops.has('oss:'+k)?'checked':'')+'> '+label+'</label>').join('')+'</div>';
+   panel.insertBefore(group,delta);
+  }
+  const describe=(title,rows)=>rows.length?'<strong>'+title+' · '+rows.length+' 条</strong>'+rows.map(s=>
+   '<p>'+escapeHtml((s.Effect==='Allow'?'允许':'拒绝')+' '+[s.Action].flat().join('、'))+
+   '<br><small>资源　'+escapeHtml([s.Resource].flat().join('、'))+
+   (s.Condition?'　条件　'+escapeHtml(JSON.stringify(s.Condition)):'')+'</small></p>').join(''):'';
+  delta.textContent='正在对比原授权…';
+  try{
+   const prior=r.targetKey?state.programKeys.find(k=>k.id===r.previousGrant)?.approvedDocument:null;
+   const old=prior?prior.Statement:(await Promise.all(before.map(k=>api('/api/ram/policy-document?key='+encodeURIComponent(k))))).flatMap(d=>d.Statement);
+   const minus=(a,b)=>a.filter(x=>!b.some(y=>statementKey(x)===statementKey(y)));
+   const kept=next.filter(x=>old.some(y=>statementKey(x)===statementKey(y)));
+   delta.innerHTML=describe('申请新增',minus(next,old))+describe('申请移除',minus(old,next))+
+    (kept.length?'<details><summary>保留 '+kept.length+' 条原授权</summary>'+describe('保留',kept)+'</details>':'');
+  }catch{
+   delta.innerHTML='<p>无法读取原策略，请手动核对变更。</p>'+describe('申请后的权限',next);
+  }
+ }
  function editor(f,box,initial,keys,allowEmpty=false){
   const panel=document.createElement('section');
   panel.className='policy-compose';
@@ -399,7 +452,7 @@ const reviewBridge=(()=>{
    '<textarea aria-label="授权 JSON" data-document spellcheck="false" rows="12"></textarea><small role="status" data-count></small><p data-warning></p>';
   box.after(panel);
   const area=panel.querySelector('[data-document]'),warning=panel.querySelector('[data-warning]'),button=f.querySelector('.primary');
-  let previous=[],generation=0,blocked=false;
+  let previous=initial?keys():[],generation=0,blocked=false;
   const cache=new Map(),empty=()=>({Version:'1',Statement:[]});
   const show=d=>{area.value=JSON.stringify(d,null,2);validate()};
   function parse(){
@@ -461,7 +514,7 @@ const reviewBridge=(()=>{
     if(seq!==generation)return;
     let changed=false;
     for(const list of chunks.slice(0,removed.length))for(const s of list){
-     const i=d.Statement.findIndex(x=>JSON.stringify(x)===JSON.stringify(s));
+     const i=d.Statement.findIndex(x=>statementKey(x)===statementKey(s));
      if(i>=0)d.Statement.splice(i,1);else changed=true;
     }
     for(const list of chunks.slice(removed.length))d.Statement.push(...list);
@@ -497,11 +550,12 @@ const reviewBridge=(()=>{
   openDialog((review?'审批':'')+title,'<form class="rule" id="'+(project||item?'program-form':'personal-ak-form')+'">'+
    '<h3>'+escapeHtml(item?nameOf(item.applicant):people[demoDeveloper().person].name)+' · 阿里云程序访问</h3>'+
    '<p class="muted">用于 SDK、程序或工具，不开通控制台，不继承个人 RAM 权限。'+(project?'仅用于项目生产。':'默认长期有效。')+'</p>'+
-   (item?'<p>'+escapeHtml(item.project||'个人程序')+' · '+escapeHtml(item.masked||item.name)+' · '+escapeHtml(item.purpose)+'</p>'+(review?programSummary(review):'保留原 AK，只替换此程序身份的直接授权。'):
+   (item?'<p>'+escapeHtml(item.project||'个人程序')+' · '+escapeHtml(item.masked||item.name)+' · '+escapeHtml(item.purpose)+'</p>'+(review?policySummary(review.requestedDocument,'查看申请原文'):'保留原 AK，只替换此程序身份的直接授权。'):
     project?'<label>生产项目<select name="root" required>'+groups.map(g=>'<option value="'+g.root+'">'+escapeHtml(g.name)+'</option>').join('')+'</select></label>':'')+
    '<h3>添加策略模板</h3><div data-list>正在读取可选策略…</div>'+
    (review?'<label>工作台登录密码<input data-proof type="password" autocomplete="current-password" required></label><p class="form-result" role="alert"></p><button disabled class="primary">确认并下发</button>':ramFooter(false,false))+'</form>',{wide:true});
   const f=dialog.querySelector('form'),result=f.querySelector('.form-result');
+  reviewDetails(f,review);
   let read;
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
@@ -515,7 +569,7 @@ const reviewBridge=(()=>{
   };
   try{
    const data=await api('/api/ram/policies'),initial=review?.requestedDocument||current?.approvedDocument;
-   const requested=initial?[]:review?.requestedPolicies||current?.policies||[];
+   const requested=review?.requestedPolicies||(initial?[]:current?.policies||[]);
    const box=f.querySelector('[data-list]');
    policyPicker(box,data.catalog,data.available,requested,'policy');
    if(requested.some(k=>!data.available.includes(k)))throw Error('部分原策略已不可选，请重新核对。');
@@ -533,7 +587,7 @@ const reviewBridge=(()=>{
   const priority=['AliyunRAMFullAccess','AliyunRAMReadOnlyAccess','AdministratorAccess','AliyunOSSFullAccess','AliyunOSSReadOnlyAccess','AliyunECSFullAccess','AliyunECSReadOnlyAccess'];
   const rank=p=>priority.includes(p.name)?priority.indexOf(p.name):100;
   const rows=catalog.filter(p=>options.has(p.key)||(field!=='remove'&&p.managed))
-    .sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name));
+    .sort((a,b)=>Number(chosen.has(b.key))-Number(chosen.has(a.key))||rank(a)-rank(b)||a.name.localeCompare(b.name));
   const size=8;
   let page=0;
   box.classList.add('catalog-picker');
@@ -607,9 +661,10 @@ const reviewBridge=(()=>{
   }
   if(!review&&pending)return openDialog('RAM 申请','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p><p>'+escapeHtml(pending.content)+'</p>'+policySummary(pending.requestedDocument,'申请 JSON'));
   openDialog(review?'审批 RAM 申请':'RAM 申请','<form class="rule" id="ram-create"><h3>'+escapeHtml(people[person].name)+' · 阿里云个人控制台</h3><p class="muted">用于登录阿里云控制台，不创建长期 AK。个人策略与项目授权分开管理。</p>'+
-   (review?'<p>申请原因　'+escapeHtml(review.content)+'</p><p>模板　'+escapeHtml(review.requestedPolicies?.join('、')||'未指定')+'</p>'+policySummary(review.requestedDocument,'查看申请原文')+'<label>RAM 用户名<input name="newName" required pattern="safe-lab-[a-z0-9\\-]{1,32}" value="safe-lab-'+['zhao','wang','zhou'][person]+'"></label>':'')+
+   (review?'<p>申请原因　'+escapeHtml(review.content)+'</p>'+policySummary(review.requestedDocument,'查看申请原文')+'<label>RAM 用户名<input name="newName" required pattern="safe-lab-[a-z0-9\\-]{1,32}" value="safe-lab-'+['zhao','wang','zhou'][person]+'"></label>':'')+
    '<h3>添加策略模板</h3><div data-list>正在读取可选策略…</div>'+ramFooter(review,!!review)+'</form>',{wide:true});
   const f=dialog.querySelector('#ram-create');
+  reviewDetails(f,review);
   let read;
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
@@ -624,7 +679,7 @@ const reviewBridge=(()=>{
   try{
    const data=await api('/api/ram/policies');
    const box=f.querySelector('[data-list]');
-   policyPicker(box,data.catalog,data.available,review?.requestedDocument?[]:review?.requestedPolicies||[],'policy');
+   policyPicker(box,data.catalog,data.available,review?.requestedPolicies||[],'policy');
    if(!existing)read=editor(f,box,review?.requestedDocument,()=>new FormData(f).getAll('policy'));
    if(existing)f.querySelector('.form-result').textContent='申请人已绑定 RAM 账号，请驳回。';
   }catch(err){f.querySelector('[data-list]').textContent=err.message}
@@ -639,6 +694,7 @@ const reviewBridge=(()=>{
    (!review&&extra.length?'<details><summary>历史独立桶授权（本次保留）</summary>'+extra.map(r=>'<button type="button" class="secondary" data-oss-change="'+r.id+'">'+escapeHtml(r.name)+'</button>').join('')+'</details>':'')+
    ramFooter(review,cto)+'</form>',{wide:true});
   const f=dialog.querySelector('#ram-change'),area=f.querySelector('[data-cloud-policies]'),button=f.querySelector('.primary');
+  reviewDetails(f,review);
   let read;
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
@@ -657,8 +713,8 @@ const reviewBridge=(()=>{
     (data.other.length?'<small>其他来源保留　'+escapeHtml(data.other.join('、'))+'</small>':'')+
     '<h3>添加策略模板</h3><div data-add></div>';
    const box=area.querySelector('[data-add]');
-   policyPicker(box,data.catalog,data.available.filter(k=>!before.includes(k)),[],'add');
-   const base=review?.requestedDocument?[]:review?.requested||before;
+   policyPicker(box,data.catalog,data.available.filter(k=>!before.includes(k)),review?.requested||[],'add');
+   const base=review?.requestedDocument?[]:review?before.filter(k=>review.requested.includes(k)):before;
    read=editor(f,area,review?.requestedDocument,()=>base.concat(new FormData(f).getAll('add')),!!before.length);
   }catch(err){area.textContent='无法核对云端策略：'+err.message}
  }

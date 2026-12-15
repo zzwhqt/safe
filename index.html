@@ -242,6 +242,10 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 #live-ram pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:16px;border-radius:14px;max-height:360px;overflow:auto;font-size:13px}
 #live-ram input{max-width:100%;margin:12px 0}
 #live-ram .ram-warning{color:#a13b16}
+.review-changes{padding:14px 18px;background:var(--wash);border-radius:16px;overflow-wrap:anywhere}
+.review-changes p{margin:8px 0;white-space:pre-wrap}
+.review-changes input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--accent)}
+.review-changes summary{cursor:pointer;color:var(--accent)}
 .policy-compose{display:grid;gap:10px;margin-block:18px;min-width:0}
 .policy-compose details{border-radius:15px;padding:14px;background:var(--wash)}
 .policy-compose summary{cursor:pointer;color:var(--accent);font-weight:600}
@@ -1565,7 +1569,7 @@ function rightsSummary(a,policies=a.policies,override=null){
 function personalHistory(){
  const rows=personalChanges.filter(r=>state.role==='cto'||r.person===audience());
  if(!rows.length)return '';
- return '<section class="panel section-space"><h2>个人权限变更记录</h2>'+rows.map(r=>'<button class="oss-record" data-personal-record="'+r.id+'"><span><strong>'+escapeHtml(r.title)+'</strong><small>'+escapeHtml(r.actor)+' · '+r.created+'</small></span>'+chip(r.status,r.status==='已批准'?'good':'warn')+'</button>').join('')+'</section>';
+ return '<section class="panel section-space"><h2>个人权限变更记录</h2>'+rows.map(r=>'<button class="oss-record" data-personal-record="'+r.id+'"><span><strong>'+escapeHtml(r.ramName||r.title)+'</strong><small>'+escapeHtml(r.actor)+' · '+r.created+'</small>'+(r.requestedDocument?'<small>'+escapeHtml(r.requested.join('、')||'自定义 JSON')+' · '+escapeHtml(r.reason)+'</small>':'')+'</span>'+chip(r.status,r.status==='已批准'?'good':'warn')+'</button>').join('')+'</section>';
 }
 function personalRecord(id){
  const r=personalChanges.find(x=>x.id===id);

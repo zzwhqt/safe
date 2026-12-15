@@ -325,6 +325,7 @@ class TestRam {
         var owned=new HashSet<String>();
         for(var key:before)owned.add(binding(key));
         require(expected.containsAll(owned)&&(!api||expected.equals(owned)),"原授权已变化，请刷新核对");
+        OssGuard.apply(this,name,row);
         String policy="safe-lab-json-"+row.get("id").asInt();
         boolean clear=doc.path("Statement").isEmpty();
         if(!clear){
@@ -473,6 +474,8 @@ class TestRam {
         receipts.clear();
         writing=true;
         try{
+            if(row.has("approvedGuards")&&(!family.equals("program")||"approve".equals(row.path("operation").asText())))
+                OssGuard.preflight(this,row);
             if(family.equals("program"))ProgramKeys.execute(this,ledger,row);
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("session"))prepare(ledger,row);

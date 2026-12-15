@@ -145,6 +145,7 @@ const reviewBridge=(()=>{
  }
  async function send(action,data,form){
   if(busy)return;
+  if(data.document)data.guards=form.ossGuards||[];
   busy=true;
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
@@ -158,7 +159,8 @@ const reviewBridge=(()=>{
    const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
    const target=action==='program'?state.programKeys.find(k=>k.id===data.id)?.name:accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
    const list=data.document?'\n将以此 JSON 替换本次管理的授权：\n'+JSON.stringify(data.document,null,2):Array.isArray(data.policies)?'\n策略：'+(data.policies.join('、')||'无'):'';
-   if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+list+'\n请确认表单里的策略和成员范围。')){busy=false;return}
+   const guards=(data.guards||[]).map(g=>'\n禁止覆盖：'+g.bucket+'/'+g.prefix+' · '+g.region).join('');
+   if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+guards+list+'\n请确认表单里的策略和成员范围。')){busy=false;return}
   }
   const buttons=[...form.querySelectorAll('button')].filter(x=>!x.disabled);
   buttons.forEach(b=>b.disabled=true);
@@ -503,6 +505,7 @@ const reviewBridge=(()=>{
    }).concat(next.map(c=>({...c,added:true})));
   }
   rebuild(target);
+  const protections=new Map((review?.requestedGuards||[]).map(g=>[g.bucket+'/'+g.prefix,g]));
   box.innerHTML='<div class="between"><h3>权限卡片</h3><button type="button" class="secondary" data-only aria-pressed="false">只看已勾选</button></div><div class="grant-grid"></div><div data-inputs></div>'+
    '<section class="catalog-picker"><div class="catalog-tools"><input type="search" aria-label="搜索权限" placeholder="搜索可添加权限，如 OSS、ECS、权限管理"><select aria-label="策略类型"><option value="">全部类型</option><option value="System">系统策略</option><option value="Custom">自定义策略</option></select></div>'+
    '<div class="catalog-rows"></div><div class="catalog-nav"><small></small><button type="button" class="secondary">上一页</button><span></span><button type="button" class="secondary">下一页</button></div></section>';
@@ -528,9 +531,12 @@ const reviewBridge=(()=>{
   panel.innerHTML='<details><summary>添加指定 OSS 桶或目录权限</summary><p class="muted">仅需指定桶时，直接在这里添加。全局 OSS 授权仍生效。仅新增文件需桶侧禁止覆盖规则，普通上传允许覆盖。</p>'+
    '<div class="oss-buttons"><label>桶名<input data-bucket placeholder="example-bucket"></label><label>目录前缀<input data-prefix placeholder="images/（可选）"></label></div>'+
    '<div class="oss-buttons">'+[['GetObject','下载'],['ListObjects','列举'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([v,t])=>'<label><input type="checkbox" data-op value="'+v+'"> '+t+'</label>').join('')+
-   '<button type="button" class="secondary" data-append>添加权限卡片</button></div></details>'+
+   '<label><input type="checkbox" data-no-overwrite>仅上传，不允许覆盖</label>'+
+   '<button type="button" class="secondary" data-append>添加权限卡片</button></div>'+
+   '<label data-region-row hidden>桶地域 ID<input data-region placeholder="例如 cn-hangzhou"></label>'+
+   '<small>禁止覆盖按当前用户和目录生效，不兼容已开启或暂停版本控制的桶。撤销上传授权不会删除桶侧保护。其他来源的授权仍生效。</small></details>'+
    '<div class="between"><h3>授权 JSON</h3><button type="button" class="secondary" data-pretty>格式化</button></div>'+
-   '<small>可直接编辑。只下发最终 JSON，列表中的策略仅用作模板。</small>'+
+   '<small>禁止覆盖通过桶侧规则单独执行，含此规则时请使用卡片调整权限。</small>'+
    '<textarea aria-label="授权 JSON" data-document spellcheck="false" rows="12"></textarea><small role="status" data-count></small><p data-warning></p>';
   box.after(panel);
   const area=panel.querySelector('[data-document]'),warning=panel.querySelector('[data-warning]'),button=f.querySelector('.primary');
@@ -559,13 +565,22 @@ const reviewBridge=(()=>{
   }
   area.oninput=()=>{if(validate()){rebuild(parse().Statement);render(false)}};
   panel.querySelector('[data-pretty]').onclick=()=>{try{show(parse())}catch(e){warning.textContent=e.message}};
+  const protect=panel.querySelector('[data-no-overwrite]');
+  protect.onchange=()=>{
+   panel.querySelector('[data-region-row]').hidden=!protect.checked;
+   for(const op of panel.querySelectorAll('[data-op]')){
+    op.disabled=protect.checked;
+    if(protect.checked)op.checked=false;
+   }
+  };
   panel.querySelector('[data-append]').onclick=()=>{
    try{
     const bucket=panel.querySelector('[data-bucket]').value.trim();
     let path=panel.querySelector('[data-prefix]').value.trim().replace(/^\/+|\/+$/g,'');
-    const ops=[...panel.querySelectorAll('[data-op]:checked')].map(i=>'oss:'+i.value);
+    const ops=protect.checked?['oss:PutObject']:[...panel.querySelectorAll('[data-op]:checked')].map(i=>'oss:'+i.value);
     if(!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)||/[*?$]/.test(path)||!ops.length)throw Error('请填写桶名并选择操作，目录不能含通配符。');
     if(path)path+='/';
+    const scope=bucket+'/'+path;
     const d={Statement:[]},arn='acs:oss:*:*:'+bucket;
     if(ops.includes('oss:ListObjects')){
      const list={Effect:'Allow',Action:'oss:ListObjects',Resource:arn};
@@ -574,13 +589,22 @@ const reviewBridge=(()=>{
     }
     const actions=ops.filter(x=>x!=='oss:ListObjects');
     if(actions.length)d.Statement.push({Effect:'Allow',Action:actions,Resource:arn+'/'+path+'*'});
-    append({path:bucket+'/'+path,rows:d.Statement});
+    if(protect.checked){
+     const region=panel.querySelector('[data-region]').value.trim();
+     if(!/^[a-z]{2}-[a-z0-9-]+$/.test(region))throw Error('请填写桶地域 ID，例如 cn-hangzhou。');
+     if(busy||cards.some(c=>c.path===scope&&c.rows.some(s=>[s.Action].flat().includes('oss:PutObject'))))throw Error('这个范围已有上传权限，请核对现有卡片。');
+     protections.set(scope,{bucket,prefix:path,region});
+    }
+    append({path:scope,rows:d.Statement});
    }catch(e){warning.textContent=e.message}
   };
   function render(write=true){
    const active=cards.filter(c=>!c.removed);
+   const guarded=c=>protections.has(c.path)&&c.rows.some(s=>s.Effect==='Allow'&&[s.Action].flat().includes('oss:PutObject'));
+   f.ossGuards=[...new Set(active.filter(guarded).map(c=>protections.get(c.path)))];
+   area.readOnly=!!f.ossGuards.length;
    grid.innerHTML=cards.map((c,i)=>{
-    const title=c.k?(titles[c.k]||c.k):c.path?'OSS · '+c.path:'自定义语句';
+    const title=(c.k?(titles[c.k]||c.k):c.path?'OSS · '+c.path:'自定义语句')+(guarded(c)?' · 禁止覆盖 · '+protections.get(c.path).region:'');
     const info=c.rows.map(s=>(s.Effect==='Allow'?'允许 ':'拒绝 ')+[s.Action].flat().join('、')+' · '+[s.Resource].flat().join('、')+(s.Condition?' · '+JSON.stringify(s.Condition):'')).join('\n');
     return '<article class="grant-tile '+(c.removed?'removed':c.added?'added':'')+'" data-key="'+esc(c.k||c.path||'custom')+'"><div class="between"><small>'+(c.removed?'待删除':c.added?'新增':'已有')+'</small><button type="button" class="secondary" data-toggle="'+i+'">'+(c.removed?'恢复':'删除')+'</button></div><strong>'+esc(title)+'</strong>'+
      (c.k&&titles[c.k]?'<small>'+esc(c.k)+'</small>':'')+'<details><summary>查看 '+c.rows.length+' 条授权</summary><small>'+esc(info)+'</small></details></article>';
@@ -601,7 +625,7 @@ const reviewBridge=(()=>{
   grid.onclick=e=>{
    const b=e.target.closest('[data-toggle]');if(!b||busy)return;
    const i=Number(b.dataset.toggle),c=cards[i];
-   if(c.added)cards.splice(i,1);else c.removed=!c.removed;
+   if(c.added){cards.splice(i,1);if(!cards.some(x=>x.path===c.path))protections.delete(c.path)}else c.removed=!c.removed;
    render();
   };
   list.onclick=async e=>{
@@ -619,7 +643,7 @@ const reviewBridge=(()=>{
     templates.set(k,rows);
     busy=false;append({k,rows});
    }catch(err){busy=false;validate();warning.textContent=err.message}
-   finally{area.readOnly=false;b.disabled=false}
+   finally{area.readOnly=!!f.ossGuards.length;b.disabled=false}
   };
   render(false);
   show({Version:'1',Statement:target});

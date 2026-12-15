@@ -1,0 +1,165 @@
+package safe;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.*;
+import java.net.URI;
+import java.net.http.*;
+import java.security.MessageDigest;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.*;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+import org.w3c.dom.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static safe.TestRam.*;
+
+final class OssGuard {
+    record Scope(String bucket,String prefix,String region){}
+    static List<Scope> scopes(JsonNode input,JsonNode doc){
+        if(input.isMissingNode())return List.of();
+        Ledger.check(input.isArray()&&input.size()<=10);
+        var scopes=new ArrayList<Scope>();
+        for(var x:input){
+            Ledger.fields(x,"bucket prefix region");
+            String bucket=Ledger.text(x,"bucket",63),region=Ledger.text(x,"region",40),prefix=x.path("prefix").textValue();
+            Ledger.check(bucket.matches("[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")&&region.matches("[a-z]{2}-[a-z0-9-]+")
+                &&prefix!=null&&prefix.length()<=1023&&(prefix.isEmpty()||prefix.endsWith("/"))
+                &&prefix.chars().noneMatch(c->c<32||"*?$".indexOf(c)>=0));
+            String arn="acs:oss:*:*:"+bucket+"/"+prefix+"*";
+            boolean upload=false;
+            for(var s:doc.path("Statement")){
+                if(!"Allow".equals(s.path("Effect").asText()))continue;
+                String resource=s.path("Resource").asText();
+                var acts=s.path("Action");
+                for(var act:acts.isArray()?(Iterable<JsonNode>)acts:List.of(acts)){
+                    String a=act.asText().toLowerCase(Locale.ROOT);
+                    if(a.equals("oss:putobject")&&arn.equals(resource))upload=true;
+                    require(!a.equals("*")&&!a.equals("ram:*")&&!a.equals("oss:*")&&!a.startsWith("oss:delete")
+                        &&!a.startsWith("oss:putbucket")&&!a.startsWith("oss:put*"),"禁止覆盖不能同时授予删除或桶管理权限");
+                }
+            }
+            require(upload,"禁止覆盖须保留对应桶和目录的上传授权");
+            var scope=new Scope(bucket,prefix,region);
+            Ledger.check(!scopes.contains(scope));scopes.add(scope);
+        }
+        return scopes;
+    }
+    interface Store {Document get(Scope s,String query)throws Exception;void put(Scope s,Document d)throws Exception;}
+    static Document parse(byte[] bytes)throws Exception{
+        var f=DocumentBuilderFactory.newInstance();
+        f.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);
+        f.setExpandEntityReferences(false);
+        return f.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
+    }
+    static String field(Element e,String key){
+        var node=e.getElementsByTagName(key).item(0);
+        return node==null?"":node.getTextContent();
+    }
+    static Map<String,List<String>> rules(Document d){
+        require("OverwriteConfiguration".equals(d.getDocumentElement().getTagName()),"无法识别 OSS 配置");
+        var map=new TreeMap<String,List<String>>();
+        var nodes=d.getElementsByTagName("Rule");
+        for(int i=0;i<nodes.getLength();i++){
+            var e=(Element)nodes.item(i);
+            String id=field(e,"ID");
+            var values=new ArrayList<>(List.of(field(e,"Action"),field(e,"Prefix"),field(e,"Suffix")));
+            var ps=e.getElementsByTagName("Principal");
+            for(int j=0;j<ps.getLength();j++)values.add(ps.item(j).getTextContent());
+            require(!id.isBlank()&&map.put(id,values)==null,"OSS 已有规则编号异常");
+        }
+        return map;
+    }
+    static Element add(Element parent,String name,String value){
+        Element child=parent.getOwnerDocument().createElement(name);
+        child.setTextContent(value);parent.appendChild(child);return child;
+    }
+    static void version(Store store,Scope s)throws Exception{
+        var e=store.get(s,"versioning").getDocumentElement();
+        require("VersioningConfiguration".equals(e.getTagName())&&field(e,"Status").isEmpty(),"桶版本控制已开启或暂停，无法禁止覆盖");
+    }
+    static synchronized void ensure(Store store,Scope s,String uid)throws Exception{
+        require(uid.matches("[0-9]{10,24}"),"无效 RAM UID");
+        version(store,s);
+        Document d=store.get(s,"overwriteConfig");
+        var original=rules(d);
+        var wanted=List.of("forbid",s.prefix(),"",uid);
+        if(original.containsValue(wanted))return;
+        require(original.size()<100,"桶禁止覆盖规则已达上限");
+        var rule=add(d.getDocumentElement(),"Rule","");
+        String id="safe-"+UUID.randomUUID();
+        add(rule,"ID",id);add(rule,"Action","forbid");
+        if(!s.prefix().isEmpty())add(rule,"Prefix",s.prefix());
+        add(add(rule,"Principals",""),"Principal",uid);
+        require(original.equals(rules(store.get(s,"overwriteConfig"))),"桶配置已变化，请重新核对");
+        store.put(s,d);
+        require(rules(d).equals(rules(store.get(s,"overwriteConfig"))),"禁止覆盖配置回读不一致");
+        version(store,s);
+    }
+    static byte[] mac(byte[] key,String data)throws Exception{
+        Mac m=Mac.getInstance("HmacSHA256");m.init(new SecretKeySpec(key,"HmacSHA256"));return m.doFinal(data.getBytes(UTF_8));
+    }
+    static final class Cloud implements Store{
+        final TestRam ram;
+        Cloud(TestRam r){ram=r;}
+        public Document get(Scope s,String q)throws Exception{return request(s,q,null);}
+        public void put(Scope s,Document d)throws Exception{
+            var out=new ByteArrayOutputStream();
+            TransformerFactory.newInstance().newTransformer().transform(new DOMSource(d),new StreamResult(out));
+            request(s,"overwriteConfig",out.toByteArray());
+        }
+        Document request(Scope s,String query,byte[] body)throws Exception{
+            String now=DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now());
+            String day=now.substring(0,8),scope=day+"/"+s.region()+"/oss/aliyun_v4_request";
+            String method=body==null?"GET":"PUT";
+            var req=HttpRequest.newBuilder(URI.create("https://"+s.bucket()+".oss-"+s.region()+".aliyuncs.com/?"+query)).timeout(Duration.ofSeconds(10));
+            String headers="";
+            if(body!=null){
+                String md5=Base64.getEncoder().encodeToString(MessageDigest.getInstance("MD5").digest(body));
+                req.header("Content-MD5",md5).header("Content-Type","application/xml").PUT(HttpRequest.BodyPublishers.ofByteArray(body));
+                headers="content-md5:"+md5+"\ncontent-type:application/xml\n";
+            }
+            headers+="x-oss-content-sha256:UNSIGNED-PAYLOAD\nx-oss-date:"+now+"\n";
+            String canonical=method+"\n/"+s.bucket()+"/\n"+query+"\n"+headers+"\n\nUNSIGNED-PAYLOAD";
+            var hex=HexFormat.of();
+            String sign="OSS4-HMAC-SHA256\n"+now+"\n"+scope+"\n"+hex.formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(UTF_8)));
+            byte[] k=("aliyun_v4"+new String(ram.secret)).getBytes(UTF_8);
+            for(String part:scope.split("/"))k=mac(k,part);
+            req.header("x-oss-date",now).header("x-oss-content-sha256","UNSIGNED-PAYLOAD")
+               .header("Authorization","OSS4-HMAC-SHA256 Credential="+ram.key+"/"+scope+",Signature="+hex.formatHex(mac(k,sign)));
+            if(body!=null){require(ram.writing,"未进入审批");ram.mutationAttempted=true;}
+            var res=ram.http.send(req.build(),HttpResponse.BodyHandlers.ofByteArray());
+            String receipt=res.headers().firstValue("x-oss-request-id").orElse("");
+            require(!receipt.isBlank(),"OSS 缺少回执");
+            if(res.statusCode()==404&&body==null&&query.equals("overwriteConfig")
+                &&field(parse(res.body()).getDocumentElement(),"Code").equals("NoSuchOverwriteConfiguration"))
+                return parse("<OverwriteConfiguration/>".getBytes(UTF_8));
+            require(res.statusCode()==200,"OSS "+query+" 失败 "+res.statusCode()+"，请核对地域、权限与配置");
+            ram.receipts.add(method+" "+query+" "+receipt);
+            return body==null?parse(res.body()):null;
+        }
+    }
+    static void preflight(TestRam ram,ObjectNode row){
+        var store=new Cloud(ram);
+        try{
+            for(var s:scopes(row.path("approvedGuards"),row.path("approvedDocument"))){
+                version(store,s);
+                rules(store.get(s,"overwriteConfig"));
+            }
+        }catch(Ledger.Problem ex){throw ex;}
+        catch(Exception ex){throw blocked("OSS 预检查失败，请核对桶和地域");}
+    }
+    static void apply(TestRam ram,String name,ObjectNode row){
+        var list=scopes(row.path("approvedGuards"),row.path("approvedDocument"));
+        if(list.isEmpty())return;
+        String uid=ram.call(Op.GetUser,"UserName",name).at("/User/UserId").asText();
+        try{for(var scope:list)ensure(new Cloud(ram),scope,uid);}
+        catch(Ledger.Problem ex){throw ex;}
+        catch(Exception ex){throw blocked("无法核实 OSS 禁止覆盖配置，已停止授权");}
+    }
+}

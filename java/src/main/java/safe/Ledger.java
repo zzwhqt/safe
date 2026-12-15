@@ -511,7 +511,7 @@ public class Ledger {
                 case "oss"->submitOss(actor,data,row,action.equals("roster"));
                 case "personal"->submitPersonal(actor,data,row);
                 case "grants"->{
-                    allow(person>=0);fields(data,"operation content requestedPolicies document");
+                    allow(person>=0);fields(data,"operation content requestedPolicies document guards");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
                     if(test.enabled&&"create".equals(data.path("operation").asText()))
                         PolicyDraft.save(data,row,false,false);
@@ -617,7 +617,7 @@ public class Ledger {
         };
     }
     void submitPersonal(String actor,ObjectNode d,ObjectNode r){
-        fields(d,"account policies reason document");
+        fields(d,"account policies reason document guards");
         String id=text(d,"account",80);
         int person="autodl-zhao-yu".equals(id)?1:RAM.getOrDefault(id,-1);
         allow(person>=0&&(actor.equals("cto")||person==PEOPLE.indexOf(actor)));
@@ -648,7 +648,7 @@ public class Ledger {
                 .put("status","已批准").set("final",r.get("requested"));
     }
     void decide(String family,ObjectNode r,ObjectNode d){
-        fields(d,"id approve note rules policies account direction newName document");
+        fields(d,"id approve note rules policies account direction newName document guards");
         check(d.path("approve").isBoolean());
         boolean approve=d.get("approve").asBoolean();
         String note=d.path("note").asText("").strip();

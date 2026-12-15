@@ -9,6 +9,10 @@ final class PolicyDraft {
     static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty){
         var doc=input.path("document");
         validate(doc,empty);
+        var guards=input.path("guards");
+        OssGuard.scopes(guards,doc);
+        if(approved&&row.has("requestedGuards"))check(guards.isArray());
+        if(guards.isArray())row.set(approved?"approvedGuards":"requestedGuards",guards.deepCopy());
         row.set(approved?"approvedDocument":"requestedDocument",doc.deepCopy());
     }
     static void validate(JsonNode doc,boolean empty){

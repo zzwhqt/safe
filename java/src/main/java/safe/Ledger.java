@@ -153,7 +153,9 @@ public class Ledger {
             result.put("oss",timeline.stream().filter(r->cto||visible.contains(r.path("root").asInt())||
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
             for(String family:List.of("personal","grants"))
-                result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).toList());
+                result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).map(r->{
+                    r.remove("targetUid");return r;
+                }).toList());
         }
         var projects=db.query(live()?"select p.public_id as id,m.login as owner,p.spec from projects p join members m on m.id=p.owner_id order by p.id":
             "select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
@@ -169,6 +171,29 @@ public class Ledger {
         return result;
     }
     record Reveal(String account,String proof){}
+    @GetMapping("/api/ram/policies")
+    @Transactional(readOnly=true)
+    Map<String,Object> ramPolicies(Principal p,@RequestParam(defaultValue="") String account){
+        String actor=p.getName();
+        allow(test.enabled&&(actor.equals("cto")||PEOPLE.contains(actor)));
+        var result=new HashMap<String,Object>();
+        result.put("available",TestRam.SYSTEM.stream().sorted().toList());
+        if(account.isEmpty())return result;
+        allow(TestRam.IDS.contains(account)&&(actor.equals("cto")||PEOPLE.indexOf(actor)==TestRam.IDS.indexOf(account)));
+        var target=test.targets(db).get(account);
+        current(target!=null&&target.path("created").asBoolean()&&!target.path("uid").asText().isBlank());
+        test.verifyOperator();
+        String name=target.path("name").asText();
+        current(name.startsWith("safe-lab-")&&target.path("uid").asText().equals(
+            test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
+        var actual=test.direct(name);
+        var attached=TestRam.SYSTEM.stream().filter(policy->actual.contains("System/"+policy)).sorted().toList();
+        result.put("attached",attached);
+        result.put("other",actual.stream().filter(item->!item.startsWith("System/")||!TestRam.SYSTEM.contains(item.substring(7))).sorted().toList());
+        result.put("matched",new HashSet<>(attached).equals(new HashSet<>(strings(target.get("policies")))));
+        result.put("name",name);
+        return result;
+    }
     @Transactional
     @PostMapping("/api/delivery-session")
     ObjectNode deliverySession(Principal p,@RequestBody Reveal input){
@@ -411,8 +436,14 @@ public class Ledger {
                 case "oss"->submitOss(actor,data,row,action.equals("roster"));
                 case "personal"->submitPersonal(actor,data,row);
                 case "grants"->{
-                    allow(person>=0);fields(data,"operation content");
+                    allow(person>=0);fields(data,"operation content requestedPolicies");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
+                    if(data.has("requestedPolicies")){
+                        check("create".equals(data.path("operation").asText()));
+                        var requested=strings(data.path("requestedPolicies"));
+                        check(TestRam.SYSTEM.containsAll(requested));
+                        row.set("requestedPolicies",data.get("requestedPolicies"));
+                    }
                     String content=text(data,"content",1000);
                     for(var item:list("grants")){
                         if(item.path("person").asInt()!=person||!item.path("status").asText().startsWith("待"))continue;
@@ -506,7 +537,17 @@ public class Ledger {
         int person="autodl-zhao-yu".equals(id)?1:RAM.getOrDefault(id,-1);
         allow(person>=0&&(actor.equals("cto")||person==PEOPLE.indexOf(actor)));
         checkPolicies(id,d.path("policies"));
+        if(test.enabled)allow(TestRam.IDS.contains(id));
         var before=personalPolicies(id);
+        if(test.enabled){
+            var t=test.targets(db).get(id);
+            test.verifyOperator();
+            String name=test.checkUser(this,id);
+            var actual=test.direct(name);
+            for(String policy:TestRam.SYSTEM)
+                current(actual.contains("System/"+policy)==before.contains(policy));
+            r.put("ramName",name).put("targetUid",t.path("uid").asText());
+        }
         check(!new HashSet<>(before).equals(new HashSet<>(strings(d.get("policies")))));
         for(var x:list("personal"))current(!id.equals(x.path("account").asText())||!"待审批".equals(x.path("status").asText()));
         r.put("account",id).put("title",id).put("actor",NAMES.get(actor)).put("person",person)
@@ -536,6 +577,7 @@ public class Ledger {
             case "personal"->{
                 if(!approve)return;
                 String account=r.get("account").asText();
+                if(test.enabled&&r.has("targetUid"))current(r.path("targetUid").equals(test.targets(db).getOrDefault(account,mapper.createObjectNode()).path("uid")));
                 checkPolicies(account,d.path("policies"));
                 current(personalPolicies(account).equals(strings(r.get("before"))));
                 r.set("final",d.get("policies"));

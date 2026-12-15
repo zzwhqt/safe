@@ -1012,7 +1012,7 @@ function render(){
     app.querySelectorAll('[data-oss-new]').forEach(el=>el.hidden=true);
    if(state.role==='developer'&&currentCards().length===0){
     const btn=app.querySelector('[data-action=grant]');
-    if(btn){btn.textContent='申请创建 RAM 账号';btn.className='primary'}
+    if(btn)btn.className='primary';
    }
   }
   app.prepend(hint);
@@ -1110,7 +1110,7 @@ function returnDialog(){
  dialog.querySelector('.dialog-content').scrollTop=previous.scrollTop;
 }
 const demoCtoAccount=projectDirectoryCto.account;
-const accountRequestTypes={create:'创建账号',change:'权限变更',close:'注销账号'};
+const accountRequestTypes={create:'RAM 申请',change:'RAM 权限变更',close:'注销 RAM 账号'};
 const ramPolicies=[
  {name:'AdministratorAccess',type:'System',service:'ram',description:'管理所有阿里云资源',scope:'阿里云账号范围',highRisk:true},
  {name:'AliyunOSSFullAccess',type:'System',service:'oss',description:'管理对象存储服务（OSS）',scope:'该阿里云账号下的 OSS 资源'},
@@ -1449,7 +1449,7 @@ function ramCard(account){
 }
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- return intro('我的权限与密钥','点击账号查看详细权限和授权来源。','<div class="oss-buttons"><button class="secondary" data-action="grant">'+(ramTest?'申请账号或权限':'其他账号申请')+'</button><button class="secondary" data-oss-new="personal">个人 OSS 申请</button></div>')+
+ return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。','<div class="oss-buttons"><button class="secondary" data-action="grant">RAM 申请</button><button class="secondary" data-personal-ak>个人 AK 申请</button></div>')+
  rightsBoard()+personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>';
 }
@@ -1501,7 +1501,7 @@ function rightsCard(icon,color,title,detail,attr,action,label,extra=''){
 function rightsBoard(){
  const cto=state.role==='cto',change=cto?'编辑权限':'申请变更';
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
- const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',change)});
+ const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  const shared=currentProjects().map(r=>rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{
@@ -1554,6 +1554,7 @@ function personalEditor(id,review){
  const cto=state.role==='cto';
  const a=id===autoAccess.id?autoAccess:accountById(id);
  if(!a||!review&&!currentCards().some(c=>c.id===id)||review&&(!cto||review.status!=='待审批'))return;
+ if(ramTest)return reviewBridge.ramChange(a,review);
  const before=[...a.policies],title=(a===autoAccess?'AutoDL':'RAM')+' · '+a.name;
  const choices=a===autoAccess?[{name:'AutoDL研发容器',description:demoAutoDLAccess.permission}]:ramPolicies;
  const extra=accountGrants(id).filter(r=>r.personal);
@@ -1690,6 +1691,7 @@ function openAccessDetail(id){
 
 function openAccountRequest(){
  if(state.role!=='developer')return;
+ if(ramTest)return reviewBridge.ramApply();
  const pending=state.grants.filter(g=>g.person===demoDeveloper().person&&g.status==='待 CTO 审批');
  const notice=pending.map(g=>'<div class="row"><strong>申请 #'+escapeHtml(String(g.id))+' · '+escapeHtml(accountRequestTypes[g.operation])+'</strong><p class="request-note">'+escapeHtml(g.content)+'</p><small>等待 CTO 审批，请勿重复提交。</small></div>').join('');
  if(ramTest&&pending.length)return openDialog('已有待审批申请',notice);
@@ -1716,6 +1718,7 @@ function renderAccountRequest(request,index){
  const review=request.review;
  return '<article class="row" id="permission-request-'+request.id+'" tabindex="-1"><div class="between"><div><h3>'+escapeHtml(accountRequestTypes[request.operation])+'</h3><small>申请人 '+escapeHtml(people[request.person].name)+'</small></div>'+chip(request.status,request.status==='待 CTO 审批'?'warn':'')+'</div>'+
   '<p class="request-note">'+escapeHtml(request.content)+'</p>'+
+  (request.requestedPolicies?'<p class="muted">申请策略　'+escapeHtml(request.requestedPolicies.join('、')||'仅开通登录')+'</p>':'')+
   (review?facts([['审批人',escapeHtml(review.reviewer||demoCtoAccount)],['处理意见',escapeHtml(review.note)],...(review.account?[['目标账号',escapeHtml(review.account)]]:[]),
    ...(review.policies.length?[['策略变更',escapeHtml((review.direction==='detach'?'解除绑定：':'绑定：')+review.policies.join('、'))]]:[])]):'')+
   (state.role==='cto'&&request.status==='待 CTO 审批'?'<button class="secondary" data-review-grant="'+index+'">处理申请</button>':'')+'</article>';
@@ -1748,6 +1751,7 @@ function updateAccountReview(form){
 function openAccountReview(index){
  const request=state.grants[index];
  if(state.role!=='cto'||request?.status!=='待 CTO 审批')return;
+ if(ramTest&&request.operation==='create')return reviewBridge.ramApply(request);
  const options=ownedRamAccounts(request).map(account=>'<option value="'+escapeHtml(account.id)+'">'+escapeHtml(account.name)+'</option>').join('');
  const accountField=request.operation==='create'?'<label>新 RAM 用户名<input name="newName" maxlength="64" required placeholder="'+(ramTest?'safe-lab- 开头，如 safe-lab-zhao':'例如 zhao-yu-project')+'" ></label>':
   '<label>目标 RAM 子账号<select name="account" required><option value="">请选择本人名下的子账号</option>'+options+'</select></label>';
@@ -2817,6 +2821,10 @@ document.addEventListener('click',event=>{
   const batch=projects[state.project];
   if(state.role==='developer'&&batch&&canCreateDelivery(getProject(batch.projectId)))openDeliveryForm(batch.projectId,batch);
   return;
+ }
+ if(button.hasAttribute('data-personal-ak')){
+  if(javaMode&&state.programMode)return reviewBridge.personalAk();
+  return openDialog('个人 AK 申请','<p>程序密钥需要登录已连接阿里云的工作台申请。</p>');
  }
  if(button.dataset.personalEdit)return personalEditor(button.dataset.personalEdit);
  if(button.dataset.personalRecord)return personalRecord(Number(button.dataset.personalRecord));

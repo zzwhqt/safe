@@ -38,9 +38,14 @@ with sync_playwright() as playwright:
                 page.locator(f'nav [data-page="{route}"]').click()
                 assert page.locator("#app").inner_text().strip()
                 if live and route=="access":
-                    page.locator('[data-program="request"]').click()
-                    page.locator("#program-form textarea").wait_for()
+                    page.get_by_role("button",name="个人 AK 申请",exact=True).click()
+                    page.locator("#personal-ak-form textarea").wait_for()
+                    assert not page.locator("#personal-ak-form select").count()
                     page.keyboard.press("Escape")
+                    if not result.value.json()["targets"]:
+                        page.locator('[data-action="grant"]').click()
+                        page.locator("#ram-create .primary:enabled").wait_for()
+                        page.keyboard.press("Escape")
         elif username == "cto":
             if live:
                 with page.expect_response(origin+"/api/cloud/metrics",timeout=45000) as metrics:

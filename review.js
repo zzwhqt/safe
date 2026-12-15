@@ -351,6 +351,105 @@ const reviewBridge=(()=>{
    (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
  }
 
+ function personalAk(){
+  const pending=state.programKeys.find(k=>!k.root&&k.status==='待审批');
+  if(pending)return openDialog('个人 AK 申请','<p>申请 #'+pending.id+' 等待 CTO 审批。</p><p>'+escapeHtml(pending.purpose)+'</p>');
+  openDialog('个人 AK 申请','<form class="rule" id="personal-ak-form"><p>用于 SDK、测试程序或其他工具。独立程序身份，不开通控制台，不继承个人 RAM 权限。</p><p class="muted">默认长期有效，具体策略由 CTO 审批时决定。</p><label>申请用途<textarea name="reason" rows="4" maxlength="400" placeholder="请说明使用工具、所需服务及使用场景" required></textarea></label><p class="form-result" role="alert"></p><button class="primary">提交给 CTO</button></form>');
+  const f=dialog.querySelector('form');
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   send('program',{operation:'request',root:0,reason:f.elements.reason.value.trim()},f);
+  };
+ }
+ function policyList(names,selected=[]){
+  return names.map(name=>{
+   const policy=ramPolicies.find(p=>p.name===name);
+   return '<label class="permission-action"><input name="policy" type="checkbox" value="'+escapeHtml(name)+'" '+(selected.includes(name)?'checked':'')+'><span><strong>'+escapeHtml(name)+'</strong><small style="display:block">'+escapeHtml(policy?.description||name)+' · 账号范围</small></span></label>';
+  }).join('')||'<p class="muted">暂无可选策略</p>';
+ }
+ function ramFooter(review,cto){
+  return '<label>'+(cto?'处理意见':'申请原因')+'<textarea name="reason" required rows="3" maxlength="500" placeholder="'+(cto?'说明处理依据':'说明项目、用途及所需访问范围')+'"></textarea></label>'+
+   (cto?'<label>工作台登录密码<input type="password" data-proof required autocomplete="current-password"></label>':'')+
+   '<p class="form-result" role="alert"></p><div class="oss-buttons"><button disabled class="primary" value="submit">'+(cto?'确认并下发':'提交给 CTO')+'</button>'+
+   (review?'<button class="secondary oss-reject" formnovalidate value="reject">驳回</button>':'')+'</div>';
+ }
+ async function ramApply(review){
+  const person=review?.person??demoDeveloper().person;
+  const existing=ownedRamAccounts({person})[0];
+  const pending=state.grants.find(g=>g.person===person&&g.status==='待 CTO 审批');
+  if(!review&&existing){
+   openDialog('RAM 申请','<p>你已开通个人工作台账号。</p><h3>'+escapeHtml(existing.name)+'</h3><div class="oss-buttons"><button class="primary" data-personal-edit="'+existing.id+'">RAM 权限变更</button><button class="secondary" id="close-ram">申请注销</button></div>');
+   dialog.querySelector('#close-ram').onclick=()=>{
+    if(pending)return openDialog('已有待审批申请','<p>申请 #'+pending.id+' 正在审批。</p>');
+    openDialog('注销 RAM 账号','<form class="rule"><p>'+escapeHtml(existing.name)+' · 请先移除项目、角色与直接授权。</p><label>注销原因<textarea required maxlength="1000" name="reason"></textarea></label><p class="form-result"></p><button class="primary">提交给 CTO</button></form>');
+    const f=dialog.querySelector('form');
+    f.onsubmit=e=>{e.preventDefault();e.stopPropagation();send('account',{operation:'close',content:f.elements.reason.value.trim()},f)};
+   };
+   return;
+  }
+  if(!review&&pending)return openDialog('RAM 申请','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p><p>'+escapeHtml(pending.content)+'</p>');
+  openDialog(review?'审批 RAM 申请':'RAM 申请','<form class="rule" id="ram-create"><h3>'+escapeHtml(people[person].name)+' · 阿里云个人控制台</h3><p class="muted">用于登录阿里云控制台，不创建长期 AK。个人策略与项目授权分开管理。</p>'+
+   (review?'<p>申请原因　'+escapeHtml(review.content)+'</p><p>申请策略　'+escapeHtml(review.requestedPolicies?.join('、')||'未指定')+'</p><label>RAM 用户名<input name="newName" required pattern="safe-lab-[a-z0-9\\-]{1,32}" value="safe-lab-'+['zhao','wang','zhou'][person]+'"></label>':'')+
+   '<h3>'+(review?'实际下发策略':'申请初始策略（可选）')+'</h3><small>仅显示当前允许下发的系统策略。不选策略时仅开通登录。</small><div data-list>正在读取可选策略…</div>'+ramFooter(review,!!review)+'</form>');
+  const f=dialog.querySelector('#ram-create');
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   const fd=new FormData(f),policies=fd.getAll('policy'),content=fd.get('reason').trim(),approve=e.submitter?.value!=='reject';
+   if(!content)return f.querySelector('.form-result').textContent='请填写说明。';
+   if(approve&&f.querySelector('.primary').disabled)return;
+   if(review)return send('accountReview',{id:review.id,approve,note:content,policies,newName:fd.get('newName').trim(),direction:'attach'},f);
+   send('account',{operation:'create',requestedPolicies:policies,content},f);
+  };
+  try{
+   const data=await api('/api/ram/policies');
+   f.querySelector('[data-list]').innerHTML=policyList(data.available,review?.requestedPolicies);
+   f.querySelector('.primary').disabled=!!existing;
+   if(existing)f.querySelector('.form-result').textContent='申请人已绑定 RAM 账号，请驳回。';
+  }catch(err){f.querySelector('[data-list]').textContent=err.message}
+ }
+ async function ramChange(a,review){
+  const cto=state.role==='cto';
+  const extra=accountGrants(a.id).filter(r=>r.personal);
+  openDialog(review?'审批 RAM 权限变更':'RAM 权限变更','<form class="rule" id="ram-change"><h3>'+escapeHtml(people[a.person].name+' · '+a.name)+'</h3>'+
+   '<p class="muted">只改个人直接授权。撤销后，通过项目或角色获得的权限仍可能生效。</p>'+
+   (review?'<p>申请原因　'+escapeHtml(review.reason)+'</p><p>申请后希望保留　'+escapeHtml(review.requested.join('、')||'无可管理的系统策略')+'</p>':'')+
+   '<div data-cloud-policies>正在向阿里云核对账号和策略…</div><p data-diff class="muted"></p>'+
+   (!review?'<h3>OSS 桶和目录授权</h3><div class="oss-buttons">'+(!cto?'<button type="button" data-oss-new="personal" class="secondary">申请指定桶或目录</button>':'')+extra.map(r=>'<button type="button" class="secondary" data-oss-change="'+r.id+'">'+escapeHtml(r.name)+'</button>').join('')+'</div>':'')+
+   ramFooter(review,cto)+'</form>',{wide:true});
+  const f=dialog.querySelector('#ram-change'),area=f.querySelector('[data-cloud-policies]'),button=f.querySelector('.primary');
+  let before=[],ready=false;
+  const values=()=>{
+   const fd=new FormData(f),add=fd.getAll('add'),remove=fd.getAll('remove');
+   return {add,remove,policies:before.filter(n=>!remove.includes(n)).concat(add)};
+  };
+  f.onchange=()=>{
+   const {add,remove,policies}=values();
+   button.disabled=!ready||!(add.length||remove.length);
+   f.querySelector('[data-diff]').textContent='新增 '+add.length+' 项 · 撤销 '+remove.length+' 项　变更后可管理策略：'+(policies.join('、')||'无');
+  };
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   const reason=f.elements.reason.value.trim(),approve=e.submitter?.value!=='reject';
+   if(!reason)return f.querySelector('.form-result').textContent='请填写原因或意见。';
+   if(approve&&button.disabled)return;
+   const {policies}=values();
+   if(review)return send('personalReview',{id:review.id,approve,note:reason,policies},f);
+   send('personal',{account:a.id,policies,reason},f);
+  };
+  try{
+   const data=await api('/api/ram/policies?account='+encodeURIComponent(a.id));
+   before=data.attached;
+   const desired=review?.requested||before;
+   const additions=data.available.filter(n=>!before.includes(n));
+   ready=data.matched&&data.name===a.name&&(!review||review.before.slice().sort().join()===before.join());
+   area.innerHTML='<p>云端已绑定　'+escapeHtml([...before,...data.other].join('、')||'无')+'</p>'+
+    (data.other.length?'<small>其他直接策略不在可变更范围，本次保留。</small>':'')+
+    '<h3>新增权限</h3>'+policyList(additions,desired).replaceAll('name="policy"','name="add"')+
+    '<h3>撤销权限</h3>'+policyList(before,before.filter(n=>!desired.includes(n))).replaceAll('name="policy"','name="remove"');
+   if(!ready)f.querySelector('.form-result').textContent='账号或授权已变化，暂停提交，请联系 CTO 核对。';
+   f.onchange();
+  }catch(err){area.textContent='无法核对云端策略：'+err.message}
+ }
  function livePanel(){
   const cto=state.role==='cto';
   if(cto&&state.page==='overview'){
@@ -373,7 +472,8 @@ const reviewBridge=(()=>{
   if(!state.programMode||!(state.page==='access'||cto&&state.page==='permission-review'))return;
   const panel=document.createElement('section');
   panel.className='panel section-space';
-  panel.innerHTML='<div class="between"><h2>程序密钥</h2>'+(cto?'':'<button class="secondary" data-program="request">申请程序 AK</button>')+'</div><p class="muted">独立程序身份，不开通控制台。审批通过后按所选策略授权，停用后才可删除密钥。</p>'+
+  const groups=cto?[]:currentProjects().filter(g=>ossRequests.find(r=>r.id===g.root)?.creator===demoDeveloper().person);
+  panel.innerHTML='<div class="between"><h2>程序密钥</h2>'+(groups.length?'<button class="secondary" data-program="request">项目 AK 申请</button>':'')+'</div><p class="muted">独立程序身份，不开通控制台。审批通过后按所选策略授权，停用后才可删除密钥。</p>'+
     state.programKeys.map(k=>{
      const btn=(op,title)=>'<button class="secondary" data-program="'+op+'" data-id="'+k.id+'">'+title+'</button>';
      const status=({Active:'使用中',Inactive:'已停用',Deleted:'已删除'})[k.keyState]||k.status;
@@ -385,8 +485,7 @@ const reviewBridge=(()=>{
    const operation=b.dataset.program,id=Number(b.dataset.id);
    let fields='';
    if(operation==='request'){
-    const groups=currentProjects().filter(g=>ossRequests.find(r=>r.id===g.root)?.creator===demoDeveloper().person);
-    fields='<label>用途范围<select name="root"><option value="0">个人程序</option>'+groups.map(g=>'<option value="'+g.root+'">'+escapeHtml(g.name)+' · 项目生产</option>').join('')+'</select></label>';
+    fields='<label>生产项目<select name="root" required>'+groups.map(g=>'<option value="'+g.root+'">'+escapeHtml(g.name)+' · 项目生产</option>').join('')+'</select></label>';
    }
    if(['request','reject'].includes(operation))fields+='<label>说明<textarea required maxlength="400" name="reason"></textarea></label>';
    if(operation==='approve')fields+='<p>以下是账号级只读权限，不选则创建无权限 AK。</p>'+['AliyunOSSReadOnlyAccess','AliyunECSReadOnlyAccess'].map(n=>'<label><input type="checkbox" name="policy" value="'+n+'">'+n+'</label>').join('');
@@ -413,6 +512,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {ramApply,ramChange,personalAk,livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

@@ -50,6 +50,12 @@ class WorkflowTest {
            .param("username","wang").param("password",password("wang"))).andExpect(status().isNoContent());
     }
     @Test void repeatedAccountRequest() throws Exception {
+        send("wang",0,"account","""
+            {"operation":"create","content":"测试非法策略","requestedPolicies":["AdministratorAccess"]}
+            ""","",key(),422);
+        send("wang",0,"account","""
+            {"operation":"create","content":"测试重复策略","requestedPolicies":["AliyunOSSReadOnlyAccess","AliyunOSSReadOnlyAccess"]}
+            ""","",key(),422);
         String request="""
             {"operation":"change","content":"申请读取项目目录"}
             """;

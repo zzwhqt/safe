@@ -37,7 +37,6 @@ final class ProgramKeys {
             for(var r:visible(l,actor))current(r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText())
                 ||r.path("targetKey").asInt()!=d.path("targetKey").asInt());
             var requested=strings(d.path("requestedPolicies"));
-            l.test.validateConsole(requested);
             int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
             row=l.mapper.createObjectNode().put("id",id).put("applicant",actor).put("purpose",purpose)
                 .put("status","待审批").put("created",time()).put("root",root).put("name","safe-lab-api-"+id);
@@ -47,6 +46,8 @@ final class ProgramKeys {
                     .put("masked",base.get("masked").asText()).put("previousGrant",last.get("id").asInt());
                 row.set("before",last.has("bindings")?last.get("bindings"):last.get("policies"));
             }
+            l.test.validateSelection(requested,base==null?List.of():strings(row.get("before")));
+            row.put("fullSelection",true);
             PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
             row.set("requestedPolicies",d.get("requestedPolicies"));
             if(root>0)row.put("project",l.latest(root).path("name").asText());
@@ -67,7 +68,7 @@ final class ProgramKeys {
                         if(root>0)owned(l,root,row.get("applicant").asText());
                         var policies=strings(d.path("policies"));
                         PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
-                        l.test.validateConsole(policies);
+                        l.test.validateSelection(policies,row.has("targetKey")?strings(row.get("before")):List.of());
                         row.set("policies",d.get("policies"));
                     }
                     case "disable" -> current(row.path("keyState").asText().equals("Active"));

@@ -179,6 +179,9 @@ class TestRam {
         catalogUntil=System.nanoTime()+Duration.ofMinutes(3).toNanos();
         return catalog;
     }
+    void validateSelection(Collection<String> keys,Collection<String> before){
+        validateConsole(keys.stream().filter(k->!before.contains(k)).toList());
+    }
     void validateConsole(Collection<String> keys){
         var options=catalog(false);
         for(String key:keys)require(options.containsKey(key)&&!options.get(key).managed(),"策略已失效或属于项目专用授权，请刷新目录");

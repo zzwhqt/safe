@@ -201,7 +201,16 @@ public class Ledger {
         if(key.startsWith("Custom/safe-lab-json-")&&!p.getName().equals("cto")){
             String account=TestRam.IDS.get(PEOPLE.indexOf(p.getName()));
             var target=test.targets(db).get(account);
-            allow(target!=null&&strings(target.path("policies")).contains(key));
+            boolean own=target!=null&&strings(target.path("policies")).contains(key);
+            if(!own)for(var base:ProgramKeys.visible(this,p.getName())){
+                if(!"Active".equals(base.path("keyState").asText()))continue;
+                var last=ProgramKeys.latest(this,base);
+                if(last.has("bindings")&&strings(last.get("bindings")).contains(key)){
+                    ProgramKeys.active(this,base.path("id").asInt(),p.getName());
+                    own=true;break;
+                }
+            }
+            allow(own);
         }
         var policy=test.catalog(false).get(key);
         check(policy!=null&&!policy.version().isBlank());
@@ -226,6 +235,23 @@ public class Ledger {
         var available=catalog.values().stream().filter(x->!x.managed()).map(TestRam.Policy::key).toList();
         result.put("available",available);
         if(account.isEmpty())return result;
+        if(account.matches("program-[1-9][0-9]{0,8}")){
+            int id=Integer.parseInt(account.substring(8));
+            var base=ProgramKeys.active(this,id,actor);
+            var last=ProgramKeys.latest(this,base);
+            var local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
+            String name="safe-lab-api-"+id;
+            String uid=db.queryForObject("select uid from program_secrets where request_id=? and username=? and state='Active'",String.class,id,name);
+            test.verifyOperator();
+            current(uid!=null&&uid.equals(test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
+            var actual=test.direct(name);
+            var attached=local.stream().filter(k->actual.contains(TestRam.binding(k))).toList();
+            result.put("attached",attached);
+            result.put("other",actual.stream().filter(k->attached.stream().noneMatch(x->TestRam.binding(x).equals(k))).toList());
+            result.put("matched",attached.size()==local.size()&&actual.size()==local.size());
+            result.put("name",name);
+            return result;
+        }
         allow(TestRam.IDS.contains(account)&&(actor.equals("cto")||PEOPLE.indexOf(actor)==TestRam.IDS.indexOf(account)));
         var target=test.targets(db).get(account);
         current(target!=null&&target.path("created").asBoolean()&&!target.path("uid").asText().isBlank());
@@ -595,10 +621,12 @@ public class Ledger {
         String id=text(d,"account",80);
         int person="autodl-zhao-yu".equals(id)?1:RAM.getOrDefault(id,-1);
         allow(person>=0&&(actor.equals("cto")||person==PEOPLE.indexOf(actor)));
-        checkPolicies(id,d.path("policies"));
+        if(!test.enabled)checkPolicies(id,d.path("policies"));
         if(test.enabled)allow(TestRam.IDS.contains(id));
         var before=personalPolicies(id);
         if(test.enabled){
+            test.validateSelection(strings(d.path("policies")),before);
+            r.put("fullSelection",true);
             var t=test.targets(db).get(id);
             test.verifyOperator();
             String name=test.checkUser(this,id);
@@ -641,7 +669,8 @@ public class Ledger {
                 if(!approve)return;
                 String account=r.get("account").asText();
                 if(test.enabled&&r.has("targetUid"))current(r.path("targetUid").equals(test.targets(db).getOrDefault(account,mapper.createObjectNode()).path("uid")));
-                checkPolicies(account,d.path("policies"));
+                if(test.enabled)test.validateSelection(strings(d.path("policies")),strings(r.get("before")));
+                else checkPolicies(account,d.path("policies"));
                 current(personalPolicies(account).equals(strings(r.get("before"))));
                 if(test.enabled)PolicyDraft.save(d,r,true,true);
                 r.set("final",d.get("policies"));

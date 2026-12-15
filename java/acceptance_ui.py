@@ -72,11 +72,16 @@ with sync_playwright() as playwright:
                             page.keyboard.press("Escape")
                             continue
                         picker.locator('input[type=search]').fill('AK')
+                        original=picker.locator('[data-inputs] input').count()
+                        checked=picker.locator('[data-pick="AliyunRAMFullAccess"]').is_checked()
                         picker.locator('[data-pick="AliyunRAMFullAccess"]').check()
                         picker.locator('input[type=search]').fill('ECS')
-                        assert picker.locator('[data-inputs] input').input_value()==policy
-                        picker.locator('[data-unpick]').click()
-                        assert picker.locator('[data-inputs] input').count()==0
+                        picker.locator('[data-only]').click()
+                        assert not picker.locator('[data-pick]:not(:checked)').count()
+                        assert picker.locator('[data-inputs] input[value="AliyunRAMFullAccess"]').count()==1
+                        if not checked:
+                            picker.locator('[data-unpick="AliyunRAMFullAccess"]').click()
+                        assert picker.locator('[data-inputs] input').count()==original
                         page.keyboard.press("Escape")
         elif username == "cto":
             if live:

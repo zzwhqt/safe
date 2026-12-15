@@ -39,6 +39,38 @@ class WorkflowTest {
             """.formatted(version,action,data,proof))).andExpect(status().is(expected));
     }
     static String key(){return UUID.randomUUID().toString();}
+    org.springframework.mock.web.MockHttpSession signin(String password,int expected) throws Exception {
+        var result=mvc.perform(post("/api/login").header("Host",HOST).header("Origin","http://"+HOST)
+            .with(csrf()).param("username","zhou").param("password",password)).andExpect(status().is(expected)).andReturn();
+        return (org.springframework.mock.web.MockHttpSession)result.getRequest().getSession(false);
+    }
+    @Test void passwordOnlyChangesSelfAndExpiresOtherSessions() throws Exception {
+        String old=password("zhou"),next=key();
+        String before=db.queryForObject("select password from users where id='zhou'",String.class);
+        var first=signin(old,204);
+        var second=signin(old,204);
+        String endpoint="/api/me/password";
+        var body=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+            .put("currentPassword","wrong").put("newPassword",next).put("confirmation",next);
+        try{
+            for(int expected:new int[]{403,422}){
+                mvc.perform(post(endpoint).session(first).header("Host",HOST).header("Origin","http://"+HOST)
+                    .with(csrf()).contentType("application/json").content(body.toString())).andExpect(status().is(expected));
+                if(expected==403)body.put("currentPassword",old).put("confirmation","different");
+                else if(expected==422)body.put("confirmation",next).put("actor","cto");
+            }
+            mvc.perform(post(endpoint).session(first).header("Host",HOST).header("Origin","http://"+HOST)
+                .with(csrf()).contentType("application/json").content(body.toString())).andExpect(status().isUnprocessableEntity());
+            body.remove("actor");
+            mvc.perform(post(endpoint).session(first).header("Host",HOST).header("Origin","http://"+HOST)
+                .with(csrf()).contentType("application/json").content(body.toString())).andExpect(status().isOk());
+            assertTrue(first.isInvalid());
+            mvc.perform(get("/api/workspace").session(second).header("Host",HOST)).andExpect(status().isUnauthorized());
+            signin(old,401);
+            signin(next,204);
+            assertEquals("{}",db.queryForObject("select snapshot from java_events where actor='zhou' and action='修改工作台密码'",String.class));
+        }finally{db.update("update users set password=? where id='zhou'",before);}
+    }
 
     @Test void loginAndBoundaries() throws Exception {
         mvc.perform(get("/api/workspace").header("Host",HOST)).andExpect(status().isUnauthorized());

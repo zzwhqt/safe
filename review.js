@@ -181,12 +181,40 @@ const reviewBridge=(()=>{
    else notify(err.message,'bad');
   }finally{busy=false;buttons.forEach(b=>b.disabled=false)}
  }
+ function changePassword(login){
+  openDialog('修改密码','<form id="password-change" class="rule">'+
+   '<p>工作台账号　<strong>'+escapeHtml(login)+'</strong></p>'+
+   '<input hidden name="username" autocomplete="username" value="'+escapeHtml(login)+'">'+
+   '<label>当前密码<input type="password" name="currentPassword" required autocomplete="current-password" maxlength="128"></label>'+
+   '<label>新密码<input type="password" name="newPassword" required autocomplete="new-password" minlength="15" maxlength="128"></label>'+
+   '<small>15–128 个字符，首尾不能有空白。建议使用一组容易记住的长词句。</small>'+
+   '<label>确认新密码<input type="password" name="confirmation" required autocomplete="new-password" maxlength="128"></label>'+
+   '<p class="muted">保存后所有设备都需重新登录。审批和查看密钥时请用新密码。不会更改阿里云 RAM 密码或 AK。</p>'+
+   '<p role="alert" class="form-result"></p><button class="primary">保存并重新登录</button></form>');
+  const f=dialog.querySelector('#password-change'),message=f.querySelector('[role=alert]'),button=f.querySelector('button');
+  f.onsubmit=async e=>{
+   e.preventDefault();e.stopPropagation();
+   if(button.disabled)return;
+   const {currentPassword,newPassword,confirmation}=Object.fromEntries(new FormData(f));
+   if(newPassword!==confirmation){message.textContent='两次输入的新密码不一致。';return}
+   if(currentPassword===newPassword){message.textContent='新密码不能与当前密码相同。';return}
+   if(newPassword.trim()!==newPassword||[...newPassword].length<15){message.textContent='新密码至少 15 个字符，首尾不能有空白。';return}
+   button.disabled=true;message.textContent='正在保存…';
+   try{
+    await postLive('/api/me/password',{currentPassword,newPassword,confirmation});
+    f.reset();location.replace('/login.html?changed=1');
+   }catch(err){
+    f.elements.currentPassword.value='';message.textContent=err.message;button.disabled=false;
+   }
+  };
+ }
  async function start(){
   const [token,data]=await Promise.all([api('/api/csrf'),api('/api/workspace')]);
   if(location.protocol==='https:')ramTest=data.sandbox===true;
   csrf=token.token;apply(data);
   const control=document.querySelector('.account-control');
-  control.innerHTML='<span class="chip">'+escapeHtml(data.name)+'</span><button class="secondary" id="reload-ledger">刷新</button><button class="secondary" id="signout">退出</button>';
+  control.innerHTML='<span class="chip">'+escapeHtml(data.name)+'</span><button class="secondary" id="change-password">修改密码</button><button class="secondary" id="reload-ledger">刷新</button><button class="secondary" id="signout">退出</button>';
+  control.querySelector('#change-password').onclick=()=>changePassword(data.id);
   control.hidden=false;
   control.querySelector('#reload-ledger').onclick=()=>location.reload();
   control.querySelector('#signout').onclick=async()=>{

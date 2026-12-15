@@ -1,3 +1,7 @@
+if(new URLSearchParams(location.search).get('changed')==='1'){
+ document.querySelector('small').textContent='工作台密码已更新，请使用新密码登录。';
+ history.replaceState(null,'','/login.html');
+}
 if(location.port==='18780'){
  document.querySelector('h1').textContent='数据安全工作台';
  document.querySelector('small').textContent='测试环境 · 使用工作台账号登录';

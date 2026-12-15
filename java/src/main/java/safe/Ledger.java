@@ -171,6 +171,29 @@ public class Ledger {
         return result;
     }
     record Reveal(String account,String proof){}
+    @PostMapping("/api/me/password")
+    @Transactional
+    Map<String,Boolean> changePassword(Principal principal,@RequestBody ObjectNode input,
+            jakarta.servlet.http.HttpServletRequest request,jakarta.servlet.http.HttpServletResponse response){
+        fields(input,"currentPassword newPassword confirmation");
+        String actor=principal.getName();
+        String next=text(input,"newPassword",128);
+        if(!next.equals(input.path("newPassword").asText())||next.codePointCount(0,next.length())<15)
+            throw new Problem(422,"新密码需要 15–128 个字符，首尾不能有空白。");
+        if(!next.equals(input.path("confirmation").asText()))throw new Problem(422,"两次输入的新密码不一致。");
+        String old=users.loadUserByUsername(actor).getPassword();
+        String proof=input.path("currentPassword").asText("");
+        recheck(actor,proof);
+        if(next.equals(proof))throw new Problem(422,"新密码不能与当前密码相同。");
+        String sql=live()?"update members set password_hash=? where login=? and password_hash=? and enabled=1":
+            "update users set password=? where id=? and password=?";
+        current(db.update(sql,encoder.encode(next),actor,old)==1);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"修改工作台密码",actor,Instant.now().toString(),"{}");
+        new org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler()
+            .logout(request,response,org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication());
+        return Map.of("changed",true);
+    }
     @GetMapping("/api/ram/policy-document")
     @Transactional(readOnly=true)
     JsonNode policyDocument(Principal p,@RequestParam String key) throws java.io.IOException{

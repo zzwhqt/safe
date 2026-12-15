@@ -56,16 +56,23 @@ public class SafeApplication {
         };
     }
 
+    // The random salt changes on each password update. Retain only that marker after login.
+    static final class WorkspaceUser extends User {
+        final String marker;
+        WorkspaceUser(String login,String digest,String role){
+            super(login,digest,List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_"+role)));
+            marker=digest.split("[$]",3)[1];
+        }
+    }
     @Bean UserDetailsService users(JdbcTemplate db) {
         return id -> db.query("select * from users where id=?", (rs,n) ->
-                User.withUsername(rs.getString("id")).password(rs.getString("password"))
-                    .roles(rs.getString("role")).build(),id).stream().findFirst()
+                new WorkspaceUser(rs.getString("id"),rs.getString("password"),rs.getString("role")),id).stream().findFirst()
                 .orElseThrow(()->new UsernameNotFoundException("unknown user"));
     }
 
     private final AtomicInteger failures=new AtomicInteger();
     private volatile long lockedUntil;
-    @Bean SecurityFilterChain security(HttpSecurity http,@Value("${safe.public-origin:}") String origin) throws Exception {
+    @Bean SecurityFilterChain security(HttpSecurity http,UserDetailsService directory,@Value("${safe.public-origin:}") String origin) throws Exception {
         http.addFilterBefore(new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
                     throws ServletException,java.io.IOException {
@@ -75,6 +82,20 @@ public class SafeApplication {
                     res.sendError(403);return;
                 }
                 if(req.getContentLengthLong()>131072){res.sendError(413);return;}
+                var authentication=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+                if(authentication!=null&&authentication.getPrincipal() instanceof WorkspaceUser signed){
+                    boolean valid;
+                    try{
+                        var current=(WorkspaceUser)directory.loadUserByUsername(signed.getUsername());
+                        valid=signed.marker.equals(current.marker);
+                    }catch(UsernameNotFoundException missing){valid=false;}
+                    if(!valid){
+                        new org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler().logout(req,res,authentication);
+                        if(req.getRequestURI().startsWith("/api/"))res.setStatus(401);
+                        else res.sendRedirect("/login.html");
+                        return;
+                    }
+                }
                 if(req.getRequestURI().equals("/api/login") && lockedUntil>System.currentTimeMillis()){
                     res.setStatus(429);return;
                 }

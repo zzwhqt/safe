@@ -32,6 +32,10 @@ with sync_playwright() as playwright:
         assert result.value.json()["id"] == username
         page.locator("#signout").wait_for()
         assert name in page.locator(".account-control").inner_text()
+        page.locator("#change-password").click()
+        assert page.locator("#password-change input[type=password]").count()==3
+        assert page.locator("#password-change input[name=username]").input_value()==username
+        page.keyboard.press("Escape")
         assert ("真实下发" if live else "云操作模拟") in page.locator("aside .foot").inner_text()
         if username == "wang":
             for route in ["projects", "delivery", "access", "notifications"]:

@@ -85,3 +85,7 @@ python3 -m venv .venv
 macOS 上运行 `/usr/bin/python3 ram_demo.py`，浏览器会自动打开「权限与密钥」。仅供单人本机查看，按 Ctrl+C 停止。只做接口核验可加 `--check`。需已在登录钥匙串配置服务 `safe.aliyun.ram.audit`、账户 `safe-reader` 的凭据（值格式为 AccessKey ID、英文冒号、AccessKey Secret）。建议使用最小查询权限。请勿将凭证写入仓库。
 
 本机服务只监听 127.0.0.1:8765。使用启动时打开的浏览器会话，勿共享启动链接或浏览器。普通静态预览继续使用模拟数据。
+
+## 开发与审查
+
+按 [分支和 PR 约定](AGENTS.md) 开发。参见 [统一开发文档中的代码审查、MySQL 关系图和迁移计划](成员职责开发设计.md#mysql-84-目标结构设计阶段)、[建表脚本](db/mysql/schema.sql) 和 [隔离库测试](db/mysql/smoke.sql)。现有运行环境继续使用 SQLite。

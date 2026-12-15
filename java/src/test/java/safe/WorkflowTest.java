@@ -15,6 +15,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@org.springframework.test.context.jdbc.Sql(statements={"delete from java_events","delete from sqlite_sequence where name='java_events'","delete from java_keys","delete from projects","delete from java_requests where id>1"})
 @SpringBootTest
 @AutoConfigureMockMvc
 class WorkflowTest {
@@ -79,5 +80,41 @@ class WorkflowTest {
            .andExpect(jsonPath("$.projects[0].ownerId").value("wang"));
         assertEquals(5,db.queryForObject("select count(*) from java_events",Integer.class));
         assertEquals(0,db.queryForObject("select count(*) from java_events where instr(snapshot,?)>0",Integer.class,pw));
+    }
+    @Test void deliveryWorkflow() throws Exception {
+        String owner="wang",sender="zhao";
+        send(owner,0,"project","""
+            {"name":"交付验收","customer":"乙方","deadline":"2028-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
+            ""","",key(),200);
+        String id=db.queryForObject("select id from projects where title='交付验收'",String.class);
+        String create="""
+           {"op":"new-delivery","project":"%s","title":"第一批","manifest":"SHARED-SAMPLE-02@v1","sender":"赵佳俊","plannedAt":"2027-02-01T14:00","due":"2027-02-02T14:00","target":"oss://customer/output/","readSource":"oss://source/test/"}
+           """.formatted(id);
+        send("zhou",1,"flow",create,"",key(),403);
+        send(sender,1,"flow",create,"",key(),200);
+        String common="{\"project\":\""+id+"\",\"batch\":\"REQ-2\",\"op\":\"";
+        String approve=common+"delivery-approval\",\"hours\":\"4\"}";
+        send(sender,2,"flow",approve,"",key(),403);
+        send("ceo",2,"flow",approve,"",key(),200);
+        send(owner,3,"flow",common+"delete-project\"}","",key(),409);
+        send(sender,3,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
+        send("ceo",4,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),200);
+        send(sender,5,"flow",common+"progress\",\"gb\":\"5\",\"sent\":\"12\"}","",key(),200);
+        send(owner,6,"flow",common+"complete-project\"}",password(owner),key(),409);
+        send(sender,6,"flow",common+"completion\"}",password(sender),key(),422);
+        send(sender,6,"flow",common+"completion\",\"reason\":\"客户已验收\"}",password(sender),key(),200);
+        send(owner,7,"flow",common+"complete-project\"}",password(owner),key(),200);
+        mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
+                .andExpect(jsonPath("$.projects[0].deliveries[0].completion.metrics.sentBytes").value(5000000000L))
+                .andExpect(jsonPath("$.projects[0].deliveries[0].status").value("已完成"))
+                .andExpect(jsonPath("$.projects[0].completion.label").value("确认项目完成"));
+    }
+    @Test void encryptedLogin() throws Exception {
+        byte[] nonce=ConsoleLogin.random(12);
+        String secret=UUID.randomUUID().toString();
+        byte[] encrypted=ConsoleLogin.crypt(home,javax.crypto.Cipher.ENCRYPT_MODE,"test",nonce,secret.getBytes());
+        assertFalse(java.util.Arrays.equals(encrypted,secret.getBytes()));
+        assertEquals(secret,new String(ConsoleLogin.crypt(home,javax.crypto.Cipher.DECRYPT_MODE,"test",nonce,encrypted)));
+        assertThrows(Ledger.Problem.class,()->ConsoleLogin.crypt(home,javax.crypto.Cipher.DECRYPT_MODE,"other",nonce,encrypted));
     }
 }

@@ -46,19 +46,85 @@ const reviewBridge=(()=>{
     person.identity=person.cloud;person.key='';
    }
    ramPolicies.splice(0,ramPolicies.length,...ramPolicies.filter(p=>['AliyunECSReadOnlyAccess','AliyunOSSReadOnlyAccess'].includes(p.name)));
-   accounts.developer.pages=['access'];accounts.developer.home='access';
-   accounts.cto.pages=['access','permission-review'];accounts.cto.home='access';
   }
+  hydrate(data);
+ }
+ function hydrate(data){
+  memberProjects.length=0;projects.length=0;deliveryTraffic.clear();
+  const prefs=data.prefs||{};
+  state.rules=prefs.rules||[];
+  for(const [k,v] of Object.entries(prefs.investigations||{}))Object.assign(investigations[k],v);
+  readDashboardNotices.clear();deletedDashboardNotices.clear();
+  for(const id of prefs.read||[])readDashboardNotices.add(id);
+  for(const id of prefs.deleted||[])deletedDashboardNotices.add(id);
   for(const p of data.projects){
-   const s=p.spec;
-   if(getProject(p.id))continue;
-   const name=nameOf(p.ownerId),created=Date.parse(p.createdAt);
-   memberProjects.push({id:p.id,kind:'delivery',name:s.name,owner:name,ownerAccount:aliases[p.ownerId],
+   if(p.deletedAt)continue;
+   const s=p.spec,name=nameOf(p.ownerId),created=Date.parse(p.createdAt);
+   const project={id:p.id,kind:'delivery',name:s.name,owner:name,ownerAccount:aliases[p.ownerId],
     projectMemberAccounts:s.memberIds.map(id=>aliases[id]),customer:s.customer,deadline:timelineTimeFormat.format(Date.parse(s.deadline)).replace(' ','T').slice(0,16),
-    deliveryHours:s.targetSeconds/3600,planBytes:s.targetBytes,createdOn:beijingDate(created),batches:[],stored:true,
-    creation:makeTimelineEvent('创建项目',name,'项目计划 '+formatGb(s.targetBytes),{subject:s.name,at:created,source:'Java 服务时间'})});
+    deliveryHours:s.targetSeconds/3600,planBytes:s.targetBytes,createdOn:beijingDate(created),batches:[],stored:true,completion:p.completion,
+    creation:makeTimelineEvent('创建项目',name,'项目计划 '+formatGb(s.targetBytes)+' · 项目成员 '+(s.memberIds.map(nameOf).join('、')||'无'),{subject:s.name,at:created,source:'服务器时间'})};
+   memberProjects.push(project);
+   for(const b of p.deliveries||[]){
+    Object.assign(b,{name:s.name,owner:name,customer:s.customer});
+    b.manifest=makeManifest(b,b.revision);
+    if(b.authorization){
+     Object.assign(b.authorization,{manifestId:b.manifest.id,source:b.readSource,target:b.target,scopes:deliveryWriteScopes(b.target),readScopes:deliveryReadScopes(b.readSource)});
+     recordApprovalEvidence(b);recordBatchTraffic(b,Math.round(b.gb*1e9));
+    }
+    projects.push(b);project.batches.push(b.batch);
+   }
   }
  }
+ async function flow(op,record={},form=dialog.querySelector('form')){
+  if(busy){notify('正在保存，请稍后再试');return}
+  let b=projects[state.project];
+  if(op==='completion'&&record.kind==='project')op='complete-project';
+  let project=op==='delete-project'?record.projectId:op==='complete-project'?record.id:op==='new-delivery'?record.project:b?.projectId;
+  const {password,exceptionPassword,...fields}=record;
+  const data={...fields,op,project,batch:op==='new-delivery'?undefined:b?.batch,manifest:record.sourceVersion||record.manifest};
+  const proof=password||exceptionPassword;
+  if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
+  busy=true;
+  const source=dialogView;
+  try{
+   const response=await api('/api/workspace/commands',{method:'POST',headers:{'Content-Type':'application/json',
+    'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action:'flow',data,proof})});
+   if(op==='notices'){version=response.version;return}
+   apply(response);
+   if(dialogView===source)closeDialog();
+   render();
+   if(op==='new-delivery'){
+    workFilterState.delivery={status:'approval',query:''};setDemoRoute('delivery');
+    const index=projects.findLastIndex(x=>x.projectId===project);
+    if(index>=0)openDeliveryDetail(index);
+   }else if(op==='assign')showInvestigation(record.period);
+   else if(!['rule','investigation','complete-project','delete-project'].includes(op)){
+    const idx=projects.findIndex(x=>x.batch===data.batch);
+    if(idx>=0)openDeliveryDetail(idx);
+   }
+   notify('已保存到服务器');
+  }catch(err){
+   const area=form?.querySelector('.form-result');
+   if(area?.isConnected)area.textContent=err.message;
+   else notify(err.message,'bad');
+  }finally{busy=false}
+ }
+ function notices(){flow('notices',{read:[...readDashboardNotices],deleted:[...deletedDashboardNotices]},null)}
+ async function reveal(form,owner,proof){
+  form.elements.password.value='';
+  try{
+   const data=await api('/api/console-login',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({account:owner.account,proof})});
+   version=data.version;
+   if(!form.isConnected||owner!==dialogHistory.at(-1))return;
+   returnDialog();
+   displayDialogCredentials(true);
+   for(const key of ['login','password'])dialog.querySelector('[data-credential-value="'+key+'"]').textContent=data[key];
+   const view=dialogView;
+   setTimeout(()=>{if(view===dialogView)maskDialogCredentials()},30000);
+  }catch(err){form.querySelector('.form-result').textContent=err.message}
+ }
+
  function addProof(form){
   if(!form||state.role!=='cto'||!['personal-edit','oss-project','member-review','account-review'].includes(form.dataset.form))return;
   const approval=form.querySelector('[value=approve]:is(button)');
@@ -70,7 +136,7 @@ const reviewBridge=(()=>{
    form.querySelector('.form-result').before(note);
   }
   const label=document.createElement('label');
-  label.innerHTML='复验本机 CTO 密码<input type="password" required maxlength="128" autocomplete="current-password" data-proof>';
+  label.innerHTML='复验工作台 CTO 密码<input type="password" required maxlength="128" autocomplete="current-password" data-proof>';
   form.querySelector('.form-result').before(label);
  }
  async function send(action,data,form){
@@ -121,8 +187,9 @@ const reviewBridge=(()=>{
     await api('/api/logout',{method:'POST',headers:{'X-CSRF-TOKEN':csrf}});location.replace('/login.html');
   };
   document.querySelector('aside .foot').innerHTML=ramTest?'<small>RAM 测试环境 · 独立台账</small>':'<small>Java 本机版 · 云端只读</small>';
-  if(data.role==='ceo')state.project=1;
+  if(data.role==='ceo')state.project=0;
   if(data.role==='developer')accounts.developer.label='开发成员 · '+data.name;
+  if(ramTest)document.querySelector('aside .foot').innerHTML='<a href="/demo/" target="_blank" rel="noopener">查看原版示例</a>';
   await synchronizeDemoClock();
   setDemoRoute(allowedPage(initialPage)?initialPage:accounts[data.role].home);
  }
@@ -148,7 +215,7 @@ const reviewBridge=(()=>{
   const action=cto?'下发临时会话':'领取临时凭证';
   openDialog(action,'<h3>'+escapeHtml(g.name)+'</h3><p>'+escapeHtml(people[a.person].name+' · '+a.name)+'</p>'+
    policySummary(g.final)+policyJSON(g.final)+'<p class="warning">仅限以上 OSS 范围。10 分钟内领取一次，领取后有效 15 分钟。已领取的凭证可能持续有效至到期。</p>'+
-   (cto&&ticket?'<p>等待员工本人领取</p>':'<form class="rule" data-sts-form><label>复验本机登录密码<input type="password" autocomplete="current-password" required maxlength="128"></label><p role="alert" class="form-result"></p><button class="primary">'+action+'</button></form>'));
+   (cto&&ticket?'<p>等待员工本人领取</p>':'<form class="rule" data-sts-form><label>复验工作台登录密码<input type="password" autocomplete="current-password" required maxlength="128"></label><p role="alert" class="form-result"></p><button class="primary">'+action+'</button></form>'));
   const f=dialog.querySelector('[data-sts-form]');
   if(!f)return;
   f.onsubmit=async e=>{
@@ -183,6 +250,6 @@ const reviewBridge=(()=>{
   if(button)sessionDialog(button);
  });
 
- return {start,send,addProof,aliases,sessionCards};
+ return {flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

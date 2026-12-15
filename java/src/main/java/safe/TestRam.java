@@ -19,7 +19,7 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
-        GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
+        GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
     }
@@ -31,7 +31,7 @@ class TestRam {
     final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
     String key;
     char[] secret;
-    String operator;
+    volatile String operator;
     String operatorArn;
     String pin;
     boolean writing;
@@ -170,6 +170,7 @@ class TestRam {
         }
         require(db.queryForObject("select count(*) from test_targets where lower(name)='ceshi'",Integer.class)==0,
                 "控制用户不能用作成员");
+        ConsoleLogin.start(this,db);
         db.execute("create table if not exists session_roles(policy text primary key,role text unique)");
         db.execute("create table if not exists session_tickets(id text primary key,actor text,grant_id integer,uid text,deadline integer,used integer)");
     }
@@ -271,6 +272,7 @@ class TestRam {
                 }catch(Problem e){
                     if(!"GetUser · EntityNotExist.User".equals(e.getMessage()))throw e;
                 }
+                db.update("delete from console_logins where uid=?",t.get("uid").asText());
                 db.update("delete from test_targets where id=?",id);
                 row.put("cloudTarget",name);
                 return;
@@ -283,6 +285,7 @@ class TestRam {
             }
         }
         changeSystem(name,before,after);
+        if(action.equals("create"))ConsoleLogin.create(this,db,id);
         db.update("update test_targets set policies=? where id=?",json.valueToTree(after).toString(),id);
         row.put("cloudTarget",name);
     }

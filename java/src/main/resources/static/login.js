@@ -1,6 +1,6 @@
 if(location.port==='18780'){
- document.querySelector('h1').textContent='RAM 测试工作台';
- document.querySelector('small').textContent='独立测试环境 · 使用测试版本机账号';
+ document.querySelector('h1').textContent='数据安全工作台';
+ document.querySelector('small').textContent='测试环境 · 使用工作台账号登录';
 }
 document.querySelector('form').onsubmit=async e=>{
  e.preventDefault();

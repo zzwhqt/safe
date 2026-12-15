@@ -1,0 +1,101 @@
+package safe;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import javax.crypto.Cipher;
+import javax.crypto.spec.*;
+import java.io.*;
+import java.net.*;
+import java.nio.channels.*;
+import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.*;
+import java.util.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static safe.TestRam.*;
+
+final class ConsoleLogin {
+    static final SecureRandom RANDOM=new SecureRandom();
+    static byte[] random(int length){byte[] out=new byte[length];RANDOM.nextBytes(out);return out;}
+    static byte[] crypt(Path home,int mode,String uid,byte[] nonce,byte[] input){
+        try{
+            Path file=home.resolve("console.key");
+            if(!Files.exists(file)&&mode==Cipher.ENCRYPT_MODE){
+                Files.createFile(file,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+                Files.write(file,random(32));
+            }
+            var cipher=Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(mode,new SecretKeySpec(Files.readAllBytes(file),"AES"),new GCMParameterSpec(128,nonce));
+            cipher.updateAAD(uid.getBytes(UTF_8));
+            return cipher.doFinal(input);
+        }catch(Exception e){throw blocked("无法读取凭据密钥");}
+    }
+    static ObjectNode reveal(Ledger ledger,String id){
+        var t=ledger.test.targets(ledger.db).get(id);
+        require(t!=null&&t.get("created").asBoolean(),"尚未创建测试账号");
+        String uid=t.get("uid").asText();
+        return ledger.db.query("select login,nonce,secret from console_logins where uid=? and active=1",(rs,i)->
+            ledger.mapper.createObjectNode().put("login",rs.getString(1)).put("password",new String(crypt(ledger.test.home,
+                Cipher.DECRYPT_MODE,uid,rs.getBytes(2),rs.getBytes(3)),UTF_8)),uid).stream().findFirst()
+            .orElseThrow(()->blocked("平台没有可显示的登录密码，未修改已有云端密码"));
+    }
+    static String create(TestRam ram,JdbcTemplate db,String id){
+        var target=ram.targets(db).get(id);
+        require(target!=null&&target.get("created").asBoolean(),"未找到授权目标");
+        String name=target.get("name").asText(),uid=target.get("uid").asText();
+        require(name.startsWith("safe-lab-")&&!uid.isBlank()&&uid.equals(ram.call(Op.GetUser,"UserName",name).at("/User/UserId").asText()),"用户身份不匹配");
+        try{
+            ram.call(Op.GetLoginProfile,"UserName",name);
+            return "登录已存在，未做修改";
+        }catch(Ledger.Problem e){
+            if(!e.getMessage().matches("GetLoginProfile · EntityNotExist\\.(User\\.)?LoginProfile"))throw e;
+        }
+        String alias=ram.call(Op.GetAccountAlias).path("AccountAlias").asText();
+        require(alias.matches("[a-zA-Z0-9-]+"),"无法取得账号别名");
+        String password=Base64.getUrlEncoder().withoutPadding().encodeToString(random(18)).replace('_','c').replace('-','Z')+"a7!R";
+        byte[] nonce=random(12),sealed=crypt(ram.home,Cipher.ENCRYPT_MODE,uid,nonce,password.getBytes(UTF_8));
+        db.update("insert or replace into console_logins values(?,?,?,?,0)",uid,name+"@"+alias+".onaliyun.com",nonce,sealed);
+        ram.call(Op.CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false");
+        ram.call(Op.GetLoginProfile,"UserName",name);
+        db.update("update console_logins set active=1 where uid=?",uid);
+        return "控制台登录已开通";
+    }
+    static void start(TestRam ram,JdbcTemplate db){
+        db.execute("create table if not exists console_logins(uid text primary key,login text,nonce blob,secret blob,active integer)");
+        if(!Boolean.getBoolean("safe.operatorSocket"))return;
+        Path path=ram.home.resolve("operator.sock");
+        Thread.startVirtualThread(()->{
+            try(var server=ServerSocketChannel.open(StandardProtocolFamily.UNIX)){
+                Files.deleteIfExists(path);
+                server.bind(UnixDomainSocketAddress.of(path));
+                Files.setPosixFilePermissions(path,PosixFilePermissions.fromString("rw-------"));
+                while(true){
+                    try(var socket=server.accept()){
+                        var in=new BufferedReader(Channels.newReader(socket,UTF_8));
+                        var out=new PrintWriter(Channels.newWriter(socket,UTF_8),true);
+                        try{
+                            String command=in.readLine();
+                            if("connect".equals(command)){
+                                require(ram.operator==null,"控制账号已连接");
+                                ram.key=in.readLine();ram.secret=in.readLine().toCharArray();
+                                try{ram.verifyOperator();ram.direct(ram.operator);}
+                                catch(Exception e){ram.key=null;ram.secret=null;ram.operator=null;throw e;}
+                                out.println(ram.status());
+                            }else if("enable-login".equals(command)){
+                                String id=in.readLine(),name=in.readLine();
+                                ram.verifyOperator();
+                                var t=ram.targets(db).get(id);
+                                require(t!=null&&t.path("name").asText().equals(name),"不匹配");
+                                String result=create(ram,db,id);
+                                db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+                                    ram.operator,"console-login",id,java.time.Instant.now().toString(),ram.json.createObjectNode().put("result",result).toString());
+                                out.println(result);
+                            }else out.println("未知请求");
+                        }catch(Ledger.Problem e){out.println(e.getMessage());}
+                        catch(Exception e){out.println("初始化失败");}
+                    }
+                }
+            }catch(Exception e){System.err.println("控制用户本地连接不可用");}
+        });
+    }
+}

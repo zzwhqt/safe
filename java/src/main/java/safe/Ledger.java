@@ -124,6 +124,7 @@ public class Ledger {
         boolean cto=id.equals("cto");
         var result=new HashMap<String,Object>(session(p));
         result.put("version",version());
+        result.put("prefs",Delivery.prefs(this,id));
         if(test.enabled){
             result.put("sandbox",true);
             result.put("tickets",db.queryForList("select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
@@ -157,6 +158,17 @@ public class Ledger {
         result.put("projects",projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
                 strings(x.path("spec").path("memberIds")).contains(id)).toList());
         return result;
+    }
+    record Reveal(String account,String proof){}
+    @Transactional
+    @PostMapping("/api/console-login")
+    ObjectNode reveal(Principal p,@RequestBody Reveal input){
+        int person=PEOPLE.indexOf(p.getName());
+        allow(test.enabled&&person>=0&&TestRam.IDS.get(person).equals(input.account()));
+        recheck(p.getName(),input.proof());
+        var credentials=ConsoleLogin.reveal(this,input.account());
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",p.getName(),"查看账号密码",input.account(),Instant.now().toString(),"{}");
+        return credentials.put("version",version());
     }
     record Issue(int grant,String target,String proof){}
     record Collect(String ticket,String proof){}
@@ -223,7 +235,7 @@ public class Ledger {
         q.removeIf(t->t<now-60000);
         if(q.size()>=6)throw new Problem(429,"复验次数过多，一分钟后重试");
         if(proof==null||!encoder.matches(proof,users.loadUserByUsername(actor).getPassword())){
-            q.add(now);throw new Problem(403,"本机审批密码错误");
+            q.add(now);throw new Problem(403,"工作台登录密码错误");
         }
         q.clear();
     }
@@ -244,6 +256,12 @@ public class Ledger {
         current(cmd.version()==version());
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("flow".equals(action)){
+            ObjectNode snapshot=new Delivery(this,actor,data).run(cmd.proof());
+            db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+                    actor,data.get("op").asText(),snapshot.get("id").asText(),Instant.now().toString(),snapshot.toString());
+            return workspace(p);
+        }
         allow(reviewer||person>=0);
         if(reviewer&&!"project".equals(action)){
             recheck(actor,cmd.proof());
@@ -267,7 +285,7 @@ public class Ledger {
             test.apply(this,family,row);
             db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
         }else if("project".equals(action)){
-            allow(!test.enabled);
+
             row=addProject(actor,data);
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");

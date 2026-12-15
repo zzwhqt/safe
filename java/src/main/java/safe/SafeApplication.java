@@ -98,6 +98,7 @@ public class SafeApplication {
           })).build();
     }
 
+    @GetMapping("/demo/") void demo(HttpServletRequest request,HttpServletResponse response) throws Exception {request.getRequestDispatcher("/index.html").forward(request,response);}
     @GetMapping("/api/csrf") Map<String,String> csrf(CsrfToken token){
         return Map.of("token",token.getToken());
     }
@@ -114,12 +115,18 @@ public class SafeApplication {
                 Path file=Path.of(home,"本机登录.txt");
                 Files.createFile(file,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
                 for(var e:Ledger.NAMES.entrySet()){
-                    if(test.enabled&&e.getKey().equals("ceo"))continue;
+
                     String id=e.getKey(),pass=UUID.randomUUID().toString();
                     String role=Set.of("cto","ceo").contains(id)?id:"developer";
                     Files.writeString(file,e.getValue()+"  "+role+"  "+id+"  "+pass+"\n",StandardOpenOption.APPEND);
                     db.update("INSERT INTO users VALUES(?,?,?,?)",id,e.getValue(),role,encoder.encode(pass));
                 }
+            }
+            Delivery.init(db);
+            if(db.queryForObject("select count(*) from users where id='ceo'",Integer.class)==0){
+                String pass=UUID.randomUUID().toString();
+                Files.writeString(Path.of(home,"本机登录.txt"),"袁日正  ceo  ceo  "+pass+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);
+                db.update("insert into users values('ceo','袁日正','ceo',?)",encoder.encode(pass));
             }
             ledger.bootstrap();
         };

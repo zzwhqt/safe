@@ -174,7 +174,8 @@ CREATE TABLE principals (
   disabled_at DATETIME(6),
   UNIQUE(cloud_uid,external_id),
   UNIQUE(id,kind),
-  UNIQUE(id,scope_id),
+  UNIQUE(id,scope_id,cloud_uid,kind),
+  UNIQUE(id,member_id,cloud_uid,kind),
   FOREIGN KEY(member_id) REFERENCES members(id),
   FOREIGN KEY(scope_id) REFERENCES permission_projects(id),
   CHECK((kind IN ('PERSON_CONSOLE','PERSON_API'))=(member_id IS NOT NULL)),
@@ -187,9 +188,18 @@ CREATE TABLE principal_bindings (
   account_id BIGINT NOT NULL,
   approval_id BIGINT NOT NULL,
   expires_at DATETIME(6),
+  member_id BIGINT NOT NULL,
+  cloud_uid VARCHAR(80) NOT NULL,
+  target_kind ENUM('PERSON_CONSOLE','PERSON_API','PROJECT_CONSOLE','PROJECT_API','CONSOLE_GROUP','API_GROUP','ROLE') NOT NULL,
+  account_kind ENUM('PERSON_CONSOLE','PERSON_API','PROJECT_CONSOLE','PROJECT_API','CONSOLE_GROUP','API_GROUP','ROLE') NOT NULL,
   PRIMARY KEY(group_or_role_id,account_id),
-  FOREIGN KEY(group_or_role_id,scope_id) REFERENCES principals(id,scope_id),
-  FOREIGN KEY(account_id) REFERENCES principals(id),
+  FOREIGN KEY(scope_id,member_id) REFERENCES permission_members(scope_id,member_id),
+  FOREIGN KEY(group_or_role_id,scope_id,cloud_uid,target_kind)
+    REFERENCES principals(id,scope_id,cloud_uid,kind),
+  FOREIGN KEY(account_id,member_id,cloud_uid,account_kind)
+    REFERENCES principals(id,member_id,cloud_uid,kind),
+  CHECK((target_kind IN ('ROLE','CONSOLE_GROUP') AND account_kind='PERSON_CONSOLE')
+     OR (target_kind='API_GROUP' AND account_kind='PERSON_API')),
   FOREIGN KEY(approval_id) REFERENCES approvals(id)
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 

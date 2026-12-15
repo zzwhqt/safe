@@ -249,6 +249,16 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .review-changes p{margin:8px 0;white-space:pre-wrap}
 .review-changes input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--accent)}
 .review-changes summary{cursor:pointer;color:var(--accent)}
+.grant-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px;margin:12px 0 20px}
+.grant-tile{padding:14px;background:var(--wash);border-radius:16px;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:6px}
+.grant-tile small{white-space:pre-wrap;line-height:1.55}
+.grant-tile.added{background:#e5f7ec;color:#136734}
+.grant-tile.removed{background:#ffebeb;color:#ad2129}
+.grant-tile:is(.added,.removed) small{color:inherit}
+.grant-tile button.secondary{font-size:13px;color:inherit;min-height:30px;padding:4px 10px;background:#ffffffa8}
+.grant-tile summary{font-size:13px;cursor:pointer}
+.picked-cards .removed,.picked-cards .catalog-picker{display:none}
+.catalog-picker .grant-plus{font-size:20px;width:35px;padding:0}
 .policy-compose{display:grid;gap:10px;margin-block:18px;min-width:0}
 .policy-compose details{border-radius:15px;padding:14px;background:var(--wash)}
 .policy-compose summary{cursor:pointer;color:var(--accent);font-weight:600}

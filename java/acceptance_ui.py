@@ -50,7 +50,8 @@ with sync_playwright() as playwright:
                         ak.locator(".catalog-rows").wait_for()
                         for name in ("AliyunOSSReadOnlyAccess","AliyunECSReadOnlyAccess"):
                             ak.locator("input[type=search]").fill(name)
-                            ak.locator(f'[data-pick="{name}"]').check()
+                            ak.locator(f'[data-pick="{name}"]').click()
+                            ak.locator(f'.grant-tile.added[data-key="{name}"]').wait_for()
                         assert ak.locator("[name=policy]").count()==2
                         ak.locator(".primary:enabled").wait_for()
                         doc=ak.locator("[data-document]").input_value().lower()
@@ -62,26 +63,23 @@ with sync_playwright() as playwright:
                     elif not any(g['status']=='待 CTO 审批' for g in result.value.json()['grants']):
                         page.locator('[data-action="grant"]').click()
                         page.locator("#ram-create [data-document]").wait_for()
-                        picker=page.locator('#ram-create .catalog-picker')
+                        picker=page.locator('#ram-create [data-list]')
                     else:
                         picker=None
                     if picker is not None:
                         picker.locator('input[type=search]').wait_for()
                         policy='AliyunRAMFullAccess'
-                        if not picker.locator('[data-pick="AliyunRAMFullAccess"]').count():
-                            page.keyboard.press("Escape")
-                            continue
-                        picker.locator('input[type=search]').fill('AK')
-                        original=picker.locator('[data-inputs] input').count()
-                        checked=picker.locator('[data-pick="AliyunRAMFullAccess"]').is_checked()
-                        picker.locator('[data-pick="AliyunRAMFullAccess"]').check()
-                        picker.locator('input[type=search]').fill('ECS')
-                        picker.locator('[data-only]').click()
-                        assert not picker.locator('[data-pick]:not(:checked)').count()
-                        assert picker.locator('[data-inputs] input[value="AliyunRAMFullAccess"]').count()==1
-                        if not checked:
-                            picker.locator('[data-unpick="AliyunRAMFullAccess"]').click()
-                        assert picker.locator('[data-inputs] input').count()==original
+                        picker.locator('input[type=search]').fill(policy)
+                        if picker.locator(f'[data-pick="{policy}"]').count():
+                            picker.locator(f'[data-pick="{policy}"]').click()
+                            tile=picker.locator(f'.grant-tile.added[data-key="{policy}"]')
+                            tile.wait_for()
+                            assert not picker.locator(f'[data-pick="{policy}"]').count()
+                            picker.locator('[data-only]').click()
+                            tile.locator('[data-toggle]').click()
+                            assert not tile.count()
+                            picker.locator('[data-only]').click()
+                            assert picker.locator(f'[data-pick="{policy}"]').count()==1
                         page.keyboard.press("Escape")
         elif username == "cto":
             if live:

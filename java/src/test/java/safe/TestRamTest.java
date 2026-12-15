@@ -23,6 +23,15 @@ class TestRamTest {
                 ObjectNode result=json.createObjectNode();
                 switch(op){
                     case GetCallerIdentity -> result.put("Arn","acs:ram::"+identity).put("IdentityType","RAMUser").put("AccountId",identity.split(":")[0]);
+                    case ListPolicies -> {
+                        boolean first=args.length==2;
+                        result.put("IsTruncated",first);
+                        if(first)result.put("Marker","next");
+                        else assertEquals("next",args[3]);
+                        var rows=result.putObject("Policies").putArray("Policy");
+                        rows.addObject().put("PolicyType",first?"System":"Custom").put("PolicyName","AliyunRAMFullAccess");
+                        if(!first)rows.addObject().put("PolicyType","Custom").put("PolicyName","safe-lab-p-123");
+                    }
                     case ListPoliciesForUser -> {
                         var items=result.putObject("Policies").putArray("Policy");
                         policies.forEach(p->items.addObject().put("PolicyType","System").put("PolicyName",p));
@@ -41,6 +50,20 @@ class TestRamTest {
                 return result;
             }
         };
+    }
+    @Test void consoleCatalogHandlesPagesAndSources() throws Exception {
+        var ram=fake("123:user/ceshi");
+        var catalog=ram.catalog(true);
+        assertEquals(3,catalog.size());
+        assertEquals("Custom",catalog.get("Custom/AliyunRAMFullAccess").type());
+        assertThrows(Ledger.Problem.class,()->ram.validateConsole(List.of("FakePolicy")));
+        assertThrows(Ledger.Problem.class,()->ram.validateConsole(List.of("Custom/safe-lab-p-123")));
+        assertThrows(Ledger.Problem.class,()->ram.changeConsole("safe-lab-member",Set.of(),Set.of("AliyunRAMFullAccess")));
+        ram.writing=true;
+        ram.changeConsole("safe-lab-member",Set.of(),Set.of("AliyunRAMFullAccess"));
+        assertTrue(policies.contains("AliyunRAMFullAccess"));
+        ram.changeConsole("safe-lab-member",Set.of("AliyunRAMFullAccess"),Set.of());
+        assertTrue(policies.isEmpty());
     }
     @Test void identityAndLimits() throws Exception {
         assertThrows(Ledger.Problem.class,()->fake("999:user/admin").verifyOperator());

@@ -19,6 +19,7 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
+        ListPolicies,GetPolicyVersion,
         CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
@@ -146,6 +147,64 @@ class TestRam {
     Set<String> direct(String name){
         return names(Op.ListPoliciesForUser,"UserName",name,"Policies","Policy");
     }
+    record Policy(String key,String name,String type,String description,String version,boolean managed){}
+    private Map<String,Policy> catalog=Map.of();
+    private long catalogUntil;
+    synchronized Map<String,Policy> catalog(boolean refresh){
+        if(!refresh&&System.nanoTime()<catalogUntil&&!catalog.isEmpty())return catalog;
+        verifyOperator();
+        var pages=new HashSet<String>();
+        var entries=new TreeMap<String,Policy>();
+        String marker="";
+        while(true){
+            require(pages.add(marker),"策略目录分页标记重复，请重试");
+            var response=marker.isEmpty()?call(Op.ListPolicies,"MaxItems","1000"):
+                call(Op.ListPolicies,"MaxItems","1000","Marker",marker);
+            var rows=response.at("/Policies/Policy");
+            require(rows.isArray()&&response.has("IsTruncated"),"云端策略目录不完整");
+            for(var row:rows){
+                String type=row.path("PolicyType").asText(),name=row.path("PolicyName").asText();
+                require(Set.of("System","Custom").contains(type)&&!name.isBlank(),"策略信息不完整");
+                boolean custom=type.equals("Custom");
+                String key=custom?"Custom/"+name:name;
+                boolean managed=custom&&(name.startsWith("safe-lab-")||name.startsWith("safe-project-")||name.startsWith("safe-delivery-"));
+                entries.put(key,new Policy(key,name,type,row.path("Description").asText(""),row.path("DefaultVersion").asText(),managed));
+            }
+            if(!response.path("IsTruncated").asBoolean())break;
+            marker=response.path("Marker").asText();
+            require(!marker.isBlank(),"策略目录缺少下一页标记");
+        }
+        require(!entries.isEmpty(),"策略目录为空，请检查控制用户权限");
+        catalog=Collections.unmodifiableMap(entries);
+        catalogUntil=System.nanoTime()+Duration.ofMinutes(3).toNanos();
+        return catalog;
+    }
+    void validateConsole(Collection<String> keys){
+        var options=catalog(false);
+        for(String key:keys)require(options.containsKey(key)&&!options.get(key).managed(),"策略已失效或属于项目专用授权，请刷新目录");
+    }
+    static String binding(String key){return key.startsWith("Custom/")?key:"System/"+key;}
+    void changeConsole(String name,Set<String> before,Set<String> after){
+        require(name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")&&!name.equalsIgnoreCase(operator),"仅可修改受管控制台账号");
+        validateConsole(after);
+        var options=catalog(false);
+        var original=direct(name);
+        var expected=new HashSet<>(original);
+        for(String key:before)require(original.contains(binding(key)),"个人策略已变化，请重新核对");
+        for(String key:before)if(!after.contains(key)){
+            var policy=options.get(key);
+            require(policy!=null&&!policy.managed(),"策略来源无法核对");
+            write(Op.DetachPolicyFromUser,"UserName",name,"PolicyType",policy.type(),"PolicyName",policy.name());
+            expected.remove(binding(key));
+        }
+        for(String key:after)if(!before.contains(key)){
+            var policy=options.get(key);
+            require(!original.contains(binding(key)),"该权限已通过其他来源直接绑定");
+            write(Op.AttachPolicyToUser,"UserName",name,"PolicyType",policy.type(),"PolicyName",policy.name());
+            expected.add(binding(key));
+        }
+        require(expected.equals(direct(name)),"云端策略回读不一致");
+    }
     void write(Op op,String... args){
         require(writing,"没有执行中的审批");
         mutationAttempted=true;
@@ -260,7 +319,7 @@ class TestRam {
             name=review.get("account").asText();
             require(name.matches("safe-lab-[a-z0-9-]{1,32}")&&!name.startsWith("safe-lab-api-"),"控制台用户名以 safe-lab- 开头，api- 前缀为程序保留");
             after.addAll(strings(review.get("policies")));
-            require(SYSTEM.containsAll(after),"策略不在测试白名单");
+            validateConsole(after);
             write(Op.CreateUser,"UserName",name);
             db.update("insert into test_targets values(?,?,'',1,'[]')",id,name);
             checkUser(ledger,id);
@@ -290,7 +349,7 @@ class TestRam {
                 if(review.get("direction").asText().equals("attach"))after.addAll(selected);else after.removeAll(selected);
             }
         }
-        changeSystem(name,before,after);
+        changeConsole(name,before,after);
         if(action.equals("create"))ConsoleLogin.create(this,db,id);
         db.update("update test_targets set policies=? where id=?",json.valueToTree(after).toString(),id);
         row.put("cloudTarget",name);

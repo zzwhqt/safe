@@ -171,13 +171,32 @@ public class Ledger {
         return result;
     }
     record Reveal(String account,String proof){}
+    @GetMapping("/api/ram/policy-document")
+    @Transactional(readOnly=true)
+    JsonNode policyDocument(Principal p,@RequestParam String key) throws java.io.IOException{
+        allow(test.enabled&&(p.getName().equals("cto")||PEOPLE.contains(p.getName())));
+        var policy=test.catalog(false).get(key);
+        check(policy!=null&&!policy.version().isBlank());
+        var doc=test.call(TestRam.Op.GetPolicyVersion,"PolicyType",policy.type(),"PolicyName",policy.name(),
+            "VersionId",policy.version()).at("/PolicyVersion/PolicyDocument");
+        if(doc.isTextual()){
+            String body=doc.asText().strip();
+            if(body.startsWith("%"))body=java.net.URLDecoder.decode(body,StandardCharsets.UTF_8);
+            doc=mapper.readTree(body);
+        }
+        current(doc!=null&&doc.isObject());
+        return doc;
+    }
     @GetMapping("/api/ram/policies")
     @Transactional(readOnly=true)
-    Map<String,Object> ramPolicies(Principal p,@RequestParam(defaultValue="") String account){
+    Map<String,Object> ramPolicies(Principal p,@RequestParam(defaultValue="") String account,@RequestParam(defaultValue="false") boolean refresh){
         String actor=p.getName();
         allow(test.enabled&&(actor.equals("cto")||PEOPLE.contains(actor)));
         var result=new HashMap<String,Object>();
-        result.put("available",TestRam.SYSTEM.stream().sorted().toList());
+        var catalog=test.catalog(refresh);
+        result.put("catalog",catalog.values());
+        var available=catalog.values().stream().filter(x->!x.managed()).map(TestRam.Policy::key).toList();
+        result.put("available",available);
         if(account.isEmpty())return result;
         allow(TestRam.IDS.contains(account)&&(actor.equals("cto")||PEOPLE.indexOf(actor)==TestRam.IDS.indexOf(account)));
         var target=test.targets(db).get(account);
@@ -187,10 +206,12 @@ public class Ledger {
         current(name.startsWith("safe-lab-")&&target.path("uid").asText().equals(
             test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
         var actual=test.direct(name);
-        var attached=TestRam.SYSTEM.stream().filter(policy->actual.contains("System/"+policy)).sorted().toList();
+        var local=strings(target.get("policies"));
+        var attached=available.stream().filter(key->actual.contains(TestRam.binding(key))&&local.contains(key)).toList();
         result.put("attached",attached);
-        result.put("other",actual.stream().filter(item->!item.startsWith("System/")||!TestRam.SYSTEM.contains(item.substring(7))).sorted().toList());
-        result.put("matched",new HashSet<>(attached).equals(new HashSet<>(strings(target.get("policies")))));
+        result.put("other",actual.stream().filter(item->attached.stream().noneMatch(key->item.equals(TestRam.binding(key)))).sorted().toList());
+        result.put("available",available.stream().filter(key->attached.contains(key)||!actual.contains(TestRam.binding(key))).toList());
+        result.put("matched",new HashSet<>(attached).equals(new HashSet<>(local)));
         result.put("name",name);
         return result;
     }
@@ -441,7 +462,8 @@ public class Ledger {
                     if(data.has("requestedPolicies")){
                         check("create".equals(data.path("operation").asText()));
                         var requested=strings(data.path("requestedPolicies"));
-                        check(TestRam.SYSTEM.containsAll(requested));
+                        if(test.enabled)test.validateConsole(requested);
+                        else check(TestRam.SYSTEM.containsAll(requested));
                         row.set("requestedPolicies",data.get("requestedPolicies"));
                     }
                     String content=text(data,"content",1000);
@@ -512,7 +534,7 @@ public class Ledger {
 
     void checkPolicies(String id,JsonNode policies){
         List<String> names=strings(policies);
-        if(test.enabled)check(TestRam.SYSTEM.containsAll(names));
+        if(test.enabled){test.validateConsole(names);return;}
         check(("autodl-zhao-yu".equals(id)?Set.of("AutoDL研发容器"):POLICIES).containsAll(names));
     }
     List<String> personalPolicies(String account){
@@ -544,8 +566,9 @@ public class Ledger {
             test.verifyOperator();
             String name=test.checkUser(this,id);
             var actual=test.direct(name);
-            for(String policy:TestRam.SYSTEM)
-                current(actual.contains("System/"+policy)==before.contains(policy));
+            for(String policy:before)current(actual.contains(TestRam.binding(policy)));
+            for(String policy:strings(d.path("policies")))
+                current(before.contains(policy)||!actual.contains(TestRam.binding(policy)));
             r.put("ramName",name).put("targetUid",t.path("uid").asText());
         }
         check(!new HashSet<>(before).equals(new HashSet<>(strings(d.get("policies")))));

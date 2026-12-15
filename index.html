@@ -242,6 +242,20 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 #live-ram pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:16px;border-radius:14px;max-height:360px;overflow:auto;font-size:13px}
 #live-ram input{max-width:100%;margin:12px 0}
 #live-ram .ram-warning{color:#a13b16}
+.catalog-picker{min-width:0;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--panel)}
+.catalog-tools,.catalog-nav,.catalog-tags,.catalog-line{display:flex;align-items:center;gap:10px;padding:12px 15px}
+.catalog-tools input[type=search]{min-width:0;flex:1}.catalog-tools select{width:auto;max-width:145px}
+.catalog-picker button{flex:none;min-height:32px;font-size:13px;width:auto;border-radius:10px}
+.catalog-tags{flex-wrap:wrap;padding-block:4px}.catalog-tags:empty,.catalog-notice:empty,.catalog-nav[hidden]{display:none}
+.catalog-tags button,.catalog-tools button[aria-pressed=true]{background:var(--wash);color:var(--accent);border-radius:12px;padding:5px 10px;max-width:100%;overflow-wrap:anywhere}
+.catalog-notice{color:var(--danger);font-size:14px;padding:10px 16px}
+.catalog-rows{max-height:320px;overflow:auto;overscroll-behavior:contain}.catalog-rows>p{padding:0 16px}
+.catalog-line,.catalog-nav{border-top:1px solid var(--line)}.catalog-line:hover,.catalog-line:has(:checked){background:var(--wash)}
+.catalog-line label{display:flex;gap:12px;flex:1;align-items:center;min-width:0;overflow-wrap:anywhere;margin:0;font-size:14px;cursor:pointer}
+.catalog-line input[type=checkbox]{width:17px;height:17px;min-height:0;flex:none;accent-color:var(--accent)}
+.catalog-line em{font-size:12px;font-style:normal;color:var(--danger);margin-left:8px}
+.catalog-desc{display:block;color:var(--muted);margin-top:3px}.catalog-nav{font-size:13px;justify-content:flex-end}.catalog-nav small{margin-right:auto}
+@media(max-width:610px){.catalog-tools{flex-wrap:wrap}.catalog-tools input[type=search]{flex-basis:100%}.catalog-line,.catalog-nav{padding:10px;gap:5px}.catalog-nav button{padding:4px 7px}}
 </style>
 </head>
 <body>

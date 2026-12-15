@@ -23,9 +23,10 @@ BEGIN
      (approved_snapshot->>'$.account'=account_ref OR approved_snapshot->>'$.cloudTarget'=(SELECT name FROM test_targets WHERE id=account_ref));
     IF aid IS NOT NULL THEN
       UPDATE policy_grants SET revoked_at=UTC_TIMESTAMP(6) WHERE principal_id=pid AND revoked_at IS NULL
-        AND policy_version='System' AND NOT JSON_CONTAINS(policies_json,JSON_QUOTE(policy_name));
+        AND policy_version IN ('System','DirectCustom') AND NOT JSON_CONTAINS(policies_json,JSON_QUOTE(policy_name));
       INSERT INTO policy_grants(principal_id,approval_id,policy_name,policy_version,document,valid_from)
-      SELECT pid,aid,n,'System',JSON_OBJECT('PolicyName',n,'PolicyType','System'),UTC_TIMESTAMP(6)
+      SELECT pid,aid,n,IF(n LIKE 'Custom/%','DirectCustom','System'),
+        JSON_OBJECT('PolicyName',IF(n LIKE 'Custom/%',SUBSTRING(n,8),n),'PolicyType',IF(n LIKE 'Custom/%','Custom','System')),UTC_TIMESTAMP(6)
         FROM JSON_TABLE(policies_json,'$[*]' COLUMNS(n VARCHAR(200) PATH '$')) pol
         WHERE NOT EXISTS(SELECT 1 FROM policy_grants g WHERE g.principal_id=pid AND g.policy_name=pol.n AND g.revoked_at IS NULL);
     END IF;

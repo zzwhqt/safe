@@ -47,7 +47,6 @@ const reviewBridge=(()=>{
     person.cloud=ownedRamAccounts({person:i})[0]?.name||'未绑定';
     person.identity=person.cloud;person.key='';
    }
-   ramPolicies.splice(0,ramPolicies.length,...ramPolicies.filter(p=>['AliyunECSReadOnlyAccess','AliyunOSSReadOnlyAccess'].includes(p.name)));
   }
   hydrate(data);
  }
@@ -158,7 +157,8 @@ const reviewBridge=(()=>{
    }
    const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
    const target=action==='program'?state.programKeys.find(k=>k.id===data.id)?.name:accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
-   if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+'\n请确认表单里的策略和成员范围。')){busy=false;return}
+   const list=Array.isArray(data.policies)?'\n策略：'+(data.policies.join('、')||'无'):'';
+   if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+list+'\n请确认表单里的策略和成员范围。')){busy=false;return}
   }
   const buttons=[...form.querySelectorAll('button')].filter(x=>!x.disabled);
   buttons.forEach(b=>b.disabled=true);
@@ -361,11 +361,68 @@ const reviewBridge=(()=>{
    send('program',{operation:'request',root:0,reason:f.elements.reason.value.trim()},f);
   };
  }
- function policyList(names,selected=[]){
-  return names.map(name=>{
-   const policy=ramPolicies.find(p=>p.name===name);
-   return '<label class="permission-action"><input name="policy" type="checkbox" value="'+escapeHtml(name)+'" '+(selected.includes(name)?'checked':'')+'><span><strong>'+escapeHtml(name)+'</strong><small style="display:block">'+escapeHtml(policy?.description||name)+' · 账号范围</small></span></label>';
-  }).join('')||'<p class="muted">暂无可选策略</p>';
+ function policyPicker(box,catalog,names,selected,field){
+  const options=new Set(names),chosen=new Set(selected.filter(k=>options.has(k)));
+  const aliases={
+   AliyunRAMFullAccess:'账号管理 账户管理 RAM 用户管理 子账号管理 角色管理 权限管理 AK 权限 AK管理 AccessKey 管理 访问密钥 创建账号 ram:CreateUser ram:DeleteUser ram:ListAccessKeys ram:CreateAccessKey ram:UpdateAccessKey ram:DeleteAccessKey',
+   AliyunRAMReadOnlyAccess:'账号查询 账户查询 RAM 用户查询 AK 查询 访问密钥',
+   AdministratorAccess:'管理员 全部权限 超级管理',
+   AliyunOSSReadOnlyAccess:'对象存储 下载',AliyunECSReadOnlyAccess:'云服务器 实例'
+  };
+  const priority=['AliyunRAMFullAccess','AliyunRAMReadOnlyAccess','AdministratorAccess','AliyunOSSFullAccess','AliyunOSSReadOnlyAccess','AliyunECSFullAccess','AliyunECSReadOnlyAccess'];
+  const rank=p=>priority.includes(p.name)?priority.indexOf(p.name):100;
+  const rows=catalog.filter(p=>options.has(p.key)||(field!=='remove'&&p.managed))
+    .sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name));
+  const size=8;
+  let page=0;
+  box.classList.add('catalog-picker');
+  box.innerHTML='<div class="catalog-tools"><input type="search" aria-label="搜索策略" placeholder="搜索名称、描述，例如账号管理、AK、ECS"><select aria-label="策略类型"><option value="">全部类型</option><option value="System">系统策略</option><option value="Custom">自定义策略</option></select><button type="button" class="secondary" data-only>已选</button></div>'+
+   '<div class="catalog-tags"></div><div class="catalog-notice"></div><div class="catalog-rows"></div><div class="catalog-nav"><small></small><button type="button" class="secondary">上一页</button><span></span><button type="button" class="secondary">下一页</button></div><div data-inputs></div>';
+  const search=box.querySelector('input'),type=box.querySelector('select'),only=box.querySelector('[data-only]');
+  const nav=box.querySelector('.catalog-nav'),[prev,next]=nav.querySelectorAll('button');
+  const list=box.querySelector('.catalog-rows');
+  let picked=false;
+  function draw(keepRows=false){
+   if(!keepRows)list.scrollTop=0;
+   const q=search.value.trim().toLowerCase().replace(/\s/g,'');
+   const matches=rows.filter(p=>(!picked||chosen.has(p.key))&&(!type.value||type.value===p.type)&&
+     (q==='ak'?/accesskey|\bAK\b/i.test(p.name+' '+p.description+' '+(aliases[p.name]||'')):
+      (p.name+p.description+(aliases[p.name]||'')).toLowerCase().replace(/\s/g,'').includes(q)));
+   const pages=Math.max(1,Math.ceil(matches.length/size));page=Math.max(0,Math.min(page,pages-1));
+   only.textContent='已选 '+chosen.size;only.setAttribute('aria-pressed',String(picked));
+   box.querySelector('[data-inputs]').innerHTML=[...chosen].map(k=>'<input type="hidden" name="'+field+'" value="'+escapeHtml(k)+'">').join('');
+   box.querySelector('.catalog-tags').innerHTML=[...chosen].map(k=>'<button type="button" data-unpick="'+escapeHtml(k)+'">'+escapeHtml(k)+' ×</button>').join('');
+   box.querySelector('.catalog-notice').textContent=field!=='remove'&&(chosen.has('AliyunRAMFullAccess')||chosen.has('AdministratorAccess'))?'高风险：可管理其他用户及其 AccessKey，可能改变整个账号的授权范围。':'';
+   if(!keepRows)list.innerHTML=matches.slice(page*size,page*size+size).map(p=>{
+    const note=p.managed?'由项目或授权流程管理，请到对应来源变更。':p.key==='AliyunRAMFullAccess'?'包含账号管理及 AK 的创建、查询、停用和删除。此策略授予 ram:*，并非仅管理 AK。':'';
+    return '<div class="catalog-line"><label><input type="checkbox" data-pick="'+escapeHtml(p.key)+'" '+(chosen.has(p.key)?'checked ':'')+(p.managed?'disabled':'')+'><span><strong>'+escapeHtml(p.name)+'</strong> <small>'+(p.type==='System'?'系统':'自定义')+'</small>'+
+     (/FullAccess$|^AdministratorAccess$/.test(p.name)?'<em>高权限</em>':'')+'<small class="catalog-desc">'+escapeHtml(p.description||'请查看策略 JSON')+'</small>'+(note?'<small class="catalog-desc">'+note+'</small>':'')+'</span></label><button type="button" class="rights-link" data-doc="'+escapeHtml(p.key)+'">JSON</button></div>';
+   }).join('')||'<p class="muted">没有符合条件的策略</p>';
+   nav.querySelector('small').textContent='共 '+matches.length+' 条';
+   nav.querySelector('span').textContent=(page+1)+' / '+pages;
+   prev.disabled=page===0;next.disabled=page+1>=pages;
+   nav.hidden=pages===1&&matches.length===0;
+  }
+  search.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
+  search.oninput=type.onchange=()=>{page=0;draw()};
+  only.onclick=()=>{picked=!picked;page=0;search.value='';type.value='';draw()};
+  prev.onclick=()=>{page--;draw()};next.onclick=()=>{page++;draw()};
+  box.addEventListener('change',e=>{
+   const k=e.target.dataset.pick;if(!k||!options.has(k))return;
+   if(e.target.checked)chosen.add(k);else chosen.delete(k);
+   draw(!picked);
+  });
+  box.addEventListener('click',async e=>{
+   const b=e.target.closest('button');if(!b)return;
+   if(b.dataset.unpick){chosen.delete(b.dataset.unpick);draw();box.dispatchEvent(new Event('change',{bubbles:true}));return}
+   if(!b.dataset.doc)return;
+   const k=b.dataset.doc;
+   openDialog(escapeHtml(k),'<pre class="access-json">正在读取阿里云默认版本…</pre>',{wide:true});
+   const area=dialog.querySelector('pre');
+   try{area.textContent=JSON.stringify(await api('/api/ram/policy-document?key='+encodeURIComponent(k)),null,2)}
+   catch(err){area.textContent=err.message}
+  });
+  draw();
  }
  function ramFooter(review,cto){
   return '<label>'+(cto?'处理意见':'申请原因')+'<textarea name="reason" required rows="3" maxlength="500" placeholder="'+(cto?'说明处理依据':'说明项目、用途及所需访问范围')+'"></textarea></label>'+
@@ -390,7 +447,7 @@ const reviewBridge=(()=>{
   if(!review&&pending)return openDialog('RAM 申请','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p><p>'+escapeHtml(pending.content)+'</p>');
   openDialog(review?'审批 RAM 申请':'RAM 申请','<form class="rule" id="ram-create"><h3>'+escapeHtml(people[person].name)+' · 阿里云个人控制台</h3><p class="muted">用于登录阿里云控制台，不创建长期 AK。个人策略与项目授权分开管理。</p>'+
    (review?'<p>申请原因　'+escapeHtml(review.content)+'</p><p>申请策略　'+escapeHtml(review.requestedPolicies?.join('、')||'未指定')+'</p><label>RAM 用户名<input name="newName" required pattern="safe-lab-[a-z0-9\\-]{1,32}" value="safe-lab-'+['zhao','wang','zhou'][person]+'"></label>':'')+
-   '<h3>'+(review?'实际下发策略':'申请初始策略（可选）')+'</h3><small>仅显示当前允许下发的系统策略。不选策略时仅开通登录。</small><div data-list>正在读取可选策略…</div>'+ramFooter(review,!!review)+'</form>');
+   '<h3>'+(review?'实际下发策略':'申请初始策略（可选）')+'</h3><small>来自阿里云 RAM。未选策略时仅开通登录。管理 AK 可搜索「AK」，请核对授权范围。</small><div data-list>正在读取可选策略…</div>'+ramFooter(review,!!review)+'</form>',{wide:true});
   const f=dialog.querySelector('#ram-create');
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
@@ -402,7 +459,7 @@ const reviewBridge=(()=>{
   };
   try{
    const data=await api('/api/ram/policies');
-   f.querySelector('[data-list]').innerHTML=policyList(data.available,review?.requestedPolicies);
+   policyPicker(f.querySelector('[data-list]'),data.catalog,data.available,review?.requestedPolicies||[],'policy');
    f.querySelector('.primary').disabled=!!existing;
    if(existing)f.querySelector('.form-result').textContent='申请人已绑定 RAM 账号，请驳回。';
   }catch(err){f.querySelector('[data-list]').textContent=err.message}
@@ -444,8 +501,9 @@ const reviewBridge=(()=>{
    ready=data.matched&&data.name===a.name&&(!review||review.before.slice().sort().join()===before.join());
    area.innerHTML='<p>云端已绑定　'+escapeHtml([...before,...data.other].join('、')||'无')+'</p>'+
     (data.other.length?'<small>其他直接策略不在可变更范围，本次保留。</small>':'')+
-    '<h3>新增权限</h3>'+policyList(additions,desired).replaceAll('name="policy"','name="add"')+
-    '<h3>撤销权限</h3>'+policyList(before,before.filter(n=>!desired.includes(n))).replaceAll('name="policy"','name="remove"');
+    '<h3>新增权限</h3><div data-add></div><h3>撤销权限</h3><div data-remove></div>';
+   policyPicker(area.querySelector('[data-add]'),data.catalog,additions,desired,'add');
+   policyPicker(area.querySelector('[data-remove]'),data.catalog,before,before.filter(n=>!desired.includes(n)),'remove');
    if(!ready)f.querySelector('.form-result').textContent='账号或授权已变化，暂停提交，请联系 CTO 核对。';
    f.onchange();
   }catch(err){area.textContent='无法核对云端策略：'+err.message}

@@ -39,12 +39,30 @@ with sync_playwright() as playwright:
                 assert page.locator("#app").inner_text().strip()
                 if live and route=="access":
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()
-                    page.locator("#personal-ak-form textarea").wait_for()
+                    page.locator("#dialog-title").wait_for()
                     assert not page.locator("#personal-ak-form select").count()
                     page.keyboard.press("Escape")
-                    if not result.value.json()["targets"]:
+                    if page.locator('[data-personal-edit]').count():
+                        page.locator('[data-personal-edit]').first.click()
+                        picker=page.locator('#ram-change [data-add]')
+                    elif not any(g['status']=='待 CTO 审批' for g in result.value.json()['grants']):
                         page.locator('[data-action="grant"]').click()
                         page.locator("#ram-create .primary:enabled").wait_for()
+                        picker=page.locator('#ram-create .catalog-picker')
+                    else:
+                        picker=None
+                    if picker is not None:
+                        picker.locator('input[type=search]').wait_for()
+                        policy='AliyunRAMFullAccess'
+                        if not picker.locator('[data-pick="AliyunRAMFullAccess"]').count():
+                            page.keyboard.press("Escape")
+                            continue
+                        picker.locator('input[type=search]').fill('AK')
+                        picker.locator('[data-pick="AliyunRAMFullAccess"]').check()
+                        picker.locator('input[type=search]').fill('ECS')
+                        assert picker.locator('[data-inputs] input').input_value()==policy
+                        picker.locator('[data-unpick]').click()
+                        assert picker.locator('[data-inputs] input').count()==0
                         page.keyboard.press("Escape")
         elif username == "cto":
             if live:

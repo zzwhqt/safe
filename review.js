@@ -381,13 +381,40 @@ const reviewBridge=(()=>{
 
  function personalAk(){
   const pending=state.programKeys.find(k=>!k.root&&k.status==='待审批');
-  if(pending)return openDialog('个人 AK 申请','<p>申请 #'+pending.id+' 等待 CTO 审批。</p><p>'+escapeHtml(pending.purpose)+'</p>');
-  openDialog('个人 AK 申请','<form class="rule" id="personal-ak-form"><p>用于 SDK、测试程序或其他工具。独立程序身份，不开通控制台，不继承个人 RAM 权限。</p><p class="muted">默认长期有效，具体策略由 CTO 审批时决定。</p><label>申请用途<textarea name="reason" rows="4" maxlength="400" placeholder="请说明使用工具、所需服务及使用场景" required></textarea></label><p class="form-result" role="alert"></p><button class="primary">提交给 CTO</button></form>');
-  const f=dialog.querySelector('form');
+  if(pending)return openDialog('个人 AK 申请','<p>申请 #'+pending.id+' 等待 CTO 审批。</p><p>'+escapeHtml(pending.purpose)+'</p>'+programSummary(pending));
+  return programForm([]);
+ }
+ function programSummary(k){
+  return '<p>申请策略　'+escapeHtml(k.requestedPolicies?.join('、')||'历史申请未指定')+'</p>'+
+   (k.policies?'<p>批准策略　'+escapeHtml(k.policies.join('、')||'无')+'</p>':'');
+ }
+ async function programForm(groups,review){
+  const project=review?!!review.root:groups.length>0;
+  const title=(project?'项目':'个人')+' AK 申请';
+  openDialog((review?'审批':'')+title,'<form class="rule" id="'+(project||review?'program-form':'personal-ak-form')+'">'+
+   '<h3>'+escapeHtml(review?nameOf(review.applicant):people[demoDeveloper().person].name)+' · 阿里云程序访问</h3>'+
+   '<p class="muted">用于 SDK、程序或工具，不开通控制台，不继承个人 RAM 权限。'+(project?'仅用于项目生产。':'默认长期有效。')+'</p>'+
+   (review?'<p>'+escapeHtml(review.project||'个人程序')+' · '+escapeHtml(review.purpose)+'</p>'+programSummary(review):
+    project?'<label>生产项目<select name="root" required>'+groups.map(g=>'<option value="'+g.root+'">'+escapeHtml(g.name)+'</option>').join('')+'</select></label>':'')+
+   '<h3>'+(review?'实际下发策略':'申请初始策略')+'</h3><small>请至少选择一项阿里云策略，例如 OSS、ECS 或 RAM。请核对策略授权范围。</small><div data-list>正在读取可选策略…</div>'+
+   (review?'<label>工作台登录密码<input data-proof type="password" autocomplete="current-password" required></label><p class="form-result" role="alert"></p><button disabled class="primary">确认并下发</button>':ramFooter(false,false))+'</form>',{wide:true});
+  const f=dialog.querySelector('form'),result=f.querySelector('.form-result');
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
-   send('program',{operation:'request',root:0,reason:f.elements.reason.value.trim()},f);
+   if(f.querySelector('.primary').disabled)return;
+   const fd=new FormData(f),policies=fd.getAll('policy');
+   if(!policies.length)return result.textContent='请至少选择一项权限策略。';
+   if(review)return send('program',{operation:'approve',id:review.id,policies,approve:true},f);
+   const reason=fd.get('reason').trim();
+   if(!reason)return result.textContent='请填写申请原因。';
+   send('program',{operation:'request',root:Number(fd.get('root')||0),requestedPolicies:policies,reason},f);
   };
+  try{
+   const data=await api('/api/ram/policies'),requested=review?.requestedPolicies||[];
+   policyPicker(f.querySelector('[data-list]'),data.catalog,data.available,requested,'policy');
+   if(requested.some(k=>!data.available.includes(k)))result.textContent='部分原申请策略已不可选，请重新核对实际下发策略。';
+   f.querySelector('.primary').disabled=false;
+  }catch(err){result.textContent=err.message}
  }
  function policyPicker(box,catalog,names,selected,field){
   const options=new Set(names),chosen=new Set(selected.filter(k=>options.has(k)));
@@ -472,10 +499,10 @@ const reviewBridge=(()=>{
    };
    return;
   }
-  if(!review&&pending)return openDialog('RAM 申请','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p><p>'+escapeHtml(pending.content)+'</p>');
+  if(!review&&pending)return openDialog('RAM 申请','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p><p>'+escapeHtml(pending.content)+'</p>'+(pending.requestedPolicies?.length?'<p>申请策略　'+escapeHtml(pending.requestedPolicies.join('、'))+'</p>':''));
   openDialog(review?'审批 RAM 申请':'RAM 申请','<form class="rule" id="ram-create"><h3>'+escapeHtml(people[person].name)+' · 阿里云个人控制台</h3><p class="muted">用于登录阿里云控制台，不创建长期 AK。个人策略与项目授权分开管理。</p>'+
    (review?'<p>申请原因　'+escapeHtml(review.content)+'</p><p>申请策略　'+escapeHtml(review.requestedPolicies?.join('、')||'未指定')+'</p><label>RAM 用户名<input name="newName" required pattern="safe-lab-[a-z0-9\\-]{1,32}" value="safe-lab-'+['zhao','wang','zhou'][person]+'"></label>':'')+
-   '<h3>'+(review?'实际下发策略':'申请初始策略（可选）')+'</h3><small>来自阿里云 RAM。未选策略时仅开通登录。管理 AK 可搜索「AK」，请核对授权范围。</small><div data-list>正在读取可选策略…</div>'+ramFooter(review,!!review)+'</form>',{wide:true});
+   '<h3>'+(review?'实际下发策略':'申请初始策略')+'</h3><small>'+(review?'未选策略时仅开通登录。':'请至少选择一项阿里云策略，例如 OSS、ECS 或 RAM。')+'管理 AK 可搜索「AK」，请核对授权范围。</small><div data-list>正在读取可选策略…</div>'+ramFooter(review,!!review)+'</form>',{wide:true});
   const f=dialog.querySelector('#ram-create');
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
@@ -483,6 +510,7 @@ const reviewBridge=(()=>{
    if(!content)return f.querySelector('.form-result').textContent='请填写说明。';
    if(approve&&f.querySelector('.primary').disabled)return;
    if(review)return send('accountReview',{id:review.id,approve,note:content,policies,newName:fd.get('newName').trim(),direction:'attach'},f);
+   if(!policies.length)return f.querySelector('.form-result').textContent='请至少选择一项权限策略。';
    send('account',{operation:'create',requestedPolicies:policies,content},f);
   };
   try{
@@ -564,18 +592,15 @@ const reviewBridge=(()=>{
      const btn=(op,title)=>'<button class="secondary" data-program="'+op+'" data-id="'+k.id+'">'+title+'</button>';
      const status=({Active:'使用中',Inactive:'已停用',Deleted:'已删除'})[k.keyState]||k.status;
      const controls=cto?(k.status==='待审批'?btn('approve','批准并下发')+btn('reject','驳回'):k.keyState==='Active'?btn('disable','停用密钥'):k.keyState==='Inactive'?btn('delete','删除密钥'):''):k.keyState==='Active'?btn('show','验证后查看'):'';
-     return '<article class="row"><div class="between"><strong>'+escapeHtml(k.project||'个人程序')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p><small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||'待审批')+'　'+escapeHtml(k.note||(k.policies||[]).join('、'))+'</small><div class="oss-buttons">'+controls+'</div></article>';
+     return '<article class="row"><div class="between"><strong>'+escapeHtml(k.project||'个人程序')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p>'+programSummary(k)+'<small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||'待审批')+'　'+escapeHtml(k.note||'')+'</small><div class="oss-buttons">'+controls+'</div></article>';
     }).join('');
   panel.onclick=e=>{
    const b=e.target.closest('[data-program]');if(!b)return;
    const operation=b.dataset.program,id=Number(b.dataset.id);
-   let fields='';
-   if(operation==='request'){
-    fields='<label>生产项目<select name="root" required>'+groups.map(g=>'<option value="'+g.root+'">'+escapeHtml(g.name)+' · 项目生产</option>').join('')+'</select></label>';
-   }
-   if(['request','reject'].includes(operation))fields+='<label>说明<textarea required maxlength="400" name="reason"></textarea></label>';
-   if(operation==='approve')fields+='<p>以下是账号级只读权限，不选则创建无权限 AK。</p>'+['AliyunOSSReadOnlyAccess','AliyunECSReadOnlyAccess'].map(n=>'<label><input type="checkbox" name="policy" value="'+n+'">'+n+'</label>').join('');
-   if(operation!=='request')fields+='<label>工作台登录密码<input data-proof type="password" autocomplete="current-password" required></label>';
+   if(operation==='request')return programForm(groups);
+   if(operation==='approve')return programForm([],state.programKeys.find(k=>k.id===id));
+   let fields=operation==='reject'?'<label>说明<textarea required maxlength="400" name="reason"></textarea></label>':'';
+   fields+='<label>工作台登录密码<input data-proof type="password" autocomplete="current-password" required></label>';
    openDialog(b.textContent,'<form class="rule" id="program-form">'+fields+'<p role="status" class="form-result"></p><button class="primary">'+escapeHtml(b.textContent)+'</button></form>');
    const f=document.getElementById('program-form');
    f.onsubmit=async ev=>{

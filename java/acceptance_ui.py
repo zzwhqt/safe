@@ -44,7 +44,14 @@ with sync_playwright() as playwright:
                 if live and route=="access":
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()
                     page.locator("#dialog-title").wait_for()
-                    assert not page.locator("#personal-ak-form select").count()
+                    assert not page.locator("#personal-ak-form select[name=root]").count()
+                    if page.locator("#personal-ak-form").count():
+                        ak=page.locator("#personal-ak-form")
+                        ak.locator(".catalog-rows").wait_for()
+                        for name in ("AliyunOSSReadOnlyAccess","AliyunECSReadOnlyAccess"):
+                            ak.locator("input[type=search]").fill(name)
+                            ak.locator(f'[data-pick="{name}"]').check()
+                        assert ak.locator("[name=policy]").count()==2
                     page.keyboard.press("Escape")
                     if page.locator('[data-personal-edit]').count():
                         page.locator('[data-personal-edit]').first.click()

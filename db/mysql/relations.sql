@@ -58,7 +58,8 @@ BEGIN
   IF aid IS NOT NULL AND NEW.family='program' AND item->>'$.operation'='approve' THEN
     SELECT p.id INTO pid FROM principals p JOIN program_secrets k ON k.uid=p.external_id WHERE k.request_id=NEW.id;
     INSERT INTO policy_grants(principal_id,approval_id,policy_name,policy_version,document,valid_from)
-      SELECT pid,aid,n,'System',JSON_OBJECT('PolicyName',n,'PolicyType','System'),UTC_TIMESTAMP(6)
+      SELECT pid,aid,n,IF(n LIKE 'Custom/%','DirectCustom','System'),
+        JSON_OBJECT('PolicyName',IF(n LIKE 'Custom/%',SUBSTRING(n,8),n),'PolicyType',IF(n LIKE 'Custom/%','Custom','System')),UTC_TIMESTAMP(6)
       FROM JSON_TABLE(item,'$.policies[*]' COLUMNS(n VARCHAR(200) PATH '$')) pol;
   END IF;
 END//

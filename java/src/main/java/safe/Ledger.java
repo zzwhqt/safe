@@ -482,6 +482,8 @@ public class Ledger {
                 case "grants"->{
                     allow(person>=0);fields(data,"operation content requestedPolicies");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
+                    if(test.enabled&&"create".equals(data.path("operation").asText()))
+                        check(data.path("requestedPolicies").isArray()&&!data.path("requestedPolicies").isEmpty());
                     if(data.has("requestedPolicies")){
                         check("create".equals(data.path("operation").asText()));
                         var requested=strings(data.path("requestedPolicies"));

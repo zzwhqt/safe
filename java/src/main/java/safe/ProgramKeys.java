@@ -23,9 +23,13 @@ final class ProgramKeys {
             check(root>=0);
             if(root>0)owned(l,root,actor);
             for(var r:visible(l,actor))current(r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText()));
+            var requested=strings(d.path("requestedPolicies"));
+            check(!requested.isEmpty());
+            l.test.validateConsole(requested);
             int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
             row=l.mapper.createObjectNode().put("id",id).put("applicant",actor).put("purpose",purpose)
                 .put("status","待审批").put("created",time()).put("root",root).put("name","safe-lab-api-"+id);
+            row.set("requestedPolicies",d.get("requestedPolicies"));
             if(root>0)row.put("project",l.latest(root).path("name").asText());
             l.db.update("insert into java_requests values(?,?,?)",id,"program",row.toString());
         }else{
@@ -42,8 +46,9 @@ final class ProgramKeys {
                     case "approve" -> {
                         current(row.path("status").asText().equals("待审批"));
                         if(root>0)owned(l,root,row.get("applicant").asText());
-                        var policies=strings(d.get("policies"));
-                        check(TestRam.SYSTEM.containsAll(policies));
+                        var policies=strings(d.path("policies"));
+                        check(!policies.isEmpty());
+                        l.test.validateConsole(policies);
                         row.set("policies",d.get("policies"));
                     }
                     case "disable" -> current(row.path("keyState").asText().equals("Active"));
@@ -79,10 +84,12 @@ final class ProgramKeys {
         require(name.equals("safe-lab-api-"+id),"程序身份不匹配");
         if(row.get("operation").asText().equals("approve")){
             Long scope=root==0?null:owned(l,root,owner);
+            var policies=new TreeSet<>(strings(row.path("policies")));
+            ram.validateConsole(policies);
             ram.write(CreateUser,"UserName",name);
             String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
             require(!uid.isBlank(),"未取得云用户编号");
-            ram.changeSystem(name,Set.of(),new TreeSet<>(strings(row.get("policies"))));
+            ram.attachProgramPolicies(name,policies);
             var key=ram.call(CreateAccessKey,"UserName",name).path("AccessKey");
             String kid=key.path("AccessKeyId").asText();
             require(kid.length()>8&&!key.path("AccessKeySecret").asText().isBlank()&&status(ram,name,kid).equals("Active"),"密钥回读不一致");

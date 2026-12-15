@@ -34,9 +34,9 @@ class TestRamTest {
                     }
                     case ListPoliciesForUser -> {
                         var items=result.putObject("Policies").putArray("Policy");
-                        policies.forEach(p->items.addObject().put("PolicyType","System").put("PolicyName",p));
+                        policies.forEach(p->items.addObject().put("PolicyType",p.startsWith("Custom/")?"Custom":"System").put("PolicyName",p.replaceFirst("^Custom/","")));
                     }
-                    case AttachPolicyToUser -> {writes.add(op);policies.add(args[5]);}
+                    case AttachPolicyToUser -> {writes.add(op);policies.add((args[3].equals("Custom")?"Custom/":"")+args[5]);}
                     case DetachPolicyFromUser -> {writes.add(op);policies.remove(args[5]);}
                     case AssumeRole -> {
                         assertEquals("acs:ram::123:role/safe-lab-sts-a",args[1]);
@@ -64,6 +64,19 @@ class TestRamTest {
         assertTrue(policies.contains("AliyunRAMFullAccess"));
         ram.changeConsole("safe-lab-member",Set.of("AliyunRAMFullAccess"),Set.of());
         assertTrue(policies.isEmpty());
+    }
+    @Test void programGrantsUseTheCatalogAndCheckTheTarget() throws Exception {
+        var ram=fake("123:user/ceshi");
+        ram.writing=true;
+        var both=Set.of("AliyunRAMFullAccess","Custom/AliyunRAMFullAccess");
+        String name="safe-lab-api-42";
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies("safe-lab-member",both));
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies(name,Set.of("Custom/safe-lab-p-123")));
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies(name,Set.of("Fake")));
+        assertTrue(writes.isEmpty());
+        ram.attachProgramPolicies(name,both);
+        assertEquals(both,policies);
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies(name,both));
     }
     @Test void identityAndLimits() throws Exception {
         assertThrows(Ledger.Problem.class,()->fake("999:user/admin").verifyOperator());

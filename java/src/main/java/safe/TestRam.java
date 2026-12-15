@@ -186,9 +186,17 @@ class TestRam {
     static String binding(String key){return key.startsWith("Custom/")?key:"System/"+key;}
     void changeConsole(String name,Set<String> before,Set<String> after){
         require(name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")&&!name.equalsIgnoreCase(operator),"仅可修改受管控制台账号");
+        changePolicies(name,before,after,false);
+    }
+    void attachProgramPolicies(String name,Set<String> after){
+        require(name.matches("safe-lab-api-[1-9][0-9]*")&&!name.equalsIgnoreCase(operator)&&!after.isEmpty(),"请核对程序身份及授权");
+        changePolicies(name,Set.of(),after,true);
+    }
+    private void changePolicies(String name,Set<String> before,Set<String> after,boolean newProgram){
         validateConsole(after);
         var options=catalog(false);
         var original=direct(name);
+        require(!newProgram||original.isEmpty(),"新程序账号已有授权，请核对");
         var expected=new HashSet<>(original);
         for(String key:before)require(original.contains(binding(key)),"个人策略已变化，请重新核对");
         for(String key:before)if(!after.contains(key)){

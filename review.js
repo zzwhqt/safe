@@ -21,6 +21,8 @@ const reviewBridge=(()=>{
   state.person=state.role==='developer'?demoDeveloper().person:state.person;
   ossRequests.splice(0,ossRequests.length,...(data.oss||[]));
   state.grants=data.grants||[];
+  state.programKeys=data.programKeys||[];
+  state.programMode=!!data.programMode;
   personalChanges.splice(0,personalChanges.length,...(data.personal||[]));
   for(const seed of initialPolicies){
    const a=accountById(seed.id);
@@ -155,7 +157,7 @@ const reviewBridge=(()=>{
     return;
    }
    const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
-   const target=accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
+   const target=action==='program'?state.programKeys.find(k=>k.id===data.id)?.name:accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
    if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+'\n请确认表单里的策略和成员范围。')){busy=false;return}
   }
   const buttons=[...form.querySelectorAll('button')].filter(x=>!x.disabled);
@@ -181,6 +183,7 @@ const reviewBridge=(()=>{
  }
  async function start(){
   const [token,data]=await Promise.all([api('/api/csrf'),api('/api/workspace')]);
+  if(location.protocol==='https:')ramTest=data.sandbox===true;
   csrf=token.token;apply(data);
   const control=document.querySelector('.account-control');
   control.innerHTML='<span class="chip">'+escapeHtml(data.name)+'</span><button class="secondary" id="reload-ledger">刷新</button><button class="secondary" id="signout">退出</button>';
@@ -192,7 +195,7 @@ const reviewBridge=(()=>{
   document.querySelector('aside .foot').innerHTML=ramTest?'<small>RAM 测试环境 · 独立台账</small>':'<small>验收环境 · 云操作模拟</small>';
   if(data.role==='ceo')state.project=0;
   if(data.role==='developer')accounts.developer.label='开发成员 · '+data.name;
-  if(ramTest)document.querySelector('aside .foot').innerHTML='<a href="/demo/" target="_blank" rel="noopener">查看原版示例</a>';
+  if(ramTest)document.querySelector('aside .foot').textContent=state.connected?'阿里云测试号 · 真实下发':'阿里云测试号 · 暂停下发';
   await synchronizeDemoClock();
   setDemoRoute(allowedPage(initialPage)?initialPage:accounts[data.role].home);
  }
@@ -248,7 +251,8 @@ const reviewBridge=(()=>{
    }finally{busy=false;f.querySelector('button').disabled=false}
   };
  }
- if(ramTest)app.addEventListener('click',e=>{
+ app.addEventListener('click',e=>{
+  if(!ramTest)return;
   const button=e.target.closest('[data-sts]');
   if(button)sessionDialog(button);
  });
@@ -278,8 +282,31 @@ const reviewBridge=(()=>{
  }
  function deliveryRole(b){
   const r=roleBy(b.roleId);
-  return r?'<section class="row"><h3>交付工作台角色</h3>'+roleRows([r])+'</section>':'';
+  const can=ramTest&&r?.arn&&r.status==='已生效'&&state.role==='developer'&&accountById(r.target)?.person===demoDeveloper().person;
+  return r?'<section class="row"><h3>交付工作台角色</h3>'+roleRows([r])+(can?'<button class="secondary" data-cloud-session="'+r.id+'">领取 15 分钟 STS 会话</button>':'')+'</section>':'';
  }
+ document.addEventListener('click',e=>{
+  const id=e.target.closest('[data-cloud-session]')?.dataset.cloudSession;
+  if(!id)return;
+  openDialog('领取交付凭证','<form class="rule" id="role-sts"><p>凭证只显示一次。角色到期后将不能再次领取，已领取会话可能持续至过期。</p><label>工作台密码<input type="password" autocomplete="current-password" required></label><p class="form-result"></p><button class="primary">领取</button></form>');
+  const form=document.getElementById('role-sts');
+  form.onsubmit=async ev=>{
+   ev.preventDefault();ev.stopPropagation();
+   const input=form.querySelector('input'),proof=input.value;input.value='';
+   const button=form.querySelector('button');button.disabled=true;
+   try{
+    const r=await postLive('/api/delivery-session',{account:id,proof});
+    version=r.version;
+    if(!form.isConnected)return;
+    form.replaceChildren();
+    for(const k of ['AccessKeyId','AccessKeySecret','SecurityToken','Expiration']){
+     const label=document.createElement('label'),field=document.createElement('textarea');
+     field.readOnly=true;field.value=r[k];label.textContent=k;label.append(field);form.append(label);
+    }
+    setTimeout(()=>{form.textContent='凭证已隐藏。'},60000);
+   }catch(err){form.querySelector('.form-result').textContent=err.message;button.disabled=false}
+  };
+ });
  function roleProof(){return '<label>复验工作台密码<input type="password" data-proof required autocomplete="current-password" maxlength="128"></label>'}
  function roleDialog(g,r){
   const cto=state.role==='cto',pending=r?.status==='待审批',edit=!r||cto&&pending;
@@ -320,10 +347,72 @@ const reviewBridge=(()=>{
   if(g||r)roleDialog(g,r);
  });
  function approvalRole(b){
-  return '<section class="rule"><h3>自动创建交付角色</h3><p>'+escapeHtml(b.sender)+' · SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+'</p><p>'+Object.values(roleOptions).join('、')+'</p><small>测试环境将实际配置 RAM 角色。没有绑定账号或未连接时保留为待下发。交付 AK 和传输仍为模拟。</small></section>'+
+  return '<section class="rule"><h3>自动创建交付角色</h3><p>'+escapeHtml(b.sender)+' · SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+'</p><p>'+Object.values(roleOptions).join('、')+'</p><small>测试号会实际配置 RAM 角色及 OSS 目录读取权限。没有绑定账号或未连接时保留为待下发。传输人可在角色生效后领取 STS，公网流向不受限制。</small></section>'+
    (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
  }
 
- return {groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ function livePanel(){
+  const cto=state.role==='cto';
+  if(cto&&state.page==='overview'){
+   const panel=document.createElement('section');
+   panel.className='panel section-space';
+   panel.innerHTML='<h2>阿里云实测 · 最近一小时</h2><form class="oss-buttons"><input aria-label="ECS 地域" value="cn-hangzhou" required pattern="[a-z]{2}-[a-z0-9\\-]{2,28}"><button class="secondary">查询云端</button></form><p role="status">输入 ECS 地域 ID 查询实例数。OSS 流量按云账号统计，不等于客户签收量。</p>';
+   app.querySelector('.java-hint')?.after(panel);
+   if(!panel.isConnected)app.prepend(panel);
+   panel.querySelector('form').onsubmit=async e=>{
+    e.preventDefault();
+    const result=panel.querySelector('p'),btn=panel.querySelector('button');
+    result.textContent='正在向阿里云查询…';btn.disabled=true;
+    try{
+     const r=await postLive('/api/cloud/metrics',{region:panel.querySelector('input').value.trim()});
+     const bytes=v=>typeof v==='number'?v.toLocaleString()+' B':v;
+     result.textContent=r.region+' · ECS '+(r.ecsError||r.instances+' 台')+'　OSS 账号公网流出 '+bytes(r.UserInternetSend)+'　内网流出 '+bytes(r.UserIntranetSend);
+    }catch(err){result.textContent=err.message}finally{btn.disabled=false}
+   };
+  }
+  if(!state.programMode||!(state.page==='access'||cto&&state.page==='permission-review'))return;
+  const panel=document.createElement('section');
+  panel.className='panel section-space';
+  panel.innerHTML='<div class="between"><h2>程序密钥</h2>'+(cto?'':'<button class="secondary" data-program="request">申请程序 AK</button>')+'</div><p class="muted">独立程序身份，不开通控制台。审批通过后按所选策略授权，停用后才可删除密钥。</p>'+
+    state.programKeys.map(k=>{
+     const btn=(op,title)=>'<button class="secondary" data-program="'+op+'" data-id="'+k.id+'">'+title+'</button>';
+     const status=({Active:'使用中',Inactive:'已停用',Deleted:'已删除'})[k.keyState]||k.status;
+     const controls=cto?(k.status==='待审批'?btn('approve','批准并下发')+btn('reject','驳回'):k.keyState==='Active'?btn('disable','停用密钥'):k.keyState==='Inactive'?btn('delete','删除密钥'):''):k.keyState==='Active'?btn('show','验证后查看'):'';
+     return '<article class="row"><div class="between"><strong>'+escapeHtml(k.project||'个人程序')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p><small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||'待审批')+'　'+escapeHtml(k.note||(k.policies||[]).join('、'))+'</small><div class="oss-buttons">'+controls+'</div></article>';
+    }).join('');
+  panel.onclick=e=>{
+   const b=e.target.closest('[data-program]');if(!b)return;
+   const operation=b.dataset.program,id=Number(b.dataset.id);
+   let fields='';
+   if(operation==='request'){
+    const groups=currentProjects().filter(g=>ossRequests.find(r=>r.id===g.root)?.creator===demoDeveloper().person);
+    fields='<label>用途范围<select name="root"><option value="0">个人程序</option>'+groups.map(g=>'<option value="'+g.root+'">'+escapeHtml(g.name)+' · 项目生产</option>').join('')+'</select></label>';
+   }
+   if(['request','reject'].includes(operation))fields+='<label>说明<textarea required maxlength="400" name="reason"></textarea></label>';
+   if(operation==='approve')fields+='<p>以下是账号级只读权限，不选则创建无权限 AK。</p>'+['AliyunOSSReadOnlyAccess','AliyunECSReadOnlyAccess'].map(n=>'<label><input type="checkbox" name="policy" value="'+n+'">'+n+'</label>').join('');
+   if(operation!=='request')fields+='<label>工作台登录密码<input data-proof type="password" autocomplete="current-password" required></label>';
+   openDialog(b.textContent,'<form class="rule" id="program-form">'+fields+'<p role="status" class="form-result"></p><button class="primary">'+escapeHtml(b.textContent)+'</button></form>');
+   const f=document.getElementById('program-form');
+   f.onsubmit=async ev=>{
+    ev.preventDefault();ev.stopPropagation();
+    const fd=new FormData(f);
+    if(operation!=='show')return send('program',{operation,id,root:Number(fd.get('root')),policies:fd.getAll('policy'),reason:fd.get('reason'),approve:operation!=='reject'},f);
+    const field=f.querySelector('[data-proof]'),proof=field.value;field.value='';
+    try{
+     const r=await postLive('/api/program/reveal',{account:String(id),proof});
+     version=r.version;
+     if(!f.isConnected)return;
+     f.innerHTML='<p>AccessKey ID</p><code></code><p>AccessKey Secret</p><code></code><small>请勿发到群聊或写入代码。</small>';
+     const codes=f.querySelectorAll('code');codes[0].textContent=r.id;codes[1].textContent=r.secret;
+     setTimeout(()=>{if(f.isConnected)f.textContent='明文已隐藏，请重新验证。'},30000);
+    }catch(err){f.querySelector('.form-result').textContent=err.message}
+   };
+  };
+  app.append(panel);
+ }
+ function postLive(path,data){
+  return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
+ }
+ return {livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

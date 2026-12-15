@@ -8,6 +8,7 @@ origin = environ["SAFE_ACCEPTANCE_ORIGIN"].rstrip("/")
 if urlsplit(origin).scheme != "https" or not urlsplit(origin).hostname:
     raise ValueError("请指定可信的验收站点 HTTPS 地址")
 users = {}
+live = environ.get("SAFE_TEST_RAM") == "1"
 for line in Path("/var/lib/safe-public/本机登录.txt").read_text().splitlines():
     name, role, username, password = line.split("  ")
     users[username] = (name, password)
@@ -31,12 +32,21 @@ with sync_playwright() as playwright:
         assert result.value.json()["id"] == username
         page.locator("#signout").wait_for()
         assert name in page.locator(".account-control").inner_text()
-        assert "云操作模拟" in page.locator("aside .foot").inner_text()
+        assert ("真实下发" if live else "云操作模拟") in page.locator("aside .foot").inner_text()
         if username == "wang":
             for route in ["projects", "delivery", "access", "notifications"]:
                 page.locator(f'nav [data-page="{route}"]').click()
                 assert page.locator("#app").inner_text().strip()
+                if live and route=="access":
+                    page.locator('[data-program="request"]').click()
+                    page.locator("#program-form textarea").wait_for()
+                    page.keyboard.press("Escape")
         elif username == "cto":
+            if live:
+                with page.expect_response(origin+"/api/cloud/metrics",timeout=45000) as metrics:
+                    page.get_by_role("button",name="查询云端",exact=True).click()
+                assert metrics.value.status==200
+                assert "instances" in metrics.value.json() or "ecsError" in metrics.value.json()
             page.locator('nav [data-page="permission-review"]').click()
         page.locator("#signout").click()
         page.wait_for_url(origin + "/login.html")

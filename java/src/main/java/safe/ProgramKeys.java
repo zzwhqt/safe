@@ -1,0 +1,133 @@
+package safe;
+
+import java.nio.charset.StandardCharsets;
+import javax.crypto.Cipher;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.Instant;
+import java.util.*;
+import static safe.Ledger.*;
+import static safe.TestRam.Op.*;
+import static safe.TestRam.require;
+
+final class ProgramKeys {
+    static List<ObjectNode> visible(Ledger l,String actor){
+        return l.list("program").stream().filter(r->actor.equals("cto")||r.path("applicant").asText().equals(actor)).toList();
+    }
+    static void command(Ledger l,String actor,ObjectNode d,String proof,String confirm){
+        String action=text(d,"operation",20);
+        ObjectNode row;
+        if(action.equals("request")){
+            allow(PEOPLE.contains(actor));
+            String purpose=text(d,"reason",500);
+            int root=d.path("root").asInt();
+            check(root>=0);
+            if(root>0)owned(l,root,actor);
+            for(var r:visible(l,actor))current(r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText()));
+            int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
+            row=l.mapper.createObjectNode().put("id",id).put("applicant",actor).put("purpose",purpose)
+                .put("status","待审批").put("created",time()).put("root",root).put("name","safe-lab-api-"+id);
+            if(root>0)row.put("project",l.latest(root).path("name").asText());
+            l.db.update("insert into java_requests values(?,?,?)",id,"program",row.toString());
+        }else{
+            allow(actor.equals("cto"));
+            l.recheck(actor,proof);
+            row=l.find("program",d.path("id").asInt());
+            int root=row.path("root").asInt();
+            if(action.equals("reject")){
+                current(row.path("status").asText().equals("待审批"));
+                row.put("status","已驳回").put("note",text(d,"reason",400));
+            }else{
+                allow("test-ram".equals(confirm));
+                switch(action){
+                    case "approve" -> {
+                        current(row.path("status").asText().equals("待审批"));
+                        if(root>0)owned(l,root,row.get("applicant").asText());
+                        var policies=strings(d.get("policies"));
+                        check(TestRam.SYSTEM.containsAll(policies));
+                        row.set("policies",d.get("policies"));
+                    }
+                    case "disable" -> current(row.path("keyState").asText().equals("Active"));
+                    case "delete" -> current(row.path("keyState").asText().equals("Inactive"));
+                    default -> throw new Problem(422,"不支持的密钥操作");
+                }
+                row.put("status","已批准").put("operation",action);
+                l.test.apply(l,"program",row);
+            }
+            row.put("by",CTO).put("at",time());
+            l.db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
+        }
+        l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"program-"+action,row.get("id").asText(),Instant.now().toString(),row.toString());
+    }
+    static long owned(Ledger l,int root,String actor){
+        Long scope=l.db.queryForObject("""
+            select max(p.id) from permission_projects p join permission_members pm on pm.scope_id=p.id
+            join members m on pm.member_id=m.id where p.root_request=? and pm.is_owner=1 and m.login=? and p.archived_at is null
+            """,Long.class,root,actor);
+        allow(scope!=null);return scope;
+    }
+    static String status(TestRam ram,String name,String key){
+        var result=ram.call(ListAccessKeys,"UserName",name);
+        var keys=result.at("/AccessKeys/AccessKey");
+        require(keys.isArray()&&!result.path("IsTruncated").asBoolean(),"无法验证密钥状态");
+        for(var k:keys)if(key.equals(k.path("AccessKeyId").asText()))return k.path("Status").asText();
+        return "Deleted";
+    }
+    static void execute(TestRam ram,Ledger l,ObjectNode row){
+        String name=row.get("name").asText(),owner=row.get("applicant").asText();
+        int id=row.get("id").asInt(),root=row.path("root").asInt();
+        require(name.equals("safe-lab-api-"+id),"程序身份不匹配");
+        if(row.get("operation").asText().equals("approve")){
+            Long scope=root==0?null:owned(l,root,owner);
+            ram.write(CreateUser,"UserName",name);
+            String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
+            require(!uid.isBlank(),"未取得云用户编号");
+            ram.changeSystem(name,Set.of(),new TreeSet<>(strings(row.get("policies"))));
+            var key=ram.call(CreateAccessKey,"UserName",name).path("AccessKey");
+            String kid=key.path("AccessKeyId").asText();
+            require(kid.length()>8&&!key.path("AccessKeySecret").asText().isBlank()&&status(ram,name,kid).equals("Active"),"密钥回读不一致");
+            byte[] nonce=ConsoleLogin.random(12);
+            byte[] ciphertext=ConsoleLogin.crypt(ram.home,Cipher.ENCRYPT_MODE,"api:"+uid,nonce,key.toString().getBytes(StandardCharsets.UTF_8));
+            String mask=kid.substring(0,4)+"****"+kid.substring(kid.length()-4);
+            l.db.update("insert into program_secrets values(?,?,?,?,?,?,?,?,'Active')",id,owner,scope,name,uid,mask,nonce,ciphertext);
+            l.db.update("insert into principals(cloud_uid,external_id,kind,member_id,scope_id) values(?,?,?,?,?)",
+                ram.pin,uid,root==0?"PERSON_API":"PROJECT_API",root==0?LiveProjects.member(l,owner):null,scope);
+            l.db.update("""
+                insert into credentials(principal_id,principal_kind,kind,masked_id,vault_ref,issued_at)
+                select id,kind,'AK',?,?,utc_timestamp(6) from principals where external_id=? and cloud_uid=?
+                """,mask,"program/"+id,uid,ram.pin);
+            row.put("keyState","Active").put("masked",mask);
+        }else{
+            var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",id);
+            String uid=rec.get("uid").toString();
+            require(uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()),"云身份发生变化");
+            String kid=decrypt(l,rec).path("AccessKeyId").asText();
+            boolean delete=row.path("operation").asText().equals("delete");
+            require(status(ram,name,kid).equals(delete?"Inactive":"Active"),"云端状态发生变化");
+            if(delete)ram.write(DeleteAccessKey,"UserName",name,"UserAccessKeyId",kid);
+            else ram.write(UpdateAccessKey,"UserName",name,"UserAccessKeyId",kid,"Status","Inactive");
+            String next=delete?"Deleted":"Inactive";
+            require(status(ram,name,kid).equals(next),"密钥状态回读失败");
+            l.db.update("update program_secrets set state=?,ciphertext=if(?='Deleted',NULL,ciphertext) where request_id=?",next,next,id);
+            l.db.update("update credentials set revoked_at=coalesce(revoked_at,utc_timestamp(6)) where vault_ref=?","program/"+id);
+            row.put("keyState",next);
+        }
+    }
+    static ObjectNode decrypt(Ledger l,Map<String,Object> rec){
+        return l.parse(new String(ConsoleLogin.crypt(l.test.home,Cipher.DECRYPT_MODE,"api:"+rec.get("uid"),
+            (byte[])rec.get("nonce"),(byte[])rec.get("ciphertext")),StandardCharsets.UTF_8));
+    }
+    static ObjectNode reveal(Ledger l,String actor,String target){
+        check(target!=null&&target.matches("[0-9]{1,9}"));
+        int id=Integer.parseInt(target);
+        ObjectNode row=l.find("program",id);
+        allow(row.path("applicant").asText().equals(actor));
+        if(row.path("root").asInt()>0)owned(l,row.get("root").asInt(),actor);
+        current("Active".equals(row.path("keyState").asText()));
+        var rec=l.db.queryForMap("select * from program_secrets where request_id=? and owner_login=? and state='Active'",id,actor);
+        var key=decrypt(l,rec);
+        l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"查看程序密钥",target,Instant.now().toString(),"{}");
+        return l.mapper.createObjectNode().put("id",key.get("AccessKeyId").asText()).put("secret",key.get("AccessKeySecret").asText()).put("version",l.version());
+    }
+}

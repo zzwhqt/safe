@@ -102,7 +102,8 @@ final class Delivery {
     ObjectNode run(String proof,String confirmation){
         if(Set.of("notices","rule","assign","investigation").contains(op))return preferences();
         String pid=text(d,"project",64);
-        var p=l.db.query("select owner,spec from projects where id=?",(r,i)->l.parse(r.getString(2)).put("ownerId",r.getString(1)),pid)
+        var p=l.db.query(l.live()?"select m.login,p.spec from projects p join members m on m.id=p.owner_id where p.public_id=? for update":
+            "select owner,spec from projects where id=?",(r,i)->l.parse(r.getString(2)).put("ownerId",r.getString(1)),pid)
              .stream().findFirst().orElseThrow(()->new Problem(404,"项目不存在"));
         var spec=p.get("spec");
         var participants=new ArrayList<>(strings(spec.get("memberIds")));
@@ -157,9 +158,9 @@ final class Delivery {
                     long until=switch(mode){case "completion"->0;case "cycle"->stamp(b.get("due").asText());default->now+Long.parseLong(mode)*3600000;};
                     check(until==0||until>now);
                     b.put("status","传输中").put("everApproved",true);
-                    auth=b.putObject("authorization").put("id","DEMO-STS-"+key+"-V"+b.get("revision").asInt()).put("simulated",true).put("expiryMode",mode);
+                    auth=b.putObject("authorization").put("id",(l.live()?"ROLE-":"DEMO-STS-")+key+"-V"+b.get("revision").asInt()).put("simulated",!l.live()).put("expiryMode",mode);
                     if(until>0)auth.put("expiresAt",until);else auth.putNull("expiresAt");
-                    label="批准交付申请";note=until==0?"确认完成归还 AK":"模拟授权至 "+Instant.ofEpochMilli(until).atZone(ZONE).toLocalDateTime();
+                    label="批准交付申请";note=until==0?"确认完成时回收授权":"计划授权至 "+Instant.ofEpochMilli(until).atZone(ZONE).toLocalDateTime();
                 }
                 case "revise-delivery" -> {
                     allow(cto||requester);current(pending||status.equals("已停止")&&stage.isEmpty());
@@ -184,7 +185,7 @@ final class Delivery {
                     allow(ceo);current(active&&ext!=null);
                     boolean yes="approve".equals(d.path("decision").asText());check(yes||"reject".equals(d.path("decision").asText()));
                     note=yes?d.path("note").asText():text(d,"note",500);label=yes?"批准 AK 延期":"拒绝 AK 延期";
-                    ext.put("status",yes?"已批准":"已拒绝");
+                    ext.put("status",yes?"已批准":"已拒绝").put("decisionNote",note).put("reviewer",user);
                     if(yes){
                         long until=Math.max(now,auth.get("expiresAt").asLong())+ext.get("hours").asLong()*3600000;
                         auth.put("expiresAt",until).put("expiryMode","extended");ext.put("expiresAt",until);note+=" 延期 "+ext.get("hours").asInt()+" 小时";
@@ -226,7 +227,8 @@ final class Delivery {
             }
             b.withArray("timeline").add(event(b,label,note));
         }
-        l.db.update("update projects set spec=?,version=version+1 where id=?",p.toString(),pid);
+        if(l.live())LiveProjects.save(l,pid,p,user,owner);
+        else l.db.update("update projects set spec=?,version=version+1 where id=?",p.toString(),pid);
         return p.put("id",pid);
     }
 }

@@ -30,6 +30,7 @@ public class Ledger {
     final TestRam test;
     @org.springframework.beans.factory.annotation.Value("${safe.mysql:false}") boolean mysql;
     boolean usesMySql(){return mysql;}
+    boolean live(){return mysql && test.enabled;}
     Ledger(JdbcTemplate db,ObjectMapper mapper,PasswordEncoder encoder,UserDetailsService users,TestRam test){
         this.test=test;
         this.db=db;this.mapper=mapper;this.encoder=encoder;this.users=users;
@@ -154,15 +155,119 @@ public class Ledger {
             for(String family:List.of("personal","grants"))
                 result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).toList());
         }
-        var projects=db.query("select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
+        var projects=db.query(live()?"select p.public_id as id,m.login as owner,p.spec from projects p join members m on m.id=p.owner_id order by p.id":
+            "select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
             ObjectNode record=parse(rs.getString("spec"));
             return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
         });
         result.put("projects",projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
                 strings(x.path("spec").path("memberIds")).contains(id)).toList());
+        if(live()&&(cto||person>=0)){
+            result.put("programKeys",ProgramKeys.visible(this,id));
+            result.put("programMode",true);
+        }
         return result;
     }
     record Reveal(String account,String proof){}
+    @Transactional
+    @PostMapping("/api/delivery-session")
+    ObjectNode deliverySession(Principal p,@RequestBody Reveal input){
+        String actor=p.getName();
+        allow(live()&&PEOPLE.contains(actor));
+        check(input.account()!=null&&input.account().matches("[0-9]{1,9}"));
+        recheck(actor,input.proof());
+        ObjectNode r=find(ProjectRoles.FAMILY,Integer.parseInt(input.account()));
+        String account=TestRam.IDS.get(PEOPLE.indexOf(actor));
+        allow(r.has("batch")&&account.equals(r.path("target").asText()));
+        current("已生效".equals(r.path("status").asText())&&!ProjectRoles.expired(r));
+        current(!java.nio.file.Files.exists(test.home.resolve("pending.json")));
+        test.verifyOperator();
+        test.checkUser(this,account);
+        current(test.targets(db).get(account).path("uid").equals(r.path("uid")));
+        String role=r.get("role").asText();
+        current(test.names(TestRam.Op.ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+role+"-access")));
+        String arn=test.operatorArn.substring(0,test.operatorArn.indexOf(":user/"))+":role/"+role;
+        current(arn.equals(r.path("arn").asText()));
+        String session="safe-"+actor+"-"+UUID.randomUUID().toString().substring(0,12);
+        var c=test.call(TestRam.Op.AssumeRole,"RoleArn",arn,"RoleSessionName",session,"DurationSeconds","900").path("Credentials");
+        ObjectNode result=mapper.createObjectNode();
+        for(String k:List.of("AccessKeyId","AccessKeySecret","SecurityToken","Expiration")){
+            current(!c.path(k).asText().isBlank());
+            result.put(k,c.get(k).asText());
+        }
+        current(!test.key.equals(result.get("AccessKeyId").asText()));
+        String kid=result.get("AccessKeyId").asText();
+        current(db.update("""
+            insert into credentials(principal_id,principal_kind,kind,masked_id,vault_ref,issued_at,expires_at)
+            select id,'ROLE','STS',?,?,utc_timestamp(6),? from principals
+            where kind='ROLE' and external_id=? and disabled_at is null
+            ""","****"+kid.substring(kid.length()-4),"session/"+session,
+            LiveProjects.utc(Instant.parse(c.get("Expiration").asText()).toEpochMilli()),arn)==1);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",actor,"领取交付会话",r.get("batch").asText(),
+            Instant.now().toString(),mapper.createObjectNode().put("session",session).put("expires",c.path("Expiration").asText()).toString());
+        return result.put("version",version());
+    }
+    @PostMapping("/api/program/reveal")
+    @Transactional
+    ObjectNode programReveal(Principal p,@RequestBody Reveal input){
+        allow(live()&&PEOPLE.contains(p.getName()));
+        recheck(p.getName(),input.proof());
+        return ProgramKeys.reveal(this,p.getName(),input.account());
+    }
+    @PostMapping("/api/cloud/metrics")
+    @Transactional
+    ObjectNode metrics(Principal p,@RequestBody ObjectNode data){
+        allow(live()&&p.getName().equals("cto"));
+        String region=text(data,"region",40);
+        check(region.matches("[a-z]{2}-[a-z0-9-]{2,28}"));
+        test.verifyOperator();
+        ObjectNode out=mapper.createObjectNode().put("region",region);
+        try{
+            var response=test.call(TestRam.Op.DescribeInstances,"RegionId",region,"PageSize","100");
+            out.put("instances",response.path("TotalCount").asInt());
+            int total=response.path("TotalCount").asInt();
+            for(int page=1;page<=Math.min(100,(total+99)/100);page++){
+                if(page>1)response=test.call(TestRam.Op.DescribeInstances,"RegionId",region,"PageSize","100","PageNumber",String.valueOf(page));
+                for(var instance:response.at("/Instances/Instance")){
+                    for(var tag:instance.at("/Tags/Tag")){
+                        if(!"SafeProject".equals(tag.path("TagKey").asText()))continue;
+                        db.update("""
+                            insert into cloud_resources(scope_id,cloud_uid,region_code,resource_type,external_id,created_at)
+                            select a.scope_id,?,?,'ECS',?,? from approvals a
+                            where a.kind='ROLE' and a.scope_id is not null and a.decision='APPROVED'
+                            and a.approved_snapshot->>'$.tag'=? order by a.id desc limit 1
+                            on duplicate key update external_id=cloud_resources.external_id
+                            """,test.pin,region,instance.path("InstanceId").asText(),
+                            LiveProjects.utc(Instant.parse(instance.path("CreationTime").asText().replaceFirst("T(\\d\\d:\\d\\d)Z$","T$1:00Z")).toEpochMilli()),
+                            tag.path("TagValue").asText());
+                    }
+                }
+            }
+            out.put("truncated",total>10000);
+        }catch(Problem e){out.put("ecsError",e.getMessage());}
+        long end=System.currentTimeMillis()/60000*60000;
+        for(String metric:List.of("UserInternetSend","UserIntranetSend")){
+            try{
+                var dataPoints=test.call(TestRam.Op.DescribeMetricList,"Namespace","acs_oss_dashboard","MetricName",metric,
+                    "StartTime",Long.toString(end-3600000),"EndTime",Long.toString(end),"Period","60","Length","1000");
+                var points=mapper.readTree(dataPoints.path("Datapoints").asText("[]"));
+                long bytes=0;int count=0;
+                for(var point:points){
+                    var v=point.hasNonNull("Sum")?point.path("Sum"):point.path("Value");
+                    if(!v.isNumber())continue;
+                    bytes+=v.asLong();count++;
+                    db.update("""
+                      insert into usage_events(source,event_key,operation,network_type,byte_count,occurred_at)
+                      values('NETWORK',?,?,?,?,?) on duplicate key update byte_count=values(byte_count)
+                      """,metric+"-"+point.path("timestamp").asLong(),metric,metric.equals("UserInternetSend")?"PUBLIC":"INTERNAL",
+                      v.asLong(),LiveProjects.utc(point.path("timestamp").asLong()));
+                }
+                if(count>0)out.put(metric,bytes);else out.put(metric,"暂无可计量数据");
+            }catch(Problem e){out.put(metric,e.getMessage());}
+             catch(java.io.IOException e){out.put(metric,"监控响应无法解析");}
+        }
+        return out;
+    }
     @Transactional
     @PostMapping("/api/console-login")
     ObjectNode reveal(Principal p,@RequestBody Reveal input){
@@ -259,6 +364,11 @@ public class Ledger {
         current(cmd.version()==version());
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("program".equals(action)){
+            allow(live()&&(reviewer||person>=0));
+            ProgramKeys.command(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
         if("projectRole".equals(action)){
             allow(reviewer||person>=0);
             new ProjectRoles(this).command(actor,data,cmd.proof(),confirmation);
@@ -481,7 +591,8 @@ public class Ledger {
         ObjectNode project=mapper.createObjectNode().put("createdAt",Instant.now().toString());
         project.set("spec",d);
         try {
-            db.update("insert into projects values(?,?,?,1,?)",id,name.toLowerCase(Locale.ROOT),actor,project.toString());
+            if(live())LiveProjects.create(this,id,actor,project);
+            else db.update("insert into projects values(?,?,?,1,?)",id,name.toLowerCase(Locale.ROOT),actor,project.toString());
         } catch(org.springframework.dao.DuplicateKeyException duplicate){
             throw new Problem(409,"项目名称已经存在");
         }

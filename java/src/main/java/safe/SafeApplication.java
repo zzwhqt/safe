@@ -107,7 +107,9 @@ public class SafeApplication {
                                         @Value("${safe.home}") String home){
         return args->{
             if(ledger.usesMySql()){
-                if(test.enabled)throw new IllegalStateException("公网验收库禁止启用真实 RAM 控制");
+                if(test.enabled && (!test.home.equals(Path.of("/var/lib/safe-live")) ||
+                    !"safe_live".equals(db.queryForObject("select database()",String.class))))
+                    throw new IllegalStateException("真实 RAM 仅允许专用测试库");
             }else{
             db.execute("CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,role TEXT,password TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,title TEXT UNIQUE,owner TEXT,version INTEGER,spec TEXT)");

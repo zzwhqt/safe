@@ -40,6 +40,16 @@ final class ProjectRoles {
         }
         if(options.contains("create"))statement(doc,List.of("ecs:DescribeRegions","ecs:DescribeZones",
             "ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource"),"*",until);
+        if(r.hasNonNull("readSource")){
+            for(String prefix:r.get("readSource").asText().split("\\R")){
+                if(!prefix.startsWith("oss://"))continue;
+                String[] parts=prefix.substring(6).split("/",2);
+                String arn="acs:oss:*:*:"+parts[0];
+                statement(doc,List.of("oss:GetObject"),arn+"/"+parts[1]+"*",until);
+                statement(doc,List.of("oss:ListObjects"),arn,until).withObject("/Condition")
+                    .putObject("StringLike").put("oss:Prefix",parts[1]+"*");
+            }
+        }
         return doc;
     }
     static ObjectNode trust(String arn){
@@ -72,7 +82,9 @@ final class ProjectRoles {
             require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access)),"角色权限回读失败");
             return;
         }
-        ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",trust(base+":user/"+name).toString());
+        var principals=trust(base+":user/"+name);
+        if(r.has("batch"))((com.fasterxml.jackson.databind.node.ArrayNode)principals.at("/Statement/0/Principal/RAM")).add(ram.operatorArn);
+        ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",principals.toString());
         ram.write(CreatePolicy,"PolicyName",access,"PolicyDocument",policy(r).toString());
         ram.write(CreatePolicy,"PolicyName",switcher,"PolicyDocument",assume.toString());
         ram.write(AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",access);
@@ -198,6 +210,7 @@ final class ProjectRoles {
             String target=TestRam.IDS.get(index);
             var r=fresh(b.get("title").asText(),target,"delivery-"+key.toLowerCase(Locale.ROOT),actor);
             r.put("batch",key).put("by",LOGIN.get(actor)).put("until",b.at("/authorization/expiresAt").asLong());
+            r.put("readSource",b.path("readSource").asText());
             r.set("permissions",l.mapper.valueToTree(TEMPLATE));
             activate(r);save(r,actor,"交付审批自动创建");
             b.put("roleId",r.get("id").asInt());

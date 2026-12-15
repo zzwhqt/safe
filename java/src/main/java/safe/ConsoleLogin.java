@@ -54,14 +54,15 @@ final class ConsoleLogin {
         require(alias.matches("[a-zA-Z0-9-]+"),"无法取得账号别名");
         String password=Base64.getUrlEncoder().withoutPadding().encodeToString(random(18)).replace('_','c').replace('-','Z')+"a7!R";
         byte[] nonce=random(12),sealed=crypt(ram.home,Cipher.ENCRYPT_MODE,uid,nonce,password.getBytes(UTF_8));
-        db.update("insert or replace into console_logins values(?,?,?,?,0)",uid,name+"@"+alias+".onaliyun.com",nonce,sealed);
+        db.update("replace into console_logins values(?,?,?,?,0)",uid,name+"@"+alias+".onaliyun.com",nonce,sealed);
         ram.call(Op.CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false");
         ram.call(Op.GetLoginProfile,"UserName",name);
         db.update("update console_logins set active=1 where uid=?",uid);
         return "控制台登录已开通";
     }
     static void start(TestRam ram,JdbcTemplate db){
-        db.execute("create table if not exists console_logins(uid text primary key,login text,nonce blob,secret blob,active integer)");
+        if(!ram.home.equals(Path.of("/var/lib/safe-live")))
+            db.execute("create table if not exists console_logins(uid text primary key,login text,nonce blob,secret blob,active integer)");
         if(!Boolean.getBoolean("safe.operatorSocket"))return;
         Path path=ram.home.resolve("operator.sock");
         Thread.startVirtualThread(()->{
@@ -81,6 +82,14 @@ final class ConsoleLogin {
                                 try{ram.verifyOperator();ram.direct(ram.operator);}
                                 catch(Exception e){ram.key=null;ram.secret=null;ram.operator=null;throw e;}
                                 out.println(ram.status());
+                            }else if("verify".equals(command)){
+                                ram.verifyOperator();
+                                for(var t:ram.targets(db).values()){
+                                    String name=t.path("name").asText();
+                                    require(t.path("uid").asText().equals(ram.call(Op.GetUser,"UserName",name).at("/User/UserId").asText()),"绑定身份不一致");
+                                    ram.direct(name);
+                                }
+                                out.println("测试云身份与已绑定 RAM 用户回读成功");
                             }else if("enable-login".equals(command)){
                                 String id=in.readLine(),name=in.readLine();
                                 ram.verifyOperator();

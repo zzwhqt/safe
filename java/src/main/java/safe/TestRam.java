@@ -19,6 +19,7 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
+        CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
@@ -46,7 +47,9 @@ class TestRam {
             if(port==18780||home.getFileName().toString().equals("ram-test"))throw new IllegalStateException("测试目录只能用于测试模式");
             return;
         }
-        if(port!=18780||!home.getFileName().toString().equals("ram-test"))throw new IllegalStateException("测试环境必须使用独立端口及目录");
+        if(!(port==18780&&home.getFileName().toString().equals("ram-test")) &&
+           !(port==18783&&home.equals(Path.of("/var/lib/safe-live"))&&Boolean.getBoolean("safe.operatorSocket")))
+            throw new IllegalStateException("测试环境必须使用独立端口及目录");
         pin=Files.readString(home.resolve("account.sha256")).trim();
         if(!pin.matches("[0-9a-f]{64}"))throw new IllegalStateException("未固定测试账号");
         if(prompt){
@@ -66,7 +69,8 @@ class TestRam {
         boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
         var p=new TreeMap<String,String>();
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
-        p.putAll(Map.of("Version",sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
+        boolean ecs=op==Op.DescribeInstances, cms=op==Op.DescribeMetricList;
+        p.putAll(Map.of("Version",ecs?"2014-05-26":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
             "AccessKeyId",key,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
             "SignatureVersion","1.0","SignatureMethod","HMAC-SHA1","SignatureNonce",UUID.randomUUID().toString()));
         var q=new StringJoiner("&");
@@ -75,15 +79,15 @@ class TestRam {
             var mac=Mac.getInstance("HmacSHA1");
             mac.init(new SecretKeySpec((new String(secret)+"&").getBytes(UTF_8),"HmacSHA1"));
             String sig=Base64.getEncoder().encodeToString(mac.doFinal(("POST&%2F&"+RamReader.enc(q.toString())).getBytes(UTF_8)));
-            var req=HttpRequest.newBuilder(URI.create(sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
+            var req=HttpRequest.newBuilder(URI.create(ecs?"https://ecs.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(q+"&Signature="+RamReader.enc(sig))).build();
             var response=http.send(req,HttpResponse.BodyHandlers.ofByteArray());
             var result=json.readTree(response.body());
             String code=result.path("Code").asText("Unknown").replaceAll("[^A-Za-z0-9._-]","");
-            if(response.statusCode()!=200||result.has("Code"))throw blocked(op.name()+" · "+code);
+            if(response.statusCode()!=200||(result.has("Code")&&!(cms&&code.equals("200")&&result.path("Success").asBoolean())))throw blocked(op.name()+" · "+code);
             require(result.hasNonNull("RequestId"),"缺少云端回执");
-            if(writing)receipts.add(op.name()+" "+result.get("RequestId").asText());
+            if(writing&&!ecs&&!cms)receipts.add(op.name()+" "+result.get("RequestId").asText());
             return result;
         }catch(Problem e){throw e;}catch(Exception e){throw blocked(op.name()+" 未取得有效回执");}
     }
@@ -161,7 +165,8 @@ class TestRam {
         require(expected.equals(direct(name)),"云端策略回读不一致");
     }
     void initialize(org.springframework.jdbc.core.JdbcTemplate db){
-        db.execute("create table if not exists test_targets(id text primary key,name text unique,uid text,created integer,policies text)");
+        boolean sqlite=!home.equals(Path.of("/var/lib/safe-live"));
+        if(sqlite)db.execute("create table if not exists test_targets(id text primary key,name text unique,uid text,created integer,policies text)");
         // The former demo mapping never represented a managed RAM user.
         if(db.queryForObject("select count(*) from test_targets where name='ceshi'",Integer.class)>0){
             require(db.queryForObject("select count(*) from java_requests",Integer.class)==0,
@@ -171,6 +176,7 @@ class TestRam {
         require(db.queryForObject("select count(*) from test_targets where lower(name)='ceshi'",Integer.class)==0,
                 "控制用户不能用作成员");
         ConsoleLogin.start(this,db);
+        if(!sqlite)return;
         db.execute("create table if not exists session_roles(policy text primary key,role text unique)");
         db.execute("create table if not exists session_tickets(id text primary key,actor text,grant_id integer,uid text,deadline integer,used integer)");
     }
@@ -252,7 +258,7 @@ class TestRam {
         if(action.equals("create")){
             require(t==null,"此成员已绑定一个测试用户");
             name=review.get("account").asText();
-            require(name.matches("safe-lab-[a-z0-9-]{1,32}"),"测试用户名必须以 safe-lab- 开头");
+            require(name.matches("safe-lab-[a-z0-9-]{1,32}")&&!name.startsWith("safe-lab-api-"),"控制台用户名以 safe-lab- 开头，api- 前缀为程序保留");
             after.addAll(strings(review.get("policies")));
             require(SYSTEM.containsAll(after),"策略不在测试白名单");
             write(Op.CreateUser,"UserName",name);
@@ -364,7 +370,8 @@ class TestRam {
         receipts.clear();
         writing=true;
         try{
-            if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
+            if(family.equals("program"))ProgramKeys.execute(this,ledger,row);
+            else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("session"))prepare(ledger,row);
             else if(family.equals("oss"))syncOss(ledger,row);
             else account(ledger,family,row);

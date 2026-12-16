@@ -391,6 +391,9 @@ dialog button.policy-loader{display:grid;place-items:center;width:100%;height:10
 .catalog-desc{display:block;color:var(--muted);margin-top:3px}.catalog-nav{font-size:13px;justify-content:flex-end}.catalog-nav small{margin-right:auto}
 @media(max-width:610px){.catalog-tools{flex-wrap:wrap}.catalog-tools input[type=search]{flex-basis:100%}.catalog-line,.catalog-nav{padding:10px;gap:5px}.catalog-nav button{padding:4px 7px}}
 @media(max-width:620px){.toolbar:has(#change-password){flex-wrap:wrap;gap:6px;height:auto}.account-control:has(#change-password){flex-wrap:wrap;gap:5px}.account-control:has(#change-password) button{padding:7px 9px;white-space:nowrap;font-size:13px}}
+.viewer-picker:not(:has(option[value="selected"]:checked)) .viewer-choices,
+.viewer-picker:not(:has(option[value="all"]:checked)) .viewer-all,
+.viewer-picker:not(.validate-viewers:has(option[value="selected"]:checked):not(:has([data-viewer]:checked))) [role=alert]{display:none}
 </style>
 </head>
 <body>
@@ -1029,6 +1032,7 @@ function submitProjectForm(form,record){
 }
 function updateDeliveryAssignees(form){
  const selected=deliveryApplicationProjects().find(project=>project.id===form.elements.project.value);
+ if(javaMode)form.querySelector('[data-delivery-viewers]').innerHTML=reviewBridge.viewerPicker(selected,['*']);
  form.elements.sender.innerHTML='<option value="">请选择传输负责人</option>'+(selected?transferCandidatesFor(selected):[]).map(name=>'<option>'+escapeHtml(name)+'</option>').join('');
  form.elements.target.value='';
  form.querySelector('[data-project-deadline]').textContent=selected?'项目截止时间 '+formatDeadline(selected.deadline):'';
@@ -1068,6 +1072,7 @@ function openDeliveryForm(projectId='',previousBatch){
   '<label>所属项目<select name="project" required>'+options+'</select></label><p class="muted meta" data-project-deadline></p><label>传输负责人<select name="sender" required></select></label>'+
   dateTimeField('plannedAt','预计开始传输时间（北京时间）')+dateTimeField('due','批次交付截止时间（北京时间）')+
   deliveryScopeFields(previousBatch)+
+  (javaMode?'<div data-delivery-viewers></div>':'')+
   '<fieldset class="rule"><legend>绑定批次</legend><button type="button" class="secondary" data-action="fetch-board-manifests">从运维看板获取批次</button>'+
   '<label>批次版本<select name="manifest" required disabled></select></label><p class="muted meta" data-manifest-summary aria-live="polite"></p></fieldset>'+
   '<div data-delivery-exceptions></div><p class="form-result" role="status"></p><button class="primary">提交给袁日正</button></form>');
@@ -2904,6 +2909,7 @@ function processDeliveryAction(type,project){
   const sourceOptions=project.sourceManifest&&origin?demoBoardRecords(origin).map(item=>'<option value="'+escapeHtml(item.key)+'" '+(item.key===project.sourceManifest.key?'selected':'')+'>'+escapeHtml(item.name+' · '+item.key)+'</option>').join(''):'';
   openDialog('变更清单或客户目标','<p class="warning">提交新版本后，原审批和临时授权失效，批次回到待审批。</p>'+
    '<form class="rule section-space" data-form="revise-delivery">'+deliveryScopeFields(project)+
+   (javaMode?reviewBridge.viewerPicker(origin,project.viewers):'')+
    (sourceOptions?'<label>运维看板批次<select name="sourceVersion">'+sourceOptions+'</select></label>':'<label>模拟清单总量（GB）<input name="size" value="'+project.max+'" type="number" min="0.01" max="100000" step="0.01" required></label>')+
    '<label>原因<input name="reason" maxlength="120" required placeholder="例如重新打包，文件内容更新"></label><div data-delivery-exceptions></div><button class="primary">提交新版本</button></form>');
   return true;

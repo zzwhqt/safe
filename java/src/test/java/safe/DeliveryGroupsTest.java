@@ -26,13 +26,16 @@ class DeliveryGroupsTest {
             operator="ceshi";operatorArn="acs:ram::123:user/ceshi";
         }
         @Override void verifyOperator(){}
+        @Override Map<String,Policy> catalog(boolean refresh){return Map.of();}
         @Override Set<String> names(Op op,String key,String value,String group,String element){
             return new HashSet<>((op==Op.ListUsersForGroup?people:bindings).getOrDefault(value,Set.of()));
         }
         @Override JsonNode call(Op op,String... args){
             var result=json.createObjectNode();
-            String name=args[1];
+            String name=args.length>1?args[1]:"";
             switch(op){
+                case GetAccountAlias -> result.put("AccountAlias","fixture");
+                case CreateLoginProfile,GetLoginProfile -> {}
                 case CreateRole -> assertFalse(args[3].contains("ceshi"));
                 case CreateUser,CreateGroup,CreatePolicy,CreatePolicyVersion -> {}
                 case GetUser -> result.putObject("User").put("UserName",name).put("UserId","uid-"+name);
@@ -95,19 +98,25 @@ class DeliveryGroupsTest {
             """);
         String pid=db.queryForObject("select public_id from projects",String.class);
         for(int i=0;i<2;i++){
-            send("wang","flow","""
+            String viewers=i==0?"[\"*\"]":"[]";
+            String create="""
                 {"project":"%s","op":"new-delivery","title":"交付","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00",
-                 "manifest":"SHARED-SAMPLE-02@v1","target":"oss://target/data/","readSource":"%s"}
-                """.formatted(pid,i==0?"oss://egoscale-v4/":"oss://source/data1/"));
+                 "manifest":"SHARED-SAMPLE-02@v1","target":"oss://target/data/","readSource":"%s","viewers":%s}
+                """.formatted(pid,i==0?"oss://egoscale-v4/":"oss://source/data1/",viewers);
+            if(i==0)assertThrows(Ledger.Problem.class,()->send("wang","flow",create.replace("[\"*\"]","[\"zhou\"]")));
+            send("wang","flow",create);
             assertEquals(i,ram.keys.size());
             String approval="""
-                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"directory-transfer-v1"}
-                """.formatted(pid,l.version());
+                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"directory-transfer-v1","viewers":%s}
+                """.formatted(pid,l.version(),viewers);
             if(i==0){
                 assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval));
                 assertTrue(ram.keys.isEmpty());
                 send("ceo","flow",approval.replace("}",",\"wholeBuckets\":[\"egoscale-v4\"]}"));
-            }else send("ceo","flow",approval);
+            }else{
+                assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval.replace("[]","[\"*\"]")));
+                send("ceo","flow",approval);
+            }
         }
         assertEquals(2,ram.keys.size());
         var roles=l.list(ProjectRoles.FAMILY);
@@ -117,10 +126,36 @@ class DeliveryGroupsTest {
             var key=l.find("program",id);
             assertEquals(r.get("policy"),key.get("approvedDocument"));
             assertFalse(key.toString().contains("fixture-sensitive"));
-            assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",""+id));
+            if(r==roles.getLast())assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",""+id).path("secret").asText());
+            else assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",""+id));
+            assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhou",""+id));
+            assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"cto",""+id));
+            assertThrows(Ledger.Problem.class,()->ProgramKeys.active(l,id,"zhao"));
             assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"wang",""+id).path("secret").asText());
         }
         int root=roles.getFirst().get("root").asInt();
+        String selectedId=roles.getFirst().get("programId").asText();
+        String change="{\"operation\":\"visibility\",\"id\":"+selectedId+",\"viewers\":[\"zhao\"]}";
+        assertThrows(Ledger.Problem.class,()->send("zhao","program",change));
+        assertThrows(Ledger.Problem.class,()->send("wang","program",change.replace("zhao","zhou")));
+        send("wang","program",change);
+        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",selectedId).path("secret").asText());
+        send("wang","program",change.replace("\"zhao\"",""));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",selectedId));
+        String doc="{\"Version\":\"1\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"oss:GetObject\",\"Resource\":\"*\"}]}";
+        send("wang","program","{\"operation\":\"request\",\"console\":true,\"root\":"+root+
+            ",\"reason\":\"测试控制台\",\"requestedPolicies\":[],\"document\":"+doc+"}");
+        String console=l.list("program").getFirst().get("id").asText();
+        send("cto","program","{\"operation\":\"approve\",\"id\":"+console+",\"policies\":[],\"document\":"+doc+"}");
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",console));
+        String share=change.replace("\"id\":"+selectedId,"\"id\":"+console);
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.command(l,"wang",l.parse(share),"wrong",null));
+        send("wang","program",share);
+        assertTrue(ProgramKeys.reveal(l,"zhao",console).path("id").asText().endsWith("@fixture.onaliyun.com"));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",selectedId));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.active(l,Integer.parseInt(console),"zhao"));
+        assertFalse(l.find("program",Integer.parseInt(console)).has("viewers"));
+        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",roles.getLast().get("programId").asText()).path("secret").asText());
         String edit="""
             {"op":"members","purpose":"人员调整","base":%d,"root":%d,"ids":["ram-zhao-yu","ram-lin-xiao","ram-zhou-ming"],"owners":["ram-zhao-yu","ram-zhou-ming"]}
             """.formatted(root,root);
@@ -152,8 +187,9 @@ class DeliveryGroupsTest {
         send("cto","flow",second+"stop-delivery\",\"reason\":\"停止测试\"}");
         assertEquals(0,Collections.frequency(ram.keys.values(),"Active"));
         send("zhao","flow",second+"confirm-stop\"}");
-        send("cto","flow",second+"revise-delivery\",\"reason\":\"修订\",\"manifest\":\"SHARED-SAMPLE-02@v1\",\"target\":\"oss://target/data/\",\"readSource\":\"oss://source/new/\"}");
-        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"directory-transfer-v1\"}");
+        send("cto","flow",second+"revise-delivery\",\"reason\":\"修订\",\"manifest\":\"SHARED-SAMPLE-02@v1\",\"target\":\"oss://target/data/\",\"readSource\":\"oss://source/new/\",\"viewers\":[\"zhao\"]}");
+        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"directory-transfer-v1\",\"viewers\":[\"zhao\"]}");
+        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",l.list(ProjectRoles.FAMILY).getFirst().path("programId").asText()).path("secret").asText());
         assertEquals(3,ram.keys.size());
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
         assertEquals(2,db.queryForObject("select count(*) from permission_projects",Integer.class));

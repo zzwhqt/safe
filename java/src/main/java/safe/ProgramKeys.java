@@ -10,13 +10,38 @@ import static safe.TestRam.Op.*;
 import static safe.TestRam.require;
 
 final class ProgramKeys {
+    static List<String> viewers(ObjectNode data,Collection<String> members){
+        var ids=strings(data.path("viewers"));
+        if(!ids.equals(List.of("*"))&&!members.containsAll(ids))
+            throw new Problem(409,"查看名单中有非项目成员，请刷新后重新选择");
+        return ids;
+    }
     static List<ObjectNode> visible(Ledger l,String actor){
-        if(actor.equals("cto"))return l.list("program");
-        var roots=l.db.queryForList("""
-            select p.root_request from permission_projects p join permission_members pm on pm.scope_id=p.id
-            join members m on pm.member_id=m.id where pm.is_owner=1 and m.login=? and p.archived_at is null
-            """,Integer.class,actor);
-        return l.list("program").stream().filter(r->r.path("root").asInt()>0?roots.contains(r.get("root").asInt()):r.path("applicant").asText().equals(actor)).toList();
+        boolean admin=actor.equals("cto");
+        Map<Integer,Boolean> membership=new HashMap<>();
+        l.db.query("""
+            select p.root_request,pm.is_owner from permission_projects p join permission_members pm on pm.scope_id=p.id
+            join members m on pm.member_id=m.id where m.login=? and p.archived_at is null
+            """,rs->{membership.put(rs.getInt(1),rs.getBoolean(2));},actor);
+        // Keep the original approval intact. Visibility changes only affect local access.
+        Map<String,ObjectNode> changes=new HashMap<>();
+        l.db.query("""
+            select target,snapshot from java_events where seq in
+            (select max(seq) from java_events where action='program-visibility' group by target)
+            """,rs->{changes.put(rs.getString(1),l.parse(rs.getString(2)));});
+        return l.list("program").stream().filter(r->{
+            int root=r.path("root").asInt();
+            if(root==0)return admin||actor.equals(r.path("applicant").asText());
+            Boolean owner=membership.get(root);
+            if(!admin&&owner==null)return false;
+            if(r.has("targetKey")||!"Active".equals(r.path("keyState").asText()))return admin||Boolean.TRUE.equals(owner);
+            var change=changes.get(r.get("id").asText());
+            if(change!=null)r.set("viewers",change.get("viewers"));
+            if(admin||Boolean.TRUE.equals(owner))return true;
+            if(!r.has("viewers")||ProjectRoles.expired(r))return false;
+            var ids=strings(r.get("viewers"));
+            return ids.equals(List.of("*"))||ids.contains(actor);
+        }).toList();
     }
     static ObjectNode active(Ledger l,int id,String actor){
         var base=l.find("program",id);
@@ -32,7 +57,18 @@ final class ProgramKeys {
     static void command(Ledger l,String actor,ObjectNode d,String proof,String confirm){
         String action=text(d,"operation",20);
         ObjectNode row;
-        if(action.equals("request")){
+        if(action.equals("visibility")){
+            allow(PEOPLE.contains(actor));
+            var base=active(l,d.path("id").asInt(),actor);
+            int root=base.path("root").asInt();
+            allow(root>0);
+            current(!ProjectRoles.expired(base));
+            var members=strings(l.latest(root).get("ids")).stream().map(DeliveryGroups::login).toList();
+            var ids=viewers(d,members);
+            l.recheck(actor,proof);
+            row=l.mapper.createObjectNode().put("id",base.get("id").asInt()).put("root",root);
+            row.set("viewers",l.mapper.valueToTree(ids));
+        }else if(action.equals("request")){
             allow(PEOPLE.contains(actor));
             String purpose=text(d,"reason",500);
             var base=d.has("targetKey")?active(l,d.path("targetKey").asInt(),actor):null;
@@ -186,7 +222,10 @@ final class ProgramKeys {
     static ObjectNode reveal(Ledger l,String actor,String target){
         check(target!=null&&target.matches("[0-9]{1,9}"));
         int id=Integer.parseInt(target);
-        ObjectNode row=active(l,id,actor);
+        allow(PEOPLE.contains(actor));
+        var row=visible(l,actor).stream().filter(r->r.path("id").asInt()==id).findFirst()
+            .orElseThrow(()->new Problem(403,"无权查看此凭证"));
+        current(!row.has("targetKey")&&"Active".equals(row.path("keyState").asText()));
         require(!ProjectRoles.expired(row),"交付 AK 已到期，请先申请延期");
         var rec=l.db.queryForMap("select * from program_secrets where request_id=? and state='Active'",id);
         var key=decrypt(l,rec);

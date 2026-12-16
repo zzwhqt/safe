@@ -131,6 +131,7 @@ final class DeliveryGroups {
             .put("status","已批准").put("operation","approve").put("by",role.get("by").asText()).put("console",false);
         key.putArray("policies");
         key.set("approvedDocument",role.get("policy"));
+        if(role.has("viewers"))key.set("viewers",role.get("viewers"));
         l.db.update("insert into java_requests values(?,'program',?)",id,key.toString());
         ProgramKeys.execute(ram,l,key);
         l.db.update("update java_requests set data=? where id=?",key.toString(),id);

@@ -23,6 +23,24 @@ def check_delivery_scope(page):
         route.fulfill(status=409,json={'message':'已拦截审批'})
     page.route('**/api/workspace/commands',block)
     try:
+        page.evaluate("""()=>{
+          memberProjects.push({id:'test',kind:'delivery',name:'明文范围验收',leaders:['wang'],participants:['wang','zhao','zhou'],
+            ownerAccount:'zhao.yu',projectMemberAccounts:['lin.xiao','zhou.ming'],deadline:'2028-01-03T10:00',batches:[]});
+          openDeliveryForm('test');
+        }""")
+        picker=page.locator('[data-viewer-mode]')
+        assert picker.input_value()=='all'
+        assert '赵佳俊' in page.locator('.viewer-all').inner_text()
+        page.evaluate("()=>reviewBridge.flow('new-delivery',{project:'test'})")
+        assert calls.pop()['viewers']==['*']
+        picker.select_option('selected')
+        page.evaluate("()=>reviewBridge.flow('new-delivery',{project:'test'})")
+        assert not calls and page.locator('.viewer-picker [role=alert]').is_visible()
+        page.locator('[data-viewer][value=zhao]').check()
+        assert not page.locator('.viewer-picker [role=alert]').is_visible()
+        page.evaluate("()=>reviewBridge.flow('new-delivery',{project:'test'})")
+        assert calls.pop()['viewers']==['zhao']
+        page.keyboard.press('Escape')
         page.evaluate("()=>openDialog('交付申请','<form>'+deliveryScopeFields()+'</form>')")
         page.locator('[name=readSource]').fill(scope)
         assert page.evaluate("()=>deliveryReadScopes('oss://egoscale-v4/')[0].prefix")==''
@@ -35,13 +53,14 @@ def check_delivery_scope(page):
         page.keyboard.press('Escape')
         page.evaluate("""source=>{
           window.previousBatchIndex=state.project;
-          const b={projectId:'test',batch:'demo-001',sender:'王熠明',readSource:source,ossAccess:deliveryOssMode,
+          const b={projectId:'test',batch:'demo-001',sender:'王熠明',readSource:source,ossAccess:deliveryOssMode,viewers:['zhao'],
             title:'交付权限验收',plannedAt:'2028-01-01T10:00',due:'2028-01-02T10:00',
             total:2,max:2,target:'oss://customer/target/',manifest:{id:'demo',version:1,total:2,hours:1,bytes:2000000000}};
           state.project=projects.push(b)-1;
           openDeliveryApproval(b);
         }""",scope)
         alert=page.locator('#dialog .delivery-oss-notice')
+        assert '王熠明、赵佳俊' in page.locator('[data-approval-viewers]').inner_text()
         assert alert.locator('li').all_text_contents()==['source','egoscale-v4']
         assert 'egoscale-v4' in alert.locator('[data-whole-buckets]').inner_text()
         assert 'source' not in alert.locator('[data-whole-buckets]').inner_text()
@@ -52,12 +71,14 @@ def check_delivery_scope(page):
         page.get_by_text('已拦截审批',exact=True).wait_for()
         assert calls[0]['ossAccess']=='directory-transfer-v1'
         assert calls[0]['wholeBuckets']==['egoscale-v4']
+        assert calls[0]['viewers']==['zhao']
         page.keyboard.press('Escape')
         page.evaluate("()=>{const b=projects.pop();state.project=window.previousBatchIndex;delete b.ossAccess;openDeliveryApproval(b)}")
         assert not alert.count() and '仅开通 OSS 目录列举和下载' in page.locator('#dialog').inner_text()
         page.keyboard.press('Escape')
         print('Delivery folders, approval warning and legacy scope PASS',flush=True)
     finally:
+        page.evaluate("()=>memberProjects.pop()")
         page.unroute('**/api/workspace/commands',block)
 
 def check_role_cards(page,version):
@@ -284,7 +305,7 @@ def check_policy_diff(page):
             page.unroute(url)
 
 def check_delivery_group(page):
-    """交付组使用普通组入口，角色绑定成员不可调整，AK 仅负责人可验密。"""
+    """交付组沿用普通组入口。验证负责人设置、授权成员只读与未授权空态。"""
     page.evaluate("""()=>{
       const g={id:98761,root:98761,owner:'王熠明',creator:1,owners:['ram-zhao-yu'],
        ids:['ram-zhao-yu','ram-lin-xiao'],lockedIds:['ram-lin-xiao'],deliveryProject:'group-check',
@@ -308,12 +329,36 @@ def check_delivery_group(page):
         page.locator('[data-team-menu="api"]').click()
         assert 'mock****0001' in page.locator('#dialog').inner_text()
         assert page.locator('[data-program="show"]').count()==1
+        page.locator('[data-program="visibility"]').click()
+        assert page.locator('[data-viewer-mode]').input_value()=='owners'
+        page.locator('[data-viewer-mode]').select_option('selected')
+        assert page.locator('[data-viewer]').count()==1
+        page.locator('[data-viewer][value=zhao]').check()
+        assert page.locator('[data-proof]').is_visible()
+        saves=[]
+        def intercept(route):
+            saves.append(route.request.post_data_json['data'])
+            route.fulfill(status=409,json={'message':'已拦截设置'})
+        page.route('**/api/workspace/commands',intercept)
+        try:
+            page.locator('[data-proof]').fill('dummy')
+            page.get_by_text('保存可见范围',exact=True).click()
+            page.get_by_text('已拦截设置',exact=True).wait_for()
+            assert saves==[dict(operation='visibility',id=98762,viewers=['zhao'],approve=False)]
+        finally:
+            page.unroute('**/api/workspace/commands',intercept)
         page.locator('[data-action=return-dialog]').click()
-        page.evaluate("()=>{ossRequests[0].owners=['ram-lin-xiao'];reviewBridge.teamDetail(ossRequests[0])}")
+        page.locator('[data-action=return-dialog]').click()
+        page.evaluate("()=>{ossRequests[0].owners=['ram-lin-xiao'];state.programKeys[0].viewers=['*'];reviewBridge.teamDetail(ossRequests[0])}")
         page.locator('[data-team-menu="api"]').click()
-        assert '由项目负责人' in page.locator('#dialog').inner_text()
+        assert page.locator('[data-program="show"]').count()==1
+        assert not page.locator('[data-program="visibility"],[data-program="change"],[data-program="request"]').count()
+        page.locator('[data-action=return-dialog]').click()
+        page.evaluate("()=>{state.programKeys[0].root=0;reviewBridge.teamDetail(ossRequests[0])}")
+        page.locator('[data-team-menu="api"]').click()
+        assert '暂无你可查看' in page.locator('#dialog').inner_text()
         assert not page.locator('[data-program="show"]').count()
-        print('Delivery group + role locks + owner-only project AK PASS',flush=True)
+        print('Delivery group + role locks + credential viewers PASS',flush=True)
     finally:
         page.evaluate("""()=>{
           dialog.close();ossRequests.shift();state.programKeys.shift();state.projectRoles.shift();render();

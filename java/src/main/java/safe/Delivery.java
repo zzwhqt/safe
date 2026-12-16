@@ -134,6 +134,7 @@ final class Delivery {
                     .put("requester",NAMES.get(user)).put("requesterAccount",LOGIN.get(user)).put("sender",sender)
                     .put("plannedAt",planned).put("due",due).put("createdOn",LocalDate.now(ZONE).toString());
                 label="创建交付申请";note="所属项目 "+spec.get("name").asText();
+                if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
                 if(manifest(b,rows,pid,spec,proof))note+=" · 重复批次或超期安排已验密确认";
                 if(d.hasNonNull("previousBatch")&&!d.path("previousBatch").asText().isBlank()){
                     String prev=text(d,"previousBatch",60);
@@ -156,6 +157,11 @@ final class Delivery {
                 }
                 case "delivery-approval" -> {
                     allow(ceo);current(pending);
+                    if(l.live()&&b.has("viewers")){
+                        ProgramKeys.viewers(b,participants);
+                        if(!b.get("viewers").equals(d.path("viewers")))
+                            throw new Problem(409,"请刷新并核对项目 AK 明文可见成员后再批准");
+                    }
                     if(!b.path("ossAccess").equals(d.path("ossAccess")))
                         throw new Problem(409,"OSS 授权范围已更新，请刷新后重新核对目录和整桶分片任务列表。");
                     var whole=ProjectRoles.wholeBuckets(b.get("readSource").asText());
@@ -177,6 +183,7 @@ final class Delivery {
                 case "revise-delivery" -> {
                     allow(cto||requester);current(pending||status.equals("已停止")&&stage.isEmpty());
                     note=text(d,"reason",120);label="修改并重新提交交付";
+                    if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
                     if(manifest(b,rows,pid,spec,proof))note+=" · 重复批次或超期安排已验密确认";
                 }
                 case "stop-delivery" -> {

@@ -297,6 +297,7 @@ final class ProjectRoles {
                 int root=b.get("groupRoot").asInt();
                 current(strings(l.latest(root).get("ids")).contains(target));
                 r.put("root",root).put("programId",r.get("id").asInt()+1);
+                if(b.has("viewers"))r.set("viewers",b.get("viewers"));
                 b.put("programId",r.get("programId").asInt());
             }
             activate(r);save(r,actor,"交付审批自动创建");

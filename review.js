@@ -20,7 +20,7 @@ const reviewBridge=(()=>{
   state.developerAccount=data.role==='developer'?data.account:'zhao.yu';
   state.person=state.role==='developer'?demoDeveloper().person:state.person;
   ossRequests.splice(0,ossRequests.length,...(data.oss||[]));
-  state.grants=data.grants||[];
+  state.grants=data.grants||[];state.myApplications=data.myApplications||[];
   state.programKeys=data.programKeys||[];
   state.sharedAk=data.sharedAk||[];
   state.eligible=data.eligible||[];
@@ -179,7 +179,7 @@ const reviewBridge=(()=>{
     const saved=data.name&&memberProjects.find(x=>x.stored&&x.name===data.name);
     if(saved&&unchanged)openProjectDetail(saved.id);
    }else render();
-   notify(action==='projectRole'?'项目角色记录已更新，请查看状态':cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
+   notify(action==='withdraw'?'申请已撤回':action==='projectRole'?'项目角色记录已更新，请查看状态':cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
   }catch(err){
    const area=form.querySelector('.form-result');
    if(area&&form.isConnected)area.textContent=err.message;
@@ -305,12 +305,12 @@ const reviewBridge=(()=>{
   return '<section class="panel section-space"><h2>项目角色</h2>'+(roleRows(rows)||'<p class="muted">暂无角色申请</p>')+'</section>';
  }
  function groupRoles(group){
-  const rows=roleList().filter(r=>r.root===group.root);
+  const rows=roleList().filter(r=>r.root===group.root&&!['已撤回','已撤销','已驳回'].includes(r.status));
   return '<section><div class="head"><h3>项目角色</h3>'+((state.role==='cto'||ownsGroup(group))?'<button class="secondary" data-role-new="'+group.id+'">创建角色</button>':'')+'</div>'+
    (roleRows(rows)||'<small>可为指定成员单独设置工作台权限。</small>')+'</section>';
  }
  function deliveryCards(){
-  return roleList().filter(r=>r.batch&&accountById(r.target)?.person===audience()&&!['已撤销','已驳回'].includes(r.status))
+  return roleList().filter(r=>r.batch&&accountById(r.target)?.person===audience()&&!['已撤销','已驳回','已撤回'].includes(r.status))
    .map(r=>rightsCard('RAM','blue',r.project,r.batch+' · '+r.status,'data-role-info="'+r.id+'"','data-role-info="'+r.id+'"','查看角色'));
  }
  function deliveryRole(b){
@@ -345,7 +345,7 @@ const reviewBridge=(()=>{
   const cto=state.role==='cto',pending=r?.status==='待审批',edit=!r||cto&&pending;
   const tag=r?.tag||'project-'+g.root;
   const action=!r?'request':pending?'approve':['待连接','待绑定账号'].includes(r.status)?'retry':'revoke';
-  const buttons=!r?'<button class="primary">'+(cto?'创建并下发':'提交给 CTO')+'</button>':!cto||['已撤销','已驳回'].includes(r.status)?'':
+  const buttons=!r?'<button class="primary">'+(cto?'创建并下发':'提交给 CTO')+'</button>':!cto||['已撤销','已驳回','已撤回'].includes(r.status)?'':
     pending?'<label>驳回原因<textarea name="note" maxlength="400"></textarea></label><div class="actions"><button class="primary" value="approve">批准并创建</button><button class="secondary oss-reject" value="reject">驳回</button></div>':
     '<div class="actions">'+(action==='retry'?'<button class="primary" value="retry">重新下发</button>':'')+'<button class="secondary oss-reject" value="revoke">撤销角色授权</button></div>';
   const target=r?'':'<label>指定项目成员<select name="target">'+g.ids.map(id=>'<option value="'+id+'">'+escapeHtml(roleMember({target:id}))+'</option>').join('')+'</select></label>';
@@ -520,22 +520,23 @@ const reviewBridge=(()=>{
      '<small>'+esc(c.k&&titles[c.k]?c.k:c.rows.map(s=>(s.Effect==='Deny'?'拒绝 ':'')+[s.Action].flat().map(a=>({ 'oss:ListObjects':'列举文件','oss:GetObject':'下载','oss:PutObject':'上传','oss:DeleteObject':'删除' }[a]||a)).join('、')).join('、'))+'</small>'+'<details><summary>查看 '+c.rows.length+' 条授权</summary><small>'+esc(info)+'</small></details></article>';
    }).join('')||(data.readOnly?'<p class="muted">该组尚未授予共享权限。</p>':'<p class="muted">从下方列表添加权限，或指定 OSS 桶和目录。</p>');
   }
+  function sharedSection(after){
+   const section=document.createElement('section');
+   section.className='inherited-grants';
+   section.innerHTML='<h3>共享权限</h3><small>由所属组授权，仅供查看。个人权限变更不会修改以下权限。</small>'+
+    (data.inherited.map(g=>'<h4>'+esc(g.name)+'</h4><div class="grant-grid">'+tiles(split(g.doc.Statement),g)+'</div>').join('')||'<p class="muted">暂无项目共享权限</p>');
+   after.after(section);
+  }
   if(data.readOnly){
-   box.innerHTML='<h3>当前共享权限 · '+cards.length+'</h3><div class="grant-grid">'+tiles()+'</div>'+policySummary(data.groupBase,'查看共享权限 JSON');
+   box.innerHTML='<h3>'+esc(data.detailTitle||'当前共享权限')+' · '+cards.length+'</h3><div class="grant-grid">'+(cards.length?tiles():'<p class="muted">暂无直接授权</p>')+'</div>'+policySummary(data.groupBase||{Version:'1',Statement:old},'查看授权 JSON');
+   if(data.inherited)sharedSection(box.querySelector('.grant-grid'));
    return;
   }
   box.innerHTML='<div class="between"><h3>权限卡片</h3><button type="button" class="secondary" data-only aria-pressed="false">只看已勾选</button></div><div class="grant-grid"></div><div data-inputs></div>'+
    '<section class="catalog-picker"><div class="catalog-tools"><input type="search" aria-label="搜索权限" placeholder="搜索可添加权限，如 OSS、ECS、权限管理"><select aria-label="策略类型"><option value="">全部类型</option><option value="System">系统策略</option><option value="Custom">自定义策略</option></select></div>'+
    '<div class="catalog-rows"></div><div class="catalog-nav"><small></small><button type="button" class="secondary">上一页</button><span></span><button type="button" class="secondary">下一页</button></div></section>';
   const grid=box.querySelector('.grant-grid'),list=box.querySelector('.catalog-rows'),nav=box.querySelector('.catalog-nav');
-  if(data.inherited){
-   box.querySelector('h3').textContent='个人权限';
-   const section=document.createElement('section');
-   section.className='inherited-grants';
-   section.innerHTML='<h3>共享权限</h3><small>由所属组授权，仅供查看。个人权限变更不会修改以下权限。</small>'+
-    (data.inherited.map(g=>'<h4>'+esc(g.name)+'</h4><div class="grant-grid">'+tiles(split(g.doc.Statement),g)+'</div>').join('')||'<p class="muted">暂无项目共享权限</p>');
-   grid.after(section);
-  }
+  if(data.inherited){box.querySelector('h3').textContent='个人权限';sharedSection(grid)}
   const query=box.querySelector('input'),type=box.querySelector('select'),only=box.querySelector('[data-only]');
   function choices(){
    const q=fold(query.value),taken=new Set(cards.map(c=>c.k));
@@ -810,7 +811,7 @@ const reviewBridge=(()=>{
    if(op==='api'||op==='console'){
     const consoleMode=op==='console',title=consoleMode?'项目账号':'项目 AK';
     if(!isOwner(r)&&state.role!=='cto')return openDialog(title,'<p>由项目负责人申请和管理。</p>');
-    const items=state.programKeys.filter(k=>k.root===r.root&&!!k.console===consoleMode);
+    const items=state.programKeys.filter(k=>k.root===r.root&&!!k.console===consoleMode&&!['已驳回','已撤回','已删除'].includes(k.status)&&k.keyState!=='Deleted');
     if(!items.length&&isOwner(r))return programForm([r],null,null,consoleMode);
     openDialog(title,'<h3>'+escapeHtml(r.name)+'</h3><div data-team-keys></div>',{wide:true});
     dialog.querySelector('[data-team-keys]').append(keyPanel(items,r,consoleMode));
@@ -826,6 +827,51 @@ const reviewBridge=(()=>{
   }
   openDialog(escapeHtml(r.name),'<p>'+escapeHtml(r.owner+' · '+r.status+' · '+r.created)+'</p><p>'+escapeHtml(r.purpose)+'</p><p>负责人　'+escapeHtml(memberText(owners(r)))+'</p><p>成员　'+escapeHtml(memberText(r.ids))+'</p>'+policySummary(r.requestedDocument,'申请 JSON')+policySummary(r.approvedDocument,'共享权限 JSON')+'<p>'+escapeHtml(r.by||'')+'　'+escapeHtml(r.note||'')+'</p>');
  }
+ function rosterEditor(box,base,writable){
+  const original=new Map(base.ids.map(id=>[id,owners(base).includes(id)?'owner':'member']));
+  const draft=new Map(original);
+  const peopleName=id=>people[accountById(id).person].name;
+  const options=[['member','项目成员'],['owner','项目负责人']];
+  function draw(){
+   const keys=[...draft.keys()].sort((a,b)=>Number(draft.get(b)==='owner')-Number(draft.get(a)==='owner'));
+   const tiles=keys.map(id=>{
+    const role=draft.get(id),prior=original.get(id),removed=role==='none';
+    const status=removed?'待移除':!prior?'新增':prior!==role?'身份变更':'';
+    const edit=writable?'<select aria-label="'+escapeHtml(peopleName(id))+' 的身份" data-team-person="'+id+'" '+(removed?'disabled':'')+'>'+
+     options.map(([k,t])=>'<option value="'+k+'" '+((removed?prior:role)===k?'selected':'')+'>'+t+'</option>').join('')+'</select>'+
+     '<div class="between">'+(prior?'<button class="secondary" type="button" data-restore="'+id+'" '+(prior===role?'disabled':'')+'>恢复</button>':'')+
+     (!removed?'<button class="secondary" type="button" data-remove-person="'+id+'">移除</button>':'')+'</div>':
+     '<small>'+(role==='owner'?'项目负责人':'项目成员')+'</small>';
+    return '<article class="grant-tile member-tile '+(removed?'removed':status?'added':'')+'" data-person-card="'+id+'"><div class="between"><strong>'+escapeHtml(peopleName(id))+'</strong><small>'+status+'</small></div><small>'+escapeHtml(accountById(id).name)+'</small>'+edit+'</article>';
+   }).join('');
+   const list=teamIds.filter(id=>!draft.has(id)).map(id=>{
+    const ok=state.eligible.includes(id),a=accountById(id);
+    return '<div class="catalog-line"><div style="flex:1"><strong>'+escapeHtml(peopleName(id))+'</strong><small class="catalog-desc">'+escapeHtml(a?.active?a.name:'未开通 RAM')+(ok?'':' · 需开通 RAM 并启用个人 AK')+'</small></div><button type="button" class="secondary grant-plus" data-add-person="'+id+'" aria-label="添加'+escapeHtml(peopleName(id))+'" '+(ok?'':'disabled')+'>＋</button></div>';
+   }).join('');
+   box.innerHTML='<h3>项目人员 · '+keys.filter(id=>draft.get(id)!=='none').length+' 人</h3><div class="grant-grid">'+tiles+'</div>'+
+    (writable?'<h3>可添加人员</h3><div class="catalog-picker">'+(list||'<p class="muted">所有人员均已列出</p>')+'</div>':'');
+  }
+  if(writable){
+   box.onclick=e=>{
+    const b=e.target.closest('button');if(!b||b.disabled)return;
+    const {addPerson,removePerson,restore}=b.dataset;
+    if(addPerson&&state.eligible.includes(addPerson))draft.set(addPerson,'member');
+    if(removePerson){if(original.has(removePerson))draft.set(removePerson,'none');else draft.delete(removePerson)}
+    if(restore)draft.set(restore,original.get(restore));
+    draw();
+   };
+   box.onchange=e=>{
+    const id=e.target.dataset.teamPerson;
+    if(id){draft.set(id,e.target.value);draw();box.querySelector('[data-team-person="'+id+'"]').focus({preventScroll:true})}
+   };
+  }
+  draw();
+  return ()=>({
+   ids:[...draft.keys()].filter(id=>draft.get(id)!=='none'),
+   owners:[...draft.keys()].filter(id=>draft.get(id)==='owner'),
+   changed:draft.size!==original.size||[...draft].some(([id,v])=>v!==original.get(id))
+  });
+ }
  async function teamForm(op,base,review){
   const admin=state.role==='cto',self=admin?'':mine(),member=op==='members'||op==='join';
   const join=op==='join',create=op==='create',dir=state.groupDirectory.filter(g=>!currentProjects().some(x=>x.root===g.root));
@@ -835,11 +881,7 @@ const reviewBridge=(()=>{
   if(!review&&join&&!dir.length)return openDialog(title,'<p>暂无可加入的组。</p>');
   const pending=base&&(ak?state.sharedAk:ossRequests).find(x=>x.root===base.root&&x.status==='待审批'&&!!x.membership===member);
   const writable=!!review||!admin&&(!base||!pending&&(!member||isOwner(base)));
-  const roster=teamIds.map((id,i)=>{
-   const a=accountById(id),ok=state.eligible.includes(id),existing=base?.ids.includes(id);
-   const role=existing?(owners(base).includes(id)?'owner':'member'):'none';
-   return '<label class="team-person"><span>'+escapeHtml(people[i].name)+'<small>'+escapeHtml(a?.active?a.name:'未开通 RAM')+(!ok?' · 需 RAM 和有效个人 AK':'')+'</small></span><select data-team-person="'+id+'" '+(!writable||!ok&&!existing?'disabled':'')+'>'+[['none',existing?'移出组':'未加入'],['member','项目成员'],['owner','项目负责人']].map(([v,t])=>'<option value="'+v+'" '+(role===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>';
-  }).join('');
+  const roster='<div data-roster></div>';
   const info=review?'<p>申请人　'+escapeHtml(review.owner)+' · '+escapeHtml(review.created)+'</p><p>'+escapeHtml(review.purpose)+'</p><p>负责人　'+escapeHtml(memberText(owners(review)))+'</p><p>成员　'+escapeHtml(memberText(review.ids))+'</p>'+
     (review.membership?memberDiff(base.ids,review.ids)+'<p>原负责人　'+escapeHtml(memberText(owners(base)))+'</p>':policySummary(review.requestedDocument,'申请原文')):'';
   const fields=join&&!review?'<label>选择组<select name="root" required>'+dir.map(g=>'<option value="'+g.root+'" '+(g.pending?'disabled':'')+'>'+escapeHtml(g.name)+(g.pending?' · 变更待审批':'')+'</option>').join('')+'</select></label>':create&&!review?'<label>项目名称<input name="title" maxlength="64" required></label><p>负责人　'+escapeHtml(memberText([self]))+'</p>':'<h3>'+escapeHtml(review?.name||base.name)+'</h3>';
@@ -848,6 +890,7 @@ const reviewBridge=(()=>{
    (member?(join||review?'':roster):'<div data-group-editor>正在读取权限…</div>')+
    (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因').replace('提交给 CTO',ak?'提交共享 AK 权限变更申请':op==='shared'?'提交共享权限变更申请':'提交给 CTO'):'<p class="muted">'+(pending?'第 '+pending.id+' 号'+(pending.membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
   const f=dialog.querySelector('#team-form');
+  const selection=f.querySelector('[data-roster]')?rosterEditor(f.querySelector('[data-roster]'),base,writable):null;
   if(!writable&&member)return;
   const result=f.querySelector('.form-result');
   let read;
@@ -861,9 +904,8 @@ const reviewBridge=(()=>{
    if(!member&&approve&&!doc)return;
    if(review)return send(ak?'sharedAkReview':'ossReview',{id:review.id,approve,note:reason,document:doc,policies},f);
    const g=join?dir.find(x=>x.root===Number(fd.get('root'))):base;
-   const selectors=[...f.querySelectorAll('[data-team-person]')];
-   const pick=predicate=>selectors.filter(x=>predicate(x.value)).map(x=>x.dataset.teamPerson);
-   const ids=pick(v=>v!=='none'),leaders=pick(v=>v==='owner');
+   const {ids,owners:leaders,changed}=selection?.()||{ids:[],owners:[]};
+   if(op==='members'&&!changed)return result.textContent='人员和身份没有变化。';
    if(op==='members'&&!leaders.length)return result.textContent='请至少保留一位项目负责人。';
    send(ak?'sharedAk':'team',{op,prior:source?.id||0,name:fd.get('title'),purpose:reason,document:doc,policies,root:g?.root||0,base:join?g.base:g?.id||0,ids,owners:leaders},f);
   };
@@ -909,10 +951,112 @@ const reviewBridge=(()=>{
   if(state.programMode&&cto&&state.page==='permission-review'&&state.programKeys.length)
    app.append(keyPanel(state.programKeys));
  }
+ function applications(){
+  const items=[];
+  for(const r of state.myApplications||[]){
+   const type={
+    grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
+    program:(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
+    projectRole:'项目角色申请',sharedAk:'共享 AK 权限变更',
+    oss:({create:'创建组',join:'加入组',members:'项目人员变更',shared:'共享 RAM 权限变更'})[r.teamOp]||
+     (r.membership?'项目人员变更':r.personal?'个人 OSS 权限':'组共享权限')
+   }[r.family]||'权限申请';
+   const title=r.project||r.ramName||r.masked||(r.family!=='program'?r.name:'')||r.content||r.reason||r.purpose||'';
+   items.push({type,title,id:r.id,r,status:r.status,at:r.requestedAt||Date.parse((r.created||'').replace(' ','T')+'+08:00')||0});
+  }
+  for(const [idx,b] of projects.entries()){
+   if(b.requesterAccount===aliases[identity]){
+    const status=b.everApproved?'已批准':b.status;
+    items.push({type:'交付申请',title:b.title,status,at:b.timeline[0]?.at,idx,b});
+   }
+   for(const [i,x] of (b.akExtensions||[]).entries()){
+    if(!x.actor?.endsWith(' · '+aliases[identity]))continue;
+    items.push({type:'交付 AK 延期',title:b.title,status:x.status,idx,b,x,
+     at:x.createdAt||b.timeline.filter(e=>e.label==='申请 AK 延期')[i]?.at});
+   }
+  }
+  for(const it of items)it.pending=['待审批','待 CTO 审批'].includes(it.status);
+  items.sort((a,b)=>Number(b.pending)-Number(a.pending)||(b.at||0)-(a.at||0)||(b.id||0)-(a.id||0));
+  return items;
+ }
+ function myHistory(){
+  const items=applications();
+  return '<section id="permission-requests" class="panel section-space"><div class="head"><h2>我的申请</h2><small>待审批 '+items.filter(x=>x.pending).length+' · 共 '+items.length+' 条</small></div>'+
+   '<div class="dashboard-list-body request-feed" role="region" aria-label="我的申请">'+(items.map((it,i)=>
+    '<button class="dashboard-row" data-my-request="'+i+'" '+(it.id?'id="permission-request-'+it.id+'"':'')+'><span class="dashboard-row-main"><strong>'+escapeHtml(it.type)+(it.id?' · #'+it.id:'')+'</strong><small>'+escapeHtml(it.title)+'</small></span>'+
+    '<span class="dashboard-row-end">'+chip(escapeHtml(it.status),it.pending?'warn':it.status==='已撤回'?'withdrawn':['已拒绝','已驳回'].includes(it.status)?'bad':['已批准','已生效'].includes(it.status)?'good':'')+
+    '<small>'+(it.at?timelineTimeFormat.format(it.at):'')+'</small></span><span class="access-chevron">›</span></button>').join('')||'<p class="muted">暂无申请记录</p>')+'</div></section>';
+ }
+ function viewApplication(it){
+  if(!it)return;
+  const {r,x,b,idx,pending}=it,esc=escapeHtml;
+  const rows=[['状态',esc(it.status)],['提交时间',it.at?timelineTimeFormat.format(it.at):'—']];
+  const add=(label,value)=>{if(value)rows.push([label,esc(value)])};
+  let more='';
+  if(r){
+   add('申请单号','#'+r.id);add('申请对象',r.project||r.ramName||r.masked||r.name||r.account);
+   add('申请内容',r.content||r.reason||r.purpose);
+   if(r.ids)add('涉及账号',memberText(r.ids));
+   if(r.owners)add('项目负责人',memberText(r.owners));
+   add('审批人',r.by);add('意见',r.note);add('处理时间',r.withdrawnAt||r.at||r.updated);
+   add('申请策略',(r.requestedPolicies||r.requested||[]).join('、'));
+   more=policySummary(r.requestedDocument||r.policy||r.rules,'申请原文')+policySummary(r.approvedDocument,'批准策略');
+  }else{
+   add('所属项目',b.name);add('交付',b.title);add('批次',b.batch);
+   if(x){add('延期时长',x.hours+' 小时');add('申请理由',x.reason);add('意见',x.decisionNote)}
+   more='<button type="button" class="secondary" data-open-project="'+idx+'">查看交付</button>';
+  }
+  openDialog(esc(it.type),'<div class="group-overview">'+facts(rows)+more+
+   (pending?'<form class="rule" data-withdraw><p class="form-result"></p><button class="secondary oss-reject">撤回申请</button></form>':'')+'</div>',{wide:true});
+  const f=dialog.querySelector('[data-withdraw]');
+  if(f)f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   if(!confirm('确认撤回这笔申请？撤回后将保留记录，如需继续须重新申请。'))return;
+   if(r)return send('withdraw',{id:r.id,family:r.family},f);
+   state.project=idx;
+   return flow(x?'ak-extension-withdraw':'withdraw-application',{reason:'申请人主动撤回'},f);
+  };
+ }
+ app.addEventListener('click',e=>{
+  const b=e.target.closest('[data-my-request]');
+  if(b)viewApplication(applications()[Number(b.dataset.myRequest)]);
+ });
+ dialog.addEventListener('click',e=>{
+  if(!e.target.closest('[data-withdraw-extension]'))return;
+  viewApplication(applications().find(it=>it.x&&it.idx===state.project&&it.pending));
+ });
+ async function keyDetails(box,account,key){
+  const personal=!key?.root,person=key?['zhao','wang','zhou'].indexOf(key.applicant):account.person;
+  const latest=key?latestProgram(key):null;
+  const sources=personal?inherited(person,!!key):null;
+  const saved=latest?.approvedDocument;
+  const draw=async(data,document,note='')=>{
+   data.readOnly=true;data.inherited=sources;data.detailTitle=personal?'个人权限':'项目专属权限';
+   if(document)data.groupBase=document;
+   data.groupHints=latest?.policies||[];
+   await cardForm(null,box,data,latest?.approvedGuards?{requestedDocument:document,requestedGuards:latest.approvedGuards}:null,'policy');
+   if(note||data.other?.length){
+    const info=window.document.createElement('p');info.className='muted';
+    info.textContent=note||'其他直接授权：'+data.other.join('、');box.prepend(info);
+   }
+  };
+  box.textContent='正在读取授权…';
+  try{
+   const snapshot=key&&(state.role==='cto'||key.keyState!=='Active');
+   const id=key?'program-'+key.id:account.id;
+   const data=await api('/api/ram/policies'+(snapshot?'':'?refresh=true&account='+encodeURIComponent(id)));
+   if(snapshot)data.attached=latest.bindings||latest.policies||[];
+   await draw(data,snapshot?saved:null,snapshot?'显示最近批准的策略快照':data.matched?'':'云端绑定有变化，仅展示已核对的受管权限');
+  }catch{
+   const fallback=saved||(!key&&personalChanges.find(r=>r.account===account.id&&r.approvedDocument)?.approvedDocument);
+   if(fallback)await draw({available:[],catalog:[]},fallback,'云端暂不可用，显示已批准的策略快照');
+   else box.textContent='当前无法核对云端权限，请稍后重新打开。';
+  }
+ }
  const keyStatus=k=>({Active:'使用中',Inactive:'已停用',Deleted:'已删除'})[k.keyState]||k.status;
  function personalKeys(){
   const actor=state.role==='cto'?['zhao','wang','zhou'][audience()]:identity;
-  return state.programKeys.filter(k=>!k.root&&!k.console&&!k.targetKey&&k.applicant===actor);
+  return state.programKeys.filter(k=>!k.root&&!k.console&&!k.targetKey&&['Active','Inactive'].includes(k.keyState)&&k.applicant===actor);
  }
  function personalKeyCards(){
   return personalKeys().map(k=>{
@@ -934,7 +1078,9 @@ const reviewBridge=(()=>{
   openDialog('个人 AK · '+escapeHtml(key.masked||'#'+key.id),
    '<div class="group-overview" data-key-detail></div>',{wide:true});
   const detail=dialog.querySelector('[data-key-detail]');
-  detail.append(keyPanel([key]));
+  const scope=document.createElement('section');
+  detail.append(scope,keyPanel([key],null,false,true));
+  keyDetails(scope,null,key);
   if(changes.length){
    const history=document.createElement('details');
    history.innerHTML='<summary>权限变更记录（'+changes.length+'）</summary>';
@@ -943,19 +1089,23 @@ const reviewBridge=(()=>{
    detail.append(history);
   }
  });
- function keyPanel(items,group,consoleMode=false){
+ function keyPanel(items,group,consoleMode=false,readOnly=false){
   const cto=state.role==='cto',panel=document.createElement('section');
   panel.className='section-space';
   panel.innerHTML=(group&&!cto?'<button class="secondary" data-program="request">申请项目'+(consoleMode?'账号':' AK')+'</button>':cto&&state.page==='permission-review'?'<h2>账号与 AK 审批</h2>':'')+
     items.map(k=>{
      const btn=(op,title)=>'<button class="secondary" data-program="'+op+'" data-id="'+k.id+'">'+title+'</button>';
      const status=keyStatus(k);
-     const controls=cto?(k.status==='待审批'?btn('approve','批准并下发')+btn('reject','驳回'):k.console?'':k.keyState==='Active'?btn('disable','停用密钥'):k.keyState==='Inactive'?btn('delete','删除密钥'):''):k.keyState==='Active'?btn('show','验证后查看')+btn('change',k.console?'账号权限变更':'AK 权限变更'):'';
-     return '<article class="row"><div class="between"><strong>'+(k.targetKey?'权限变更 · ':'')+escapeHtml(k.project?k.project+(k.console?' · 项目账号':' · 项目 AK'):'个人 AK')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p>'+programSummary(k)+(k.keyState&&latestProgram(k)!==k?policySummary(latestProgram(k).approvedDocument,'当前生效 JSON'):'')+'<small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||'待审批')+'　'+escapeHtml(k.note||'')+'</small><div class="oss-buttons">'+controls+'</div></article>';
+     const controls=readOnly?(!cto&&k.keyState==='Active'?btn('show','验证后查看'):''):cto?(k.status==='待审批'?btn('approve','批准并下发')+btn('reject','驳回'):k.console?'':k.keyState==='Active'?btn('disable','停用密钥'):k.keyState==='Inactive'?btn('delete','删除密钥'):''):k.keyState==='Active'?btn('show','验证后查看')+btn('change',k.console?'账号权限变更':'AK 权限变更'):'';
+     return '<article class="row"><div class="between"><strong>'+(k.targetKey?'权限变更 · ':'')+escapeHtml(k.project?k.project+(k.console?' · 项目账号':' · 项目 AK'):'个人 AK')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p>'+programSummary(k)+(k.keyState&&latestProgram(k)!==k?policySummary(latestProgram(k).approvedDocument,'当前生效 JSON'):'')+'<small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||'待审批')+'　'+escapeHtml(k.note||'')+'</small><div class="oss-buttons">'+(group&&k.keyState?btn('inspect','查看权限'):'')+controls+'</div></article>';
     }).join('');
   panel.onclick=e=>{
    const b=e.target.closest('[data-program]');if(!b)return;
    const operation=b.dataset.program,id=Number(b.dataset.id);
+   if(operation==='inspect'){
+    openDialog('项目专属权限','<section data-project-detail></section>',{wide:true});
+    return keyDetails(dialog.querySelector('[data-project-detail]'),null,state.programKeys.find(k=>k.id===id));
+   }
    if(operation==='change'){
     const pending=state.programKeys.find(k=>k.targetKey===id&&k.status==='待审批');
     if(pending)return openDialog('AK 权限变更','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p>'+programSummary(pending));
@@ -988,6 +1138,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {personalKeyCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {myHistory,keyDetails,personalKeyCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

@@ -90,7 +90,7 @@ final class LiveProjects {
                         l.db.update("insert into approvals(kind,scope_id,delivery_id,revision,applicant_id,requested,request_key) values('EXTENSION',?,?,?,?,?,?)",
                             scope,did,rev,member(l,lookup(NAMES,extension.path("actor").asText())),extension.toString(),request);
                     String decision=switch(extension.path("status").asText()){
-                        case "已批准" -> "APPROVED"; case "已拒绝" -> "REJECTED"; case "已失效" -> "WITHDRAWN"; default -> "PENDING";
+                        case "已批准" -> "APPROVED"; case "已拒绝" -> "REJECTED"; case "已失效","已撤回" -> "WITHDRAWN"; default -> "PENDING";
                     };
                     if(!decision.equals("PENDING"))
                         l.db.update("""

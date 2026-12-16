@@ -67,7 +67,7 @@ final class Teams {
         if(base==null){
             check(op.equals("create"));
             name=text(d,"name",64);
-            for(var x:l.list("oss"))current(x.path("personal").asBoolean()||x.path("status").asText().equals("已驳回")||!name.equalsIgnoreCase(x.path("name").asText()));
+            for(var x:l.list("oss"))current(x.path("personal").asBoolean()||Set.of("已撤回","已驳回").contains(x.path("status").asText())||!name.equalsIgnoreCase(x.path("name").asText()));
             root=r.get("id").asInt();
             ids.add(self);leaders.add(self);
         }else{

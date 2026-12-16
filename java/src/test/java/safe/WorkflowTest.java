@@ -135,6 +135,20 @@ class WorkflowTest {
         assertEquals(5,db.queryForObject("select count(*) from java_events",Integer.class));
         assertEquals(0,db.queryForObject("select count(*) from java_events where instr(snapshot,?)>0",Integer.class,pw));
     }
+    @Test void withdrawOwnPendingOnly()throws Exception{
+        String request="{\"operation\":\"create\",\"content\":\"申请登录\"}";
+        String cancel="{\"family\":\"grants\",\"id\":2}";
+        send("wang",0,"account",request,"",key(),200);
+        send("zhao",1,"withdraw",cancel,"",key(),403);
+        send("wang",1,"withdraw",cancel,"",key(),200);
+        send("wang",2,"withdraw",cancel,"",key(),409);
+        send("cto",2,"accountReview","{\"id\":2,\"approve\":false,\"note\":\"已撤回\"}",password("cto"),key(),409);
+        mvc.perform(get("/api/workspace").header("Host",HOST).with(user("wang")))
+            .andExpect(jsonPath("$.myApplications[0].status").value("已撤回"));
+        send("wang",2,"account",request,"",key(),200);
+        send("cto",3,"accountReview","{\"id\":3,\"approve\":false,\"note\":\"驳回\"}",password("cto"),key(),200);
+        send("wang",4,"withdraw",cancel.replace("2","3"),"",key(),409);
+    }
     @Test void deliveryWorkflow() throws Exception {
         String owner="wang",sender="zhao";
         send(owner,0,"project","""
@@ -156,12 +170,17 @@ class WorkflowTest {
              .andExpect(jsonPath("$.projectRoles[0].policy.Statement[1].Condition.StringEquals['acs:RequestTag/SafeProject']").value("delivery-req-2"));
         send(owner,4,"flow",common+"delete-project\"}","",key(),409);
         send(sender,4,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
-        send("ceo",5,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),200);
-        send(sender,7,"flow",common+"progress\",\"gb\":\"5\",\"sent\":\"12\"}","",key(),200);
-        send(owner,8,"flow",common+"complete-project\"}",password(owner),key(),409);
-        send(sender,8,"flow",common+"completion\"}",password(sender),key(),422);
-        send(sender,8,"flow",common+"completion\",\"reason\":\"客户已验收\"}",password(sender),key(),200);
-        send(owner,10,"flow",common+"complete-project\"}",password(owner),key(),200);
+        String withdraw=common+"ak-extension-withdraw\",\"reason\":\"取消延期\"}";
+        send(owner,5,"flow",withdraw,"",key(),403);
+        send(sender,5,"flow",withdraw,"",key(),200);
+        send("ceo",6,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),409);
+        send(sender,6,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"重新申请\"}","",key(),200);
+        send("ceo",7,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),200);
+        send(sender,9,"flow",common+"progress\",\"gb\":\"5\",\"sent\":\"12\"}","",key(),200);
+        send(owner,10,"flow",common+"complete-project\"}",password(owner),key(),409);
+        send(sender,10,"flow",common+"completion\"}",password(sender),key(),422);
+        send(sender,10,"flow",common+"completion\",\"reason\":\"客户已验收\"}",password(sender),key(),200);
+        send(owner,12,"flow",common+"complete-project\"}",password(owner),key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
                 .andExpect(jsonPath("$.projectRoles[0].status").value("已撤销"))
                 .andExpect(jsonPath("$.projects[0].deliveries[0].completion.metrics.sentBytes").value(5000000000L))

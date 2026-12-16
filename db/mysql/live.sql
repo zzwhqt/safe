@@ -103,6 +103,12 @@ BEGIN
 END//
 CREATE TRIGGER request_update AFTER UPDATE ON java_requests FOR EACH ROW
 BEGIN
-  CALL record_request(NEW.id,NEW.family,NEW.data);
+  IF NEW.data->>'$.status'='已撤回' THEN
+    UPDATE approvals SET decision='WITHDRAWN',decided_at=UTC_TIMESTAMP(6),reason='申请人撤回'
+      WHERE request_id=NEW.id AND decision='PENDING';
+    IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Request is not pending'; END IF;
+  ELSE
+    CALL record_request(NEW.id,NEW.family,NEW.data);
+  END IF;
 END//
 DELIMITER ;

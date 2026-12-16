@@ -104,7 +104,7 @@ final class ProjectRoles {
             }).toList();
     }
     static boolean expired(ObjectNode r){return r.path("until").asLong()>0&&r.get("until").asLong()<=System.currentTimeMillis();}
-    static boolean live(ObjectNode r){return !Set.of("已驳回","已撤销").contains(r.path("status").asText());}
+    static boolean live(ObjectNode r){return !Set.of("已驳回","已撤销","已撤回").contains(r.path("status").asText());}
     ObjectNode fresh(String title,String target,String tag,String applicant){
         int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         var r=l.mapper.createObjectNode().put("id",id).put("project",title).put("target",target).put("tag",tag)

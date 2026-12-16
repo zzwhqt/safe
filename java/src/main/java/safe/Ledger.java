@@ -110,6 +110,44 @@ public class Ledger {
                 .orElseThrow(()->new Problem(404,"申请不存在"));
     }
     int version(){return db.queryForObject("select coalesce(max(seq),0) from java_events",Integer.class);}
+    static boolean submittedBy(String family,ObjectNode r,String actor){
+        int person=PEOPLE.indexOf(actor);
+        if(person<0||r.path("direct").asBoolean())return false;
+        return switch(family){
+            case "grants","personal" -> r.path("person").asInt(-1)==person;
+            case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
+            case "program",ProjectRoles.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
+            default -> false;
+        };
+    }
+    List<ObjectNode> applications(String actor){
+        List<ObjectNode> out=new ArrayList<>();
+        db.query("select family,data from java_requests order by id desc",(org.springframework.jdbc.core.RowCallbackHandler)rs->{
+            String family=rs.getString(1);
+            ObjectNode r=parse(rs.getString(2));
+            if(!submittedBy(family,r,actor))return;
+            r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
+                "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
+                "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
+                "rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before");
+            out.add(r.put("family",family));
+        });
+        return out;
+    }
+    void withdraw(String actor,ObjectNode d){
+        fields(d,"family id");
+        String family=text(d,"family",32);
+        int id=d.path("id").asInt();
+        var row=find(family,id);
+        allow(submittedBy(family,row,actor));
+        current(Set.of("待审批","待 CTO 审批").contains(row.path("status").asText()));
+        row.put("status","已撤回").put("withdrawnAt",time()).put("withdrawnBy",LOGIN.get(actor));
+        if(ProjectRoles.FAMILY.equals(family))
+            row.withArray("history").addObject().put("at",time()).put("actor",LOGIN.get(actor)).put("action","撤回申请").put("status","已撤回");
+        db.update("update java_requests set data=? where id=?",row.toString(),id);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"撤回申请",String.valueOf(id),Instant.now().toString(),row.toString());
+    }
     boolean owns(JsonNode row,int person){
         return strings(row.path("ids")).stream().anyMatch(id->Objects.equals(RAM.get(id),person));
     }
@@ -129,6 +167,7 @@ public class Ledger {
         int person=PEOPLE.indexOf(id);
         boolean cto=id.equals("cto");
         var result=new HashMap<String,Object>(session(p));
+        if(person>=0)result.put("myApplications",applications(id));
         result.put("version",version());
         result.put("projectRoles",new ProjectRoles(this).visible(id));
         result.put("prefs",Delivery.prefs(this,id));
@@ -477,7 +516,14 @@ public class Ledger {
             current(fp.equals(db.queryForObject("select fp from java_keys where actor=? and k=?",String.class,actor,key.toString())));
             return workspace(p);
         }
+        if(mysql&&data.path("id").canConvertToInt()&&("withdraw".equals(action)||action.endsWith("Review")
+            ||"program".equals(action)||"projectRole".equals(action)))
+            db.queryForList("select id from java_requests where id=? for update",data.get("id").asInt());
         current(cmd.version()==version());
+        if("withdraw".equals(action)){
+            withdraw(actor,data);
+            return workspace(p);
+        }
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
         if("program".equals(action)){

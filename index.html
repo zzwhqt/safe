@@ -16,7 +16,7 @@
 .permission-actions{max-height:165px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px}.rule .permission-action{display:flex;align-items:center;gap:10px;min-height:44px;padding:5px 8px;border-radius:8px}.rule .permission-action[hidden],.rule label[hidden]{display:none}.permission-action:hover{background:var(--wash)}.permission-action input{width:18px;min-height:18px;height:18px;flex:none;accent-color:var(--blue)}.permission-action small{display:block;overflow-wrap:anywhere}.rule a{color:var(--accent);display:inline-flex;align-items:center;min-height:44px}dialog{max-height:calc(100dvh - 32px);overflow:hidden}
 [hidden]{display:none!important}.account-control{display:flex;align-items:center;gap:8px}.account-control select{width:auto;max-width:55vw}.nav-link[hidden]{display:none!important}@media(max-width:720px){nav{grid-template-columns:repeat(auto-fit,minmax(52px,1fr))}.account-control .chip{display:none}}
 .delivery-title{overflow-wrap:anywhere}.permission-empty{padding:8px}.table-scroll{overflow:auto;margin-block:8px 14px}.manifest-table{width:100%;border-collapse:collapse;font-size:.875rem}.manifest-table th,.manifest-table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.manifest-table th{color:var(--muted);font-weight:650}.form-result{overflow-wrap:anywhere}
-.access-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,265px),1fr));gap:12px;align-items:start}
+.access-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:start}
 .access-card{display:flex;align-items:center;gap:12px;padding:14px;height:4.75rem;min-width:0;width:100%;text-align:left}
 .access-card-heading{display:grid;gap:3px;min-width:0;flex:1}
 .access-card-heading strong,.access-card-heading small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -255,10 +255,16 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .team-menu>button:last-child:nth-child(odd){grid-column:1/-1}
 .team-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .team-menu button.secondary{padding:18px;text-align:left;font-size:16px;border-radius:16px}
-.rule .team-person{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
-.team-person small{display:block;color:var(--muted)}
-.team-person select{width:auto;max-width:45%}
-.grant-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px;margin:12px 0 20px}
+.grant-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 20px}
+.grant-grid .grant-tile{min-width:0}
+.grant-grid .member-tile select{width:100%;min-width:0;padding:8px;background:white;color:#202124}
+.member-tile .between:last-child{margin-top:auto;gap:5px;flex-wrap:wrap}
+.member-tile .between button{flex:1;width:auto}
+.request-feed{max-height:440px}
+.request-feed .dashboard-row{width:100%}
+.request-feed .dashboard-row-end{flex-shrink:0}
+@media(max-width:800px){.grant-grid,.access-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:500px){.grant-grid .grant-tile{padding:10px}.access-grid .access-card{padding:9px;gap:6px}.access-grid .access-chevron{display:none}.access-grid .access-icon{width:28px;height:28px}}
 .grant-tile{padding:14px;background:var(--wash);border-radius:16px;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:6px}
 .grant-tile small{white-space:pre-wrap;line-height:1.55}
 .grant-tile.added{background:#e5f7ec;color:#136734}
@@ -551,6 +557,7 @@ function dashboardNotifications(entries,related,grants,today){
   }
  }
  grants.forEach(grant=>{
+  if(grant.status==='已撤回')return;
   const pending=grant.status==='待 CTO 审批';
   const refused=['已退回','已驳回'].includes(grant.status);
   const at=pending?grant.requestedAt:grant.reviewedAt;
@@ -1382,6 +1389,7 @@ function projectPermissionEvents(project){
   ].filter(([,ids])=>ids.length).map(([verb,ids])=>verb+'：'+memberText(ids)).join('；'):
    (prior?'':'初始成员：'+memberText(r.ids)+'；')+(r.teamOp?'申请 '+r.requestedDocument.Statement.length+' 条授权':changes(prior?.final||[],r.rules));
   push(false,'申请'+action,details+(r.owners?'；负责人：'+memberText(r.owners):'')+'；原因：'+r.purpose);
+  if(r.status==='已撤回')events.push({...events.at(-1),label:'撤回'+action,at:Date.parse(r.withdrawnAt.replace(' ','T')+'+08:00'),note:'申请已撤回，授权未变更'});
   if(r.by){
    const decision=r.status==='已驳回'?'驳回': '批准';
    const result=!r.final?'原有授权不变':r.membership?'成员名单已更新':
@@ -1523,8 +1531,8 @@ function ramCard(account){
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
  return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。','<div class="oss-buttons"><button class="secondary" data-action="grant">RAM 申请</button><button class="secondary" data-personal-ak>个人 AK 申请</button></div>')+
- rightsBoard()+personalHistory()+ossHistory()+
- '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>';
+ rightsBoard()+(javaMode?reviewBridge.myHistory():personalHistory()+ossHistory()+
+ '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>');
 }
 function demoRamPolicyApi(card){
  const {identity,policy}=card,names=policy?[policy.name]:identity.policies;
@@ -1743,6 +1751,15 @@ function verifyDialogCredentials(form,record){
 }
 
 function openAccessDetail(id){
+ if(ramTest){
+  const card=currentCards().find(c=>c.id===id);
+  if(!card)return;
+  const fields=state.role==='developer'?{login:{label:'RAM 登录名',value:'',masked:'••••••'},password:{label:'平台下发的控制台密码',value:'',masked:'••••••••••'}}:null;
+  openDialog(escapeHtml(card.account)+' · 权限详情','<section data-ram-detail></section>'+
+   (fields?'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small>':''),{wide:true,credentials:fields});
+  if(fields)dialogView.account=id;
+  return reviewBridge.keyDetails(dialog.querySelector('[data-ram-detail]'),card.identity,null);
+ }
  if(state.role==='cto'){
   const c=currentCards().find(c=>c.id===id);
   if(c)openDialog(escapeHtml(c.account)+' · 个人权限',accountSections(c),{wide:true});
@@ -1751,11 +1768,6 @@ function openAccessDetail(id){
  if(state.role!=='developer')return;
  const card=currentCards().find(item=>item.id===id);
  if(!card)return;
- if(ramTest){
-  const fields={login:{label:'RAM 登录名',value:'',masked:'••••••'},password:{label:'平台下发的控制台密码',value:'',masked:'••••••••••'}};
-  openDialog('测试 RAM · '+escapeHtml(card.account),accountSections(card)+'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small>',{wide:true,credentials:fields});
-  dialogView.account=id;return;
- }
  const credentials=accessCredentials(card);
  const ram=card.service!=='autodl';
  openDialog(accessServices[card.service].name+' · '+escapeHtml(card.account),
@@ -2690,6 +2702,7 @@ function deliveryActions(project){
  if(canRequestAkExtension(project))actions.push('<button class="secondary" data-action="request-ak-extension">申请 AK 延期</button>');
  if(pendingAkExtension(project))actions.push(state.role==='ceo'?'<button class="primary" data-action="review-ak-extension">审批 AK 延期</button>':
   '<span class="chip warn">AK 延期审批中</span>');
+ if(javaMode&&pendingAkExtension(project)?.actor?.endsWith(' · '+currentAccountId()))actions.push('<button class="secondary" data-withdraw-extension>撤回延期申请</button>');
  if(canWithdrawApplication(project))actions.push('<button data-action="withdraw-application">撤回申请</button>');
  if(project.status==='已拒绝'&&canCreateDelivery(getProject(project.projectId)))actions.push('<button data-action="resubmit-rejected">重新发起交付申请</button>');
  if(canReviseDelivery(project))actions.push('<button data-action="revise-batch">变更清单或目标</button>');

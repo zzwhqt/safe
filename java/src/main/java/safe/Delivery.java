@@ -178,8 +178,14 @@ final class Delivery {
                     allow(mine||sender);current(active&&ext==null&&auth.hasNonNull("expiresAt"));
                     int hours=d.path("hours").asInt();check(hours>0&&hours<=8760);
                     String reason=text(d,"reason",500);label="申请 AK 延期";note=hours+" 小时 · "+reason;
-                    b.withArray("akExtensions").addObject().put("status","待审批").put("reason",reason).put("actor",actor).put("hours",hours)
+                    b.withArray("akExtensions").addObject().put("status","待审批").put("reason",reason).put("actor",actor).put("hours",hours).put("createdAt",now)
                         .put("authorizationId",auth.get("id").asText()).put("originalExpiry",auth.get("expiresAt").asLong());
+                }
+                case "ak-extension-withdraw" -> {
+                    current(active&&ext!=null);
+                    allow(actor.equals(ext.path("actor").asText()));
+                    label="撤回 AK 延期申请";note=text(d,"reason",400);
+                    ext.put("status","已撤回").put("decisionNote",note).put("withdrawnAt",now);
                 }
                 case "ak-extension-review" -> {
                     allow(ceo);current(active&&ext!=null);

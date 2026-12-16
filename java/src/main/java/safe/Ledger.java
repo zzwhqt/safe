@@ -209,7 +209,9 @@ public class Ledger {
         result.put("projects",projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
                 strings(x.path("spec").path("memberIds")).contains(id)).toList());
         if(live()&&(cto||person>=0)){
-            result.put("eligible",Teams.eligible(this));
+            var directory=Teams.directory(this);
+            result.put("teamDirectory",directory);
+            result.put("eligible",directory.stream().filter(Teams.Candidate::eligible).map(Teams.Candidate::id).toList());
             var groups=new LinkedHashMap<Integer,ObjectNode>();
             for(var g:list("oss"))if(!g.path("personal").asBoolean()&&"已批准".equals(g.path("status").asText())){
                 int root=g.get("root").asInt();
@@ -278,6 +280,19 @@ public class Ledger {
         }
         current(doc!=null&&doc.isObject());
         return doc;
+    }
+    @GetMapping("/api/team/eligibility")
+    @Transactional(readOnly=true)
+    Teams.Candidate eligibility(Principal p,@RequestParam String id){
+        allow(live()&&PEOPLE.contains(p.getName()));
+        return Teams.directory(this).stream().filter(c->c.id().equals(id)).findFirst()
+            .orElseThrow(()->new Problem(404,"该人员已停用或不在系统中"));
+    }
+    @GetMapping("/api/ram/reconciliation")
+    @Transactional(readOnly=true)
+    ObjectNode reconcile(Principal p,@RequestParam String account){
+        allow(live()&&("cto".equals(p.getName())||PEOPLE.contains(p.getName())));
+        return new RamAudit(this).read(p.getName(),account);
     }
     @GetMapping("/api/ram/policies")
     @Transactional(readOnly=true)

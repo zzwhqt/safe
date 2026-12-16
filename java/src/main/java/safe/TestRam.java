@@ -19,7 +19,7 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
-        ListPolicies,GetPolicyVersion,
+        ListPolicies,GetPolicy,GetPolicyVersion,
         CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,

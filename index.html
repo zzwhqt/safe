@@ -272,6 +272,28 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .grant-tile:is(.added,.removed) small{color:inherit}
 .grant-tile button.secondary{font-size:13px;color:inherit;min-height:30px;padding:4px 10px;background:#ffffffa8}
 .grant-tile summary{font-size:13px;cursor:pointer}
+.chip.rejected,.facts .rejected,.rejected{color:var(--danger)!important}
+.chip.rejected{background:color-mix(in srgb,var(--danger) 11%,var(--panel))}
+.ram-audit{margin:12px 0;overflow-wrap:anywhere}
+.audit-head,.audit-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.audit-head{background:var(--wash);border-radius:14px;padding:14px}
+.ram-audit .audit-title{margin:16px 0 8px}
+.ram-audit .audit-title small,.audit-head small{font-size:12px}
+.ram-audit .grant-tile{min-height:145px}
+.ram-audit .grant-tile .audit-preview{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ram-audit .grant-tile details{margin-top:auto}
+.ram-audit .grant-tile pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
+.audit-tone{font-size:13px;font-weight:600;color:#217447}
+.audit-tone.extra,.audit-tone.unknown{color:#985305}
+.audit-tone.missing,.audit-tone.changed,.audit-tone.deny{color:var(--danger)}
+.ram-audit .grant-tile:is(.missing,.changed){background:#fff0ef}
+.ram-audit .grant-tile:is(.extra,.unknown){background:#fff6df}
+.ram-audit details{min-width:0}
+.ram-audit summary{cursor:pointer}
+.roster-list{max-height:320px;overflow:auto}
+.roster-list .catalog-line{cursor:pointer;text-align:left;width:100%;height:auto;border-radius:0;background:var(--panel);color:var(--label);white-space:normal}
+.roster-list .catalog-line:hover{background:var(--wash)}
+.roster-list .grant-plus{color:var(--accent)}
 .picked-cards .removed,.picked-cards .catalog-picker{display:none}
 .catalog-picker .grant-plus{font-size:20px;width:35px;padding:0}
 .policy-compose{display:grid;gap:10px;margin-block:18px;min-width:0}
@@ -350,7 +372,8 @@ const requestedMember=new URLSearchParams(location.search).get('member');
 const state={developerAccount:requestedMember==='lin.xiao'?'lin.xiao':'zhao.yu',role:['cto','ceo','developer'].includes(requestedRole)?requestedRole:'cto',page:Object.hasOwn(titles,initialPage)?initialPage:'overview',person:0,project:0,period:'today',query:'',grants:[],rules:[]};
 const days={today:{total:100,known:96,trend:[12,9,14,24,18,23]},yesterday:{total:88,known:87,trend:[10,8,15,20,15,20]}};
 const escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const chip=(label,tone='')=>'<span class="chip '+tone+'">'+label+'</span>';
+const statusText=value=>value==='已驳回'?'<span class="rejected">已驳回</span>':escapeHtml(value);
+const chip=(label,tone='')=>'<span class="chip '+(label==='已驳回'?'rejected':tone)+'">'+label+'</span>';
 const intro=(title,description,action='')=>'<div class="intro"><div><h1>'+title+'</h1><p class="muted">'+description+'</p></div>'+action+'</div>';
 const facts=entries=>'<dl class="facts">'+entries.map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
 const progress=(value,total)=>'<div class="track" role="progressbar" aria-label="交付进度" aria-valuenow="'+value+'" aria-valuemax="'+total+'"><i style="width:'+value/total*100+'%"></i></div>';

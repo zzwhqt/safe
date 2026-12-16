@@ -33,15 +33,24 @@ final class Teams {
         }
         if(prev!=last.get("id").asInt())request.put("submittedAgainst",prev).put("previous",last.get("id").asInt());
     }
-    static List<String> eligible(Ledger l){
-        var eligible=new ArrayList<String>();
+    record Candidate(String id,String name,String login,boolean console,boolean ak,boolean supported){
+        boolean eligible(){return supported&&console&&ak;}
+    }
+    static List<Candidate> directory(Ledger l){
         var logins=l.db.queryForList("""
             select distinct t.id from test_targets t join console_logins c on t.uid=c.uid
             where t.created=1 and c.active=1
             """,String.class);
         var keys=l.db.queryForList("select distinct owner_login from program_secrets where scope_id is null and state='Active'",String.class);
-        for(int i=0;i<PEOPLE.size();i++)if(logins.contains(TestRam.IDS.get(i))&&keys.contains(PEOPLE.get(i)))eligible.add(TestRam.IDS.get(i));
-        return eligible;
+        return l.db.query("select id,login,display_name from members where enabled=1 order by id",(rs,i)->{
+            String login=rs.getString("login");
+            int index=PEOPLE.indexOf(login);
+            String id=index>=0?TestRam.IDS.get(index):"member-"+rs.getLong("id");
+            return new Candidate(id,rs.getString("display_name"),login,logins.contains(id),keys.contains(login),index>=0);
+        });
+    }
+    static List<String> eligible(Ledger l){
+        return directory(l).stream().filter(Candidate::eligible).map(Candidate::id).toList();
     }
     static List<String> owners(Ledger l,ObjectNode r){
         return r.has("owners")?strings(r.get("owners")):List.of(TestRam.IDS.get(l.find("oss",r.get("root").asInt()).get("creator").asInt()));

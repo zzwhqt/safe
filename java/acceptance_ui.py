@@ -58,6 +58,14 @@ with sync_playwright() as playwright:
                         assert "oss:" in doc and "ecs:" in doc
                     page.keyboard.press("Escape")
                     if page.locator('[data-personal-edit]').count():
+                        page.locator('[data-access-card]').first.click()
+                        audit=page.locator('#dialog .ram-audit')
+                        audit.locator('.audit-head').wait_for(timeout=30000)
+                        assert not audit.locator('[data-toggle],[data-pick]').count()
+                        assert audit.locator('.inherited-grants').count()==1
+                        audit.locator('[data-recheck]').click()
+                        audit.locator('.audit-head').wait_for(timeout=30000)
+                        page.keyboard.press("Escape")
                         page.locator('[data-personal-edit]').first.click()
                         picker=page.locator('#ram-change [data-add]')
                     elif not any(g['status']=='待 CTO 审批' for g in result.value.json()['grants']):

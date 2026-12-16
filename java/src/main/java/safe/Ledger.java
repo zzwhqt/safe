@@ -271,6 +271,9 @@ public class Ledger {
         }
         var policy=test.catalog(false).get(key);
         check(policy!=null&&!policy.version().isBlank());
+        return readVersion(policy);
+    }
+    JsonNode readVersion(TestRam.Policy policy) throws java.io.IOException{
         var doc=test.call(TestRam.Op.GetPolicyVersion,"PolicyType",policy.type(),"PolicyName",policy.name(),
             "VersionId",policy.version()).at("/PolicyVersion/PolicyDocument");
         if(doc.isTextual()){

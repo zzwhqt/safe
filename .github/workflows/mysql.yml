@@ -30,7 +30,7 @@ jobs:
         env:
           DB_CONTAINER: ${{ job.services.mysql.id }}
         run: |
-          for file in db/mysql/{schema,smoke,live,keys,relations,roles,live-smoke}.sql; do
+          for file in db/mysql/{schema,smoke,live,keys,relations,roles,system-policies,live-smoke}.sql; do
             docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' < "$file"
           done
           docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -e "CREATE DATABASE safe_workspace CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"'

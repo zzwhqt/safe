@@ -37,6 +37,7 @@ class TestRam {
     String operatorArn;
     String pin;
     boolean writing;
+    private volatile Thread receiptOwner;
     final List<String> receipts=new ArrayList<>();
     TestRam(ObjectMapper json,@Value("${safe.sandbox:false}") boolean enabled,
             @Value("${safe.home}") String folder,@Value("${server.port}") int port,
@@ -88,7 +89,7 @@ class TestRam {
             String code=result.path("Code").asText("Unknown").replaceAll("[^A-Za-z0-9._-]","");
             if(response.statusCode()!=200||(result.has("Code")&&!(cms&&code.equals("200")&&result.path("Success").asBoolean())))throw blocked(op.name()+" · "+code);
             require(result.hasNonNull("RequestId"),"缺少云端回执");
-            if(writing&&!ecs&&!cms)receipts.add(op.name()+" "+result.get("RequestId").asText());
+            if(receiptOwner==Thread.currentThread()&&!ecs&&!cms)receipts.add(op.name()+" "+result.get("RequestId").asText());
             return result;
         }catch(Problem e){throw e;}catch(Exception e){throw blocked(op.name()+" 未取得有效回执");}
     }
@@ -474,6 +475,7 @@ class TestRam {
         try{Files.writeString(journal,intent.toString(),StandardOpenOption.CREATE_NEW);}
         catch(Exception e){throw blocked("无法建立测试执行记录");}
         receipts.clear();
+        receiptOwner=Thread.currentThread();
         writing=true;
         try{
             if(row.has("approvedGuards")&&(!family.equals("program")||"approve".equals(row.path("operation").asText())))
@@ -508,7 +510,7 @@ class TestRam {
                 if(!changed)Files.delete(journal);
             }catch(Exception ignored){}
             throw blocked(detail+(changed?"。可能部分生效，已暂停写入，请核对云端。":"。未执行写入。"));
-        }finally{writing=false;mutationAttempted=false;}
+        }finally{receiptOwner=null;writing=false;mutationAttempted=false;}
     }
     boolean mutationAttempted;
 }

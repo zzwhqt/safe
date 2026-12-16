@@ -476,10 +476,10 @@ const reviewBridge=(()=>{
  function policyTile(c,{key,description,status='',tone='',control='',guard=''}={}){
   const esc=escapeHtml,rows=c.rows;
   const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
-  const title=c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
-   c.path?'OSS · '+c.path:Object.hasOwn(services,service)?services[service]+'自定义权限':'自定义权限';
+  const title=c.aliases?'多项预设规则相同':c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
+   c.path?'OSS · '+c.path:(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限';
   const labels=[...new Set(actions.map(actionName))];
-  const summary=c.k?(title===c.k?'权限策略':c.k):rows.some(s=>s?.NotAction)?'含排除操作，请查看规则':
+  const summary=c.aliases?c.aliases.join('、'):c.k?(title===c.k?'权限策略':c.k):rows.some(s=>s?.NotAction)?'含排除操作，请查看规则':
    labels.some(x=>x.includes(':'))?actions.length+' 项操作':labels.join('、')||'查看规则原文';
   const deny=rows.some(s=>s?.Effect==='Deny'),limited=rows.some(s=>s?.Condition);
   return '<article class="grant-tile policy-tile '+tone+'" data-key="'+esc(key||c.k||c.path||'custom')+'">'+
@@ -487,7 +487,7 @@ const reviewBridge=(()=>{
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
    (deny||limited||guard?'<small class="rule-flags">'+(deny?'<b>含拒绝规则</b>':'')+(limited?'有条件限制':'')+esc(guard)+'</small>':'')+
    '<button type="button" class="rule-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则">查看 '+rows.length+' 条规则</button>'+
-   '<template>'+ruleBreakdown(rows)+policySummary(rows,'查看规则 JSON')+'</template></article>';
+   '<template>'+(c.aliases?'<p>以下预设的规则相同，无法仅凭 JSON 确定名称。</p><p>'+esc(summary)+'</p>':'')+ruleBreakdown(rows)+policySummary(rows,'查看规则 JSON')+'</template></article>';
  }
  dialog.addEventListener('click',e=>{
   const button=e.target.closest('[data-rule-view]');
@@ -495,26 +495,66 @@ const reviewBridge=(()=>{
   const title=button.closest('.policy-tile').querySelector('strong').textContent;
   openDialog(escapeHtml(title),button.nextElementSibling.innerHTML,{wide:true});
  });
- function permissionGroups(rows,templates=[]){
-  // Match templates without changing the source statements sent for approval.
-  const matchKey=s=>{
-   if(!s||typeof s!=='object')return statementKey(s);
-   const rule={...s};
-   for(const k of ['Action','Resource','NotAction','NotResource'])if(rule[k]!=null)rule[k]=values(rule[k]).sort();
-   return statementKey(rule);
-  };
-  const pool=rows.map((s,i)=>({s,i,key:matchKey(s)})),groups=[];
-  for(const [k,pattern] of [...templates].sort(([a,x],[b,y])=>y.length-x.length||a.localeCompare(b))){
+ function ruleKey(s){
+  if(!s||typeof s!=='object')return statementKey(s);
+  const rule={...s};
+  for(const k of ['Action','Resource','NotAction','NotResource'])if(rule[k]!=null)rule[k]=values(rule[k]).sort();
+  return statementKey(rule);
+ }
+ function indexPolicies(entries,total){
+  const index=new Map(),byName=new Map(),aliases=new Map();
+  for(const p of entries){
+   const keys=p.document.Statement.map(ruleKey).sort();
+   const signature=JSON.stringify(keys);
+   if(!aliases.has(signature)){
+    const match={keys,names:[]};
+    aliases.set(signature,match);
+    if(!index.has(keys[0]))index.set(keys[0],[]);
+    index.get(keys[0]).push(match);
+   }
+   aliases.get(signature).names.push(p.key);
+   byName.set(p.key,p.document.Statement);
+  }
+  return {index,byName,incomplete:entries.length!==total};
+ }
+ let currentLibrary;
+ async function systemLibrary(catalog){
+  const versions=new Map(catalog.filter(p=>p.type==='System').map(p=>[p.key,p.version]));
+  if(!versions.size)return indexPolicies([],0);
+  const stamp=JSON.stringify([...versions]);
+  if(currentLibrary?.stamp!==stamp){
+   const promise=api('/api/ram/system-policy-map').then(({entries})=>
+    indexPolicies(entries.filter(p=>versions.get(p.key)===p.version),versions.size)
+   ).catch(()=>indexPolicies([],versions.size));
+   currentLibrary={stamp,promise};
+  }
+  const snapshot=currentLibrary;
+  const lib=await snapshot.promise;
+  if(lib.incomplete&&currentLibrary===snapshot)currentLibrary=null;
+  return lib;
+ }
+ function permissionGroups(rows,templates=[],library){
+  const pool=rows.map((s,i)=>({s,i,key:ruleKey(s)})),groups=[];
+  function takePattern(keys,meta){
    const take=[];
-   for(const s of pattern){
-    const key=matchKey(s);
+   for(const key of keys){
     const item=pool.find(x=>!take.includes(x)&&x.key===key);
-    if(!item)break;
+    if(!item)return;
     take.push(item);
    }
-   if(take.length!==pattern.length)continue;
-   groups.push({k,rows:take.map(x=>x.s),index:take[0].i});
+   take.sort((a,b)=>a.i-b.i);
+   groups.push({...meta,rows:take.map(x=>x.s),index:take[0].i});
    for(const x of take)pool.splice(pool.indexOf(x),1);
+  }
+  // An explicit selection disambiguates different official names with identical rules.
+  for(const [k,pattern] of [...templates].sort(([a,x],[b,y])=>y.length-x.length||a.localeCompare(b))){
+   if(pattern.length)takePattern(pattern.map(ruleKey),{k});
+  }
+  if(library){
+   const candidates=[...new Set(pool.map(x=>x.key))].flatMap(key=>library.index.get(key)||[]);
+   for(const {keys,names} of candidates.sort((a,b)=>b.keys.length-a.keys.length)){
+    takePattern(keys,names.length===1?{k:names[0],inferred:true}:{aliases:names});
+   }
   }
   for(const {s,i} of pool){
    if(!s||typeof s!=='object'){groups.push({rows:[s],index:i});continue}
@@ -532,7 +572,9 @@ const reviewBridge=(()=>{
   const esc=escapeHtml,fold=s=>s.toLowerCase().replace(/\s/g,'');
   const catalog=data.catalog.filter(p=>available.has(p.key));
 
+  const library=await systemLibrary(catalog);
   function load(k){
+   if(library.byName.has(k))return Promise.resolve(library.byName.get(k));
    if(!cache.has(k))cache.set(k,api('/api/ram/policy-document?key='+encodeURIComponent(k)).then(d=>{
     if(d.Version!=='1'||!Array.isArray(d.Statement)||!d.Statement.length)throw Error('无法解析 '+k);
     return d.Statement;
@@ -562,13 +604,12 @@ const reviewBridge=(()=>{
   const target=review?review.requestedDocument?.Statement||await readAll(requested):old;
   const hints=new Set([...before,...requested,...(data.groupHints||[])]);
   for(const k of before)for(const hint of policyHints(k))hints.add(hint);
-  if(old.length||target.length)Object.keys(titles).forEach(k=>hints.add(k));
   const keys=[...hints].filter(k=>available.has(k));
   for(let i=0;i<keys.length;i+=4)await Promise.all(keys.slice(i,i+4).map(async k=>{
    try{templates.set(k,await load(k))}catch{/* Raw statements remain selectable. */}
   }));
   function id(rows){return JSON.stringify(rows.map(statementKey).sort())}
-  const split=rows=>permissionGroups(rows,templates);
+  const split=rows=>permissionGroups(rows,templates,library);
   let cards=[],page=0,busy=false;
   function rebuild(rows){
    const next=split(rows);
@@ -594,12 +635,13 @@ const reviewBridge=(()=>{
     });
    }).join('')||(data.readOnly?'<p class="muted">该组尚未授予共享权限。</p>':'<p class="muted">从下方列表添加权限，或指定 OSS 桶和目录。</p>');
   }
+  const mapNotice=library.incomplete?'<small class="muted">系统策略库尚未完整加载，部分规则可能未识别。授权内容不变。</small>':'';
   if(data.readOnly){
-   box.innerHTML='<h3>'+esc(data.detailTitle||'当前共享权限')+' · '+cards.length+'</h3><div class="grant-grid">'+(cards.length?tiles():'<p class="muted">暂无直接授权</p>')+'</div>'+policySummary(data.groupBase||{Version:'1',Statement:old},'查看授权 JSON');
+   box.innerHTML=mapNotice+'<h3>'+esc(data.detailTitle||'当前共享权限')+' · '+cards.length+'</h3><div class="grant-grid">'+(cards.length?tiles():'<p class="muted">暂无直接授权</p>')+'</div>'+policySummary(data.groupBase||{Version:'1',Statement:old},'查看授权 JSON');
    audit?.updateCards();
    return;
   }
-  box.innerHTML='<div class="between"><h3>权限卡片</h3><button type="button" class="secondary" data-only aria-pressed="false">只看已勾选</button></div><div class="grant-grid"></div><div data-inputs></div>'+
+  box.innerHTML=mapNotice+'<div class="between"><h3>权限卡片</h3><button type="button" class="secondary" data-only aria-pressed="false">只看已勾选</button></div><div class="grant-grid"></div><div data-inputs></div>'+
    '<section class="catalog-picker"><div class="catalog-tools"><input type="search" aria-label="搜索权限" placeholder="搜索可添加权限，如 OSS、ECS、权限管理"><select aria-label="策略类型"><option value="">全部类型</option><option value="System">系统策略</option><option value="Custom">自定义策略</option></select></div>'+
    '<div class="catalog-rows"></div><div class="catalog-nav"><small></small><button type="button" class="secondary">上一页</button><span></span><button type="button" class="secondary">下一页</button></div></section>';
   const grid=box.querySelector('.grant-grid'),list=box.querySelector('.catalog-rows'),nav=box.querySelector('.catalog-nav');
@@ -698,7 +740,7 @@ const reviewBridge=(()=>{
    area.readOnly=!!f.ossGuards.length;
    grid.innerHTML=tiles();
    audit?.updateCards();
-   box.querySelector('[data-inputs]').innerHTML=[...new Set(active.map(c=>c.k).filter(Boolean))].map(k=>'<input type="hidden" name="'+field+'" value="'+esc(k)+'">').join('');
+   box.querySelector('[data-inputs]').innerHTML=[...new Set(active.filter(c=>!c.inferred).map(c=>c.k).filter(Boolean))].map(k=>'<input type="hidden" name="'+field+'" value="'+esc(k)+'">').join('');
    choices();
    if(write)show({Version:'1',Statement:active.flatMap(c=>c.rows)});
   }
@@ -1092,7 +1134,7 @@ const reviewBridge=(()=>{
  });
  const auditLabels={normal:'正常',binding:'绑定一致',extra:'额外授权',unknown:'未核实',missing:'授权异常 · 云端缺失',changed:'授权异常 · 正文不同'};
  const auditMark=code=>'<span class="audit-tone '+code+'">'+auditLabels[code]+'</span>';
- // Only classify a custom policy when its actual statements match an approved template.
+ // Selection history guides display only. The cloud document remains authoritative.
  function policyHints(key){
   const id=key.match(/^Custom\/safe-lab-json-(\d+)$/)?.[1];
   const r=id?[...personalChanges,...state.grants,...state.programKeys].find(x=>String(x.id)===id):
@@ -1105,8 +1147,9 @@ const reviewBridge=(()=>{
   const keys=new Set(policies.flatMap(p=>p.key.startsWith('System/')?[]:policyHints(p.key)));
   const catalog=await api('/api/ram/policies').catch(()=>null);
   const names=new Map((catalog?.catalog||[]).map(p=>[p.key,p.description]));
-  const patterns=new Map();
-  await Promise.all([...keys].filter(k=>!k.startsWith('Custom/')&&(!catalog||names.has(k))).map(async k=>{
+  const library=await systemLibrary(catalog?.catalog||[]);
+  const patterns=new Map(library.byName);
+  await Promise.all([...keys].filter(k=>!patterns.has(k)&&!k.startsWith('Custom/')&&(!catalog||names.has(k))).map(async k=>{
    try{
     const doc=await api('/api/ram/policy-document?key='+encodeURIComponent(k));
     if(doc.Version==='1'&&Array.isArray(doc.Statement)&&doc.Statement.length)patterns.set(k,doc.Statement);
@@ -1115,8 +1158,9 @@ const reviewBridge=(()=>{
   for(const p of policies){
    const rows=values(p.document.Statement);
    const templates=[...new Set(policyHints(p.key))].filter(k=>patterns.has(k)).map(k=>[k,patterns.get(k)]);
-   p.cards=p.key.startsWith('System/')&&rows.length?[{k:p.key.slice(7),rows}]:permissionGroups(rows,templates);
+   p.cards=p.key.startsWith('System/')&&rows.length?[{k:p.key.slice(7),rows}]:permissionGroups(rows,templates,library);
    for(const card of p.cards)card.description=names.get(card.k);
+   p.incomplete=!catalog||library.incomplete;
   }
  }
  function auditTiles(p){
@@ -1157,6 +1201,7 @@ const reviewBridge=(()=>{
   const inherited=rest.filter(s=>s.group);
   box.innerHTML='<div class="audit-head"><div><strong class="audit-tone '+(count?'changed':partial?'unknown':'normal')+'">'+summary+'</strong>'+
    '<br><small>'+(groupOnly?'RAM 用户组策略':'RAM 直接授权与用户组')+' · '+escapeHtml(data.at)+'（北京时间）</small></div><button type="button" data-recheck class="secondary">重新核对</button></div>'+
+   (sources.some(s=>s.policies.some(p=>p.incomplete))?'<p class="muted">系统策略库尚未完整加载，名称识别可能不完整。对账仍依据原始策略。</p>':'')+
    data.warnings.map(w=>'<p class="audit-tone unknown">'+escapeHtml(w)+'</p>').join('')+
    bound.map(auditDifference).join('')+
    rest.filter(s=>!s.group&&(!box.keys||s.policies.length)).map(auditSource).join('')+

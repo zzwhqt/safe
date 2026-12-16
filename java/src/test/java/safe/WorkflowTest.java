@@ -26,6 +26,11 @@ class WorkflowTest {
     }
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
+    @Autowired SystemPolicies systemPolicies;
+    @Test void libraryReadsViaSpringBeans(){
+        db.execute("create table if not exists ram_system_policy(policy_name text,version_id text,document text)");
+        assertTrue(systemPolicies.matching(java.util.Map.of()).isEmpty());
+    }
     static final String HOST="127.0.0.1:80", PATH="/api/workspace/commands";
     static String password(String login) throws Exception {
         return Files.readAllLines(home.resolve("本机登录.txt")).stream()

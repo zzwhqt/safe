@@ -119,6 +119,73 @@ def check_preset_card(page):
         page.unroute('**/api/ram/policy-document?key=ASRSFullAccess',template)
         page.evaluate("()=>state.sharedAk.shift()")
 
+def check_library(page,lib):
+    entries=lib['entries']
+    assert len(entries)==lib['total']>0
+    # Replay each template as hand-written JSON, then as an explicit selection.
+    policies=[dict(key='Custom/manual-'+str(i),status='normal',document=p['document']) for i,p in enumerate(entries)]
+    source=dict(label='个人',group='',membership='normal',policies=policies)
+    def reconcile(route):
+        route.fulfill(json=dict(at='测试',sources=[source],warnings=[]))
+    url='**/api/ram/reconciliation?account=program-9999999'
+    page.route(url,reconcile)
+    try:
+        def cards():
+            page.evaluate("""async ()=>{
+              openDialog('模板核对','<section id="library-test"></section>',{wide:true});
+              await reviewBridge.keyDetails(dialog.querySelector('#library-test'),null,{id:9999999});
+            }""")
+            result=page.locator('#library-test .grant-grid').evaluate_all("""gs=>gs.map(g=>({
+              count:g.querySelectorAll('article').length,
+              label:g.querySelector('strong')?.textContent,
+              name:g.querySelector('.policy-summary')?.textContent}))""")
+            page.keyboard.press('Escape')
+            return result
+        manual=cards()
+        assert len(manual)==len(entries),len(manual)
+        ambiguous=[]
+        for p,c in zip(entries,manual):
+            assert c['count']==1 and (c['name']==p['key'] or c['label']==p['key'] or p['key'] in c['name'].split('、')),(p['key'],c)
+            if c['label']=='多项预设规则相同':ambiguous.append(p['key'])
+        print('JSON',len(manual),'unique',len(manual)-len(ambiguous),'ambiguous',len(ambiguous),flush=True)
+        page.evaluate("""entries=>{
+          state.programKeys.unshift(...entries.map((p,i)=>({id:i+400000,policies:[p.key]})));
+        }""",entries)
+        for i,row in enumerate(policies):
+            row['key']='Custom/safe-lab-json-'+str(400000+i)
+        selected=cards()
+        assert len(selected)==len(entries)
+        assert all(c['count']==1 and p['key'] in (c['name'],c['label']) for p,c in zip(entries,selected))
+        print('selected presets',len(selected),flush=True)
+        for row,p in zip(policies,entries):
+            row['key']='System/'+p['key']
+        named=cards()
+        assert len(named)==len(entries)
+        assert all(c['count']==1 and p['key'] in (c['name'],c['label']) for p,c in zip(entries,named))
+        print('system bindings',len(named),flush=True)
+    finally:
+        page.unroute(url,reconcile)
+        page.evaluate("n=>{if(state.programKeys[0]?.id===400000)state.programKeys.splice(0,n)}",len(entries))
+
+def check_manual_rules(page,lib):
+    doc=next(x['document'] for x in lib['entries'] if x['key']=='ASRSFullAccess')
+    page.get_by_role('button',name='个人 AK 申请',exact=True).click()
+    form=page.locator('#personal-ak-form')
+    form.locator('.policy-json summary').click()
+    area=form.locator('[data-document]')
+    area.fill(json.dumps(doc))
+    tile=form.locator('.grant-grid .grant-tile')
+    assert tile.count()==1 and 'ASRSFullAccess' in tile.inner_text()
+    assert not form.locator('[name=policy]').count()
+    custom=json.loads(json.dumps(doc))
+    custom['Statement'][0]['Resource']='acs:asrs:*:*:example'
+    custom['Statement'][1]['Condition']['StringEquals']['ram:ServiceName']='example.invalid'
+    area.fill(json.dumps(custom))
+    assert tile.count()==2 and '混合云存储设备自定义权限' in tile.first.inner_text()
+    assert 'ASRSFullAccess' not in form.locator('.grant-grid').inner_text()
+    assert json.loads(area.input_value())==custom
+    page.keyboard.press('Escape')
+    print('manual JSON and custom scope PASS')
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=environ.get("SAFE_BROWSER"))
     for username in ["wang", "zhao", "cto", "ceo", "zhou"]:
@@ -148,6 +215,9 @@ with sync_playwright() as playwright:
                 page.locator(f'nav [data-page="{route}"]').click()
                 assert page.locator("#app").inner_text().strip()
                 if live and route=="access":
+                    lib=page.request.get(origin+'/api/ram/system-policy-map').json()
+                    check_library(page,lib)
+                    check_manual_rules(page,lib)
                     check_group_cards(page)
                     check_preset_card(page)
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()

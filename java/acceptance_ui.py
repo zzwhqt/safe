@@ -60,6 +60,65 @@ def check_group_cards(page):
         page.unroute(url,reconcile)
         page.unroute("**/api/ram/policies",catalog)
 
+def check_preset_card(page):
+    """同一预设在共享 AK 编辑和个人 AK 只读入口展示一致，改动内容不得误配。"""
+    approved={'Version':'1','Statement':[
+        {'Effect':'Allow','Action':'asrs:*','Resource':'*'},
+        {'Effect':'Allow','Action':'ram:CreateServiceLinkedRole','Resource':'*',
+         'Condition':{'StringEquals':{'ram:ServiceName':'hcs-hgw.aliyuncs.com'}}}]}
+    def catalog(route):
+        route.fulfill(json={'available':['ASRSFullAccess'],'catalog':[{'key':'ASRSFullAccess','name':'ASRSFullAccess','type':'System'}]})
+    def template(route):
+        route.fulfill(json=approved)
+    page.route('**/api/ram/policies',catalog)
+    page.route('**/api/ram/policy-document?key=ASRSFullAccess',template)
+    policy={'key':'Custom/safe-lab-ak-p-98765','version':'v1','status':'normal','document':approved,'approved':approved}
+    src={'group':'safe-lab-ak-g-98765','label':'测试组','membership':'normal','policies':[policy]}
+    def reconcile(route):
+        route.fulfill(json={'at':'2026-12-16 12:30:00','sources':[src],'warnings':[]})
+    page.route("**/api/ram/reconciliation?*",reconcile)
+    try:
+        page.evaluate("""doc=>{
+         const group={id:98765,root:98765,name:'测试组',owners:['ram-zhao-yu'],ids:['ram-zhao-yu']};
+         state.sharedAk.unshift({...group,status:'已批准',policies:['ASRSFullAccess'],cloudPolicy:'safe-lab-ak-p-98765',approvedDocument:doc});
+         return reviewBridge.teamForm('sharedAk',group);
+        }""",approved)
+        def inspect():
+            tile=page.locator('#dialog .policy-tile')
+            tile.locator('.audit-tone.normal').wait_for()
+            title=tile.locator('strong').first.inner_text()
+            assert tile.count()==1 and title=='混合云存储设备管理权限'
+            assert 'ASRSFullAccess' in tile.inner_text() and 'ram:' not in tile.inner_text()
+            assert '查看 2 条规则' in tile.inner_text()
+            tile.locator('[data-rule-view]').click()
+            assert page.locator('#dialog .rule-breakdown li').count()==2
+            body=page.locator('#dialog').inner_text()
+            assert '创建服务关联角色' in body and 'hcs-hgw.aliyuncs.com' in body
+            assert 'StringEquals' not in body and 'ram:CreateServiceLinkedRole' not in body
+            page.locator('#dialog summary').click()
+            assert json.loads(page.locator('#dialog pre').inner_text())==approved['Statement']
+            page.locator('[data-action=return-dialog]').click()
+        inspect()
+        assert not page.locator('#team-form [data-document]').is_visible()
+        assert json.loads(page.locator('#team-form [data-document]').input_value())==approved
+        page.keyboard.press("Escape")
+        page.evaluate("""()=>{
+         openDialog('个人 AK','<section data-test-audit></section>',{wide:true});
+         return reviewBridge.keyDetails(dialog.querySelector('[data-test-audit]'),null,{id:98765});
+        }""")
+        assert page.locator('#dialog [data-toggle]').count()==0
+        inspect()
+        policy.update(status='changed',document={'Version':'1','Statement':approved['Statement'][:1]})
+        page.locator('#dialog [data-recheck]').click()
+        page.locator('#dialog .grant-tile.changed').wait_for()
+        assert 'ASRSFullAccess' not in page.locator('#dialog .grant-tile').inner_text()
+        page.keyboard.press("Escape")
+    finally:
+        page.unroute("**/api/ram/reconciliation?*",reconcile)
+        page.unroute('**/api/ram/policies',catalog)
+        page.unroute('**/api/ram/policy-document?key=ASRSFullAccess',template)
+        page.evaluate("()=>state.sharedAk.shift()")
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=environ.get("SAFE_BROWSER"))
     for username in ["wang", "zhao", "cto", "ceo", "zhou"]:
@@ -90,6 +149,7 @@ with sync_playwright() as playwright:
                 assert page.locator("#app").inner_text().strip()
                 if live and route=="access":
                     check_group_cards(page)
+                    check_preset_card(page)
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()
                     page.locator("#dialog-title").wait_for()
                     assert not page.locator("#personal-ak-form select[name=root]").count()
@@ -118,7 +178,8 @@ with sync_playwright() as playwright:
                         picker=page.locator('#ram-change [data-add]')
                     elif not any(g['status']=='待 CTO 审批' for g in result.value.json()['grants']):
                         page.locator('[data-action="grant"]').click()
-                        page.locator("#ram-create [data-document]").wait_for()
+                        page.locator("#ram-create [data-document]").wait_for(state="attached")
+                        assert not page.locator("#ram-create [data-document]").is_visible()
                         picker=page.locator('#ram-create [data-list]')
                     else:
                         picker=None

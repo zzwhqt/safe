@@ -426,10 +426,7 @@ const reviewBridge=(()=>{
     '<label><input type="checkbox" disabled '+(ops.has('oss:'+k)?'checked':'')+'> '+label+'</label>').join('')+'</div>';
    panel.insertBefore(group,delta);
   }
-  const describe=(title,rows)=>rows.length?'<strong>'+title+' · '+rows.length+' 条</strong>'+rows.map(s=>
-   '<p>'+escapeHtml((s.Effect==='Allow'?'允许':'拒绝')+' '+[s.Action].flat().join('、'))+
-   '<br><small>资源　'+escapeHtml([s.Resource].flat().join('、'))+
-   (s.Condition?'　条件　'+escapeHtml(JSON.stringify(s.Condition)):'')+'</small></p>').join(''):'';
+  const describe=(title,rows)=>rows.length?'<details><summary>'+title+' '+rows.length+' 条规则</summary>'+ruleBreakdown(rows)+'</details>':'';
   delta.textContent='正在对比原授权…';
   try{
    const prior=r.targetKey?state.programKeys.find(k=>k.id===r.previousGrant)?.approvedDocument:null;
@@ -442,12 +439,76 @@ const reviewBridge=(()=>{
    delta.innerHTML='<p>无法读取原策略，请手动核对变更。</p>'+describe('申请后的权限',next);
   }
  }
+ const titles={ASRSFullAccess:'混合云存储设备管理权限',AliyunRAMReadOnlyAccess:'权限管理只读权限',AliyunRAMFullAccess:'权限管理完全访问',AliyunOSSReadOnlyAccess:'对象存储只读权限',AliyunOSSFullAccess:'对象存储完全访问',AliyunECSReadOnlyAccess:'云服务器只读权限',AliyunECSFullAccess:'云服务器完全访问',AdministratorAccess:'管理员全部权限'};
+ const services={asrs:'混合云存储设备',ecs:'云服务器',oss:'对象存储',ram:'权限管理',accessanalyzer:'权限审计',vpc:'专有网络',sts:'临时访问',rds:'云数据库'};
+ const operations={'asrs:*':'管理混合云存储设备（全部操作）','ram:CreateServiceLinkedRole':'创建服务关联角色','ram:GenerateCredentialReport':'生成凭证报告','oss:ListObjects':'列举文件','oss:GetObject':'下载','oss:PutObject':'上传或覆盖','oss:DeleteObject':'删除','vpc:DescribeVpcs':'查看专有网络','vpc:DescribeVSwitches':'查看交换机','*':'所有操作'};
+ const values=v=>v==null?[]:[v].flat();
+ function actionName(action){
+  if(Object.hasOwn(operations,action))return operations[action];
+  const [service,op]=String(action).split(':');
+  const verb={'Describe*':'查看详情','List*':'列举资源','Get*':'读取信息','Query*':'查询信息','*':'全部操作'};
+  return Object.hasOwn(services,service)&&Object.hasOwn(verb,op)?services[service]+'的'+verb[op]:String(action);
+ }
+ function conditions(condition){
+  const names={'ram:ServiceName':'服务名称','acs:SourceIp':'来源 IP','oss:Prefix':'目录前缀','acs:SecureTransport':'加密传输'};
+  const operators={StringEquals:'等于',StringNotEquals:'不等于',StringLike:'匹配',StringNotLike:'不匹配',IpAddress:'属于',NotIpAddress:'不属于',Bool:'为'};
+  return Object.entries(condition||{}).flatMap(([op,fields])=>Object.entries(fields||{}).map(([k,v])=>{
+   const label=Object.hasOwn(names,k)?names[k]:k;
+   const relation=Object.hasOwn(operators,op)?operators[op]:op;
+   return label+' '+relation+' '+values(v).join('、');
+  }));
+ }
+ function ruleBreakdown(rows){
+  const esc=escapeHtml;
+  const field=(name,lines)=>'<div><dt>'+name+'</dt><dd>'+lines.map(x=>'<div>'+esc(x)+'</div>').join('')+'</dd></div>';
+  return '<ol class="rule-breakdown">'+rows.map((s,i)=>{
+   const effect=s?.Effect==='Allow'?'允许':s?.Effect==='Deny'?'拒绝':'未知效果';
+   const actions=values(s?.Action??s?.NotAction),resources=values(s?.Resource??s?.NotResource);
+   const scope=resources.map(r=>r==='*'?'全部资源':String(r).replace(/^acs:oss:\*:\*:/,'oss://'));
+   const limits=conditions(s?.Condition);
+   return '<li><div class="rule-title"><strong>规则 '+(i+1)+'</strong>'+chip(effect,s?.Effect==='Allow'?'good':'reject')+'</div><dl>'+
+    field(s?.NotAction?'排除操作':'操作',actions.length?actions.map(actionName):['未指定，请核对原文'])+
+    field(s?.NotResource?'排除资源':'资源范围',scope.length?scope:['未指定，请核对原文'])+
+    field('生效条件',limits.length?limits:[s?.Condition?'请核对条件原文':'此规则未设置条件'])+
+    '</dl></li>';
+  }).join('')+'</ol>';
+ }
+ function policyTile(c,{key,description,status='',tone='',control='',guard=''}={}){
+  const esc=escapeHtml,rows=c.rows;
+  const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
+  const title=c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
+   c.path?'OSS · '+c.path:Object.hasOwn(services,service)?services[service]+'自定义权限':'自定义权限';
+  const labels=[...new Set(actions.map(actionName))];
+  const summary=c.k?(title===c.k?'权限策略':c.k):rows.some(s=>s?.NotAction)?'含排除操作，请查看规则':
+   labels.some(x=>x.includes(':'))?actions.length+' 项操作':labels.join('、')||'查看规则原文';
+  const deny=rows.some(s=>s?.Effect==='Deny'),limited=rows.some(s=>s?.Condition);
+  return '<article class="grant-tile policy-tile '+tone+'" data-key="'+esc(key||c.k||c.path||'custom')+'">'+
+   '<div class="between"><small>'+status+'</small>'+control+'</div>'+
+   '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
+   (deny||limited||guard?'<small class="rule-flags">'+(deny?'<b>含拒绝规则</b>':'')+(limited?'有条件限制':'')+esc(guard)+'</small>':'')+
+   '<button type="button" class="rule-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则">查看 '+rows.length+' 条规则</button>'+
+   '<template>'+ruleBreakdown(rows)+policySummary(rows,'查看规则 JSON')+'</template></article>';
+ }
+ dialog.addEventListener('click',e=>{
+  const button=e.target.closest('[data-rule-view]');
+  if(!button)return;
+  const title=button.closest('.policy-tile').querySelector('strong').textContent;
+  openDialog(escapeHtml(title),button.nextElementSibling.innerHTML,{wide:true});
+ });
  function permissionGroups(rows,templates=[]){
-  const pool=rows.map((s,i)=>({s,i,key:statementKey(s)})),groups=[];
+  // Match templates without changing the source statements sent for approval.
+  const matchKey=s=>{
+   if(!s||typeof s!=='object')return statementKey(s);
+   const rule={...s};
+   for(const k of ['Action','Resource','NotAction','NotResource'])if(rule[k]!=null)rule[k]=values(rule[k]).sort();
+   return statementKey(rule);
+  };
+  const pool=rows.map((s,i)=>({s,i,key:matchKey(s)})),groups=[];
   for(const [k,pattern] of [...templates].sort(([a,x],[b,y])=>y.length-x.length||a.localeCompare(b))){
    const take=[];
    for(const s of pattern){
-    const item=pool.find(x=>!take.includes(x)&&x.key===statementKey(s));
+    const key=matchKey(s);
+    const item=pool.find(x=>!take.includes(x)&&x.key===key);
     if(!item)break;
     take.push(item);
    }
@@ -468,7 +529,6 @@ const reviewBridge=(()=>{
  async function cardForm(f,box,data,review,field){
   const before=review?.before||data.attached||[],requested=review?.requestedPolicies||review?.requested||[];
   const available=new Set(data.available),cache=new Map(),templates=new Map();
-  const titles={AliyunRAMReadOnlyAccess:'权限管理 · 只读',AliyunRAMFullAccess:'权限管理 · 完全访问',AliyunOSSReadOnlyAccess:'对象存储 · 只读',AliyunOSSFullAccess:'对象存储 · 完全访问',AliyunECSReadOnlyAccess:'云服务器 · 只读',AliyunECSFullAccess:'云服务器 · 完全访问',AdministratorAccess:'管理员 · 全部权限'};
   const esc=escapeHtml,fold=s=>s.toLowerCase().replace(/\s/g,'');
   const catalog=data.catalog.filter(p=>available.has(p.key));
 
@@ -501,12 +561,7 @@ const reviewBridge=(()=>{
   }
   const target=review?review.requestedDocument?.Statement||await readAll(requested):old;
   const hints=new Set([...before,...requested,...(data.groupHints||[])]);
-  for(const k of before){
-   const id=k.match(/^Custom\/safe-lab-json-(\d+)$/)?.[1];
-   if(!id)continue;
-   const row=[...personalChanges,...state.grants,...state.programKeys].find(r=>String(r.id)===id);
-   for(const n of [row?.before,row?.requested,row?.requestedPolicies,row?.policies,row?.review?.policies])if(Array.isArray(n))n.forEach(v=>hints.add(v));
-  }
+  for(const k of before)for(const hint of policyHints(k))hints.add(hint);
   if(old.length||target.length)Object.keys(titles).forEach(k=>hints.add(k));
   const keys=[...hints].filter(k=>available.has(k));
   for(let i=0;i<keys.length;i+=4)await Promise.all(keys.slice(i,i+4).map(async k=>{
@@ -530,10 +585,13 @@ const reviewBridge=(()=>{
    return cards.map((c,i)=>{
     const keys=audit&&!c.added?[...new Set(c.rows.map(row=>origin.get(row)))]:[];
     const badges=keys.map(key=>'<span data-policy-status="'+esc(key||'')+'"></span>').join('');
-    const title=(c.k?(titles[c.k]||c.k):c.path?'OSS · '+c.path:'自定义语句')+(guarded(c)?' · 禁止覆盖 · '+protections.get(c.path).region:'');
-    const info=c.rows.map(s=>(s.Effect==='Allow'?'允许 ':'拒绝 ')+[s.Action].flat().join('、')+' · '+[s.Resource].flat().join('、')+(s.Condition?' · '+JSON.stringify(s.Condition):'')).join('\n');
-    return '<article class="grant-tile '+(c.removed?'removed':c.added?'added':'')+'" data-key="'+esc(c.k||c.path||'custom')+'"><div class="between"><small>'+(c.removed?'待删除':c.added?'新增':badges||'已有')+'</small>'+(data.readOnly?'':'<button type="button" class="secondary" data-toggle="'+i+'">'+(c.removed?'恢复':'删除')+'</button>')+'</div><strong>'+esc(title)+'</strong>'+
-     '<small>'+esc(c.k&&titles[c.k]?c.k:c.rows.map(s=>(s.Effect==='Deny'?'拒绝 ':'')+[s.Action].flat().map(a=>({ 'oss:ListObjects':'列举文件','oss:GetObject':'下载','oss:PutObject':'上传','oss:DeleteObject':'删除' }[a]||a)).join('、')).join('、'))+'</small>'+'<details><summary>查看 '+c.rows.length+' 条授权</summary><small>'+esc(info)+'</small></details></article>';
+    return policyTile(c,{
+     description:catalog.find(p=>p.key===c.k)?.description,
+     tone:c.removed?'removed':c.added?'added':'',
+     status:c.removed?'待删除':c.added?'新增':badges||'已有',
+     guard:guarded(c)?'禁止覆盖 '+protections.get(c.path).region:'',
+     control:data.readOnly?'':'<button type="button" class="secondary" data-toggle="'+i+'">'+(c.removed?'恢复':'删除')+'</button>'
+    });
    }).join('')||(data.readOnly?'<p class="muted">该组尚未授予共享权限。</p>':'<p class="muted">从下方列表添加权限，或指定 OSS 桶和目录。</p>');
   }
   if(data.readOnly){
@@ -571,9 +629,9 @@ const reviewBridge=(()=>{
    '<button type="button" class="secondary" data-append>添加权限卡片</button></div>'+
    '<label data-region-row hidden>桶地域 ID<input data-region placeholder="例如 cn-hangzhou"></label>'+
    '<small>禁止覆盖按当前用户和目录生效，不兼容已开启或暂停版本控制的桶。撤销上传授权不会删除桶侧保护。其他来源的授权仍生效。</small></details>'+
-   '<div class="between"><h3>授权 JSON</h3><button type="button" class="secondary" data-pretty>格式化</button></div>'+
+   '<details class="policy-json"><summary>查看或编辑授权 JSON</summary><div class="between"><h3>授权 JSON</h3><button type="button" class="secondary" data-pretty>格式化</button></div>'+
    '<small>禁止覆盖通过桶侧规则单独执行，含此规则时请使用卡片调整权限。</small>'+
-   '<textarea aria-label="授权 JSON" data-document spellcheck="false" rows="12"></textarea><small role="status" data-count></small><p data-warning></p>';
+   '<textarea aria-label="授权 JSON" data-document spellcheck="false" rows="12"></textarea></details><small role="status" data-count></small><p data-warning></p>';
   box.after(panel);
   const area=panel.querySelector('[data-document]'),warning=panel.querySelector('[data-warning]'),button=f.querySelector('.primary');
   const allowEmpty=old.length>0||!!data.groupBase;
@@ -935,10 +993,6 @@ const reviewBridge=(()=>{
   const snapshot=()=>cardForm(f,editor,
    {catalog:[],available:[],...groupData,readOnly:true},
    {requestedDocument:groupDoc(source),requestedGuards:source?.approvedGuards},'policy');
-  if(!writable){
-   await snapshot();
-   if(!source?.approvedDocument)return;
-  }
   try{
    const data=await api('/api/ram/policies');
    Object.assign(data,groupData);data.groupHints=source?.policies||source?.requestedPolicies||[];data.readOnly=!writable;
@@ -1038,32 +1092,40 @@ const reviewBridge=(()=>{
  });
  const auditLabels={normal:'正常',binding:'绑定一致',extra:'额外授权',unknown:'未核实',missing:'授权异常 · 云端缺失',changed:'授权异常 · 正文不同'};
  const auditMark=code=>'<span class="audit-tone '+code+'">'+auditLabels[code]+'</span>';
+ // Only classify a custom policy when its actual statements match an approved template.
+ function policyHints(key){
+  const id=key.match(/^Custom\/safe-lab-json-(\d+)$/)?.[1];
+  const r=id?[...personalChanges,...state.grants,...state.programKeys].find(x=>String(x.id)===id):
+   [...state.sharedAk,...ossRequests].find(x=>x.cloudPolicy&&'Custom/'+x.cloudPolicy===key);
+  return [r?.policies,r?.review?.policies,r?.requestedPolicies,r?.requested,r?.before].filter(Array.isArray).flat();
+ }
+ async function prepareAuditCards(sources){
+  const policies=sources.flatMap(s=>s.policies).filter(p=>p.document);
+  if(!policies.length)return;
+  const keys=new Set(policies.flatMap(p=>p.key.startsWith('System/')?[]:policyHints(p.key)));
+  const catalog=await api('/api/ram/policies').catch(()=>null);
+  const names=new Map((catalog?.catalog||[]).map(p=>[p.key,p.description]));
+  const patterns=new Map();
+  await Promise.all([...keys].filter(k=>!k.startsWith('Custom/')&&(!catalog||names.has(k))).map(async k=>{
+   try{
+    const doc=await api('/api/ram/policy-document?key='+encodeURIComponent(k));
+    if(doc.Version==='1'&&Array.isArray(doc.Statement)&&doc.Statement.length)patterns.set(k,doc.Statement);
+   }catch{/* Leave unmatched statements visible without asserting a preset name. */}
+  }));
+  for(const p of policies){
+   const rows=values(p.document.Statement);
+   const templates=[...new Set(policyHints(p.key))].filter(k=>patterns.has(k)).map(k=>[k,patterns.get(k)]);
+   p.cards=p.key.startsWith('System/')&&rows.length?[{k:p.key.slice(7),rows}]:permissionGroups(rows,templates);
+   for(const card of p.cards)card.description=names.get(card.k);
+  }
+ }
  function auditTiles(p){
-  const esc=escapeHtml,doc=p.document;
-  const statements=doc?[doc.Statement].flat():[];
-  const prefix={ecs:'云服务器',oss:'对象存储',ram:'权限管理',accessanalyzer:'权限审计',vpc:'专有网络',sts:'临时访问',rds:'云数据库'};
-  const list=x=>[x].flat().map(v=>typeof v==='string'?v:JSON.stringify(v)).join('、');
-  const tile=(title,content,raw,deny=false)=>'<article class="grant-tile '+p.status+'" data-key="'+esc(p.key)+'">'+
-   '<div class="between">'+auditMark(p.status)+(deny?'<b class="audit-tone deny">拒绝</b>':'')+'</div><strong>'+esc(title)+'</strong>'+
-   '<small class="audit-preview">'+esc(content)+'</small>'+policySummary(raw,'查看完整规则')+'</article>';
-  if(!statements.length)return tile(p.key,p.status==='missing'?'仅平台有记录，未从此来源获得权限':doc?'空策略':'正文未核实，不能判断具体授权',p.raw||p.approved||doc);
-  return permissionGroups(statements).map(({rows,path})=>{
-   const [s]=rows;
-   if(rows.length===2){
-    const labels={'oss:ListObjects':'列举文件','oss:GetObject':'下载','oss:PutObject':'上传','oss:DeleteObject':'删除'};
-    const actions=rows.flatMap(row=>[row.Action].flat()).map(x=>labels[x]||x).join('、');
-    return tile('OSS · '+path,actions+(rows.some(row=>row.Condition)?' · 有条件':''),rows,s.Effect==='Deny');
-   }
-   if(!s||typeof s!=='object'||!['Allow','Deny'].includes(s.Effect)||(!s.Action&&!s.NotAction))
-    return tile('自定义规则','请查看策略原文',s||doc);
-   const actions=list(s.Action??s.NotAction),service=actions.split(':')[0];
-   const resources=list(s.Resource??s.NotResource??'未指定');
-   const operation={'oss:ListObjects':'列举文件','oss:GetObject':'下载文件','oss:PutObject':'上传文件','oss:DeleteObject':'删除文件'}[actions];
-   const title=(Object.hasOwn(prefix,service)?prefix[service]:service||p.key)+(operation?' · '+operation:'')+(s.Condition?' · 有条件':'');
-   const text=(s.Effect==='Allow'?'允许':'拒绝')+(s.NotAction?'以下操作以外的操作 ':' ')+actions+
-    '\n'+(s.NotResource?'排除资源 ':'资源 ')+resources;
-   return tile(title,text,s,s.Effect==='Deny');
-  }).join('');
+  const esc=escapeHtml;
+  if(!p.cards?.length){
+   const note=p.status==='missing'?'仅平台有记录，未从此来源获得权限':p.document?'空策略':'正文未核实，不能判断具体授权';
+   return '<article class="grant-tile '+p.status+'" data-key="'+esc(p.key)+'">'+auditMark(p.status)+'<strong>'+esc(p.key)+'</strong><small>'+note+'</small>'+policySummary(p.raw||p.approved||p.document,'查看原文')+'</article>';
+  }
+  return p.cards.map(c=>policyTile(c,{key:p.key,description:c.description,status:auditMark(p.status),tone:p.status})).join('');
  }
  function auditDifference(p){
   if(!['changed','missing','extra'].includes(p.status))return '';
@@ -1111,8 +1173,10 @@ const reviewBridge=(()=>{
   try{
    const data=await api('/api/ram/reconciliation?account='+encodeURIComponent(account));
    if(data.unconfigured){box.textContent='平台尚未配置此共享权限。';return}
+   const groupOnly=/^(group|sharedAk)-/.test(account);
+   await prepareAuditCards(groupOnly?data.sources.map(s=>({policies:s.policies.filter(p=>p.status==='extra')})):data.sources);
    box.redraw=()=>{
-    renderAudit(box,data,/^(group|sharedAk)-/.test(account));
+    renderAudit(box,data,groupOnly);
     box.querySelector('[data-recheck]').onclick=()=>auditPanel(box,account);
    };
    box.redraw();

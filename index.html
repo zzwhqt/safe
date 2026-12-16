@@ -280,7 +280,28 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .ram-audit .audit-title{margin:16px 0 8px}
 .ram-audit .audit-title small,.audit-head small{font-size:12px}
 .ram-audit .grant-tile{min-height:145px}
-.ram-audit .grant-tile .audit-preview{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.grant-grid .policy-tile{min-height:188px;gap:7px;align-items:stretch}
+.policy-tile>.between{min-height:32px}
+.policy-tile>strong,.policy-tile .policy-summary{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.4}
+.policy-tile>strong{font-size:16px;font-weight:650}
+.policy-tile .policy-summary{font-size:13px;color:var(--muted)}
+.policy-tile .rule-flags{display:flex;gap:6px;flex-wrap:wrap;color:inherit;font-size:12px}
+.rule-flags b{color:var(--danger)}
+.policy-tile .rule-open{margin-top:auto;width:100%;display:flex;min-height:40px;justify-content:space-between;align-items:center;border-top:1px solid var(--line);border-radius:0;background:transparent;color:var(--accent);font-size:14px;font-weight:600;padding:9px 2px 0}
+.rule-open::after{content:"";width:7px;height:7px;margin-right:4px;border-right:2px solid currentColor;border-top:2px solid currentColor;transform:rotate(45deg)}
+.rule-open:hover{text-decoration:underline}
+.rule-open:active{transform:translateY(1px)}
+.rule-open:focus-visible,.rule-breakdown+details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rule-breakdown{list-style:none;margin:0;padding:0}
+.rule-breakdown li{padding:16px 0;border-bottom:1px solid var(--line)}
+.rule-breakdown li:first-child{padding-top:4px}
+.rule-title{display:flex;align-items:center;gap:12px}
+.rule-breakdown dl{display:grid;gap:10px;margin:14px 0 2px}
+.rule-breakdown dl>div{display:grid;grid-template-columns:6em minmax(0,1fr);gap:12px;align-items:baseline}
+.rule-breakdown dt{font-size:14px;color:var(--muted)}
+.rule-breakdown dd{margin:0;overflow-wrap:anywhere;line-height:1.6}
+.rule-breakdown+details summary{padding:16px 0;color:var(--accent);cursor:pointer}
+@media(max-width:520px){.rule-breakdown dl>div{grid-template-columns:1fr;gap:3px}.policy-tile>strong{font-size:15px}}
 .ram-audit .grant-tile details{margin-top:auto}
 .ram-audit .grant-tile pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
 .audit-tone{font-size:13px;font-weight:600;color:#217447}

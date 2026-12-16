@@ -311,10 +311,16 @@ const reviewBridge=(()=>{
   return roleList().filter(r=>r.batch&&accountById(r.target)?.person===audience()&&!['已撤销','已驳回','已撤回'].includes(r.status))
    .map(r=>rightsCard('RAM','blue',r.project,r.batch+' · '+r.status,'data-role-info="'+r.id+'"','data-role-info="'+r.id+'"','查看角色'));
  }
+ function ownRole(r){
+  return ramTest&&state.role==='developer'&&r?.arn&&r.status==='已生效'&&
+   currentCards().some(c=>c.id===r.target&&c.account===r.username);
+ }
+ function sessionButton(r){
+  return r.batch&&ownRole(r)?'<button type="button" class="secondary" data-cloud-session="'+r.id+'">领取 15 分钟 STS 会话</button>':'';
+ }
  function deliveryRole(b){
   const r=roleBy(b.roleId);
-  const can=ramTest&&r?.arn&&r.status==='已生效'&&state.role==='developer'&&accountById(r.target)?.person===demoDeveloper().person;
-  return r?'<section class="row"><h3>交付工作台角色</h3>'+roleRows([r])+(can?'<button class="secondary" data-cloud-session="'+r.id+'">领取 15 分钟 STS 会话</button>':'')+'</section>':'';
+  return r?'<section class="row"><h3>交付工作台角色</h3>'+roleRows([r])+sessionButton(r)+'</section>':'';
  }
  document.addEventListener('click',e=>{
   const id=e.target.closest('[data-cloud-session]')?.dataset.cloudSession;
@@ -339,6 +345,27 @@ const reviewBridge=(()=>{
   };
  });
  function roleProof(){return '<label>复验工作台密码<input type="password" data-proof required autocomplete="current-password" maxlength="128"></label>'}
+ function roleCards(r){
+  const groups=permissionGroups(values(r.policy?.Statement));
+  if(!groups.length)return '<p class="muted">此记录未保存角色策略。</p>';
+  const headings={'ecs:DescribeInstances':roleOptions.view,'ecs:RunInstances':roleOptions.create,
+   'ecs:StartInstance':roleOptions.operate,'ecs:DeleteInstance':roleOptions.release,
+   'ecs:CreateImage':roleOptions.image,'ess:DescribeScalingGroups':'管理弹性伸缩组',
+   'ecs:DescribeRegions':'查询实例创建选项'};
+  // Delivery policies store GetObject before ListObjects for the same directory.
+  const cards=[];
+  for(const c of groups){
+   const last=cards.at(-1);
+   if(c.path&&last?.path===c.path&&last.rows.length===1&&
+      values(last.rows[0].Action).join()==='oss:GetObject'&&values(c.rows[0].Action).join()==='oss:ListObjects'&&
+      last.rows[0].Effect===c.rows[0].Effect)last.rows.push(...c.rows);
+   else cards.push(c);
+  }
+  return '<div class="grant-grid" data-role-cards>'+cards.map(c=>{
+   const action=values(c.rows[0]?.Action)[0];
+   return policyTile(c,{heading:Object.hasOwn(headings,action)?headings[action]:'',status:escapeHtml(r.status)});
+  }).join('')+'</div>';
+ }
  function roleDialog(g,r){
   const cto=state.role==='cto',pending=r?.status==='待审批',edit=!r||cto&&pending;
   const tag=r?.tag||'project-'+g.root;
@@ -349,16 +376,23 @@ const reviewBridge=(()=>{
   const target=r?'':'<label>指定项目成员<select name="target">'+g.ids.map(id=>'<option value="'+id+'">'+escapeHtml(roleMember({target:id}))+'</option>').join('')+'</select></label>';
   const info=r?facts([['成员账号',escapeHtml(roleMember(r))],['状态',statusText(r.status)],['角色名称',escapeHtml(r.role)],['审批人',escapeHtml(r.by||(pending?'待审批':'—'))],['有效期',r.until?timelineTimeFormat.format(r.until):r.batch?'至停传或完成':'至撤销'],['申请原因',escapeHtml(r.purpose||'交付审批自动配置')]])+
     (r.note?'<p>'+escapeHtml(r.note)+'</p>':'')+
-    (r.arn?'<p class="mono">'+escapeHtml(r.arn)+'</p>':''):'';
-  const rights=edit?Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join(''):'<p>'+r.permissions.map(key=>roleOptions[key]).join('、')+'</p>';
+    (r.batch?'<p>绑定批次　'+escapeHtml(r.batch)+'</p>':'')+
+    (r.arn?'<p class="mono">角色 ARN　'+escapeHtml(r.arn)+'</p>':''):'';
+  const fields=ownRole(r)&&state.teamDirectory.some(m=>m.id===r.target&&m.console)?ramLoginFields():null;
+  const login=r?'<section class="role-login"><h3>角色登录方式</h3><p class="muted">角色没有独立密码。使用个人 RAM 账号登录阿里云控制台后，从头像菜单切换到已生效的角色。</p>'+
+   (fields?credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small>':
+    ownRole(r)?'<p class="muted">平台没有此个人 RAM 账号的可查看密码。</p>':'')+sessionButton(r)+'</section>':'';
+  const rights=edit?'<h3>'+(r?'审批选择':'角色权限')+'</h3>'+Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join(''):'';
   openDialog(r?'项目角色详情':'创建项目角色','<h3>'+escapeHtml(r?.project||g.name)+'</h3>'+info+
    '<p class="muted">资源标签　<code>SafeProject = '+escapeHtml(tag)+'</code></p>'+
-   '<p class="muted">登录阿里云控制台后从头像菜单切换身份，按角色名称选择。创建实例时必须填写上述标签。角色不会自动标记已有资源。</p>'+
-   '<form class="rule" data-form="project-role">'+target+'<h3>角色权限</h3>'+rights+
-   (r?'<details class="branch"><summary>策略 JSON</summary><pre class="access-json">'+escapeHtml(JSON.stringify(r.policy,null,2))+'</pre></details>'+
-    '<details class="branch"><summary>操作记录</summary>'+r.history.map(h=>'<p>'+escapeHtml(h.at+' · '+h.actor+' · '+h.action+' · '+h.status)+'</p>').join('')+'</details>':
+   (r?login+'<section class="role-permissions"><h3>'+(pending?'申请的角色权限':'角色权限')+'</h3><small>来自本次角色策略记录。'+(r.permissions?.includes('create')?'创建实例时需填写上述标签，已有资源不会自动添加标签。':'')+'</small>'+roleCards(r)+'</section>':
+    '<p class="muted">成员用个人 RAM 登录后切换角色。创建实例时需填写上述标签。</p>')+
+   '<form class="rule" data-form="project-role">'+target+rights+
+   (r?(r.policy?'<details class="branch"><summary>策略 JSON</summary><pre class="access-json">'+escapeHtml(JSON.stringify(r.policy,null,2))+'</pre></details>':'')+
+    '<details class="branch"><summary>操作记录</summary>'+(r.history||[]).map(h=>'<p>'+escapeHtml(h.at+' · '+h.actor+' · '+h.action+' · '+h.status)+'</p>').join('')+'</details>':
    '<label>用途说明<textarea required maxlength="400" name="purpose"></textarea></label>'+dateTimeField('until','有效期至（可选，留空至撤销）'))+
-   (buttons&&cto?roleProof():'')+'<p class="form-result" role="alert"></p>'+buttons+'</form>',{wide:true});
+   (buttons&&cto?roleProof():'')+'<p class="form-result" role="alert"></p>'+buttons+'</form>',{wide:true,credentials:fields});
+  if(fields)dialogView.account=r.target;
   const f=dialog.querySelector('form');
   if(f.elements.until)f.elements.until.required=false;
   f.onsubmit=e=>{
@@ -520,6 +554,12 @@ const reviewBridge=(()=>{
  const titles={ASRSFullAccess:'混合云存储设备管理权限',AliyunRAMReadOnlyAccess:'权限管理只读权限',AliyunRAMFullAccess:'权限管理完全访问',AliyunOSSReadOnlyAccess:'对象存储只读权限',AliyunOSSFullAccess:'对象存储完全访问',AliyunECSReadOnlyAccess:'云服务器只读权限',AliyunECSFullAccess:'云服务器完全访问',AdministratorAccess:'管理员全部权限'};
  const services={asrs:'混合云存储设备',ecs:'云服务器',oss:'对象存储',ram:'权限管理',accessanalyzer:'权限审计',vpc:'专有网络',sts:'临时访问',rds:'云数据库'};
  const operations={'asrs:*':'管理混合云存储设备（全部操作）','ram:CreateServiceLinkedRole':'创建服务关联角色','ram:GenerateCredentialReport':'生成凭证报告','oss:ListObjects':'列举文件','oss:GetObject':'下载','oss:PutObject':'上传或覆盖','oss:DeleteObject':'删除','vpc:DescribeVpcs':'查看专有网络','vpc:DescribeVSwitches':'查看交换机','*':'所有操作'};
+ Object.assign(operations,{
+  'ecs:DescribeInstanceStatus':'查看实例状态','ecs:DescribeInstanceMonitorData':'查看实例监控',
+  'ecs:StartInstances':'批量启动','ecs:StopInstances':'批量停止','ecs:RebootInstances':'批量重启','ecs:DeleteInstances':'批量释放',
+  'ecs:DescribeRegions':'查询地域','ecs:DescribeZones':'查询可用区','ecs:DescribeInstanceTypes':'查询实例规格','ecs:DescribeAvailableResource':'查询可用资源',
+  'ess:DescribeScalingGroups':'查看伸缩组','ess:EnableScalingGroup':'启用伸缩组','ess:DisableScalingGroup':'停用伸缩组','ess:ModifyScalingGroup':'修改伸缩组'
+ });
  const values=v=>v==null?[]:[v].flat();
  const ecsOps={DescribeInstances:'查看实例',StartInstance:'启动',StopInstance:'停止',RebootInstance:'重启',DeleteInstance:'释放实例',RunInstances:'批量创建实例',CreateInstance:'创建实例',CreateImage:'制作镜像',DeleteImage:'删除镜像',AttachDisk:'挂载云盘',DetachDisk:'卸载云盘',ModifySecurityGroupAttribute:'修改安全组名称和描述'};
  const ecsTypes={
@@ -731,6 +771,8 @@ const reviewBridge=(()=>{
   const names={'ram:ServiceName':'服务名称','acs:SourceIp':'来源 IP','oss:Prefix':'目录前缀','acs:SecureTransport':'加密传输'};
   const operators={StringEquals:'等于',StringNotEquals:'不等于',StringLike:'匹配',StringNotLike:'不匹配',IpAddress:'属于',NotIpAddress:'不属于',Bool:'为'};
   return Object.entries(condition||{}).flatMap(([op,fields])=>Object.entries(fields||{}).map(([k,v])=>{
+   if(op==='DateLessThan'&&k==='acs:CurrentTime'&&typeof v==='string'&&Number.isFinite(Date.parse(v)))
+    return '有效期至 '+timelineTimeFormat.format(Date.parse(v))+'（北京时间）';
    const ecs=ecsCondition(k,op,v);if(ecs)return ecs;
    const label=Object.hasOwn(names,k)?names[k]:k;
    const relation=Object.hasOwn(operators,op)?operators[op]:op;
@@ -752,11 +794,11 @@ const reviewBridge=(()=>{
     '</dl></li>';
   }).join('')+'</ol>';
  }
- function policyTile(c,{key,description,status='',tone='',control='',guard=''}={}){
+ function policyTile(c,{key,description,heading,status='',tone='',control='',guard=''}={}){
   const esc=escapeHtml,rows=c.rows;
   const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
-  const title=c.resourceGroup?'资源组 · '+c.resourceGroup:c.aliases?'多项预设规则相同':c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
-   c.path?'OSS · '+c.path:(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限';
+  const title=heading|| (c.resourceGroup?'资源组 · '+c.resourceGroup:c.aliases?'多项预设规则相同':c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
+   c.path?'OSS · '+c.path:(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限');
   const labels=[...new Set(actions.map(actionName))];
   const summary=c.aliases?c.aliases.join('、'):c.k?(title===c.k?'权限策略':c.k):rows.some(s=>s?.NotAction)?'含排除操作，请查看规则':
    labels.some(x=>x.includes(':'))?actions.length+' 项操作':labels.join('、')||'查看规则原文';

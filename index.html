@@ -257,6 +257,11 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .team-menu button.secondary{padding:18px;text-align:left;font-size:16px;border-radius:16px}
 .grant-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 20px}
 .grant-grid .grant-tile{min-width:0}
+.role-login{display:grid;gap:8px;margin-block:18px;padding-block:16px;border-block:1px solid var(--line)}
+.role-login [data-cloud-session]{justify-self:start;margin-top:4px}
+.role-login h3,.role-login p{margin:0}
+.role-login small,.role-permissions small{color:var(--muted)}
+.role-permissions .grant-grid{margin-bottom:0}
 .grant-grid .member-tile select{width:100%;min-width:0;padding:8px;background:white;color:#202124}
 .member-tile .between:last-child{margin-top:auto;gap:5px;flex-wrap:wrap}
 .member-tile .between button{flex:1;width:auto}
@@ -1871,11 +1876,14 @@ function verifyDialogCredentials(form,record){
  dialog.querySelector('[data-credential-toggle]')?.focus({preventScroll:true});
 }
 
+function ramLoginFields(){
+ return {login:{label:'RAM 登录名',value:'',masked:'••••••'},password:{label:'平台下发的控制台密码',value:'',masked:'••••••••••'}};
+}
 function openAccessDetail(id){
  if(ramTest){
   const card=currentCards().find(c=>c.id===id);
   if(!card)return;
-  const fields=state.role==='developer'?{login:{label:'RAM 登录名',value:'',masked:'••••••'},password:{label:'平台下发的控制台密码',value:'',masked:'••••••••••'}}:null;
+  const fields=state.role==='developer'?ramLoginFields():null;
   openDialog(escapeHtml(card.account)+' · 权限详情','<section data-ram-detail></section>'+
    (fields?'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small>':''),{wide:true,credentials:fields});
   if(fields)dialogView.account=id;

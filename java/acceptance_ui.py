@@ -14,6 +14,70 @@ for line in Path("/var/lib/safe-public/本机登录.txt").read_text().splitlines
     name, role, username, password = line.split("  ")
     users[username] = (name, password)
 
+def check_role_cards(page,version):
+    """角色记录与凭据响应均为隔离样例，不扮演角色、不读取实际密码。"""
+    def credentials(route):
+        assert route.request.post_data_json=={'account':'ram-zhao-yu','proof':'test-only'}
+        route.fulfill(json={'version':version,'login':'sample@example.invalid','password':'mock-only'})
+    page.route('**/api/console-login',credentials)
+    page.route('**/api/delivery-session',lambda r:r.abort())
+    def show(role='developer',status='已生效',target='ram-zhao-yu',delivery=True):
+        page.evaluate("""({role,status,target,delivery})=>{
+          state.role=role;
+          const r={id:98766,target,status,username:accountById(target).name,project:'测试角色',
+            role:'role-example',arn:'acs:ram::123:role/role-example',tag:'example',permissions:['view'],history:[],
+            policy:{Version:'1',Statement:[
+              {Effect:'Allow',Action:['ecs:DescribeInstances','ecs:DescribeInstanceStatus','ecs:DescribeInstanceMonitorData'],
+                Resource:'*',Condition:{StringEquals:{'acs:ResourceTag/SafeProject':'example'},DateLessThan:{'acs:CurrentTime':'2030-01-01T00:00:00Z'}}},
+              {Effect:'Allow',Action:['oss:GetObject'],Resource:'acs:oss:*:*:demo/dir/*'},
+              {Effect:'Allow',Action:['oss:ListObjects'],Resource:'acs:oss:*:*:demo',Condition:{StringLike:{'oss:Prefix':'dir/*'}}}
+            ]}};
+          if(delivery)r.batch='test';
+          state.projectRoles.unshift(r);
+          const b=document.createElement('button');b.dataset.roleInfo=r.id;app.append(b);b.click();b.remove();
+          state.projectRoles.shift();
+        }""",dict(role=role,status=status,target=target,delivery=delivery))
+    try:
+        show()
+        cards=page.locator('[data-role-cards] .policy-tile')
+        assert cards.count()==2 and '查看实例和监控' in cards.first.inner_text()
+        assert 'OSS · demo/dir/' in cards.last.inner_text() and '2 条规则' in cards.last.inner_text()
+        assert 'acs:ResourceTag' not in page.locator('#dialog').inner_text()
+        assert '绑定批次' in page.locator('#dialog').inner_text()
+        assert not page.locator('#dialog details[open]').count()
+        assert page.locator('#dialog [data-cloud-session]').count()==1
+        page.locator('#dialog [data-cloud-session]').click()
+        assert page.locator('#role-sts input[type=password]').count()==1
+        page.locator('[data-action=return-dialog]').click()
+        eye=page.locator('#dialog [data-credential-toggle]')
+        password=page.locator('#dialog [data-credential-value=password]')
+        assert '••' in password.inner_text()
+        eye.click()
+        page.locator('#dialog [name=password]').fill('test-only')
+        page.locator('#dialog form .primary').click()
+        page.get_by_text('mock-only',exact=True).wait_for()
+        cards.first.locator('[data-rule-view]').click()
+        details=page.locator('.rule-breakdown').inner_text()
+        assert '查看实例状态' in details and 'SafeProject = example' in details and '2030-01-01 08:00:00' in details
+        page.locator('[data-action=return-dialog]').click()
+        assert '••' in password.inner_text()
+        page.keyboard.press('Escape')
+        show(delivery=False)
+        assert eye.count()==1 and not page.locator('#dialog [data-cloud-session]').count()
+        page.keyboard.press('Escape')
+        for args in [dict(role='cto',status='待审批',delivery=False),dict(role='cto'),dict(status='已撤销'),dict(target='ram-lin-xiao')]:
+            show(**args)
+            assert cards.count()==2 and eye.count()==0 and not page.locator('#dialog [data-cloud-session]').count()
+            if args.get('status')=='待审批':
+                assert page.locator('#dialog input[name=right]:checked').input_value()=='view'
+                assert page.locator('#dialog button[value=reject]').count()==1
+            page.keyboard.press('Escape')
+        print('Role cards + masked personal RAM + eligibility PASS',flush=True)
+    finally:
+        page.unroute('**/api/console-login')
+        page.unroute('**/api/delivery-session')
+        page.evaluate("()=>{state.role='developer'}")
+
 def check_policy_diff(page):
     """故意挂起对账，模拟审批和手写策略，绝不提交。"""
     key='Custom/safe-lab-json-98765'
@@ -448,6 +512,7 @@ with sync_playwright() as playwright:
                     lib=page.request.get(origin+'/api/ram/system-policy-map').json()
                     check_library(page,lib)
                     check_manual_rules(page,lib)
+                    check_role_cards(page,result.value.json()['version'])
                     check_policy_diff(page)
                     check_ecs(page)
                     check_group_cards(page)

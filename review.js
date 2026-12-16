@@ -408,7 +408,7 @@ const reviewBridge=(()=>{
   };
  }
 
- // Align unchanged lines first, then compare characters within paired changed lines.
+ // Align unchanged JSON tokens first, then compare characters in changed values.
  function compareParts(left,right,changed,same){
   const a=Array.from(left),b=Array.from(right);
   let i=0,j=0,m=a.length,n=b.length;
@@ -438,16 +438,37 @@ const reviewBridge=(()=>{
   }
   return out.concat(a.slice(m).map(same));
  }
- function policyDiff(box,prior,doc){
-  // Keep empty Statement brackets aligned with non-empty arrays.
-  const lines=d=>JSON.stringify(JSON.parse(statementKey(d)),null,2).replace(/^  "Statement": \[\]/m,'  "Statement": [\n  ]').split('\n');
+ // Reorder only the comparison baseline. Never serialize a sorted copy of the draft for display.
+ function alignKeys(old,draft){
+  if(!old||!draft||typeof old!=='object'||typeof draft!=='object')return old;
+  if(Array.isArray(old)){
+   if(!Array.isArray(draft))return old;
+   const matches=new Map(draft.map(row=>[statementKey(row),row]));
+   return old.map((row,i)=>matches.get(statementKey(row))??alignKeys(row,draft[i]));
+  }
+  const keys=new Set([...Object.keys(draft),...Object.keys(old)]);
+  return Object.fromEntries([...keys].filter(k=>Object.hasOwn(old,k)).map(k=>[k,alignKeys(old[k],draft[k])]));
+ }
+ function policyDiff(box,prior,doc,raw){
+  if(!doc||statementKey(prior)===statementKey(doc)){box.replaceChildren();return}
+  const source=raw??JSON.stringify(doc,null,2);
+  const tokens=s=>[...s.matchAll(/(\s*)("(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:"]+)/g)];
+  const before=tokens(JSON.stringify(alignKeys(prior,doc),null,2)),after=tokens(source);
+  const valuesOf=list=>list.map(t=>t[2]);
   const mark=(tag,s)=>s?'<'+tag+'>'+escapeHtml(s)+'</'+tag+'>':'';
   const chars=(a,b)=>[mark('del',a.join(''))+mark('ins',b.join(''))];
-  const edits=(a,b)=>Array.from({length:Math.max(a.length,b.length)},(_,i)=>
-   compareParts(a[i]||'',b[i]||'',chars,escapeHtml).join(''));
-  if(!doc||statementKey(prior)===statementKey(doc)){box.replaceChildren();return}
-  const diff=compareParts(lines(prior),lines(doc),edits,escapeHtml).join('\n');
-  box.innerHTML='<pre tabindex="0" aria-label="授权 JSON">'+diff+'</pre>';
+  // Keep every space and newline with its token, including line breaks removed from the draft.
+  let i=0,j=0;
+  const same=()=>{i++;return escapeHtml(after[j++][0])};
+  const edits=(a,b)=>{
+   const removed=before.slice(i,i+a.length),added=after.slice(j,j+b.length);
+   i+=a.length;j+=b.length;
+   if(a.length===1&&b.length===1)return [added[0][1]+compareParts(a[0],b[0],chars,escapeHtml).join('')];
+   const rawText=tokens=>tokens.map(t=>t[0]).join('');
+   return [mark('del',rawText(removed))+mark('ins',rawText(added))];
+  };
+  const diff=compareParts(valuesOf(before),valuesOf(after),edits,same).join('')+source.match(/\s*$/)[0];
+  box.innerHTML='<pre tabindex="0" aria-label="授权 JSON"><span>'+diff+'</span></pre>';
  }
 
  function policySummary(doc,title){
@@ -953,7 +974,7 @@ const reviewBridge=(()=>{
    const bound=audit?.bindings;
    const verified=bound&&audit.keys.size===bound.size&&[...bound.values()].every(p=>p.status==='missing'||p.document);
    const baseline=verified?[...audit.keys].flatMap(k=>values(bound.get(k).document?.Statement)):old;
-   policyDiff(diff,{Version:'1',Statement:baseline},d);
+   policyDiff(diff,{Version:'1',Statement:baseline},d,area.value);
    displayJson();
   }
   if(audit)audit.refreshDiff=validate;

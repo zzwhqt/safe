@@ -42,12 +42,19 @@ def check_policy_diff(page):
         editor=page.locator('#ram-change .policy-json')
         diff=editor.locator('[data-policy-diff]')
         area=editor.locator('[data-document]')
+        def preview_draft():
+            return diff.locator('pre').evaluate("""p=>{
+                const copy=p.cloneNode(true);
+                copy.querySelectorAll('del').forEach(el=>el.remove());
+                return copy.textContent;
+            }""")
         assert not diff.is_visible() and 'JSON 变更对比' not in page.locator('#ram-change').inner_text()
         editor.locator('summary').click()
         diff.wait_for()
         assert not area.is_visible()
         assert diff.locator('pre del').all_text_contents()==['aa']
         assert diff.locator('pre ins').all_text_contents()==['bc']
+        assert preview_draft()==area.input_value()
         editor.locator('[data-edit-json]').click()
         assert not diff.is_visible() and json.loads(area.input_value())==doc('aabc')
         editor.locator('[data-pretty]').click()
@@ -55,6 +62,7 @@ def check_policy_diff(page):
         page.locator('#ram-change .grant-tile.added [data-toggle]').click()
         assert not diff.locator('pre ins').count()
         assert 'aaaa' in ''.join(diff.locator('pre del').all_text_contents())
+        assert preview_draft()==area.input_value()
         page.locator('#ram-change .grant-tile.removed [data-toggle]').click()
         assert not diff.is_visible()
         assert area.is_visible()
@@ -63,12 +71,42 @@ def check_policy_diff(page):
         assert diff.locator('pre ins').all_text_contents()==['bc']
         area.fill(json.dumps(old,sort_keys=True))
         assert not diff.is_visible()
-        area.fill(json.dumps(doc('<em>新</em>')))
-        area.blur()
-        assert not diff.locator('em').count() and '新' in diff.inner_text()
-        editor.locator('[data-edit-json]').click()
+        for escaped in (False,True):
+            raw=json.dumps(doc('<em>新</em>'),ensure_ascii=escaped)
+            area.fill(raw)
+            area.blur()
+            assert not diff.locator('em').count()
+            assert preview_draft()==area.input_value()==raw
+            editor.locator('[data-edit-json]').click()
         area.fill('{')
         assert not diff.is_visible() and page.locator('#ram-change .primary').is_disabled()
+        page.keyboard.press('Escape')
+        # Reproduce a ten-statement application with differently ordered cloud keys.
+        actions=['ecs:Describe*','ecs:List*','ecs:Query*',['vpc:DescribeVpcs','vpc:DescribeVSwitches'],
+                 ['oss:Get*','oss:List*'],['ram:Get*','ram:List*','ram:GenerateCredentialReport'],
+                 ['accessanalyzer:Get*','accessanalyzer:List*'],
+                 ['ecs:DescribeInstances','ecs:StartInstance','ecs:StopInstance','ecs:RebootInstance','ecs:DeleteInstance'],
+                 'asrs:*','ram:CreateServiceLinkedRole']
+        rows=[dict(Action=a,Effect='Allow',Resource='*') for a in actions]
+        rows[7].update(Resource=['acs:ecs:cn-beijing:123:instance/*'],Condition={'StringEquals':{'acs:ResourceTag/test':'1'}})
+        rows[9]['Condition']={'StringEquals':{'ram:ServiceName':'hcs-hgw.aliyuncs.com'}}
+        old=json.loads(json.dumps(dict(Version='1',Statement=rows[:8]),sort_keys=True))
+        src['policies'][0]['document']=old
+        page.evaluate("""r=>{reviewBridge.ramChange(accountById('ram-zhao-yu'),r)}""",
+                      dict(id=98767,actor='测试',reason='顺序测试',before=[key],requestedDocument=dict(Version='1',Statement=rows)))
+        area.wait_for(state='attached')
+        held.pop().fulfill(json=data)
+        spinner.wait_for(state='detached')
+        editor.locator('summary').click()
+        original=preview_draft()
+        assert original==area.input_value() and not diff.locator('del').count()
+        assert 'asrs:*' in ''.join(diff.locator('ins').all_text_contents())
+        editor.locator('[data-edit-json]').click()
+        assert area.input_value()==original and len(json.loads(original)['Statement'])==10
+        custom=json.dumps(json.loads(original),indent=4,sort_keys=True)
+        area.fill(custom)
+        area.blur()
+        assert preview_draft()==custom and not diff.locator('del').count()
         page.keyboard.press('Escape')
         page.evaluate("""()=>{
             state.role='developer';
@@ -97,7 +135,7 @@ def check_policy_diff(page):
             const btn=document.createElement('button');
             btn.dataset.programReview='900002'; app.append(btn); btn.click();btn.remove();
             state.programKeys.splice(0,2);
-        }""",[old,doc('aabc')])
+        }""",[doc('aaaa'),doc('aabc')])
         assert page.locator('[data-program-detail] details pre ins').all_text_contents()==['bc']
         assert page.locator('[data-program-detail] pre').count()==1
         page.keyboard.press('Escape')

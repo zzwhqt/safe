@@ -249,6 +249,10 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .review-changes p{margin:8px 0;white-space:pre-wrap}
 .review-changes input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--accent)}
 .review-changes summary{cursor:pointer;color:var(--accent)}
+.inherited-grants{border-top:1px solid var(--line);padding-top:18px;margin:18px 0 24px}
+.inherited-grants h4{font-size:15px;margin:16px 0 6px;overflow-wrap:anywhere}
+.inherited-grants .grant-tile{background:var(--wash);border:1px solid var(--line)}
+.team-menu>button:last-child:nth-child(odd){grid-column:1/-1}
 .team-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .team-menu button.secondary{padding:18px;text-align:left;font-size:16px;border-radius:16px}
 .rule .team-person{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
@@ -1343,9 +1347,9 @@ function membershipDetail(r){
  };
 }
 function ossHistory(){
- const rows=myRequests();
+ const rows=[...myRequests(),...(state.sharedAk||[])].sort((a,b)=>b.id-a.id);
  return '<section class="panel section-space"><div class="head"><h2>组与权限申请</h2><small>共 '+rows.length+' 条</small></div>'+
- (rows.map(r=>'<button class="oss-record" data-oss-id="'+r.id+'"><span><strong>'+escapeHtml(r.name)+'</strong><small>'+ (r.membership?'成员变更':(r.personal?'个人':'项目')+(r.root===r.id?'申请':'变更'))+' · '+escapeHtml(r.owner)+' · '+r.ids.length+' 人 · '+r.created+'</small></span>'+chip(r.status,r.status==='已批准'?'good':r.status==='已驳回'?'bad':'warn')+'<span>›</span></button>').join('')||'<p class="muted">暂无申请。新建权限项目后，CTO 可审核成员共享的 OSS 规则。</p>')+'</section>';
+ (rows.map(r=>'<button class="oss-record" data-oss-id="'+r.id+'"><span><strong>'+escapeHtml(r.name)+'</strong><small>'+ (r.teamOp==='sharedAk'?'共享 AK 权限':r.membership?'成员变更':(r.personal?'个人':'项目')+(r.root===r.id?'申请':'变更'))+' · '+escapeHtml(r.owner)+' · '+r.ids.length+' 人 · '+r.created+'</small></span>'+chip(r.status,r.status==='已批准'?'good':r.status==='已驳回'?'bad':'warn')+'<span>›</span></button>').join('')||'<p class="muted">暂无申请。新建权限项目后，CTO 可审核成员共享的 OSS 规则。</p>')+'</section>';
 }
 function projectPermissionEvents(project){
  const events=[];
@@ -1355,13 +1359,18 @@ function projectPermissionEvents(project){
   const a=describe(before),b=describe(after);
   return [...b.filter(x=>!a.includes(x)).map(x=>'新增：'+x),...a.filter(x=>!b.includes(x)).map(x=>'移除：'+x)].join('；')||'规则未变化';
  }
- for(const r of ossRequests.filter(x=>x.root===project.root).reverse()){
+ for(const r of [...ossRequests,...(state.sharedAk||[])].filter(x=>x.root===project.root).reverse()){
   const prior=ossRequests.find(x=>x.id===r.previous);
   const push=(decision,label,note)=>{
    const time=decision?r.at:r.created;
    events.push({label,note,actorLabel:r.direct?'操作人':decision?'审批人':'申请人',actor:decision?(r.direct?r.by:r.reviewer||r.by):r.owner,title:r.name,subject:r.name,
     at:Date.parse(time.replace(' ','T')+'+08:00'),sequence:(decision?r.decisionOrder:r.submitOrder)??events.length,source:'演示记录'});
   };
+  if(r.teamOp==='sharedAk'){
+   push(false,'申请共享 AK 权限',r.purpose);
+   if(r.by)push(true,(r.status==='已批准'?'批准':'驳回')+'共享 AK 权限',r.note||'已处理');
+   continue;
+  }
   if(r.direct){
    push(true,'直接编辑共享权限',changes(prior.final,r.final)+'；原因：'+r.purpose);
    continue;
@@ -1397,7 +1406,7 @@ function openPermissionProject(id){
   (javaMode?reviewBridge.groupRoles(r):'')+timelineMarkup('操作时间线',projectPermissionEvents(r))+policyJSON(r.final)+'</div>',{wide:true});
 }
 function ossOpen(id){
- const r=myRequests().find(x=>x.id===id);
+ const r=myRequests().find(x=>x.id===id)||state.sharedAk?.find(x=>x.id===id);
  if(!r)return;
  if(ramTest&&r.teamOp)return reviewBridge.teamRecord(r);
  if(r.membership)return membershipDetail(r);

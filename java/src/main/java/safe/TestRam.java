@@ -478,10 +478,21 @@ class TestRam {
         try{
             if(row.has("approvedGuards")&&(!family.equals("program")||"approve".equals(row.path("operation").asText())))
                 OssGuard.preflight(this,row);
-            if(family.equals("program"))ProgramKeys.execute(this,ledger,row);
+            if(family.equals("program")){
+                ProgramKeys.execute(this,ledger,row);
+                if(row.path("root").asInt()==0&&!row.has("targetKey")&&!row.path("operation").asText().equals("delete"))
+                    SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
+            }
+            else if(family.equals(SharedKeys.FAMILY))SharedKeys.reconcile(ledger,this,row,strings(row.get("ids")),true);
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("session"))prepare(ledger,row);
-            else if(family.equals("oss"))syncOss(ledger,row);
+            else if(family.equals("oss")){
+                syncOss(ledger,row);
+                if(ledger.live()&&row.path("membership").asBoolean()){
+                    var grant=SharedKeys.active(ledger).get(row.get("root").asInt());
+                    if(grant!=null)SharedKeys.reconcile(ledger,this,grant,strings(row.get("ids")),false);
+                }
+            }
             else account(ledger,family,row);
             row.put("cloudOperator",operator).put("cloudAt",Instant.now().toString()).set("receipts",json.valueToTree(receipts));
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(

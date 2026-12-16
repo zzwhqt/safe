@@ -155,6 +155,8 @@ public class Ledger {
             }
             result.put("oss",timeline.stream().filter(r->cto||visible.contains(r.path("root").asInt())||
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
+            if(live())result.put("sharedAk",list(SharedKeys.FAMILY).stream()
+                .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
             for(String family:List.of("personal","grants"))
                 result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).map(r->{
                     r.remove("targetUid");return r;
@@ -502,6 +504,7 @@ public class Ledger {
         }
         int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
+            case "sharedAk","sharedAkReview"->SharedKeys.FAMILY;
             case "oss","roster","ossReview","team"->"oss";
             case "personal","personalReview"->"personal";
             case "account","accountReview"->"grants";
@@ -522,6 +525,7 @@ public class Ledger {
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
             switch(family){
+                case SharedKeys.FAMILY->SharedKeys.request(this,person,data,row);
                 case "oss"->{
                     if(action.equals("team"))Teams.submit(this,person,data,row);
                     else{
@@ -570,6 +574,13 @@ public class Ledger {
             }
         }
         if(live()&&family.equals("oss"))Teams.sync(this,row);
+        if(live()&&"已批准".equals(row.path("status").asText())){
+            if(family.equals(SharedKeys.FAMILY))SharedKeys.record(this,row,true);
+            if(family.equals("oss")&&row.path("membership").asBoolean()){
+                var grant=SharedKeys.active(this).get(row.get("root").asInt());
+                if(grant!=null)SharedKeys.record(this,grant,false);
+            }
+        }
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                 actor,action,row.get("id").asText(),Instant.now().toString(),row.toString());
         return workspace(p);
@@ -678,6 +689,7 @@ public class Ledger {
         r.put("status",approve?"已批准":"已驳回").put("at",time()).put("by",CTO).put("reviewer",CTO)
                 .put("note",note).put("decisionOrder",version()+1);
         switch(family){
+            case SharedKeys.FAMILY->{if(approve)SharedKeys.approve(this,r,d);}
             case "oss"->{
                 if(!approve)return;
                 if(r.has("previous")){

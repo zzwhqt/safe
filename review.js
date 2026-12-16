@@ -74,7 +74,7 @@ const reviewBridge=(()=>{
     Object.assign(b,{name:s.name,owner:name,customer:s.customer});
     b.manifest=makeManifest(b,b.revision);
     if(b.authorization){
-     Object.assign(b.authorization,{manifestId:b.manifest.id,source:b.readSource,target:b.target,scopes:deliveryWriteScopes(b.target),readScopes:deliveryReadScopes(b.readSource)});
+     Object.assign(b.authorization,{manifestId:b.manifest.id,source:b.readSource,target:b.target,scopes:deliveryWriteScopes(b.target),readScopes:deliveryReadScopes(b.readSource,b.ossAccess)});
      recordApprovalEvidence(b);recordBatchTraffic(b,Math.round(b.gb*1e9));
     }
     projects.push(b);project.batches.push(b.batch);
@@ -88,10 +88,15 @@ const reviewBridge=(()=>{
   let project=op==='delete-project'?record.projectId:op==='complete-project'?record.id:op==='new-delivery'?record.project:b?.projectId;
   const {password,exceptionPassword,...fields}=record;
   const data={...fields,op,project,batch:op==='new-delivery'?undefined:b?.batch,manifest:record.sourceVersion||record.manifest};
+  if(op==='delivery-approval'&&b.ossAccess===deliveryOssMode)data.ossAccess=deliveryOssMode;
   const proof=password||exceptionPassword;
   const liveRole=ramTest&&(op==='delivery-approval'||roleBy(b?.roleId)?.arn&&
     (op==='ak-extension-review'&&record.decision==='approve'||['stop-delivery','completion'].includes(op)));
-  if(liveRole&&!confirm('本次操作会同步创建、更新或撤销阿里云测试账号中的交付角色。确认继续？'))return;
+  if(liveRole){
+   const notice=op==='delivery-approval'&&b.ossAccess===deliveryOssMode?
+    '目录内可上传或覆盖，且可查看所填桶内所有进行中的分片上传任务。\n':'';
+   if(!confirm(notice+'本次操作会同步创建、更新或撤销阿里云测试账号中的交付角色。确认继续？'))return;
+  }
   if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
   busy=true;
   const source=dialogView;
@@ -357,13 +362,15 @@ const reviewBridge=(()=>{
   for(const c of groups){
    const last=cards.at(-1);
    if(c.path&&last?.path===c.path&&last.rows.length===1&&
-      values(last.rows[0].Action).join()==='oss:GetObject'&&values(c.rows[0].Action).join()==='oss:ListObjects'&&
+      values(last.rows[0].Action).includes('oss:GetObject')&&values(c.rows[0].Action).join()==='oss:ListObjects'&&
       last.rows[0].Effect===c.rows[0].Effect)last.rows.push(...c.rows);
    else cards.push(c);
   }
   return '<div class="grant-grid" data-role-cards>'+cards.map(c=>{
    const action=values(c.rows[0]?.Action)[0];
-   return policyTile(c,{heading:Object.hasOwn(headings,action)?headings[action]:'',status:escapeHtml(r.status)});
+   const heading=action==='oss:ListMultipartUploads'?'整桶任务列表 / '+c.path?.split('/')[0]:
+    Object.hasOwn(headings,action)?headings[action]:'';
+   return policyTile(c,{heading,status:escapeHtml(r.status)});
   }).join('')+'</div>';
  }
  function roleInfo(r){
@@ -418,7 +425,9 @@ const reviewBridge=(()=>{
   if(g||r)roleDialog(g,r);
  });
  function approvalRole(b){
-  return '<section class="rule"><h3>自动创建交付角色</h3><p>'+escapeHtml(b.sender)+' · SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+'</p><p>'+Object.values(roleOptions).join('、')+'</p><small>测试号会实际配置 RAM 角色及 OSS 目录读取权限。没有绑定账号或未连接时保留为待下发。传输人可在角色生效后领取 STS，公网流向不受限制。</small></section>'+
+  const oss=b.ossAccess===deliveryOssMode?'<p>OSS 目录权限　'+deliveryOssRights+'</p>'+deliveryOssNotice(b):
+   '<p>旧版申请仅开通 OSS 目录列举和下载。</p>';
+  return '<section class="rule"><h3>自动创建交付角色</h3><p>'+escapeHtml(b.sender)+' · SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+'</p><p>'+Object.values(roleOptions).join('、')+'</p>'+oss+'<small>角色生效后传输负责人可领取 STS 临时凭证。客户目标只做记录，未限制公网出口。</small></section>'+
    (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
  }
 
@@ -561,6 +570,7 @@ const reviewBridge=(()=>{
  const services={asrs:'混合云存储设备',ecs:'云服务器',oss:'对象存储',ram:'权限管理',accessanalyzer:'权限审计',vpc:'专有网络',sts:'临时访问',rds:'云数据库'};
  const operations={'asrs:*':'管理混合云存储设备（全部操作）','ram:CreateServiceLinkedRole':'创建服务关联角色','ram:GenerateCredentialReport':'生成凭证报告','oss:ListObjects':'列举文件','oss:GetObject':'下载','oss:PutObject':'上传或覆盖','oss:DeleteObject':'删除','vpc:DescribeVpcs':'查看专有网络','vpc:DescribeVSwitches':'查看交换机','*':'所有操作'};
  Object.assign(operations,{
+  'oss:ListParts':'查看已上传分片','oss:AbortMultipartUpload':'中止分片上传','oss:ListMultipartUploads':'列举全桶进行中的分片上传任务',
   'ecs:DescribeInstanceStatus':'查看实例状态','ecs:DescribeInstanceMonitorData':'查看实例监控',
   'ecs:StartInstances':'批量启动','ecs:StopInstances':'批量停止','ecs:RebootInstances':'批量重启','ecs:DeleteInstances':'批量释放',
   'ecs:DescribeRegions':'查询地域','ecs:DescribeZones':'查询可用区','ecs:DescribeInstanceTypes':'查询实例规格','ecs:DescribeAvailableResource':'查询可用资源',

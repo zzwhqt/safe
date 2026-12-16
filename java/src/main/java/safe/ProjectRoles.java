@@ -10,6 +10,7 @@ import static safe.TestRam.require;
 /** Project console identities are separate from the program user and STS download tickets. */
 final class ProjectRoles {
     static final String FAMILY="projectRole";
+    static final String TRANSFER="directory-transfer-v1";
     static final List<String> TEMPLATE=List.of("view","create","operate","release","image","scale");
     static final Map<String,List<String>> RIGHTS=Map.of(
         "view",List.of("ecs:DescribeInstances","ecs:DescribeInstanceStatus","ecs:DescribeInstanceMonitorData"),
@@ -41,14 +42,22 @@ final class ProjectRoles {
         if(options.contains("create"))statement(doc,List.of("ecs:DescribeRegions","ecs:DescribeZones",
             "ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource"),"*",until);
         if(r.hasNonNull("readSource")){
+            // Older approvals retain their read-only scope on retry and renewal.
+            boolean transfer=TRANSFER.equals(r.path("ossAccess").asText());
+            Set<String> buckets=new LinkedHashSet<>();
             for(String prefix:r.get("readSource").asText().split("\\R")){
-                if(!prefix.startsWith("oss://"))continue;
+                check(prefix.startsWith("oss://"));
                 String[] parts=prefix.substring(6).split("/",2);
+                check(parts.length==2&&!parts[1].isBlank()&&parts[1].endsWith("/"));
                 String arn="acs:oss:*:*:"+parts[0];
-                statement(doc,List.of("oss:GetObject"),arn+"/"+parts[1]+"*",until);
+                var actions=transfer?List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"):List.of("oss:GetObject");
+                statement(doc,actions,arn+"/"+parts[1]+"*",until);
                 statement(doc,List.of("oss:ListObjects"),arn,until).withObject("/Condition")
                     .putObject("StringLike").put("oss:Prefix",parts[1]+"*");
+                if(transfer)buckets.add(arn);
             }
+            for(String bucket:buckets)statement(doc,List.of("oss:ListMultipartUploads"),bucket,until);
+            PolicyDraft.validate(doc,false);
         }
         return doc;
     }
@@ -256,6 +265,7 @@ final class ProjectRoles {
             var r=fresh(b.get("title").asText(),target,"delivery-"+key.toLowerCase(Locale.ROOT),actor);
             r.put("batch",key).put("by",LOGIN.get(actor)).put("until",b.at("/authorization/expiresAt").asLong());
             r.put("readSource",b.path("readSource").asText());
+            if(b.has("ossAccess"))r.set("ossAccess",b.get("ossAccess"));
             r.set("permissions",l.mapper.valueToTree(TEMPLATE));
             activate(r);save(r,actor,"交付审批自动创建");
             b.put("roleId",r.get("id").asInt());

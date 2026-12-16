@@ -14,6 +14,44 @@ for line in Path("/var/lib/safe-public/本机登录.txt").read_text().splitlines
     name, role, username, password = line.split("  ")
     users[username] = (name, password)
 
+def check_delivery_scope(page):
+    """只模拟申请和审批页面，所有写请求均在浏览器内截断。"""
+    scope='oss://source/raw/\noss://source/output/\noss://deliver/batch/'
+    calls=[]
+    def block(route):
+        calls.append(route.request.post_data_json['data'])
+        route.fulfill(status=409,json={'message':'已拦截审批'})
+    page.route('**/api/workspace/commands',block)
+    try:
+        page.evaluate("()=>openDialog('交付申请','<form>'+deliveryScopeFields()+'</form>')")
+        page.locator('[name=readSource]').fill(scope)
+        assert not page.locator('#dialog input[type=checkbox]').count()
+        assert '上传及分片上传管理' in page.locator('#dialog').inner_text()
+        page.keyboard.press('Escape')
+        page.evaluate("""source=>{
+          window.previousBatchIndex=state.project;
+          const b={projectId:'test',batch:'demo-001',sender:'王熠明',readSource:source,ossAccess:deliveryOssMode,
+            title:'交付权限验收',plannedAt:'2028-01-01T10:00',due:'2028-01-02T10:00',
+            total:2,max:2,target:'oss://customer/target/',manifest:{id:'demo',version:1,total:2,hours:1,bytes:2000000000}};
+          state.project=projects.push(b)-1;
+          openDeliveryApproval(b);
+        }""",scope)
+        alert=page.locator('#dialog .delivery-oss-notice')
+        assert alert.locator('li').all_text_contents()==['source','deliver']
+        assert '其他项目' in alert.inner_text() and '覆盖' in alert.inner_text()
+        page.locator('#dialog [name=password]').fill('test-only')
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#dialog .decision-approved-text').click()
+        page.get_by_text('已拦截审批',exact=True).wait_for()
+        assert calls[0]['ossAccess']=='directory-transfer-v1'
+        page.keyboard.press('Escape')
+        page.evaluate("()=>{const b=projects.pop();state.project=window.previousBatchIndex;delete b.ossAccess;openDeliveryApproval(b)}")
+        assert not alert.count() and '仅开通 OSS 目录列举和下载' in page.locator('#dialog').inner_text()
+        page.keyboard.press('Escape')
+        print('Delivery folders, approval warning and legacy scope PASS',flush=True)
+    finally:
+        page.unroute('**/api/workspace/commands',block)
+
 def check_role_cards(page,version):
     """角色记录与凭据响应均为隔离样例，不扮演角色、不读取实际密码。"""
     def credentials(route):
@@ -32,7 +70,11 @@ def check_role_cards(page,version):
               {Effect:'Allow',Action:['oss:GetObject'],Resource:'acs:oss:*:*:demo/dir/*'},
               {Effect:'Allow',Action:['oss:ListObjects'],Resource:'acs:oss:*:*:demo',Condition:{StringLike:{'oss:Prefix':'dir/*'}}}
             ]}};
-          if(delivery)r.batch='test';
+          if(delivery){
+            r.batch='test';
+            r.policy.Statement[1].Action.push('oss:PutObject','oss:ListParts','oss:AbortMultipartUpload');
+            r.policy.Statement.push({Effect:'Allow',Action:['oss:ListMultipartUploads'],Resource:'acs:oss:*:*:demo'});
+          }
           state.projectRoles.unshift(r);
           const b=document.createElement('button');b.dataset.roleInfo=r.id;app.append(b);b.click();b.remove();
           state.projectRoles.shift();
@@ -40,8 +82,9 @@ def check_role_cards(page,version):
     try:
         show()
         cards=page.locator('[data-role-cards] .policy-tile')
-        assert cards.count()==2 and '查看实例和监控' in cards.first.inner_text()
-        assert 'OSS · demo/dir/' in cards.last.inner_text() and '2 条规则' in cards.last.inner_text()
+        assert cards.count()==3 and '查看实例和监控' in cards.first.inner_text()
+        assert 'OSS · demo/dir/' in cards.nth(1).inner_text() and '2 条规则' in cards.nth(1).inner_text()
+        assert '中止分片上传' in cards.nth(1).inner_text() and '整桶任务列表 / demo' in cards.last.inner_text()
         assert 'acs:ResourceTag' not in page.locator('#dialog').inner_text()
         assert '绑定批次' in page.locator('#dialog').inner_text()
         assert page.locator('.role-info dt').all_text_contents()==['成员账号','状态','角色名','主账号 UID','审批人','有效期','申请原因','绑定批次']
@@ -67,12 +110,13 @@ def check_role_cards(page,version):
         assert '••' in password.inner_text()
         page.keyboard.press('Escape')
         show(delivery=False)
+        assert cards.count()==2 and '上传' not in cards.last.inner_text()
         assert page.locator('.role-info dd').last.inner_text()=='—'
         assert eye.count()==1 and not page.locator('#dialog [data-cloud-session]').count()
         page.keyboard.press('Escape')
         for args in [dict(role='cto',status='待审批',delivery=False),dict(role='cto'),dict(status='已撤销'),dict(target='ram-lin-xiao')]:
             show(**args)
-            assert cards.count()==2 and eye.count()==0 and not page.locator('#dialog [data-cloud-session]').count()
+            assert cards.count()==(3 if args.get('delivery',True) else 2) and eye.count()==0 and not page.locator('#dialog [data-cloud-session]').count()
             if args.get('status')=='待审批':
                 assert page.locator('#dialog input[name=right]:checked').input_value()=='view'
                 assert page.locator('#dialog button[value=reject]').count()==1
@@ -518,6 +562,7 @@ with sync_playwright() as playwright:
                     check_library(page,lib)
                     check_manual_rules(page,lib)
                     check_role_cards(page,result.value.json()['version'])
+                    check_delivery_scope(page)
                     check_policy_diff(page)
                     check_ecs(page)
                     check_group_cards(page)

@@ -164,14 +164,21 @@ class WorkflowTest {
            {"op":"new-delivery","project":"%s","title":"第一批","manifest":"SHARED-SAMPLE-02@v1","sender":"赵佳俊","plannedAt":"2027-02-01T14:00","due":"2027-02-02T14:00","target":"oss://customer/output/","readSource":"oss://source/test/"}
            """.formatted(id);
         send("zhou",1,"flow",create,"",key(),403);
+        for(String bad:java.util.List.of("oss://source/","oss://source/*/","oss://source/a//b/","cos://source-12/a/"))
+            send(sender,1,"flow",create.replace("oss://source/test/",bad),"",key(),422);
         send(sender,1,"flow",create,"",key(),200);
         String common="{\"project\":\""+id+"\",\"batch\":\"REQ-2\",\"op\":\"";
-        String approve=common+"delivery-approval\",\"hours\":\"4\"}";
+        String stale=common+"delivery-approval\",\"hours\":\"4\"}";
+        send("ceo",2,"flow",stale,"",key(),409);
+        String approve=common+"delivery-approval\",\"hours\":\"4\",\"ossAccess\":\"directory-transfer-v1\"}";
         send(sender,2,"flow",approve,"",key(),403);
         send("ceo",2,"flow",approve,"",key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
              .andExpect(jsonPath("$.projectRoles[0].tag").value("delivery-req-2"))
              .andExpect(jsonPath("$.projectRoles[0].target").value("ram-lin-xiao"))
+             .andExpect(jsonPath("$.projectRoles[0].ossAccess").value("directory-transfer-v1"))
+             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[7].Action[1]").value("oss:PutObject"))
+             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[9].Action[0]").value("oss:ListMultipartUploads"))
              .andExpect(jsonPath("$.projectRoles[0].policy.Statement[1].Condition.StringEquals['acs:RequestTag/SafeProject']").value("delivery-req-2"));
         send(owner,4,"flow",common+"delete-project\"}","",key(),409);
         send(sender,4,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
@@ -191,6 +198,36 @@ class WorkflowTest {
                 .andExpect(jsonPath("$.projects[0].deliveries[0].completion.metrics.sentBytes").value(5000000000L))
                 .andExpect(jsonPath("$.projects[0].deliveries[0].status").value("已完成"))
                 .andExpect(jsonPath("$.projects[0].completion.label").value("确认项目完成"));
+    }
+    @Test void transferDirectoriesStayScopedAcrossRenewals(){
+        var r=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+            .put("tag","delivery-example").put("readSource","oss://source/raw/\noss://source/result/\noss://another/videos/")
+            .put("until",1800000000000L);
+        r.putArray("permissions").add("view");
+        for(long until:new long[]{1800000000000L,1810000000000L}){
+            var legacy=ProjectRoles.policy(r.put("until",until)).toString();
+            assertTrue(legacy.contains("oss:GetObject")&&legacy.contains("oss:ListObjects"));
+            assertFalse(legacy.contains("PutObject")||legacy.contains("Multipart")||legacy.contains("ListParts"));
+        }
+        r.put("ossAccess",ProjectRoles.TRANSFER);
+        var rows=ProjectRoles.policy(r).withArray("Statement");
+        assertEquals(9,rows.size());
+        for(int i=0;i<3;i++){
+            var object=rows.get(1+i*2);var list=rows.get(2+i*2);
+            String bucket=i==2?"another":"source",path=java.util.List.of("raw/*","result/*","videos/*").get(i);
+            assertEquals("acs:oss:*:*:"+bucket+"/"+path,object.path("Resource").asText());
+            assertEquals(java.util.List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"),Ledger.strings(object.get("Action")));
+            assertEquals("acs:oss:*:*:"+bucket,list.get("Resource").asText());
+            assertEquals(java.util.List.of("oss:ListObjects"),Ledger.strings(list.get("Action")));
+            assertEquals(path,list.at("/Condition/StringLike/oss:Prefix").asText());
+        }
+        for(int i=7;i<9;i++){
+            assertEquals(java.util.List.of("oss:ListMultipartUploads"),Ledger.strings(rows.get(i).get("Action")));
+            assertEquals("acs:oss:*:*:"+(i==7?"source":"another"),rows.get(i).path("Resource").asText());
+            assertFalse(rows.get(i).path("Condition").has("StringLike"));
+        }
+        for(var row:rows)assertEquals(java.time.Instant.ofEpochMilli(1810000000000L).toString(),row.at("/Condition/DateLessThan/acs:CurrentTime").asText());
+        assertFalse(ProjectRoles.policy(r.put("until",0)).toString().contains("DateLessThan"));
     }
     @Test void projectRoleReview() throws Exception {
         String request="""

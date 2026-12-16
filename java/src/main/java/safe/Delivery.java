@@ -74,6 +74,7 @@ final class Delivery {
         for(String address:text(d,key,4096).split("\\R")){
             address=address.strip();
             if(address.isEmpty())continue;
+            if(read)check(!address.contains("${")&&address.indexOf("//",6)<0);
             check(address.matches("(oss|cos)://[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/[^\\s*?%#\\\\<>]+"));
             String[] parts=address.substring(6).split("/");
             check(parts.length>1&&(!address.startsWith("cos:")||!read&&parts[0].matches(".+-[0-9]+")));
@@ -95,6 +96,7 @@ final class Delivery {
         b.putObject("sourceManifest").put("id",id).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
             .put("name",sample?"验收样本包":"正式交付包").put("bytes",bytes).put("hours",sample?60:old?960:1000).put("total",total);
         b.put("revision",b.path("revision").asInt()+1).put("target",scope("target",false)).put("readSource",scope("readSource",true))
+            .put("ossAccess",ProjectRoles.TRANSFER)
             .put("total",total).put("sent",0).put("gb",0).put("failed",0).put("max",bytes/1e9).put("declared",bytes/1e9).put("status","待审批");
         b.remove(List.of("authorization","receipt","stage","rejectionReason"));
         return exception;
@@ -154,6 +156,8 @@ final class Delivery {
                 }
                 case "delivery-approval" -> {
                     allow(ceo);current(pending);
+                    if(!b.path("ossAccess").equals(d.path("ossAccess")))
+                        throw new Problem(409,"OSS 授权范围已更新，请刷新后重新核对目录和整桶分片任务列表。");
                     String mode=text(d,"hours",12);check(Set.of("completion","cycle","1","2","4","8","12").contains(mode));
                     long until=switch(mode){case "completion"->0;case "cycle"->stamp(b.get("due").asText());default->now+Long.parseLong(mode)*3600000;};
                     check(until==0||until>now);

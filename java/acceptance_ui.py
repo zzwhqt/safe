@@ -44,6 +44,10 @@ def check_role_cards(page,version):
         assert 'OSS · demo/dir/' in cards.last.inner_text() and '2 条规则' in cards.last.inner_text()
         assert 'acs:ResourceTag' not in page.locator('#dialog').inner_text()
         assert '绑定批次' in page.locator('#dialog').inner_text()
+        assert page.locator('.role-info dt').all_text_contents()==['成员账号','状态','角色名','主账号 UID','审批人','有效期','申请原因','绑定批次']
+        assert page.locator('.role-info dd').all_text_contents()[2:4]==['role-example','123']
+        assert 'acs:ram::' not in page.locator('#dialog').inner_text()
+        assert page.locator('.role-login h3').inner_text()=='所属 RAM 账号'
         assert not page.locator('#dialog details[open]').count()
         assert page.locator('#dialog [data-cloud-session]').count()==1
         page.locator('#dialog [data-cloud-session]').click()
@@ -63,6 +67,7 @@ def check_role_cards(page,version):
         assert '••' in password.inner_text()
         page.keyboard.press('Escape')
         show(delivery=False)
+        assert page.locator('.role-info dd').last.inner_text()=='—'
         assert eye.count()==1 and not page.locator('#dialog [data-cloud-session]').count()
         page.keyboard.press('Escape')
         for args in [dict(role='cto',status='待审批',delivery=False),dict(role='cto'),dict(status='已撤销'),dict(target='ram-lin-xiao')]:

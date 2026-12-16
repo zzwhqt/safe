@@ -10,6 +10,50 @@ class RamAuditTest {
     final ObjectMapper json=new ObjectMapper();
     final ObjectNode doc=json.createObjectNode().put("Version","1");
     boolean failList;
+    @Test void roleAuditReadsDefaultVersionsAndDetectsChangedScope()throws Exception{
+        var record=json.createObjectNode().put("username","safe-lab-member").put("uid","m1").put("role","safe-example")
+            .put("arn","acs:ram::123:role/safe-example").put("tag","example").put("batch","test");
+        record.putArray("permissions").add("view");
+        var policy=ProjectRoles.policy(record);
+        record.set("policy",policy.deepCopy());
+        var ram=new TestRam(json,false,".",0,false){
+            JsonNode call(Op op,String...args){
+                var result=json.createObjectNode();
+                switch(op){
+                    case ListPoliciesForRole,ListPoliciesForUser -> result.putObject("Policies").putArray("Policy").addObject()
+                        .put("PolicyType","Custom").put("PolicyName",op==Op.ListPoliciesForRole?"safe-example-access":"safe-example-switch");
+                    case GetPolicy -> result.putObject("Policy").put("DefaultVersion","v3");
+                    case GetPolicyVersion -> {
+                        assertEquals("v3",args[5]);
+                        var sw=json.createObjectNode().put("Version","1");
+                        ProjectRoles.statement(sw,List.of("sts:AssumeRole"),record.path("arn").asText(),0);
+                        result.putObject("PolicyVersion").set("PolicyDocument",args[3].endsWith("-access")?policy:sw);
+                    }
+                    case GetUser -> result.putObject("User").put("UserId","m1");
+                    case GetRole -> result.putObject("Role").put("Arn",record.get("arn").asText())
+                        .put("AssumeRolePolicyDocument",ProjectRoles.principals("acs:ram::123","safe-lab-member",operatorArn,true).toString());
+                    default -> fail("非只读操作 "+op);
+                }
+                return result;
+            }
+        };
+        ram.operatorArn="acs:ram::123:user/ceshi";
+        var roles=new ProjectRoles(new Ledger(null,json,null,null,ram));
+        var first=roles.audit(record);
+        for(String field:List.of("roleBinding","accessMatches","userMatches","trustMatches","switchBound","switchMatches"))
+            assertTrue(first.path(field).asBoolean(),field);
+        ((ObjectNode)policy.at("/Statement/0")).remove("Condition");
+        record.remove("batch");
+        var changed=roles.audit(record);
+        assertEquals(BooleanNode.FALSE,changed.get("accessMatches"));
+        assertEquals(BooleanNode.FALSE,changed.get("trustMatches"));
+        record.put("uid","another-user");
+        assertEquals(BooleanNode.FALSE,roles.audit(record).get("userMatches"));
+        record.remove("uid");
+        var partial=roles.audit(record);
+        assertFalse(partial.has("userMatches"));
+        assertTrue(partial.has("userError"));
+    }
     RamAudit audit() throws Exception{
         doc.putArray("Statement").addObject().put("Effect","Allow").put("Action","oss:GetObject").put("Resource","*");
         var ram=new TestRam(json,false,".",0,false){

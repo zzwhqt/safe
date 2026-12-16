@@ -58,6 +58,52 @@ final class ProjectRoles {
             .putObject("Principal").putArray("RAM").add(arn);
         return doc;
     }
+    static ObjectNode principals(String base,String name,String operatorArn,boolean delivery){
+        var doc=trust(base+":user/"+name);
+        if(delivery)((ArrayNode)doc.at("/Statement/0/Principal/RAM")).add(operatorArn);
+        return doc;
+    }
+    // Read only the recorded role and the switch permission on its assigned RAM user.
+    ObjectNode audit(ObjectNode r){
+        var ram=l.test;
+        String name=r.path("username").asText(),role=r.path("role").asText();
+        String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
+        String arn=base+":role/"+role;
+        require(role.startsWith("safe-")&&name.startsWith("safe-lab-")&&arn.equals(r.path("arn").asText()),"角色与测试账号不符");
+        var report=l.mapper.createObjectNode().put("role",role).put("user",name).put("account",base.split(":")[3]);
+        var bindings=ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy");
+        String access="Custom/"+role+"-access",switcher="Custom/"+role+"-switch";
+        report.put("roleBinding",bindings.equals(Set.of(access))).put("bindingCount",bindings.size());
+        var reader=new RamAudit(l);
+        var live=reader.version(access);
+        require(live.has("document")&&r.hasNonNull("policy"),"角色策略正文未取得");
+        report.put("version",live.path("version").asText()).put("rules",live.at("/document/Statement").size())
+            .put("accessMatches",RamAudit.equivalent(r.get("policy"),live.get("document")));
+        var assume=l.mapper.createObjectNode().put("Version","1");
+        statement(assume,List.of("sts:AssumeRole"),arn,r.path("until").asLong());
+        var sw=reader.version(switcher);
+        if(sw.has("document"))report.put("switchMatches",RamAudit.equivalent(assume,sw.get("document")));
+        try{
+            report.put("switchBound",ram.direct(name).contains(switcher));
+            String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
+            require(!uid.isBlank()&&!r.path("uid").asText().isBlank(),"成员身份编号未取得");
+            report.put("userMatches",uid.equals(r.path("uid").asText()));
+        }catch(Problem e){report.put("userError",e.getMessage());}
+        try{
+            var info=ram.call(GetRole,"RoleName",role).path("Role");
+            require(arn.equals(info.path("Arn").asText()),"角色 ARN 不一致");
+            var trust=info.path("AssumeRolePolicyDocument");
+            if(trust.isTextual()){
+                String body=trust.asText().strip();
+                if(body.startsWith("%"))body=java.net.URLDecoder.decode(body,java.nio.charset.StandardCharsets.UTF_8);
+                trust=l.mapper.readTree(body);
+            }
+            require(trust!=null&&trust.has("Statement"),"信任策略未取得");
+            report.put("trustMatches",RamAudit.equivalent(principals(base,name,ram.operatorArn,r.has("batch")),trust));
+        }catch(Problem e){report.put("trustError",e.getMessage());}
+        catch(java.io.IOException|IllegalArgumentException e){report.put("trustError","信任策略无法解析");}
+        return report;
+    }
     static void sync(TestRam ram,Ledger l,ObjectNode r){
         String target=r.get("target").asText();
         String name=ram.checkUser(l,target);
@@ -82,8 +128,7 @@ final class ProjectRoles {
             require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access)),"角色权限回读失败");
             return;
         }
-        var principals=trust(base+":user/"+name);
-        if(r.has("batch"))((com.fasterxml.jackson.databind.node.ArrayNode)principals.at("/Statement/0/Principal/RAM")).add(ram.operatorArn);
+        var principals=principals(base,name,ram.operatorArn,r.has("batch"));
         ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",principals.toString());
         ram.write(CreatePolicy,"PolicyName",access,"PolicyDocument",policy(r).toString());
         ram.write(CreatePolicy,"PolicyName",switcher,"PolicyDocument",assume.toString());

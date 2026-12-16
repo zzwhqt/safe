@@ -22,7 +22,7 @@ class TestRam {
         ListPolicies,GetPolicy,GetPolicyVersion,
         CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
-        ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,
+        ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
@@ -250,7 +250,6 @@ class TestRam {
         }
         require(db.queryForObject("select count(*) from test_targets where lower(name)='ceshi'",Integer.class)==0,
                 "控制用户不能用作成员");
-        ConsoleLogin.start(this,db);
         if(!sqlite)return;
         db.execute("create table if not exists session_roles(policy text primary key,role text unique)");
         db.execute("create table if not exists session_tickets(id text primary key,actor text,grant_id integer,uid text,deadline integer,used integer)");

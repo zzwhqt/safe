@@ -86,7 +86,7 @@ public class Ledger {
         return input;
     }
     void bootstrap(){
-        if(test.enabled){test.initialize(db);return;}
+        if(test.enabled){test.initialize(db);ConsoleLogin.start(this);return;}
         if(db.queryForObject("select count(*) from java_requests",Integer.class)==0){
             String seed="""
              {"id":1,"root":1,"personal":false,"name":"训练视频处理","purpose":"示例项目 · 共享训练视频读取",

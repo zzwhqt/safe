@@ -257,6 +257,8 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .team-menu button.secondary{padding:18px;text-align:left;font-size:16px;border-radius:16px}
 .grant-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 20px}
 .grant-grid .grant-tile{min-width:0}
+.role-info .facts>div:nth-last-child(-n+2){grid-column:1/-1}
+.role-info .facts>div:nth-child(3) dd,.role-info .facts>div:nth-child(4) dd{user-select:all;font-variant-numeric:tabular-nums}
 .role-login{display:grid;gap:8px;margin-block:18px;padding-block:16px;border-block:1px solid var(--line)}
 .role-login [data-cloud-session]{justify-self:start;margin-top:4px}
 .role-login h3,.role-login p{margin:0}

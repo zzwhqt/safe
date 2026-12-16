@@ -316,7 +316,7 @@ const reviewBridge=(()=>{
    currentCards().some(c=>c.id===r.target&&c.account===r.username);
  }
  function sessionButton(r){
-  return r.batch&&ownRole(r)?'<button type="button" class="secondary" data-cloud-session="'+r.id+'">领取 15 分钟 STS 会话</button>':'';
+  return r.batch&&ownRole(r)?'<button type="button" class="secondary" data-cloud-session="'+r.id+'">领取临时凭证（STS，15 分钟）</button>':'';
  }
  function deliveryRole(b){
   const r=roleBy(b.roleId);
@@ -366,30 +366,36 @@ const reviewBridge=(()=>{
    return policyTile(c,{heading:Object.hasOwn(headings,action)?headings[action]:'',status:escapeHtml(r.status)});
   }).join('')+'</div>';
  }
+ function roleInfo(r){
+  const arn=/^acs:ram::([0-9]+):role\/(.+)$/.exec(r.arn||'');
+  const uid=arn&&arn[2]===r.role?arn[1]:'—';
+  return '<section class="role-info">'+facts([
+   ['成员账号',escapeHtml(roleMember(r))],['状态',statusText(r.status)],
+   ['角色名',escapeHtml(r.role)],['主账号 UID',uid],
+   ['审批人',escapeHtml(r.by||(r.status==='待审批'?'待审批':'—'))],
+   ['有效期',r.until?timelineTimeFormat.format(r.until):r.batch?'至停传或完成':'至撤销'],
+   ['申请原因',escapeHtml(r.purpose||(r.batch?'交付审批自动配置':'—'))],
+   ['绑定批次',escapeHtml(r.batch||'—')]
+  ])+'</section>';
+ }
  function roleDialog(g,r){
   const cto=state.role==='cto',pending=r?.status==='待审批',edit=!r||cto&&pending;
-  const tag=r?.tag||'project-'+g.root;
   const action=!r?'request':pending?'approve':['待连接','待绑定账号'].includes(r.status)?'retry':'revoke';
   const buttons=!r?'<button class="primary">'+(cto?'创建并下发':'提交给 CTO')+'</button>':!cto||['已撤销','已驳回','已撤回'].includes(r.status)?'':
     pending?'<label>驳回原因<textarea name="note" maxlength="400"></textarea></label><div class="actions"><button class="primary" value="approve">批准并创建</button><button class="secondary oss-reject" value="reject">驳回</button></div>':
     '<div class="actions">'+(action==='retry'?'<button class="primary" value="retry">重新下发</button>':'')+'<button class="secondary oss-reject" value="revoke">撤销角色授权</button></div>';
   const target=r?'':'<label>指定项目成员<select name="target">'+g.ids.map(id=>'<option value="'+id+'">'+escapeHtml(roleMember({target:id}))+'</option>').join('')+'</select></label>';
-  const info=r?facts([['成员账号',escapeHtml(roleMember(r))],['状态',statusText(r.status)],['角色名称',escapeHtml(r.role)],['审批人',escapeHtml(r.by||(pending?'待审批':'—'))],['有效期',r.until?timelineTimeFormat.format(r.until):r.batch?'至停传或完成':'至撤销'],['申请原因',escapeHtml(r.purpose||'交付审批自动配置')]])+
-    (r.note?'<p>'+escapeHtml(r.note)+'</p>':'')+
-    (r.batch?'<p>绑定批次　'+escapeHtml(r.batch)+'</p>':'')+
-    (r.arn?'<p class="mono">角色 ARN　'+escapeHtml(r.arn)+'</p>':''):'';
   const fields=ownRole(r)&&state.teamDirectory.some(m=>m.id===r.target&&m.console)?ramLoginFields():null;
-  const login=r?'<section class="role-login"><h3>角色登录方式</h3><p class="muted">角色没有独立密码。使用个人 RAM 账号登录阿里云控制台后，从头像菜单切换到已生效的角色。</p>'+
+  const login=r?'<section class="role-login"><h3>所属 RAM 账号</h3>'+
    (fields?credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small>':
-    ownRole(r)?'<p class="muted">平台没有此个人 RAM 账号的可查看密码。</p>':'')+sessionButton(r)+'</section>':'';
+    '<p>'+escapeHtml(r.username||'未绑定')+'</p>'+(ownRole(r)?'<small>平台没有此个人 RAM 账号的可查看密码。</small>':''))+sessionButton(r)+'</section>':'';
   const rights=edit?'<h3>'+(r?'审批选择':'角色权限')+'</h3>'+Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join(''):'';
-  openDialog(r?'项目角色详情':'创建项目角色','<h3>'+escapeHtml(r?.project||g.name)+'</h3>'+info+
-   '<p class="muted">资源标签　<code>SafeProject = '+escapeHtml(tag)+'</code></p>'+
-   (r?login+'<section class="role-permissions"><h3>'+(pending?'申请的角色权限':'角色权限')+'</h3><small>来自本次角色策略记录。'+(r.permissions?.includes('create')?'创建实例时需填写上述标签，已有资源不会自动添加标签。':'')+'</small>'+roleCards(r)+'</section>':
-    '<p class="muted">成员用个人 RAM 登录后切换角色。创建实例时需填写上述标签。</p>')+
+  openDialog(r?'项目角色详情':'创建项目角色',
+   (r?roleInfo(r)+login+'<section class="role-permissions"><h3>'+(pending?'申请的角色权限':'角色权限')+'</h3>'+roleCards(r)+'</section>':
+    '<h3>'+escapeHtml(g.name)+'</h3><p class="muted">资源标签　<code>SafeProject = project-'+escapeHtml(g.root)+'</code></p><p class="muted">成员用个人 RAM 登录后切换角色。创建实例时需填写上述标签。</p>')+
    '<form class="rule" data-form="project-role">'+target+rights+
    (r?(r.policy?'<details class="branch"><summary>策略 JSON</summary><pre class="access-json">'+escapeHtml(JSON.stringify(r.policy,null,2))+'</pre></details>':'')+
-    '<details class="branch"><summary>操作记录</summary>'+(r.history||[]).map(h=>'<p>'+escapeHtml(h.at+' · '+h.actor+' · '+h.action+' · '+h.status)+'</p>').join('')+'</details>':
+    '<details class="branch"><summary>操作记录</summary>'+(r.history||[]).map(h=>'<p>'+escapeHtml(h.at+' · '+h.actor+' · '+h.action+' · '+h.status)+'</p>').join('')+(r.note?'<p>处理意见　'+escapeHtml(r.note)+'</p>':'')+'</details>':
    '<label>用途说明<textarea required maxlength="400" name="purpose"></textarea></label>'+dateTimeField('until','有效期至（可选，留空至撤销）'))+
    (buttons&&cto?roleProof():'')+'<p class="form-result" role="alert"></p>'+buttons+'</form>',{wide:true,credentials:fields});
   if(fields)dialogView.account=r.target;

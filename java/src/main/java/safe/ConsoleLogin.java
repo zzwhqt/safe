@@ -60,7 +60,9 @@ final class ConsoleLogin {
         db.update("update console_logins set active=1 where uid=?",uid);
         return "控制台登录已开通";
     }
-    static void start(TestRam ram,JdbcTemplate db){
+    static void start(Ledger ledger){
+        var ram=ledger.test;
+        var db=ledger.db;
         if(!ram.home.equals(Path.of("/var/lib/safe-live")))
             db.execute("create table if not exists console_logins(uid text primary key,login text,nonce blob,secret blob,active integer)");
         if(!Boolean.getBoolean("safe.operatorSocket"))return;
@@ -90,6 +92,23 @@ final class ConsoleLogin {
                                     ram.direct(name);
                                 }
                                 out.println("测试云身份与已绑定 RAM 用户回读成功");
+                            }else if("verify-roles".equals(command)){
+                                ram.verifyOperator();
+                                var roles=new ProjectRoles(ledger);
+                                // Public role views omit the bound RAM user ID needed for this comparison.
+                                var rows=ledger.list(ProjectRoles.FAMILY);
+                                out.println("项目角色记录 "+rows.size());
+                                for(var r:rows){
+                                    String status=r.path("status").asText();
+                                    if("已生效".equals(status)&&ProjectRoles.expired(r))status="已到期";
+                                    String label="#"+r.path("id").asInt()+" "+status+" ";
+                                    if(!Set.of("已生效","已到期").contains(status)){
+                                        out.println(label+"跳过");
+                                        continue;
+                                    }
+                                    try{out.println(label+roles.audit(r));}
+                                    catch(Ledger.Problem e){out.println(label+"未核实 "+e.getMessage());}
+                                }
                             }else if("enable-login".equals(command)){
                                 String id=in.readLine(),name=in.readLine();
                                 ram.verifyOperator();

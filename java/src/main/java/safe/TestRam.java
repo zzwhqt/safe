@@ -285,8 +285,8 @@ class TestRam {
         String target=personal?users.get(ids.getFirst()):group(row);
         String kind=personal?"UserName":"GroupName";
         String previous=before==null?"":before.path("cloudPolicy").asText();
-        String next=membership?previous:row.get("final").isEmpty()?"":policy(row);
-        ObjectNode doc=document(row.get("final"));
+        var doc=row.has("approvedDocument")?row.get("approvedDocument"):document(row.get("final"));
+        String next=membership?previous:doc.path("Statement").isEmpty()?"":policy(row);
         if(!personal){
             if(before==null)write(Op.CreateGroup,"GroupName",target);
             require(names(Op.ListUsersForGroup,kind,target,"Users","User").equals(new HashSet<>(oldIds.stream().map(users::get).toList())),
@@ -296,6 +296,8 @@ class TestRam {
         var expected=names(query,kind,target,"Policies","Policy");
         if(!personal)require(expected.equals(previous.isEmpty()?Set.of():Set.of("Custom/"+previous)),"项目策略已变动");
         if(!previous.isEmpty())require(expected.contains("Custom/"+previous),"原策略不存在");
+        if(!personal&&row.has("approvedGuards"))for(String id:ids)
+            if(!membership||!oldIds.contains(id))OssGuard.apply(this,users.get(id),row);
         if(!membership){
             if(!next.isEmpty())write(Op.CreatePolicy,"PolicyName",next,"PolicyDocument",doc.toString());
             if(!previous.isEmpty()){

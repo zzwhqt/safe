@@ -155,7 +155,7 @@ final class ProjectRoles {
             int root=d.path("root").asInt();
             var project=l.latest(root);
             int owner=l.find("oss",root).get("creator").asInt();
-            allow(!project.path("personal").asBoolean()&&(cto||owner==PEOPLE.indexOf(actor)));
+            allow(!project.path("personal").asBoolean()&&(cto||Teams.owners(l,project).contains(TestRam.IDS.get(PEOPLE.indexOf(actor)))));
             String target=text(d,"target",64);
             check(strings(project.get("ids")).contains(target));
             for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&live(a))

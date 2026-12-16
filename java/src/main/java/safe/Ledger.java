@@ -165,6 +165,17 @@ public class Ledger {
         result.put("projects",projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
                 strings(x.path("spec").path("memberIds")).contains(id)).toList());
         if(live()&&(cto||person>=0)){
+            result.put("eligible",Teams.eligible(this));
+            var groups=new LinkedHashMap<Integer,ObjectNode>();
+            for(var g:list("oss"))if(!g.path("personal").asBoolean()&&"已批准".equals(g.path("status").asText())){
+                int root=g.get("root").asInt();
+                groups.putIfAbsent(root,mapper.createObjectNode().put("root",root).put("base",g.get("id").asInt()).put("name",g.get("name").asText()));
+            }
+            for(var x:list("oss"))if("待审批".equals(x.path("status").asText())){
+                var entry=groups.get(x.path("root").asInt());
+                if(entry!=null)entry.put("pending",true);
+            }
+            result.put("groupDirectory",groups.values());
             result.put("programKeys",ProgramKeys.visible(this,id));
             result.put("programMode",true);
         }
@@ -488,7 +499,7 @@ public class Ledger {
         }
         int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
-            case "oss","roster","ossReview"->"oss";
+            case "oss","roster","ossReview","team"->"oss";
             case "personal","personalReview"->"personal";
             case "account","accountReview"->"grants";
             case "project"->"project";
@@ -508,7 +519,14 @@ public class Ledger {
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
             switch(family){
-                case "oss"->submitOss(actor,data,row,action.equals("roster"));
+                case "oss"->{
+                    if(action.equals("team"))Teams.submit(this,person,data,row);
+                    else{
+                        if(live())allow(data.path("personal").asBoolean());
+                        submitOss(actor,data,row,action.equals("roster"));
+                    }
+                    if(live()&&!row.path("personal").asBoolean())Teams.checkEntry(this,row);
+                }
                 case "personal"->submitPersonal(actor,data,row);
                 case "grants"->{
                     allow(person>=0);fields(data,"operation content requestedPolicies document guards");
@@ -548,6 +566,7 @@ public class Ledger {
                     row.get("approvedDocument").toString(),next);
             }
         }
+        if(live()&&family.equals("oss"))Teams.sync(this,row);
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                 actor,action,row.get("id").asText(),Instant.now().toString(),row.toString());
         return workspace(p);
@@ -659,10 +678,15 @@ public class Ledger {
             case "oss"->{
                 if(!approve)return;
                 if(r.has("previous"))current(latest(r.get("root").asInt()).get("id").equals(r.get("previous")));
+                if(live()&&!r.path("personal").asBoolean())Teams.checkEntry(this,r);
                 if(r.path("membership").asBoolean()){
                     new ProjectRoles(this).guard(r.get("root").asInt(),strings(r.get("ids")),null);
                     check(!d.has("rules"));
                     r.set("final",r.get("rules"));
+                }else if(r.has("teamOp")){
+                    PolicyDraft.save(d,r,true,true);
+                    test.validateConsole(strings(d.path("policies")));
+                    r.set("approvedDocument",d.get("document"));r.set("policies",d.get("policies"));r.putArray("final");
                 }else r.set("final",rules(d.path("rules"),r.has("previous")));
             }
             case "personal"->{

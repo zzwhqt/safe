@@ -249,6 +249,11 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .review-changes p{margin:8px 0;white-space:pre-wrap}
 .review-changes input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--accent)}
 .review-changes summary{cursor:pointer;color:var(--accent)}
+.team-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.team-menu button.secondary{padding:18px;text-align:left;font-size:16px;border-radius:16px}
+.rule .team-person{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.team-person small{display:block;color:var(--muted)}
+.team-person select{width:auto;max-width:45%}
 .grant-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px;margin:12px 0 20px}
 .grant-tile{padding:14px;background:var(--wash);border-radius:16px;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:6px}
 .grant-tile small{white-space:pre-wrap;line-height:1.55}
@@ -1048,8 +1053,6 @@ function render(){
    hint.textContent='阿里云测试号 · '+state.cloudState+'。账号、权限与密钥操作真实生效。看板清单、手动传输进度及外部告警仍为演示。';
 
    if(!state.connected)app.querySelectorAll('[data-sts]').forEach(b=>b.disabled=true);
-   if(state.role==='developer'&&!ownedRamAccounts({person:demoDeveloper().person}).length)
-    app.querySelectorAll('[data-oss-new]').forEach(el=>el.hidden=true);
    if(state.role==='developer'&&currentCards().length===0){
     const btn=app.querySelector('[data-action=grant]');
     if(btn)btn.className='primary';
@@ -1058,7 +1061,7 @@ function render(){
   app.prepend(hint);
   if(ramTest)reviewBridge.livePanel();
   if(!ramTest&&state.page==='access'&&state.role==='cto'){
-   const head=app.querySelector('[aria-label="个人账号"] .head');
+   const head=app.querySelector('[aria-label="个人密钥"] .head');
    head.insertAdjacentHTML('beforeend','<button class="secondary" id="live-read">查询本机 RAM · 只读</button>');
    head.querySelector('#live-read').onclick=()=>{
     if(!document.querySelector('#real-slot'))head.insertAdjacentHTML('afterend',livePanel());
@@ -1067,7 +1070,7 @@ function render(){
   }
  }
  if(state.page==='access'&&location.origin==='http://127.0.0.1:8765'){
-  app.querySelector('[aria-label="个人账号"] .head').insertAdjacentHTML('afterend',livePanel());
+  app.querySelector('[aria-label="个人密钥"] .head').insertAdjacentHTML('afterend',livePanel());
   loadLiveRam();
  }
  for(const lane of app.querySelectorAll('[data-deadline-lane]')){
@@ -1227,12 +1230,13 @@ function policyJSON(rules,label='策略 JSON'){
  return '<details class="branch"><summary>'+label+'</summary><pre class="access-json">'+escapeHtml(JSON.stringify(policyDoc(rules),null,2))+'</pre></details>';
 }
 function grantDetails(id,personal){
- return accountGrants(id).filter(r=>r.personal===personal).map(r=>'<section class="row"><h3>'+escapeHtml(r.name)+' · '+(r.personal?'个人授权':'项目组继承')+'</h3><small>授权人 '+escapeHtml(r.by)+' · '+r.at+' · 版本 '+r.id+'</small>'+policySummary(r.final)+policyJSON(r.final)+'</section>');
+ return accountGrants(id).filter(r=>r.personal===personal).map(r=>'<section class="row"><h3>'+escapeHtml(r.name)+' · '+(r.personal?'个人授权':'项目组继承')+'</h3><small>授权人 '+escapeHtml(r.by)+' · '+r.at+' · 版本 '+r.id+'</small>'+(r.approvedDocument?'<pre class="access-json">'+escapeHtml(JSON.stringify(r.approvedDocument,null,2))+'</pre>':policySummary(r.final)+policyJSON(r.final))+'</section>');
 }
 function groupLeader(r){
  return ossRequests.find(x=>x.id===r.root).creator;
 }
 function ownsGroup(r){
+ if(ramTest)return !r.personal&&latestGrant(r)===r&&reviewBridge.isOwner(r);
  return state.role==='developer'&&!r.personal&&latestGrant(r)===r&&groupLeader(r)===demoDeveloper().person;
 }
 function pendingGroup(r){
@@ -1249,6 +1253,7 @@ function memberDiff(before,after){
   (minus.length?'<p class="member-remove">移除　'+escapeHtml(memberText(minus))+'</p>':'');
 }
 function editMembers(id){
+ if(ramTest)return reviewBridge.teamForm("members",latestGrant(ossRequests.find(x=>x.id===id)));
  const r=ossRequests.find(x=>x.id===id);
  if(!r||!ownsGroup(r)||pendingGroup(r))return;
  const leader=groupLeader(r),leaderId=r.ids.find(key=>accountById(key).person===leader);
@@ -1339,7 +1344,7 @@ function membershipDetail(r){
 }
 function ossHistory(){
  const rows=myRequests();
- return '<section class="panel section-space"><div class="head"><h2>OSS 权限申请</h2><small>模拟 · '+rows.length+' 条</small></div>'+
+ return '<section class="panel section-space"><div class="head"><h2>组与权限申请</h2><small>共 '+rows.length+' 条</small></div>'+
  (rows.map(r=>'<button class="oss-record" data-oss-id="'+r.id+'"><span><strong>'+escapeHtml(r.name)+'</strong><small>'+ (r.membership?'成员变更':(r.personal?'个人':'项目')+(r.root===r.id?'申请':'变更'))+' · '+escapeHtml(r.owner)+' · '+r.ids.length+' 人 · '+r.created+'</small></span>'+chip(r.status,r.status==='已批准'?'good':r.status==='已驳回'?'bad':'warn')+'<span>›</span></button>').join('')||'<p class="muted">暂无申请。新建权限项目后，CTO 可审核成员共享的 OSS 规则。</p>')+'</section>';
 }
 function projectPermissionEvents(project){
@@ -1366,8 +1371,8 @@ function projectPermissionEvents(project){
    ['添加',r.ids.filter(id=>!prior.ids.includes(id))],
    ['移除',prior.ids.filter(id=>!r.ids.includes(id))]
   ].filter(([,ids])=>ids.length).map(([verb,ids])=>verb+'：'+memberText(ids)).join('；'):
-   (prior?'':'初始成员：'+memberText(r.ids)+'；')+changes(prior?.final||[],r.rules);
-  push(false,'申请'+action,details+'；原因：'+r.purpose);
+   (prior?'':'初始成员：'+memberText(r.ids)+'；')+(r.teamOp?'申请 '+r.requestedDocument.Statement.length+' 条授权':changes(prior?.final||[],r.rules));
+  push(false,'申请'+action,details+(r.owners?'；负责人：'+memberText(r.owners):'')+'；原因：'+r.purpose);
   if(r.by){
    const decision=r.status==='已驳回'?'驳回': '批准';
    const result=!r.final?'原有授权不变':r.membership?'成员名单已更新':
@@ -1380,6 +1385,7 @@ function projectPermissionEvents(project){
 function openPermissionProject(id){
  const r=currentProjects().find(x=>x.id===id);
  if(!r)return;
+ if(ramTest)return reviewBridge.teamDetail(r);
  const roster=r.ids.map(key=>{
   const a=accountById(key);
   return '<div><strong>'+escapeHtml(people[a.person].name)+'</strong>'+(a.person===groupLeader(r)?'<em>负责人</em>':'')+
@@ -1393,6 +1399,7 @@ function openPermissionProject(id){
 function ossOpen(id){
  const r=myRequests().find(x=>x.id===id);
  if(!r)return;
+ if(ramTest&&r.teamOp)return reviewBridge.teamRecord(r);
  if(r.membership)return membershipDetail(r);
  if(state.role==='cto'&&r.status==='待审批')return ossEditor({review:r});
  const change=latestGrant(r)===r;
@@ -1411,6 +1418,7 @@ function ruleBlock(r={}){
  '</div><button class="secondary" type="button" data-remove>移除规则</button></fieldset>';
 }
 function ossEditor({review,base,personal=false}={}){
+ if(ramTest&&!review&&!personal&&!base?.personal)return reviewBridge.teamForm(base?'shared':'create',base);
  const source=review||base,direct=!!base&&state.role==='cto';
  if(review?state.role!=='cto'||review.status!=='待审批':!direct&&state.role!=='developer')return;
  const who=demoDeveloper().person;
@@ -1558,7 +1566,7 @@ function rightsBoard(){
  const cto=state.role==='cto',change=cto?'编辑权限':'申请变更';
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
  const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
- const shared=currentProjects().map(r=>rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
+ const shared=currentProjects().map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"','查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{
   const status=activeBatchAuthorization(b)?'生效中':b.completion?'已完成':b.authorization.revoked?'已撤销':'未生效或已过期';
@@ -1566,8 +1574,8 @@ function rightsBoard(){
   const reapply=!cto&&!pendingAkExtension(b)&&canCreateDelivery(getProject(b.projectId))&&!b.completion;
   return rightsCard('STS','orange',b.title||b.name,accountById(b.authorization.ramAccountId).name+' · '+status,'data-session-view="'+i+'"',can||reapply?'data-session-extend="'+i+'"':'data-session-view="'+i+'"',can||reapply?'申请变更':pendingAkExtension(b)?'延期待审批':'查看交付');
  });
- return section('个人账号','单独授予账号的权限，变更只影响本人。',users)+
- section('参与项目','项目组共享权限，修改会影响所有成员。',shared,cto?'':'<button class="primary" data-oss-new="project">新建权限项目</button>')+
+ return section('个人密钥','个人 RAM 账号与个人 AK 分别管理。',users)+
+ section('所属组','共享权限变更影响组内成员。',shared,cto?'':'<div class="oss-buttons">'+(ramTest?'<button class="secondary" data-team-join>加入组</button>':'')+'<button class="primary" data-oss-new="project">创建组</button></div>')+
  (ramTest?section('临时权限',cto?'从已下发的 OSS 权限中选择会话范围。':'请在发放后 10 分钟内领取。',reviewBridge.sessionCards()):section('临时权限','交付会话单独使用，延期由 CEO 审批。',temp));
 }
 // Summarize the supported demo OSS actions without flattening the source records.
@@ -2899,6 +2907,7 @@ document.addEventListener('click',event=>{
   return openDeliveryDetail(i);
  }
  if(button.hasAttribute('data-activity'))return openActivity();
+ if(button.hasAttribute('data-team-join'))return reviewBridge.teamForm('join');
  if(button.dataset.ossNew)return ossEditor({personal:button.dataset.ossNew==='personal'});
  if(button.dataset.members)return editMembers(Number(button.dataset.members));
  if(button.dataset.groupDetail)return openPermissionProject(Number(button.dataset.groupDetail));

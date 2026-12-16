@@ -11,11 +11,16 @@ import static safe.TestRam.require;
 
 final class ProgramKeys {
     static List<ObjectNode> visible(Ledger l,String actor){
-        return l.list("program").stream().filter(r->actor.equals("cto")||r.path("applicant").asText().equals(actor)).toList();
+        if(actor.equals("cto"))return l.list("program");
+        var roots=l.db.queryForList("""
+            select p.root_request from permission_projects p join permission_members pm on pm.scope_id=p.id
+            join members m on pm.member_id=m.id where pm.is_owner=1 and m.login=? and p.archived_at is null
+            """,Integer.class,actor);
+        return l.list("program").stream().filter(r->r.path("root").asInt()>0?roots.contains(r.get("root").asInt()):r.path("applicant").asText().equals(actor)).toList();
     }
     static ObjectNode active(Ledger l,int id,String actor){
         var base=l.find("program",id);
-        allow(actor.equals(base.path("applicant").asText())&&!base.has("targetKey"));
+        allow(!base.has("targetKey")&&(base.path("root").asInt()>0||actor.equals(base.path("applicant").asText())));
         current("Active".equals(base.path("keyState").asText()));
         if(base.path("root").asInt()>0)owned(l,base.get("root").asInt(),actor);
         return base;
@@ -32,14 +37,17 @@ final class ProgramKeys {
             String purpose=text(d,"reason",500);
             var base=d.has("targetKey")?active(l,d.path("targetKey").asInt(),actor):null;
             int root=base==null?d.path("root").asInt():base.path("root").asInt();
+            boolean console=(base==null?d:base).path("console").asBoolean();
+            check(!console||root>0);
             check(root>=0);
             if(root>0)owned(l,root,actor);
             for(var r:visible(l,actor))current(r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText())
-                ||r.path("targetKey").asInt()!=d.path("targetKey").asInt());
+                ||r.path("console").asBoolean()!=console||r.path("targetKey").asInt()!=d.path("targetKey").asInt());
             var requested=strings(d.path("requestedPolicies"));
             int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
             row=l.mapper.createObjectNode().put("id",id).put("applicant",actor).put("purpose",purpose)
                 .put("status","待审批").put("created",time()).put("root",root).put("name","safe-lab-api-"+id);
+            row.put("console",console);
             if(base!=null){
                 var last=latest(l,base);
                 row.put("targetKey",base.get("id").asInt()).put("name",base.get("name").asText())
@@ -56,6 +64,7 @@ final class ProgramKeys {
             allow(actor.equals("cto"));
             l.recheck(actor,proof);
             row=l.find("program",d.path("id").asInt());
+            if(row.path("console").asBoolean())allow(action.equals("approve")||action.equals("reject"));
             int root=row.path("root").asInt();
             if(action.equals("reject")){
                 current(row.path("status").asText().equals("待审批"));
@@ -108,7 +117,8 @@ final class ProgramKeys {
             current(name.equals("safe-lab-api-"+target));
             var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",target);
             current("Active".equals(rec.get("state"))&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
-            current("Active".equals(status(ram,name,decrypt(l,rec).path("AccessKeyId").asText())));
+            if(base.path("console").asBoolean())ram.call(GetLoginProfile,"UserName",name);
+            else current("Active".equals(status(ram,name,decrypt(l,rec).path("AccessKeyId").asText())));
             ram.replaceDocument(name,new TreeSet<>(strings(row.path("before"))),row,true);
             return;
         }
@@ -121,6 +131,22 @@ final class ProgramKeys {
             String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
             require(!uid.isBlank(),"未取得云用户编号");
             ram.replaceDocument(name,Set.of(),row,true);
+            if(row.path("console").asBoolean()){
+                String alias=ram.call(GetAccountAlias).path("AccountAlias").asText();
+                require(alias.matches("[a-zA-Z0-9-]+"),"账号别名不可用");
+                String password=Base64.getUrlEncoder().withoutPadding().encodeToString(ConsoleLogin.random(18)).replace('_','c').replace('-','Z')+"a7!R";
+                String login=name+"@"+alias+".onaliyun.com";
+                ram.write(CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false");
+                ram.call(GetLoginProfile,"UserName",name);
+                byte[] iv=ConsoleLogin.random(12);
+                var pair=l.mapper.createObjectNode().put("login",login).put("password",password);
+                byte[] cipher=ConsoleLogin.crypt(ram.home,Cipher.ENCRYPT_MODE,"api:"+uid,iv,pair.toString().getBytes(StandardCharsets.UTF_8));
+                l.db.update("insert into program_secrets values(?,?,?,?,?,?,?,?,'Active')",id,owner,scope,name,uid,name,iv,cipher);
+                l.db.update("insert into principals(cloud_uid,external_id,kind,scope_id) values(?,?,'PROJECT_CONSOLE',?)",ram.pin,uid,scope);
+                l.db.update("insert into credentials(principal_id,principal_kind,kind,masked_id,vault_ref,issued_at) select id,kind,'PASSWORD',?,?,utc_timestamp(6) from principals where external_id=? and cloud_uid=?",name,"program/"+id,uid,ram.pin);
+                row.put("keyState","Active").put("masked",name);
+                return;
+            }
             var key=ram.call(CreateAccessKey,"UserName",name).path("AccessKey");
             String kid=key.path("AccessKeyId").asText();
             require(kid.length()>8&&!key.path("AccessKeySecret").asText().isBlank()&&status(ram,name,kid).equals("Active"),"密钥回读不一致");
@@ -158,14 +184,12 @@ final class ProgramKeys {
     static ObjectNode reveal(Ledger l,String actor,String target){
         check(target!=null&&target.matches("[0-9]{1,9}"));
         int id=Integer.parseInt(target);
-        ObjectNode row=l.find("program",id);
-        allow(row.path("applicant").asText().equals(actor));
-        if(row.path("root").asInt()>0)owned(l,row.get("root").asInt(),actor);
-        current("Active".equals(row.path("keyState").asText()));
-        var rec=l.db.queryForMap("select * from program_secrets where request_id=? and owner_login=? and state='Active'",id,actor);
+        ObjectNode row=active(l,id,actor);
+        var rec=l.db.queryForMap("select * from program_secrets where request_id=? and state='Active'",id);
         var key=decrypt(l,rec);
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"查看程序密钥",target,Instant.now().toString(),"{}");
+        if(row.path("console").asBoolean())return l.mapper.createObjectNode().put("id",key.get("login").asText()).put("secret",key.get("password").asText()).put("version",l.version());
         return l.mapper.createObjectNode().put("id",key.get("AccessKeyId").asText()).put("secret",key.get("AccessKeySecret").asText()).put("version",l.version());
     }
 }

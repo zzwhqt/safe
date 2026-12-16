@@ -88,13 +88,17 @@ const reviewBridge=(()=>{
   let project=op==='delete-project'?record.projectId:op==='complete-project'?record.id:op==='new-delivery'?record.project:b?.projectId;
   const {password,exceptionPassword,...fields}=record;
   const data={...fields,op,project,batch:op==='new-delivery'?undefined:b?.batch,manifest:record.sourceVersion||record.manifest};
-  if(op==='delivery-approval'&&b.ossAccess===deliveryOssMode)data.ossAccess=deliveryOssMode;
+  if(op==='delivery-approval'&&b.ossAccess===deliveryOssMode){
+   data.ossAccess=deliveryOssMode;
+   data.wholeBuckets=deliveryWholeBuckets(b.readSource);
+  }
   const proof=password||exceptionPassword;
   const liveRole=ramTest&&(op==='delivery-approval'||(b?.programId||roleBy(b?.roleId)?.arn)&&
     (op==='ak-extension-review'&&record.decision==='approve'||['stop-delivery','completion'].includes(op)));
   if(liveRole){
-   const notice=op==='delivery-approval'&&b.ossAccess===deliveryOssMode?
-    '目录内可上传或覆盖，且可查看所填桶内所有进行中的分片上传任务。\n':'';
+   const notice=data.ossAccess===deliveryOssMode?
+    (data.wholeBuckets.length?'整桶读写（含所有子目录）　'+data.wholeBuckets.join('、')+'\n':'')+
+    '授权范围内可上传或覆盖，且可查看所填桶内所有进行中的分片上传任务。\n':'';
    if(!confirm(notice+'本次操作会同步变更阿里云测试账号中的交付授权。确认继续？'))return;
   }
   if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
@@ -408,7 +412,7 @@ const reviewBridge=(()=>{
   if(g||r)roleDialog(g,r);
  });
  function approvalRole(b){
-  const oss=b.ossAccess===deliveryOssMode?'<p>OSS 目录权限　'+deliveryOssRights+'</p>'+deliveryOssNotice(b):
+  const oss=b.ossAccess===deliveryOssMode?'<p>OSS 文件权限　'+deliveryOssRights+'</p>'+deliveryOssNotice(b):
    '<p>旧版申请仅开通 OSS 目录列举和下载。</p>';
   return '<section class="rule"><h3>自动创建交付组、工作台角色和项目 AK</h3><p>'+escapeHtml(b.sender)+' · SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+'</p><p>'+Object.values(roleOptions).join('、')+'</p>'+oss+'<small>项目 AK 与角色使用相同的初始权限和有效期。仅项目负责人可验密查看 AK。全体项目人员需已开通个人 RAM 和个人 AK。停传或完成时停用自动下发的 AK。客户目标只做记录，未限制公网出口。</small></section>'+
    (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
@@ -797,7 +801,7 @@ const reviewBridge=(()=>{
   const esc=escapeHtml,rows=c.rows;
   const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
   const title=heading|| (c.resourceGroup?'资源组 · '+c.resourceGroup:c.aliases?'多项预设规则相同':c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
-   c.path?'OSS · '+c.path:(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限');
+   c.path?'OSS · '+c.path+(rows.some(s=>values(s.Resource).includes('acs:oss:*:*:'+c.path+'*'))&&/^[^/]+\/$/.test(c.path)?'（整桶）':''):(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限');
   const labels=[...new Set(actions.map(actionName))];
   const summary=c.aliases?c.aliases.join('、'):c.k?(title===c.k?'权限策略':c.k):rows.some(s=>s?.NotAction)?'含排除操作，请查看规则':
    labels.some(x=>x.includes(':'))?actions.length+' 项操作':labels.join('、')||'查看规则原文';

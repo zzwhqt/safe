@@ -75,9 +75,9 @@ final class Delivery {
             address=address.strip();
             if(address.isEmpty())continue;
             if(read)check(!address.contains("${")&&address.indexOf("//",6)<0);
-            check(address.matches("(oss|cos)://[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/[^\\s*?%#\\\\<>]+"));
+            check(address.matches("(oss|cos)://[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/[^\\s*?%#\\\\<>]*"));
             String[] parts=address.substring(6).split("/");
-            check(parts.length>1&&(!address.startsWith("cos:")||!read&&parts[0].matches(".+-[0-9]+")));
+            check(read?address.startsWith("oss:"):parts.length>1&&(!address.startsWith("cos:")||parts[0].matches(".+-[0-9]+")));
             for(String part:parts)check(!Set.of("",".","..").contains(part));
             addresses.add(address.replaceAll("/+$","")+"/");
         }
@@ -158,6 +158,9 @@ final class Delivery {
                     allow(ceo);current(pending);
                     if(!b.path("ossAccess").equals(d.path("ossAccess")))
                         throw new Problem(409,"OSS 授权范围已更新，请刷新后重新核对目录和整桶分片任务列表。");
+                    var whole=ProjectRoles.wholeBuckets(b.get("readSource").asText());
+                    if(!whole.isEmpty()&&!l.mapper.valueToTree(whole).equals(d.path("wholeBuckets")))
+                        throw new Problem(409,"请刷新并核对本次交付的整桶读写范围后再批准。");
                     String mode=text(d,"hours",12);check(Set.of("completion","cycle","1","2","4","8","12").contains(mode));
                     long until=switch(mode){case "completion"->0;case "cycle"->stamp(b.get("due").asText());default->now+Long.parseLong(mode)*3600000;};
                     check(until==0||until>now);

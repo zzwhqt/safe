@@ -97,12 +97,17 @@ class DeliveryGroupsTest {
         for(int i=0;i<2;i++){
             send("wang","flow","""
                 {"project":"%s","op":"new-delivery","title":"交付","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00",
-                 "manifest":"SHARED-SAMPLE-02@v1","target":"oss://target/data/","readSource":"oss://source/data%d/"}
-                """.formatted(pid,i));
+                 "manifest":"SHARED-SAMPLE-02@v1","target":"oss://target/data/","readSource":"%s"}
+                """.formatted(pid,i==0?"oss://egoscale-v4/":"oss://source/data1/"));
             assertEquals(i,ram.keys.size());
-            send("ceo","flow","""
+            String approval="""
                 {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"directory-transfer-v1"}
-                """.formatted(pid,l.version()));
+                """.formatted(pid,l.version());
+            if(i==0){
+                assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval));
+                assertTrue(ram.keys.isEmpty());
+                send("ceo","flow",approval.replace("}",",\"wholeBuckets\":[\"egoscale-v4\"]}"));
+            }else send("ceo","flow",approval);
         }
         assertEquals(2,ram.keys.size());
         var roles=l.list(ProjectRoles.FAMILY);

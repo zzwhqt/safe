@@ -164,7 +164,8 @@ class WorkflowTest {
            {"op":"new-delivery","project":"%s","title":"第一批","manifest":"SHARED-SAMPLE-02@v1","sender":"赵佳俊","plannedAt":"2027-02-01T14:00","due":"2027-02-02T14:00","target":"oss://customer/output/","readSource":"oss://source/test/"}
            """.formatted(id);
         send("zhou",1,"flow",create,"",key(),403);
-        for(String bad:java.util.List.of("oss://source/","oss://source/*/","oss://source/a//b/","cos://source-12/a/"))
+        send(sender,1,"flow",create.replace("oss://customer/output/","oss://customer/"),"",key(),422);
+        for(String bad:java.util.List.of("oss://source","oss://source//","oss://source/*/","oss://source/a//b/","cos://source-12/a/","cos://source-12/"))
             send(sender,1,"flow",create.replace("oss://source/test/",bad),"",key(),422);
         send(sender,1,"flow",create,"",key(),200);
         String common="{\"project\":\""+id+"\",\"batch\":\"REQ-2\",\"op\":\"";
@@ -198,6 +199,24 @@ class WorkflowTest {
                 .andExpect(jsonPath("$.projects[0].deliveries[0].completion.metrics.sentBytes").value(5000000000L))
                 .andExpect(jsonPath("$.projects[0].deliveries[0].status").value("已完成"))
                 .andExpect(jsonPath("$.projects[0].completion.label").value("确认项目完成"));
+    }
+    @Test void wholeBucketAndDirectoryCanCoexist(){
+        var r=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+            .put("tag","delivery-example").put("readSource","oss://egoscale-v4/raw/\noss://egoscale-v4/\noss://another/videos/")
+            .put("until",1800000000000L);
+        r.putArray("permissions").add("view");
+        assertThrows(Ledger.Problem.class,()->ProjectRoles.policy(r));
+        r.put("ossAccess",ProjectRoles.TRANSFER);
+        var rows=ProjectRoles.policy(r).withArray("Statement");
+        assertEquals(7,rows.size());
+        assertEquals("acs:oss:*:*:egoscale-v4/*",rows.get(1).path("Resource").asText());
+        assertEquals("acs:oss:*:*:egoscale-v4",rows.get(2).path("Resource").asText());
+        assertEquals("oss:ListObjects",rows.get(2).at("/Action/0").asText());
+        assertFalse(rows.get(2).path("Condition").has("StringLike"));
+        assertEquals("videos/*",rows.get(4).at("/Condition/StringLike/oss:Prefix").asText());
+        for(var row:rows)assertTrue(row.at("/Condition/DateLessThan/acs:CurrentTime").isTextual());
+        assertFalse(rows.toString().contains("DeleteObject"));
+        assertFalse(ProjectRoles.policy(r.put("until",0)).at("/Statement/2").has("Condition"));
     }
     @Test void transferDirectoriesStayScopedAcrossRenewals(){
         var r=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()

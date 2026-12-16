@@ -16,7 +16,7 @@ for line in Path("/var/lib/safe-public/本机登录.txt").read_text().splitlines
 
 def check_delivery_scope(page):
     """只模拟申请和审批页面，所有写请求均在浏览器内截断。"""
-    scope='oss://source/raw/\noss://source/output/\noss://deliver/batch/'
+    scope='oss://source/raw/\noss://source/output/\noss://egoscale-v4/'
     calls=[]
     def block(route):
         calls.append(route.request.post_data_json['data'])
@@ -25,6 +25,11 @@ def check_delivery_scope(page):
     try:
         page.evaluate("()=>openDialog('交付申请','<form>'+deliveryScopeFields()+'</form>')")
         page.locator('[name=readSource]').fill(scope)
+        assert page.evaluate("()=>deliveryReadScopes('oss://egoscale-v4/')[0].prefix")==''
+        assert page.evaluate("()=>!deliveryWriteScopes('oss://egoscale-v4/').length && !deliveryReadScopes('oss://egoscale-v4//').length")
+        assert '整桶读写' in page.locator('[data-whole-buckets]').inner_text()
+        page.locator('[name=readSource]').fill('oss://egoscale-v4/raw/')
+        assert not page.locator('[data-whole-buckets]').inner_text()
         assert not page.locator('#dialog input[type=checkbox]').count()
         assert '上传及分片上传管理' in page.locator('#dialog').inner_text()
         page.keyboard.press('Escape')
@@ -37,13 +42,16 @@ def check_delivery_scope(page):
           openDeliveryApproval(b);
         }""",scope)
         alert=page.locator('#dialog .delivery-oss-notice')
-        assert alert.locator('li').all_text_contents()==['source','deliver']
+        assert alert.locator('li').all_text_contents()==['source','egoscale-v4']
+        assert 'egoscale-v4' in alert.locator('[data-whole-buckets]').inner_text()
+        assert 'source' not in alert.locator('[data-whole-buckets]').inner_text()
         assert '其他项目' in alert.inner_text() and '覆盖' in alert.inner_text()
         page.locator('#dialog [name=password]').fill('test-only')
         page.once('dialog',lambda d:d.accept())
         page.locator('#dialog .decision-approved-text').click()
         page.get_by_text('已拦截审批',exact=True).wait_for()
         assert calls[0]['ossAccess']=='directory-transfer-v1'
+        assert calls[0]['wholeBuckets']==['egoscale-v4']
         page.keyboard.press('Escape')
         page.evaluate("()=>{const b=projects.pop();state.project=window.previousBatchIndex;delete b.ossAccess;openDeliveryApproval(b)}")
         assert not alert.count() and '仅开通 OSS 目录列举和下载' in page.locator('#dialog').inner_text()
@@ -74,6 +82,8 @@ def check_role_cards(page,version):
             r.batch='test';
             r.policy.Statement[1].Action.push('oss:PutObject','oss:ListParts','oss:AbortMultipartUpload');
             r.policy.Statement.push({Effect:'Allow',Action:['oss:ListMultipartUploads'],Resource:'acs:oss:*:*:demo'});
+            r.policy.Statement.push({Effect:'Allow',Action:['oss:GetObject','oss:PutObject'],Resource:'acs:oss:*:*:egoscale-v4/*'},
+              {Effect:'Allow',Action:['oss:ListObjects'],Resource:'acs:oss:*:*:egoscale-v4'});
           }
           state.projectRoles.unshift(r);
           const b=document.createElement('button');b.dataset.roleInfo=r.id;app.append(b);b.click();b.remove();
@@ -82,9 +92,10 @@ def check_role_cards(page,version):
     try:
         show()
         cards=page.locator('[data-role-cards] .policy-tile')
-        assert cards.count()==3 and '查看实例和监控' in cards.first.inner_text()
+        assert cards.count()==4 and '查看实例和监控' in cards.first.inner_text()
         assert 'OSS · demo/dir/' in cards.nth(1).inner_text() and '2 条规则' in cards.nth(1).inner_text()
-        assert '中止分片上传' in cards.nth(1).inner_text() and '整桶任务列表 / demo' in cards.last.inner_text()
+        assert '中止分片上传' in cards.nth(1).inner_text() and '整桶任务列表 / demo' in cards.nth(2).inner_text()
+        assert 'egoscale-v4/（整桶）' in cards.last.inner_text() and '2 条规则' in cards.last.inner_text()
         assert 'acs:ResourceTag' not in page.locator('#dialog').inner_text()
         assert '绑定批次' in page.locator('#dialog').inner_text()
         assert page.locator('.role-info dt').all_text_contents()==['成员账号','状态','角色名','主账号 UID','审批人','有效期','申请原因','绑定批次']
@@ -113,7 +124,7 @@ def check_role_cards(page,version):
         page.keyboard.press('Escape')
         for args in [dict(role='cto',status='待审批',delivery=False),dict(role='cto'),dict(status='已撤销'),dict(target='ram-lin-xiao')]:
             show(**args)
-            assert cards.count()==(3 if args.get('delivery',True) else 2) and eye.count()==0 and not page.locator('#dialog [data-cloud-session]').count()
+            assert cards.count()==(4 if args.get('delivery',True) else 2) and eye.count()==0 and not page.locator('#dialog [data-cloud-session]').count()
             if args.get('status')=='待审批':
                 assert page.locator('#dialog input[name=right]:checked').input_value()=='view'
                 assert page.locator('#dialog button[value=reject]').count()==1

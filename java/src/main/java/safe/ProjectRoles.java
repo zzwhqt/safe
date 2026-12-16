@@ -27,6 +27,12 @@ final class ProjectRoles {
         if(until>0)s.withObject("/Condition").putObject("DateLessThan").put("acs:CurrentTime",Instant.ofEpochMilli(until).toString());
         return s;
     }
+    static Set<String> wholeBuckets(String sources){
+        var buckets=new LinkedHashSet<String>();
+        for(String path:sources.split("\\R"))
+            if(path.matches("oss://[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/"))buckets.add(path.substring(6,path.length()-1));
+        return buckets;
+    }
     static ObjectNode policy(ObjectNode r){
         var doc=JsonNodeFactory.instance.objectNode().put("Version","1");
         String tag=r.get("tag").asText();
@@ -45,15 +51,23 @@ final class ProjectRoles {
             // Older approvals retain their read-only scope on retry and renewal.
             boolean transfer=TRANSFER.equals(r.path("ossAccess").asText());
             Set<String> buckets=new LinkedHashSet<>();
-            for(String prefix:r.get("readSource").asText().split("\\R")){
+            String sources=r.get("readSource").asText();
+            var whole=wholeBuckets(sources);
+            for(String prefix:sources.split("\\R")){
                 check(prefix.startsWith("oss://"));
                 String[] parts=prefix.substring(6).split("/",2);
-                check(parts.length==2&&!parts[1].isBlank()&&parts[1].endsWith("/"));
+                check(parts.length==2);
+                boolean root=parts[1].isEmpty();
+                if(root)check(transfer&&whole.contains(parts[0]));
+                else{
+                    check(parts[1].endsWith("/")&&!parts[1].startsWith("/"));
+                    if(whole.contains(parts[0]))continue;
+                }
                 String arn="acs:oss:*:*:"+parts[0];
                 var actions=transfer?List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"):List.of("oss:GetObject");
                 statement(doc,actions,arn+"/"+parts[1]+"*",until);
-                statement(doc,List.of("oss:ListObjects"),arn,until).withObject("/Condition")
-                    .putObject("StringLike").put("oss:Prefix",parts[1]+"*");
+                var list=statement(doc,List.of("oss:ListObjects"),arn,until);
+                if(!root)list.withObject("/Condition").putObject("StringLike").put("oss:Prefix",parts[1]+"*");
                 if(transfer)buckets.add(arn);
             }
             for(String bucket:buckets)statement(doc,List.of("oss:ListMultipartUploads"),bucket,until);

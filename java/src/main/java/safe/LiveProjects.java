@@ -73,11 +73,11 @@ final class LiveProjects {
                     b.path("rejectionReason").asText(null),did,rev);
             }
             if(b.path("everApproved").asBoolean()){
-                l.db.update("insert into permission_projects(name,delivery_id) values(?,?) on duplicate key update archived_at=?",
+                if(!b.has("groupRoot"))l.db.update("insert into permission_projects(name,delivery_id) values(?,?) on duplicate key update archived_at=?",
                     b.get("title").asText(),did,completed||state.equals("STOPPED")?utc(System.currentTimeMillis()):null);
                 long scope=l.db.queryForObject("select id from permission_projects where delivery_id=?",Long.class,did);
                 l.db.update("update approvals set scope_id=? where delivery_id=? and decision='APPROVED'",scope,did);
-                for(long person:new long[]{member(l,owner),sender})
+                if(!b.has("groupRoot"))for(long person:new long[]{member(l,owner),sender})
                     l.db.update("insert into permission_members values(?,?,?) on duplicate key update is_owner=is_owner",scope,person,person==member(l,owner));
                 if(b.has("roleId")){
                     l.db.update("update approvals set scope_id=?,delivery_id=?,revision=? where request_id=? and kind='ROLE'",
@@ -106,7 +106,7 @@ final class LiveProjects {
         l.db.update("""
             update projects set spec=?,version=version+1,state=?,completed_by=?,completed_at=?,deleted_at=?,last_event_at=utc_timestamp(6)
             where id=?
-            """,p.toString(),state,done?member(l,owner):null,done?utc(p.at("/completion/at").asLong()):null,
+            """,p.toString(),state,done?member(l,lookup(NAMES,p.at("/completion/actor").asText())):null,done?utc(p.at("/completion/at").asLong()):null,
             p.has("deletedAt")?utc(p.get("deletedAt").asLong()):null,project);
     }
 }

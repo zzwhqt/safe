@@ -110,7 +110,7 @@ final class Delivery {
         var spec=p.get("spec");
         var participants=new ArrayList<>(strings(spec.get("memberIds")));
         String owner=p.remove("ownerId").asText();participants.add(owner);
-        boolean mine=owner.equals(user),member=participants.contains(user);
+        boolean mine=owner.equals(user)||p.has("ownerIds")&&strings(p.get("ownerIds")).contains(user),member=participants.contains(user);
         allow(member||cto||ceo);current(!p.has("deletedAt")&&!p.has("completion"));
         var rows=p.withArray("deliveries");
         if(op.equals("delete-project")||op.equals("complete-project")){
@@ -162,7 +162,12 @@ final class Delivery {
                     long until=switch(mode){case "completion"->0;case "cycle"->stamp(b.get("due").asText());default->now+Long.parseLong(mode)*3600000;};
                     check(until==0||until>now);
                     b.put("status","传输中").put("everApproved",true);
-                    auth=b.putObject("authorization").put("id",(l.live()?"ROLE-":"DEMO-STS-")+key+"-V"+b.get("revision").asInt()).put("simulated",!l.live()).put("expiryMode",mode);
+                    auth=b.putObject("authorization").put("id",(l.live()?"AK-":"DEMO-STS-")+key+"-V"+b.get("revision").asInt()).put("simulated",!l.live()).put("expiryMode",mode);
+                    if(l.live()){
+                        allow("test-ram".equals(confirmation));
+                        l.recheck(user,proof);
+                        DeliveryGroups.prepare(l,p,owner,b);
+                    }
                     if(until>0)auth.put("expiresAt",until);else auth.putNull("expiresAt");
                     label="批准交付申请";note=until==0?"确认完成时回收授权":"计划授权至 "+Instant.ofEpochMilli(until).atZone(ZONE).toLocalDateTime();
                 }

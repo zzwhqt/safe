@@ -497,6 +497,7 @@ class TestRam {
                 if(ledger.live()&&row.path("membership").asBoolean()){
                     var grant=SharedKeys.active(ledger).get(row.get("root").asInt());
                     if(grant!=null)SharedKeys.reconcile(ledger,this,grant,strings(row.get("ids")),false);
+                    if(row.has("deliveryProject"))DeliveryGroups.syncRoster(ledger,this,row);
                 }
             }
             else account(ledger,family,row);

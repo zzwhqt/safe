@@ -63,6 +63,7 @@ final class Teams {
     static void checkEntry(Ledger l,ObjectNode r){
         var old=r.has("previous")?strings(l.find("oss",r.get("previous").asInt()).get("ids")):List.<String>of();
         validate(strings(r.get("ids")),owners(l,r),old,eligible(l));
+        if(r.path("membership").asBoolean())DeliveryGroups.guardRoles(l,r);
     }
     static void submit(Ledger l,int person,ObjectNode d,ObjectNode r){
         allow(l.live()&&person>=0);
@@ -86,6 +87,7 @@ final class Teams {
                 throw new Problem(409,op.equals("shared")?"已有共享权限申请待审批":"已有人员变更待审批");
             name=base.get("name").asText();
             r.put("previous",base.get("id").asInt());
+            for(String k:List.of("deliveryProject","deliveryBatch"))if(base.has(k))r.set(k,base.get(k));
             ids.addAll(strings(base.get("ids")));leaders.addAll(owners(l,base));
             switch(op){
                 case "join"->{check(!ids.contains(self));ids.add(self);}

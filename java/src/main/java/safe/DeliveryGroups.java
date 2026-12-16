@@ -1,0 +1,182 @@
+package safe;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.Instant;
+import java.util.*;
+import static safe.Ledger.*;
+import static safe.TestRam.require;
+
+/** One ordinary permission group per approved delivery. Only the roster spans deliveries. */
+final class DeliveryGroups {
+    static String account(String login){
+        if(!PEOPLE.contains(login))throw new Problem(422,"项目人员须绑定可加入组的个人 RAM 与 AK，请核对 "+NAMES.get(login));
+        return TestRam.IDS.get(PEOPLE.indexOf(login));
+    }
+    static String login(String account){return PEOPLE.get(RAM.get(account));}
+    static int next(Ledger l){
+        return l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
+    }
+    static void prepare(Ledger l,ObjectNode project,String owner,ObjectNode b){
+        require(l.test.operator!=null,"请先连接控制用户，再批准并下发项目 AK");
+        if(b.has("groupRoot"))return;
+        int root=next(l);
+        String batch=b.get("batch").asText();
+        var ids=new ArrayList<String>();
+        ids.add(account(owner));
+        for(String m:strings(project.at("/spec/memberIds")))ids.add(account(m));
+        var leaders=project.has("ownerIds")?strings(project.get("ownerIds")).stream().map(DeliveryGroups::account).toList():List.of(account(owner));
+        var available=Teams.eligible(l);
+        for(String id:ids)require(available.contains(id),NAMES.get(login(id))+" 需先开通个人 RAM 控制台账号并启用个人 AK，才可加入交付组");
+        var group=l.mapper.createObjectNode().put("id",root).put("root",root).put("teamOp","create")
+            .put("deliveryProject",b.get("projectId").asText()).put("deliveryBatch",batch)
+            .put("name",b.get("title").asText()+" · "+batch).put("purpose",project.at("/spec/name").asText()+" · "+b.get("title").asText())
+            .put("personal",false).put("creator",PEOPLE.indexOf(owner)).put("owner",NAMES.get(owner))
+            .put("created",time()).put("at",time()).put("status","已批准").put("by",LOGIN.get("ceo")).put("decisionOrder",l.version()+1);
+        group.set("ids",l.mapper.valueToTree(ids));group.set("owners",l.mapper.valueToTree(leaders));
+        group.putArray("rules");group.putArray("final");group.putArray("policies");
+        group.putObject("approvedDocument").put("Version","1").putArray("Statement");
+        long did=l.db.queryForObject("select id from deliveries where batch_code=?",Long.class,batch);
+        // A stopped legacy delivery may already have a scope, without a permission group.
+        l.db.update("update permission_projects set root_request=?,archived_at=null where delivery_id=? and root_request is null",root,did);
+        l.db.update("insert into java_requests values(?,'oss',?)",root,group.toString());
+        l.db.update("update permission_projects set delivery_id=? where root_request=?",did,root);
+        Teams.sync(l,group);
+        b.put("groupRoot",root);
+    }
+    static void guardRoles(Ledger l,ObjectNode change){
+        var base=l.latest(change.get("root").asInt());
+        var ids=strings(change.get("ids"));
+        var leaders=Teams.owners(l,change);
+        var original=Teams.owners(l,base);
+        var roots=new HashSet<Integer>();
+        roots.add(base.get("root").asInt());
+        Set<String> batches=new HashSet<>();
+        if(base.has("deliveryProject")){
+            String pid=base.get("deliveryProject").asText();
+            var p=l.parse(l.db.queryForObject("select spec from projects where public_id=? for update",String.class,pid));
+            var names=ids.stream().map(DeliveryGroups::login).map(NAMES::get).toList();
+            for(var b:p.path("deliveries")){
+                if(b.has("groupRoot"))roots.add(b.get("groupRoot").asInt());
+                batches.add(b.get("batch").asText());
+                if(("待审批".equals(b.path("status").asText())||"传输中".equals(b.path("status").asText())||
+                    "停止确认中".equals(b.path("stage").asText()))&&!names.contains(b.get("sender").asText()))
+                    throw new Problem(409,"不能移除仍在负责交付的传输人 · "+b.get("title").asText());
+            }
+            for(var other:l.list("oss"))if(roots.contains(other.path("root").asInt())&&other.path("membership").asBoolean()
+                &&other.path("status").asText().equals("待审批")&&!other.get("id").equals(change.get("id")))
+                throw new Problem(409,"同一项目已有人员变更待审批");
+        }
+        for(var role:l.list(ProjectRoles.FAMILY)){
+            if(!ProjectRoles.live(role)||!(roots.contains(role.path("root").asInt())||batches.contains(role.path("batch").asText())))continue;
+            String target=role.path("target").asText();
+            if(!ids.contains(target)||original.contains(target)!=leaders.contains(target))
+                throw new Problem(409,NAMES.get(login(target))+" 已有项目角色或待审角色，不能移除或变更身份");
+        }
+    }
+    static void syncRoster(Ledger l,TestRam ram,ObjectNode r){
+        String pid=r.get("deliveryProject").asText();
+        var p=l.parse(l.db.queryForObject("select spec from projects where public_id=? for update",String.class,pid));
+        var owners=Teams.owners(l,r).stream().map(DeliveryGroups::login).toList();
+        var accounts=strings(r.get("ids")).stream().map(DeliveryGroups::login).toList();
+        for(var batch:p.path("deliveries")){
+            int root=batch.path("groupRoot").asInt();
+            if(root==0||root==r.get("root").asInt())continue;
+            var base=l.latest(root);
+            var copy=l.mapper.createObjectNode().put("id",next(l)).put("previous",base.get("id").asInt())
+                .put("sourceRequest",r.get("id").asInt()).put("created",time()).put("purpose","项目人员同步 · 申请 #"+r.get("id").asInt());
+            for(String k:List.of("personal","membership","teamOp","ids","owners","creator","owner","status","at","by","decisionOrder","deliveryProject"))
+                copy.set(k,r.get(k));
+            for(String k:List.of("root","name","deliveryBatch","final","approvedDocument","approvedGuards","policies"))
+                if(base.has(k))copy.set(k,base.get(k));
+            copy.set("rules",base.get("final"));copy.set("priorOwners",base.get("owners"));
+            ram.syncOss(l,copy);
+            var grant=SharedKeys.active(l).get(root);
+            if(grant!=null)SharedKeys.reconcile(l,ram,grant,strings(copy.get("ids")),false);
+            l.db.update("insert into java_requests values(?,'oss',?)",copy.get("id").asInt(),copy.toString());
+            Teams.sync(l,copy);
+            if(grant!=null)SharedKeys.record(l,grant,false);
+        }
+        String primary=owners.getFirst();
+        var members=accounts.stream().filter(a->!a.equals(primary)).toList();
+        var spec=(ObjectNode)p.get("spec");
+        if(!p.has("createdBy")){
+            p.put("createdBy",l.db.queryForObject("select m.login from projects p join members m on m.id=p.owner_id where p.public_id=?",String.class,pid));
+            p.set("initialMembers",spec.get("memberIds"));
+        }
+        spec.set("memberIds",l.mapper.valueToTree(members));
+        p.set("ownerIds",l.mapper.valueToTree(owners));
+        String title=spec.get("name").asText();
+        p.withArray("rosterEvents").addObject().put("at",System.currentTimeMillis()).put("label","批准项目人员变更")
+            .put("actor",CTO).put("source","服务器时间").put("title",title).put("subject",title)
+            .put("note","申请 #"+r.get("id").asInt()+" · 负责人 "+String.join("、",owners.stream().map(NAMES::get).toList())
+                +" · 全体人员 "+String.join("、",accounts.stream().map(NAMES::get).toList()));
+        l.db.update("update projects set owner_id=?,spec=?,version=version+1,last_event_at=utc_timestamp(6) where public_id=?",
+            LiveProjects.member(l,primary),p.toString(),pid);
+        l.db.update("delete pm from project_members pm join projects p on p.id=pm.project_id where p.public_id=?",pid);
+        for(String m:members)l.db.update("insert into project_members select id,? from projects where public_id=?",LiveProjects.member(l,m),pid);
+    }
+    static void provision(TestRam ram,Ledger l,ObjectNode role){
+        int root=role.get("root").asInt();
+        var group=l.latest(root);
+        if(!group.has("cloudTarget")){
+            ram.syncOss(l,group);
+            l.db.update("update java_requests set data=? where id=?",group.toString(),root);
+        }
+        int id=role.get("programId").asInt();
+        String owner=login(Teams.owners(l,group).getFirst());
+        var key=l.mapper.createObjectNode().put("id",id).put("applicant",owner).put("root",root)
+            .put("project",group.get("name").asText()).put("name","safe-lab-api-"+id)
+            .put("purpose","交付自动下发 · "+role.get("batch").asText()).put("batch",role.get("batch").asText())
+            .put("until",role.get("until").asLong()).put("created",time()).put("at",time())
+            .put("status","已批准").put("operation","approve").put("by",role.get("by").asText()).put("console",false);
+        key.putArray("policies");
+        key.set("approvedDocument",role.get("policy"));
+        l.db.update("insert into java_requests values(?,'program',?)",id,key.toString());
+        ProgramKeys.execute(ram,l,key);
+        l.db.update("update java_requests set data=? where id=?",key.toString(),id);
+    }
+    static void updateKey(TestRam ram,Ledger l,ObjectNode role){
+        int id=role.get("programId").asInt();
+        var key=l.find("program",id);
+        current(key.path("batch").equals(role.get("batch"))&&key.path("root").equals(role.get("root")));
+        if(!"Active".equals(key.path("keyState").asText())){
+            require(role.path("revoke").asBoolean(),"交付 AK 已停用，不能延期");
+            return;
+        }
+        if(role.path("revoke").asBoolean()){
+            key.put("operation","disable");
+            ProgramKeys.execute(ram,l,key);
+            l.db.update("update policy_grants g join principals p on p.id=g.principal_id join program_secrets s on s.uid=p.external_id set g.revoked_at=utc_timestamp(6) where s.request_id=? and g.revoked_at is null",id);
+        }else{
+            var last=ProgramKeys.latest(l,key);
+            long until=role.get("until").asLong();
+            var doc=last.get("approvedDocument").deepCopy();
+            String before=Instant.ofEpochMilli(key.get("until").asLong()).toString();
+            for(var statement:doc.path("Statement")){
+                var limit=statement.at("/Condition/DateLessThan");
+                if(before.equals(limit.path("acs:CurrentTime").asText()))
+                    ((ObjectNode)limit).put("acs:CurrentTime",Instant.ofEpochMilli(until).toString());
+            }
+            int change=next(l);
+            var renewal=l.mapper.createObjectNode().put("id",change).put("targetKey",id).put("previousGrant",last.get("id").asInt())
+                .put("applicant",login(Teams.owners(l,l.latest(key.get("root").asInt())).getFirst()))
+                .put("status","已批准").put("operation","approve").put("purpose","交付 AK 延期").put("by",LOGIN.get("ceo")).put("created",time()).put("at",time());
+            for(String k:List.of("batch","root","name","project","masked"))renewal.set(k,key.get(k));
+            renewal.set("before",last.get("bindings"));renewal.putArray("policies");
+            renewal.set("approvedDocument",doc);
+            l.db.update("insert into java_requests values(?,'program',?)",change,renewal.toString());
+            if(!last.path("bindings").isEmpty())ProgramKeys.execute(ram,l,renewal);
+            else renewal.putArray("bindings");
+            l.db.update("update java_requests set data=? where id=?",renewal.toString(),change);
+            key.put("until",until).put("operation","extend");
+        }
+        l.db.update("update java_requests set data=? where id=?",key.toString(),id);
+    }
+    static void checkExpiry(ObjectNode key,ObjectNode change){
+        if(!key.has("batch")||key.path("until").asLong()==0)return;
+        String end=Instant.ofEpochMilli(key.get("until").asLong()).toString();
+        var document=change.has("approvedDocument")?change.get("approvedDocument"):change.get("requestedDocument");
+        for(var s:document.path("Statement"))
+            require(end.equals(s.at("/Condition/DateLessThan/acs:CurrentTime").asText()),"交付 AK 每条策略须保留交付到期条件 "+end+"，延期请走 CEO 审批");
+    }
+}

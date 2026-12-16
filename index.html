@@ -796,9 +796,9 @@ function developerHome(){
 function permissionItem(r,family=r.family){
  const type={
   grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
-  program:(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
+  program:r.batch?(r.targetKey?'交付 AK 延期':'交付 AK 自动下发'):(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
   ecsGroup:'动态资源组授权',projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
-  oss:({create:'创建组',join:'加入组',members:'项目人员变更',shared:'共享 RAM 权限变更'})[r.teamOp]||
+  oss:r.deliveryBatch&&!r.previous?'交付自动建组':r.sourceRequest?'交付组人员同步':({create:'创建组',join:'加入组',members:'项目人员变更',shared:'共享 RAM 权限变更'})[r.teamOp]||
    (r.membership?'项目人员变更':r.personal?'个人 OSS 权限':'组共享权限')
  }[family]||'权限申请';
  const title=r.project||r.ramName||r.masked||(family!=='program'?r.name:'')||r.content||r.reason||r.purpose||'';
@@ -1516,6 +1516,7 @@ function projectPermissionEvents(project){
    events.push({label,note,actorLabel:r.direct?'操作人':decision?'审批人':'申请人',actor:decision?(r.direct?r.by:r.reviewer||r.by):r.owner,title:r.name,subject:r.name,
     at:Date.parse(time.replace(' ','T')+'+08:00'),sequence:(decision?r.decisionOrder:r.submitOrder)??events.length,source:'演示记录'});
   };
+  if(r.deliveryBatch&&!prior){push(true,'批准交付并创建组','项目负责人 '+memberText(r.owners)+' · '+r.purpose);continue;}
   if(r.teamOp==='sharedAk'){
    push(false,'申请共享 AK 权限',r.purpose);
    if(r.by)push(true,(r.status==='已批准'?'批准':'驳回')+'共享 AK 权限',r.note||'已处理');
@@ -2061,7 +2062,7 @@ function deliveryCredentials(project){
 }
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
- if(ramTest)return [['授权给',escapeHtml(project.sender)],['角色授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
+ if(ramTest)return [['授权给',escapeHtml(project.sender)],['交付授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
   ['OSS 授权目录',deliveryTargetMarkup(project.readSource||authorization?.source||'见角色策略')],['目录权限',project.ossAccess===deliveryOssMode?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
  if(!authorization)return [['临时 AK','尚未生成']];
  const entries=[['临时会话',escapeHtml(authorization.id)],['授权给',escapeHtml(project.sender)],
@@ -2087,7 +2088,7 @@ function openDeliveryApproval(project){
  openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['项目截止时间',escapeHtml(formatDeadline(projectDeadline(project)))],['批次交付截止时间',escapeHtml(formatDeadline(project.due))],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['该交付修改次数',(project.manifest.version-1)+' 次'],['清单实际量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['OSS 授权目录',deliveryTargetMarkup(deliverySourceAddress(project))],['甲方公网接收位置',deliveryTargetMarkup(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'">'+
  (javaMode?reviewBridge.approvalRole(project):project.ossAccess===deliveryOssMode?deliveryOssNotice(project):'')+'<label>交付授权有效期<select class="date-range-control" name="hours"><option value="cycle" selected>至 '+escapeHtml(formatDeadline(project.due))+'</option><option value="completion">确认完成归还 AK（不设固定期限）</option><option value="1">1 小时</option><option value="2">2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
- (ramTest?'':'<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、打包并上传到客户目标。</p>')+'<p class="form-result" role="status"></p><button class="decision-approved-text">批准并签发交付会话</button></form>');
+ (ramTest?'':'<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、打包并上传到客户目标。</p>')+'<p class="form-result" role="status"></p><button class="decision-approved-text">'+(ramTest?'批准并下发角色和项目 AK':'批准并签发交付会话')+'</button></form>');
 }
 function approveDelivery(form,record){
  const project=projects[state.project],now=serverNow();
@@ -2143,7 +2144,7 @@ function sampleTimelineEvent(label,actor,note,date,subject,title=subject,binding
  return makeTimelineEvent(label,actor,note,{at:Date.parse(date+'+08:00'),subject,title,binding,source:'示例服务器时间'});
 }
 function projectCreation(project){
- return project.creation?[project.creation]:[];
+ return project.creation?[project.creation,...(project.rosterEvents||[])]:[];
 }
 function timelineMarkup(title,entries){
  const ordered=[...entries].sort((a,b)=>a.at-b.at||a.sequence-b.sequence);
@@ -2450,7 +2451,7 @@ function batchWorkCard(batch,index){
   target:'data-open-project="'+index+'"',body:batchProgress(batch)});
 }
 function canConfirmCompletion(project){
- return projectOwnerAccount(project)===currentAccountId();
+ return project?.ownerAccounts?.includes(currentAccountId())??(projectOwnerAccount(project)===currentAccountId());
 }
 function canConfirmDeliveryCompletion(batch,project){
  const senderAccount=members.find(member=>member.name===batch.sender)?.account;
@@ -2620,7 +2621,7 @@ function openProjectDetail(id,{replace=false}={}){
  if(!project)return;
  const batches=visibleProjects().filter(({project:batch})=>batch.projectId===id);
  const batchSort=projectBatchSort[id]||'status';
- openDialog(escapeHtml(project.name),(javaMode&&project.stored?'<p class="muted">项目、交付和审批保存到服务器。运维看板、传输及流量为模拟数据。</p>':'')+facts([['客户',escapeHtml(project.customer)],['项目负责人',escapeHtml(project.owner)],['项目成员',escapeHtml(members.filter(member=>projectMemberAccounts(project).includes(member.account)).map(member=>member.name).join('、')||'无')],['项目计划总量',formatGb(project.planBytes)],['项目交付小时数',project.deliveryHours?project.deliveryHours+' 小时':'—'],['项目交付截止时间',escapeHtml(formatDeadline(project.deadline))]])+
+ openDialog(escapeHtml(project.name),(javaMode&&project.stored?'<p class="muted">项目、交付和审批保存到服务器。运维看板、传输及流量为模拟数据。</p>':'')+facts([['客户',escapeHtml(project.customer)],['项目负责人',escapeHtml(project.owner)],['项目成员',escapeHtml(members.filter(member=>projectMemberAccounts(project).includes(member.account)&&!project.ownerAccounts?.includes(member.account)).map(member=>member.name).join('、')||'无')],['项目计划总量',formatGb(project.planBytes)],['项目交付小时数',project.deliveryHours?project.deliveryHours+' 小时':'—'],['项目交付截止时间',escapeHtml(formatDeadline(project.deadline))]])+
   projectProgress(project)+completionRecord(project)+completionButton('project',project.id,project)+timelineMarkup('项目时间线',[...projectCreation(project),...(project.completion?[project.completion]:[]),...batches.flatMap(({project:batch})=>batch.timeline)])+
   '<section class="section-space"><div class="head"><h3>交付批次</h3><label class="muted meta">排序 <select data-batch-sort="'+escapeHtml(project.id)+'"><option value="status"'+(batchSort==='status'?' selected':'')+'>按状态</option><option value="timeline"'+(batchSort==='timeline'?' selected':'')+'>按最新事件时间</option><option value="created"'+(batchSort==='created'?' selected':'')+'>按提交时间</option></select></label></div><div data-batch-cards="'+escapeHtml(project.id)+'">'+
   projectBatchCards(project.id,batchSort)+'</div></section>'+
@@ -2645,7 +2646,7 @@ function openDeliveryDetail(index,{replace=false}={}){
  openDialog(escapeHtml(p.title),'<div class="between"><span class="muted">'+escapeHtml(p.batch)+'</span>'+deliveryStatusLabel(p.status)+'</div>'+
  facts([['项目',escapeHtml(p.name)],['项目负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(p.plannedAt))],['审批人','袁日正'],['项目截止时间',escapeHtml(formatDeadline(projectDeadline(p)))],['批次交付截止时间',deliveryDeadlineFact(p)],['OSS 授权目录',deliveryTargetMarkup(deliverySourceAddress(p))],['申请的目录权限',p.ossAccess===deliveryOssMode?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载'],['甲方公网接收位置',deliveryTargetMarkup(p.target)]])+
  (p.status==='待审批'?'':batchQuantityProgress(p)+batchHourProgress(p))+completionRecord(p)+completionButton('delivery',index,p,getProject(p.projectId))+
- (javaMode?reviewBridge.deliveryRole(p):'')+deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本批交付会话</h3>'+facts(transferAuthorizationFacts(p))+
+ (javaMode?reviewBridge.deliveryRole(p):'')+deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本批交付授权</h3>'+facts(transferAuthorizationFacts(p))+
   (credentials.canReveal?credentialGroup(credentials.fields,true)+'<p class="muted meta">验密后获取整组示例凭证。真实 STS 凭证可配置到阿里云 CLI 或 SDK，在批准范围内自行操作。</p>':'')+'</section>':'')+
  (p.authorization||p.sessionUsage||p.approvalEvidence?'<section class="row"><h3>交付监控</h3>'+deliverySessionStats(p)+'</section>':'')+
  deliveryActions(p),
@@ -2741,7 +2742,7 @@ function deliverySessionAlerts(batch,now=serverNow()){
  const alerts=[];
  const authorization=batch.authorization,usage=batch.sessionUsage;
  const expired=authorization?.expiresAt!=null&&authorization.expiresAt<=now;
- if(expired&&!authorization.revoked)alerts.push('交付会话已到期');
+ if(expired&&!authorization.revoked)alerts.push('交付授权已到期');
  if(usage?.running&&(expired||!authorization||authorization.revoked||batch.completion||deadlineAt(batch.due)<now))
   alerts.push('仍有 '+usage.running+' 台打包机运行，待负责人或运维处理');
  if(usage?.stopped&&(expired||!authorization||authorization.revoked||batch.completion||deadlineAt(batch.due)<now))
@@ -2763,7 +2764,7 @@ function deliverySessionStats(batch){
 }
 function deliverySessionOverview(){
  const entries=visibleProjects().filter(({project})=>project.authorization||project.sessionUsage||project.approvalEvidence);
- return '<section class="panel section-space"><div class="head"><h2>交付会话监控</h2></div>'+
+ return '<section class="panel section-space"><div class="head"><h2>交付授权监控</h2></div>'+
   (entries.map(({project,index})=>'<section class="row"><div class="between"><strong>'+escapeHtml(project.title)+'</strong>'+
    '<button class="secondary" data-open-project="'+index+'">查看交付</button></div>'+deliverySessionStats(project)+'</section>').join('')||
    '<p class="muted">暂无已授权交付。</p>')+'</section>';
@@ -2771,7 +2772,7 @@ function deliverySessionOverview(){
 function canWithdrawApplication(batch){
  if(batch.status!=='待审批')return false;
  const requester=batch.requesterAccount??members.find(member=>member.name===(batch.requester||batch.sender))?.account;
- return [requester,projectOwnerAccount(getProject(batch.projectId))].includes(currentAccountId());
+ return requester===currentAccountId()||canConfirmCompletion(getProject(batch.projectId));
 }
 function pendingAkExtension(batch){
  return batch.akExtensions?.find(request=>request.status==='待审批');
@@ -2909,7 +2910,7 @@ function processDeliveryAction(type,project){
  if(['finish-batch','confirm-stop','reconcile-batch'].includes(type)){
   if(!canOperateDelivery(project))return true;
   if(type==='finish-batch'&&project.status==='传输中'){
-   if(!activeBatchAuthorization(project)){notify('交付会话已失效');return true;}
+   if(!activeBatchAuthorization(project)){notify('交付授权已失效');return true;}
    project.stage='待对账';
    trackBatch(project,'传输结束',project.sent+' 个文件，等待对账');
   }else if(type==='confirm-stop'&&project.stage==='停止确认中'){

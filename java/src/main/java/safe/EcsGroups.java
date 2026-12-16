@@ -47,10 +47,15 @@ final class EcsGroups {
         return new Subject(name+(group?"@group.":"@")+alias+".onaliyun.com",group?"IMSGroup":"IMSUser",uid);
     }
     static ObjectNode policy(Ledger l,List<String> actions){
+        return policy(l,actions,"");
+    }
+    static ObjectNode policy(Ledger l,List<String> actions,String target){
         check(ACTIONS.containsAll(actions));
+        long until=target.startsWith("program-")?l.find("program",Integer.parseInt(target.substring(8))).path("until").asLong():0;
+        require(until==0||until>System.currentTimeMillis(),"交付授权已到期");
         var d=l.mapper.createObjectNode().put("Version","1");
         d.putArray("Statement");
-        if(!actions.isEmpty())ProjectRoles.statement(d,actions,"acs:ecs:*:"+l.test.operatorArn.split(":")[3]+":instance/*",0);
+        if(!actions.isEmpty())ProjectRoles.statement(d,actions,"acs:ecs:*:"+l.test.operatorArn.split(":")[3]+":instance/*",until);
         return d;
     }
     static Map<String,ObjectNode> latest(Ledger l,String target){
@@ -78,7 +83,7 @@ final class EcsGroups {
         r.put("applicant",actor).put("target",target).put("uid",who.uid).put("principal",who.name)
             .put("resourceGroup",rg).put("prior",prior).put("reason",text(d,"reason",500)).put("name",who.name+" / "+rg)
             .put("content",target+" / "+rg);
-        r.set("requestedDocument",policy(l,actions));r.set("permissions",d.get("permissions"));
+        r.set("requestedDocument",policy(l,actions,target));r.set("permissions",d.get("permissions"));
     }
     static void approve(Ledger l,ObjectNode r,ObjectNode d){
         allow(l.live());
@@ -90,7 +95,7 @@ final class EcsGroups {
         require(rg.equals(l.test.call(ListResourceGroups,"ResourceGroupId",rg).at("/ResourceGroups/ResourceGroup/0/Id").asText()),"资源组不存在或不可访问");
         var actions=strings(d.path("permissions"));
         check(!actions.isEmpty()||old!=null&&old.path("permissions").size()>0);
-        r.set("approvedDocument",policy(l,actions));r.set("permissions",d.get("permissions"));
+        r.set("approvedDocument",policy(l,actions,target));r.set("permissions",d.get("permissions"));
     }
     static Map<String,Set<String>> bindings(TestRam ram,Subject who){
         var out=new TreeMap<String,Set<String>>();

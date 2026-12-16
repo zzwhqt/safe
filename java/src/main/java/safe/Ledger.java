@@ -112,7 +112,7 @@ public class Ledger {
     int version(){return db.queryForObject("select coalesce(max(seq),0) from java_events",Integer.class);}
     static boolean submittedBy(String family,ObjectNode r,String actor){
         int person=PEOPLE.indexOf(actor);
-        if(person<0||r.path("direct").asBoolean())return false;
+        if(person<0||r.path("direct").asBoolean()||r.has("sourceRequest")||r.has("deliveryBatch")&&!r.has("previous"))return false;
         return switch(family){
             case "grants","personal" -> r.path("person").asInt(-1)==person;
             case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
@@ -191,6 +191,16 @@ public class Ledger {
             for(var r:timeline){
                 int root=r.path("root").asInt();
                 if("已批准".equals(r.path("status").asText())&&seen.add(root)&&owns(r,person))visible.add(root);
+            }
+            var locks=new HashMap<Integer,Set<String>>();
+            for(var role:list(ProjectRoles.FAMILY))if(role.has("root")&&ProjectRoles.live(role))
+                locks.computeIfAbsent(role.get("root").asInt(),k->new HashSet<>()).add(role.get("target").asText());
+            var linked=new HashMap<String,Set<String>>();
+            for(var r:timeline)if(r.has("deliveryProject"))
+                linked.computeIfAbsent(r.get("deliveryProject").asText(),k->new HashSet<>()).addAll(locks.getOrDefault(r.get("root").asInt(),Set.of()));
+            for(var r:timeline)if(!r.path("personal").asBoolean()&&"已批准".equals(r.path("status").asText())){
+                var ids=r.has("deliveryProject")?linked.get(r.get("deliveryProject").asText()):locks.get(r.get("root").asInt());
+                if(ids!=null&&!ids.isEmpty())r.set("lockedIds",mapper.valueToTree(ids));
             }
             result.put("oss",timeline.stream().filter(r->cto||visible.contains(r.path("root").asInt())||
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
@@ -356,44 +366,6 @@ public class Ledger {
         result.put("matched",new HashSet<>(attached).equals(new HashSet<>(local)));
         result.put("name",name);
         return result;
-    }
-    @Transactional
-    @PostMapping("/api/delivery-session")
-    ObjectNode deliverySession(Principal p,@RequestBody Reveal input){
-        String actor=p.getName();
-        allow(live()&&PEOPLE.contains(actor));
-        check(input.account()!=null&&input.account().matches("[0-9]{1,9}"));
-        recheck(actor,input.proof());
-        ObjectNode r=find(ProjectRoles.FAMILY,Integer.parseInt(input.account()));
-        String account=TestRam.IDS.get(PEOPLE.indexOf(actor));
-        allow(r.has("batch")&&account.equals(r.path("target").asText()));
-        current("已生效".equals(r.path("status").asText())&&!ProjectRoles.expired(r));
-        current(!java.nio.file.Files.exists(test.home.resolve("pending.json")));
-        test.verifyOperator();
-        test.checkUser(this,account);
-        current(test.targets(db).get(account).path("uid").equals(r.path("uid")));
-        String role=r.get("role").asText();
-        current(test.names(TestRam.Op.ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+role+"-access")));
-        String arn=test.operatorArn.substring(0,test.operatorArn.indexOf(":user/"))+":role/"+role;
-        current(arn.equals(r.path("arn").asText()));
-        String session="safe-"+actor+"-"+UUID.randomUUID().toString().substring(0,12);
-        var c=test.call(TestRam.Op.AssumeRole,"RoleArn",arn,"RoleSessionName",session,"DurationSeconds","900").path("Credentials");
-        ObjectNode result=mapper.createObjectNode();
-        for(String k:List.of("AccessKeyId","AccessKeySecret","SecurityToken","Expiration")){
-            current(!c.path(k).asText().isBlank());
-            result.put(k,c.get(k).asText());
-        }
-        current(!test.key.equals(result.get("AccessKeyId").asText()));
-        String kid=result.get("AccessKeyId").asText();
-        current(db.update("""
-            insert into credentials(principal_id,principal_kind,kind,masked_id,vault_ref,issued_at,expires_at)
-            select id,'ROLE','STS',?,?,utc_timestamp(6),? from principals
-            where kind='ROLE' and external_id=? and disabled_at is null
-            ""","****"+kid.substring(kid.length()-4),"session/"+session,
-            LiveProjects.utc(Instant.parse(c.get("Expiration").asText()).toEpochMilli()),arn)==1);
-        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",actor,"领取交付会话",r.get("batch").asText(),
-            Instant.now().toString(),mapper.createObjectNode().put("session",session).put("expires",c.path("Expiration").asText()).toString());
-        return result.put("version",version());
     }
     @PostMapping("/api/program/reveal")
     @Transactional

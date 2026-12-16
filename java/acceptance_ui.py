@@ -92,10 +92,7 @@ def check_role_cards(page,version):
         assert 'acs:ram::' not in page.locator('#dialog').inner_text()
         assert page.locator('.role-login h3').inner_text()=='所属 RAM 账号'
         assert not page.locator('#dialog details[open]').count()
-        assert page.locator('#dialog [data-cloud-session]').count()==1
-        page.locator('#dialog [data-cloud-session]').click()
-        assert page.locator('#role-sts input[type=password]').count()==1
-        page.locator('[data-action=return-dialog]').click()
+        assert not page.locator('#dialog [data-cloud-session]').count()
         eye=page.locator('#dialog [data-credential-toggle]')
         password=page.locator('#dialog [data-credential-value=password]')
         assert '••' in password.inner_text()
@@ -274,6 +271,42 @@ def check_policy_diff(page):
         page.evaluate("()=>{state.role='developer'}")
         for url in routes:
             page.unroute(url)
+
+def check_delivery_group(page):
+    """交付组使用普通组入口，角色绑定成员不可调整，AK 仅负责人可验密。"""
+    page.evaluate("""()=>{
+      const g={id:98761,root:98761,owner:'王熠明',creator:1,owners:['ram-zhao-yu'],
+       ids:['ram-zhao-yu','ram-lin-xiao'],lockedIds:['ram-lin-xiao'],deliveryProject:'group-check',
+       deliveryBatch:'REQ-demo',teamOp:'create',status:'已批准',purpose:'测试项目',name:'测试交付',
+       created:'2026-12-16 08:00:00',at:'2026-12-16 08:00:00',by:'yuan.rizheng',personal:false,final:[]};
+      ossRequests.unshift(g);
+      state.programKeys.unshift({id:98762,applicant:'wang',root:g.root,batch:g.deliveryBatch,project:g.name,
+       status:'已批准',keyState:'Active',masked:'mock****0001',purpose:'交付自动下发',created:g.created,by:g.by});
+      state.projectRoles.unshift({id:98763,root:g.root,batch:g.deliveryBatch,target:'ram-zhao-yu',status:'已生效',project:g.name});
+      render();
+    }""")
+    try:
+        page.locator('[data-group-detail="98761"]').first.click()
+        assert page.locator('[data-team-menu]').count()==5
+        assert not page.locator('#app [data-role-info="98763"]').count()
+        page.locator('[data-team-menu="members"]').click()
+        assert '不能变更' in page.locator('[data-person-card="ram-lin-xiao"]').inner_text()
+        assert not page.locator('[data-remove-person="ram-lin-xiao"]').count()
+        assert page.locator('[data-team-person="ram-zhao-yu"]').count()==1
+        page.locator('[data-action=return-dialog]').click()
+        page.locator('[data-team-menu="api"]').click()
+        assert 'mock****0001' in page.locator('#dialog').inner_text()
+        assert page.locator('[data-program="show"]').count()==1
+        page.locator('[data-action=return-dialog]').click()
+        page.evaluate("()=>{ossRequests[0].owners=['ram-lin-xiao'];reviewBridge.teamDetail(ossRequests[0])}")
+        page.locator('[data-team-menu="api"]').click()
+        assert '由项目负责人' in page.locator('#dialog').inner_text()
+        assert not page.locator('[data-program="show"]').count()
+        print('Delivery group + role locks + owner-only project AK PASS',flush=True)
+    finally:
+        page.evaluate("""()=>{
+          dialog.close();ossRequests.shift();state.programKeys.shift();state.projectRoles.shift();render();
+        }""")
 
 def check_group_cards(page):
     """仅使用隔离组与只读接口桩，核对时不能覆盖编辑草稿。"""
@@ -563,6 +596,7 @@ with sync_playwright() as playwright:
                     check_manual_rules(page,lib)
                     check_role_cards(page,result.value.json()['version'])
                     check_delivery_scope(page)
+                    check_delivery_group(page)
                     check_policy_diff(page)
                     check_ecs(page)
                     check_group_cards(page)

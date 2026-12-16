@@ -108,7 +108,7 @@ final class ProjectRoles {
                 trust=l.mapper.readTree(body);
             }
             require(trust!=null&&trust.has("Statement"),"信任策略未取得");
-            report.put("trustMatches",RamAudit.equivalent(principals(base,name,ram.operatorArn,r.has("batch")),trust));
+            report.put("trustMatches",RamAudit.equivalent(principals(base,name,ram.operatorArn,r.has("batch")&&!r.has("programId")),trust));
         }catch(Problem e){report.put("trustError",e.getMessage());}
         catch(java.io.IOException|IllegalArgumentException e){report.put("trustError","信任策略无法解析");}
         return report;
@@ -123,6 +123,7 @@ final class ProjectRoles {
         String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
         String arn=base+":role/"+role;
         if(r.path("revoke").asBoolean()){
+            if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
             ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",access);
             ram.write(DetachPolicyFromUser,"UserName",name,"PolicyType","Custom","PolicyName",switcher);
             require(!ram.direct(name).contains("Custom/"+switcher)&&
@@ -132,12 +133,13 @@ final class ProjectRoles {
         var assume=l.mapper.createObjectNode().put("Version","1");
         statement(assume,List.of("sts:AssumeRole"),arn,r.path("until").asLong());
         if(r.path("renew").asBoolean()){
+            if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
             ram.write(CreatePolicyVersion,"PolicyName",switcher,"PolicyDocument",assume.toString(),"SetAsDefault","true");
             ram.write(CreatePolicyVersion,"PolicyName",access,"PolicyDocument",policy(r).toString(),"SetAsDefault","true");
             require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access)),"角色权限回读失败");
             return;
         }
-        var principals=principals(base,name,ram.operatorArn,r.has("batch"));
+        var principals=principals(base,name,ram.operatorArn,r.has("batch")&&!r.has("programId"));
         ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",principals.toString());
         ram.write(CreatePolicy,"PolicyName",access,"PolicyDocument",policy(r).toString());
         ram.write(CreatePolicy,"PolicyName",switcher,"PolicyDocument",assume.toString());
@@ -146,12 +148,22 @@ final class ProjectRoles {
         require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access))
             &&ram.direct(name).contains("Custom/"+switcher),"角色或切换权限回读失败");
         r.put("arn",arn);
+        if(r.has("programId"))DeliveryGroups.provision(ram,l,r);
     }
     List<ObjectNode> visible(String actor){
         int person=PEOPLE.indexOf(actor);
+        var owned=new HashSet<Integer>();
+        if(person>=0){
+            var seen=new HashSet<Integer>();
+            for(var group:l.list("oss")){
+                int root=group.path("root").asInt();
+                if(!group.path("personal").asBoolean()&&"已批准".equals(group.path("status").asText())&&seen.add(root)
+                    &&Teams.owners(l,group).contains(TestRam.IDS.get(person)))owned.add(root);
+            }
+        }
         return l.list(FAMILY).stream().filter(r->actor.equals("cto")||
             actor.equals("ceo")&&r.has("batch")||person>=0&&(RAM.getOrDefault(r.path("target").asText(),-1)==person||
-            r.path("owner").asText().equals(actor))).map(r->{
+            owned.contains(r.path("root").asInt()))).map(r->{
                 r.remove(List.of("uid","receipts"));
                 if("已生效".equals(r.path("status").asText())&&expired(r))r.put("status","已到期");
                 return r;
@@ -258,7 +270,7 @@ final class ProjectRoles {
     void delivery(ObjectNode b,String op,String actor,String proof,String confirm){
         String key=b.get("batch").asText();
         if(op.equals("delivery-approval")){
-            if(l.test.enabled){allow("test-ram".equals(confirm));l.recheck(actor,proof);}
+            if(l.test.enabled&&!l.live()){allow("test-ram".equals(confirm));l.recheck(actor,proof);}
             int index=PEOPLE.stream().map(NAMES::get).toList().indexOf(b.get("sender").asText());
             require(index>=0,"请选择拥有个人工作台身份的交付人员");
             String target=TestRam.IDS.get(index);
@@ -267,11 +279,22 @@ final class ProjectRoles {
             r.put("readSource",b.path("readSource").asText());
             if(b.has("ossAccess"))r.set("ossAccess",b.get("ossAccess"));
             r.set("permissions",l.mapper.valueToTree(TEMPLATE));
+            if(l.live()){
+                int root=b.get("groupRoot").asInt();
+                current(strings(l.latest(root).get("ids")).contains(target));
+                r.put("root",root).put("programId",r.get("id").asInt()+1);
+                b.put("programId",r.get("programId").asInt());
+            }
             activate(r);save(r,actor,"交付审批自动创建");
+            if(l.live())require("已生效".equals(r.path("status").asText()),"交付项目未完成下发，请核对个人 RAM 和控制用户");
             b.put("roleId",r.get("id").asInt());
         }else if(b.has("roleId")){
             var r=l.find(FAMILY,b.get("roleId").asInt());
-            if(!live(r))return;
+            if(!live(r)){
+                if(op.equals("ak-extension-review")&&b.at("/authorization/expiresAt").asLong()!=r.path("until").asLong())
+                    throw new Problem(409,"交付角色已撤销，不能延期");
+                return;
+            }
             if(op.equals("stop-delivery")||op.equals("completion")){
                 revoke(r);save(r,actor,"交付结束撤销");
             }else if(op.equals("ak-extension-review")&&b.at("/authorization/expiresAt").asLong()!=r.get("until").asLong()){

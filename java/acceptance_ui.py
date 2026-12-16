@@ -167,6 +167,75 @@ def check_library(page,lib):
         page.unroute(url,reconcile)
         page.evaluate("n=>{if(state.programKeys[0]?.id===400000)state.programKeys.splice(0,n)}",len(entries))
 
+def check_ecs(page):
+    """隔离清单。只验证草稿、回显和分离审批，不执行云写入。"""
+    from urllib.parse import parse_qs
+    def resources(route):
+        kind=parse_qs(urlsplit(route.request.url).query)['kind'][0]
+        key={'region':'cn-hangzhou','group':'rg-test','instance':'i-test','disk':'d-test',
+             'snapshot':'s-test','vpc':'vpc-test','type':'ecs.test.large','image':'m-test','securitygroup':'sg-test'}[kind]
+        route.fulfill(json={'account':'123','items':[{'id':key,'name':'演示资源'}]})
+    path='**/api/ram/ecs-resources?*'
+    group='**/api/ram/resource-groups?*'
+    page.route(path,resources)
+    page.route(group,lambda r:r.fulfill(json={'versions':[{'id':1,'resourceGroup':'rg-test','permissions':['ecs:StartInstance']}],'policies':[]}))
+    try:
+        page.get_by_role('button',name='个人 AK 申请',exact=True).click()
+        form=page.locator('#personal-ak-form')
+        area=form.locator('[data-document]')
+        picker=page.locator('[data-ecs-builder]')
+        def choose(kind,mode,targets):
+            form.locator('[data-ecs-add]').click()
+            picker.locator('[data-ecs-kind]').select_option(kind)
+            picker.locator('[data-ecs-region]').select_option('cn-hangzhou')
+            if mode:
+                picker.locator('[data-ecs-mode]').select_option(mode)
+            picker.locator('[data-ecs-op]').first.check()
+            if mode=='tag':
+                picker.locator('[data-tag-key]').fill('Project')
+                picker.locator('[data-tag-value]').fill('alpha')
+            for t in targets:
+                picker.locator(f'[data-kind="{t}"] input[type=checkbox]').check()
+            if kind=='create':
+                picker.locator('[data-image-source]').select_option('System')
+            picker.locator('.primary').click()
+            return json.loads(area.input_value())['Statement'][-1]
+        prefix='acs:ecs:cn-hangzhou:123:'
+        assert choose('instance','ids',['instance'])['Resource']==[prefix+'instance/i-test']
+        assert choose('instance','tag',[])['Condition']=={'StringEquals':{'acs:ResourceTag/Project':'alpha'}}
+        assert choose('instance','all',[])['Resource']==[prefix+'instance/*']
+        assert choose('disk',None,['instance','disk'])['Resource']==[prefix+'instance/i-test',prefix+'disk/d-test']
+        assert choose('make','snapshot',['snapshot'])['Resource']==[prefix+'image/*',prefix+'snapshot/s-test']
+        assert choose('image',None,['image'])['Resource']==[prefix+'image/m-test']
+        assert choose('securitygroup',None,['securitygroup'])['Resource']==[prefix+'securitygroup/sg-test']
+        create=choose('create',None,['type','vpc'])
+        assert create['Resource']=='*' and create['Condition']['StringEquals']=={
+            'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System'}
+        form.locator('.policy-json summary').click()
+        raw=area.input_value()
+        area.fill(json.dumps(json.loads(raw),sort_keys=True))
+        cards=form.locator('.grant-tile')
+        assert cards.count()==8 and '实例 i-test' in cards.first.inner_text()
+        assert 'Project = alpha' in cards.nth(1).inner_text()
+        cards.nth(1).locator('[data-rule-view]').click()
+        assert '已有资源标签 Project = alpha' in page.locator('.rule-breakdown').inner_text()
+        page.locator('[data-action=return-dialog]').click()
+        assert json.loads(area.input_value())==json.loads(raw)
+        page.keyboard.press('Escape')
+        if page.locator('[data-personal-edit]').count():
+            page.locator('[data-personal-edit]').first.click()
+            page.locator('#ram-change [data-ecs-add]').click()
+            page.locator('[data-resource-group]').click()
+            page.locator('[data-rg] select').select_option('rg-test')
+            assert page.locator('[data-rg] [data-ecs-op]:checked').input_value()=='ecs:StartInstance'
+            page.locator('[data-action=return-dialog]').click()
+            page.locator('[data-action=return-dialog]').click()
+            page.keyboard.press('Escape')
+        print('ECS forms, JSON, cards PASS')
+    finally:
+        page.unroute(path,resources)
+        page.unroute(group)
+
 def check_manual_rules(page,lib):
     doc=next(x['document'] for x in lib['entries'] if x['key']=='ASRSFullAccess')
     page.get_by_role('button',name='个人 AK 申请',exact=True).click()
@@ -218,6 +287,7 @@ with sync_playwright() as playwright:
                     lib=page.request.get(origin+'/api/ram/system-policy-map').json()
                     check_library(page,lib)
                     check_manual_rules(page,lib)
+                    check_ecs(page)
                     check_group_cards(page)
                     check_preset_card(page)
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()
@@ -278,7 +348,7 @@ with sync_playwright() as playwright:
             assert page.locator('#app h2').all_text_contents()==['待审批','审批记录']
             ledger=result.value.json()
             expected={"待审批":set(),"审批记录":set()}
-            for family,key in [('grants','grants'),('personal','personal'),('oss','oss'),('sharedAk','sharedAk'),('program','programKeys'),('projectRole','projectRoles')]:
+            for family,key in [('grants','grants'),('personal','personal'),('oss','oss'),('sharedAk','sharedAk'),('program','programKeys'),('projectRole','projectRoles'),('ecsGroup','ecsGroups')]:
                 for row in ledger.get(key,[]):
                     lane='待审批' if row['status'] in ['待审批','待 CTO 审批'] else '审批记录'
                     expected[lane].add(f"{family}-{row['id']}")

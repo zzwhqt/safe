@@ -22,7 +22,7 @@ const reviewBridge=(()=>{
   ossRequests.splice(0,ossRequests.length,...(data.oss||[]));
   state.grants=data.grants||[];state.myApplications=data.myApplications||[];
   state.programKeys=data.programKeys||[];
-  state.sharedAk=data.sharedAk||[];
+  state.sharedAk=data.sharedAk||[];state.ecsGroups=data.ecsGroups||[];
   state.eligible=data.eligible||[];
   state.teamDirectory=data.teamDirectory||[];
   state.groupDirectory=data.groupDirectory||[];
@@ -161,7 +161,8 @@ const reviewBridge=(()=>{
     return;
    }
    const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
-   const target=action==='program'?state.programKeys.find(k=>k.id===data.id)?.name:accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
+   const group=action==='ecsGroupReview'&&state.ecsGroups.find(r=>r.id===data.id);
+   const target=group?group.principal+' / '+group.resourceGroup+' / '+groupActions(data.permissions):action==='program'?state.programKeys.find(k=>k.id===data.id)?.name:accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
    const list=data.document?'\n将以此 JSON 替换本次管理的授权：\n'+JSON.stringify(data.document,null,2):Array.isArray(data.policies)?'\n策略：'+(data.policies.join('、')||'无'):'';
    const guards=(data.guards||[]).map(g=>'\n禁止覆盖：'+g.bucket+'/'+g.prefix+' · '+g.region).join('');
    if(!confirm('确认实际修改阿里云测试环境？\n目标：'+target+guards+list+'\n请确认表单里的策略和成员范围。')){busy=false;return}
@@ -443,9 +444,192 @@ const reviewBridge=(()=>{
  const services={asrs:'混合云存储设备',ecs:'云服务器',oss:'对象存储',ram:'权限管理',accessanalyzer:'权限审计',vpc:'专有网络',sts:'临时访问',rds:'云数据库'};
  const operations={'asrs:*':'管理混合云存储设备（全部操作）','ram:CreateServiceLinkedRole':'创建服务关联角色','ram:GenerateCredentialReport':'生成凭证报告','oss:ListObjects':'列举文件','oss:GetObject':'下载','oss:PutObject':'上传或覆盖','oss:DeleteObject':'删除','vpc:DescribeVpcs':'查看专有网络','vpc:DescribeVSwitches':'查看交换机','*':'所有操作'};
  const values=v=>v==null?[]:[v].flat();
+ const ecsOps={DescribeInstances:'查看实例',StartInstance:'启动',StopInstance:'停止',RebootInstance:'重启',DeleteInstance:'释放实例',RunInstances:'批量创建实例',CreateInstance:'创建实例',CreateImage:'制作镜像',DeleteImage:'删除镜像',AttachDisk:'挂载云盘',DetachDisk:'卸载云盘',ModifySecurityGroupAttribute:'修改安全组名称和描述'};
+ const ecsTypes={
+  instance:['实例管理',['DescribeInstances','StartInstance','StopInstance','RebootInstance','DeleteInstance']],
+  create:['创建服务器',['RunInstances','CreateInstance']],make:['制作镜像',['CreateImage']],
+  image:['删除自定义镜像',['DeleteImage']],disk:['云盘挂载与卸载',['AttachDisk','DetachDisk']],
+  securitygroup:['修改安全组属性',['ModifySecurityGroupAttribute']]
+ };
+ const ecsNames={instance:'实例',disk:'云盘',snapshot:'快照',image:'自定义镜像',securitygroup:'安全组',vpc:'专有网络',type:'实例规格'};
+ const imageSources={System:'系统镜像',Custom:'自定义镜像',Marketplace:'云市场镜像'};
+ const ecsOptions=items=>items.map(x=>'<option value="'+escapeHtml(x.id)+'">'+escapeHtml(x.name&&x.name!==x.id?x.name+' ('+x.id+')':x.id)+'</option>').join('');
+ const ecsChecks=(ops,selected=[])=>'<div class="ecs-checks">'+ops.map(op=>'<label><input type="checkbox" data-ecs-op value="ecs:'+op+'" '+(selected.includes('ecs:'+op)?'checked':'')+'>'+ecsOps[op]+'</label>').join('')+'</div>';
+ const ecsList=(kind,region='')=>api('/api/ram/ecs-resources?kind='+kind+'&region='+encodeURIComponent(region));
+ function ecsLabel(s){
+  const match=Object.entries(ecsTypes).find(([,v])=>values(s?.Action).length&&values(s.Action).every(a=>v[1].includes(String(a).replace(/^ecs:/,''))&&String(a).startsWith('ecs:')));
+  if(!match||!values(s.Resource).length||s.NotAction||s.NotResource)return '';
+  const [kind,[title]]=match,eq=s.Condition?.StringEquals||{};
+  const tag=Object.keys(eq).find(k=>k.startsWith('acs:ResourceTag/')||k.startsWith('acs:RequestTag/'));
+  const resources=values(s.Resource),ids=resources.map(x=>String(x).split('/').at(-1));
+  const region=String(resources[0]).split(':')[2];
+  if(tag)return title+(region&&region!=='*'?' · '+region:'')+' / '+tag.split('/').slice(1).join('/')+' = '+values(eq[tag]).join('、');
+  if(kind==='create')return title+' / '+(values(eq['ecs:InstanceType']).join('、')||String(values(eq['vpc:VPC'])[0]).split(':')[2]||(s.Condition?'条件授权':'未设置条件'));
+  if(kind==='instance'&&resources.some(r=>r!=='*'&&!/^acs:ecs:[^:]+:[^:]+:instance\/(?:\*|i-[a-zA-Z0-9_-]+)$/.test(r)))return '';
+  if(kind==='instance')return ids.length>1?'指定 '+ids.length+' 台实例':ids[0]==='*'?(region&&region!=='*'?region+' 全部实例':'全部实例'):'实例 '+ids[0];
+  return title+' / '+(kind==='make'?ids.filter(id=>id!=='*').join('、'):ids.join('、'));
+ }
+ function ecsResource(r){
+  const m=String(r).match(/^acs:ecs:([^:]+):([^:]+):([a-z]+)\/(.+)$/);
+  return m&&Object.hasOwn(ecsNames,m[3])?(m[1]==='*'?'全部地域':m[1])+' / '+ecsNames[m[3]]+' '+(m[4]==='*'?'全部':m[4])+' / 账号 '+m[2]:r==='*'?'全部资源':String(r).replace(/^acs:oss:\*:\*:/,'oss://');
+ }
+ function ecsCondition(k,op,v){
+  if(op!=='StringEquals')return '';
+  const vs=values(v);
+  if(k.startsWith('acs:ResourceTag/'))return '已有资源标签 '+k.slice(16)+' = '+vs.join('、');
+  if(k.startsWith('acs:RequestTag/'))return '请求必须携带标签 '+k.slice(15)+' = '+vs.join('、');
+  if(k==='vpc:VPC')return '专有网络 '+vs.map(x=>String(x).split(':').slice(2).join(' / ')).join('、');
+  if(k==='ecs:InstanceType')return '实例规格 '+vs.join('、');
+  if(k==='ecs:ImageSource')return '镜像来源 '+vs.map(x=>Object.hasOwn(imageSources,x)?imageSources[x]:x).join('、');
+  return '';
+ }
+ function ecsBuilder(add,account){
+  const groupLink=account?'<button type="button" class="secondary" data-resource-group>按动态资源组单独授权</button>':'<small>动态资源组授权在账号或共享身份开通后单独申请。</small>';
+  openDialog('添加 ECS 权限','<form class="ecs-form" data-ecs-builder>'+
+   '<div class="ecs-top"><label>操作类别<select data-ecs-kind>'+Object.entries(ecsTypes).map(([id,[name]])=>'<option value="'+id+'">'+name+'</option>').join('')+'</select></label>'+
+   '<label>地域<select data-ecs-region required><option value="">正在加载地域…</option></select></label></div>'+
+   '<div data-ecs-actions></div><div data-ecs-body></div><p role="alert" class="form-result"></p>'+
+   '<div class="between">'+groupLink+'<button class="primary" disabled>添加权限卡片</button></div></form>',{wide:true});
+  const f=dialog.querySelector('[data-ecs-builder]'),q=s=>f.querySelector(s);
+  const kind=q('[data-ecs-kind]'),region=q('[data-ecs-region]'),body=q('[data-ecs-body]'),error=q('.form-result'),submit=q('.primary');
+  let owner,revision=0;
+  if(account)q('[data-resource-group]').onclick=()=>resourceGroups(account);
+  const picker=key=>'<section class="ecs-picker" data-kind="'+key+'"><div class="between"><strong>选择'+ecsNames[key]+'</strong><small></small></div>'+
+   '<input type="search" aria-label="搜索'+ecsNames[key]+'" placeholder="搜索名称或 ID"><div class="ecs-list">正在加载…</div></section>';
+  const tagFields='<div class="ecs-top"><label>标签键<input data-tag-key maxlength="64" placeholder="例如 SafeProject"></label>'+
+   '<label>标签值<input data-tag-value maxlength="128" placeholder="输入精确值"></label></div>';
+  async function show(){
+   const rev=++revision,k=kind.value,reg=region.value;
+   submit.disabled=true;error.textContent='';body.replaceChildren();
+   if(!reg||!owner)return;
+   const mode=q('[data-ecs-mode]')?.value;
+   body.innerHTML=k==='instance'?(mode==='ids'?picker('instance'):mode==='tag'?tagFields+'<small>按实例已有的标签精确匹配。查询时请同时指定标签，其他来源的权限仍有效。</small>':'<p class="warning">包含此地域的全部实例，包括今后创建的实例。</p>'):
+    k==='create'?'<p>创建操作必须指定所选地域的 VPC。镜像来源限制镜像类别，不限定具体镜像 ID。</p>'+picker('vpc')+picker('type')+
+     '<label>镜像来源<select data-image-source required><option value="">请选择</option>'+ecsOptions(Object.entries(imageSources).map(([id,name])=>({id,name})))+'</select></label><strong>创建时必须携带的标签（可选）</strong>'+tagFields:
+    k==='make'?picker(mode)+'<small>仅选择一种来源，同时包含本地域创建新镜像所需的镜像资源。</small>':
+    k==='disk'?picker('instance')+picker('disk'):picker(k);
+   try{
+    const loads=[...body.querySelectorAll('.ecs-picker')].map(async node=>{
+     const res=await ecsList(node.dataset.kind,reg);
+     if(rev!==revision)return;
+     if(res.account!==owner)throw Error('账号已变化，请重新打开表单。');
+     const list=node.querySelector('.ecs-list'),search=node.querySelector('input');
+     list.innerHTML=res.items.map(x=>'<label><input type="checkbox" value="'+escapeHtml(x.id)+'"><span>'+escapeHtml(x.name||x.id)+(x.name?'<small>'+escapeHtml(x.id)+'</small>':'')+'</span>'+(x.ip?'<small>'+escapeHtml(x.ip)+'</small>':'')+'</label>').join('')||'<small>此地域暂无可选'+ecsNames[node.dataset.kind]+'</small>';
+     const update=()=>{
+      const term=search.value.toLowerCase().trim();
+      let visible=0;
+      for(const row of list.querySelectorAll('label')){row.hidden=!row.textContent.toLowerCase().includes(term);if(!row.hidden)visible++}
+      node.querySelector('small').textContent='匹配 '+visible+'，已选 '+list.querySelectorAll(':checked').length;
+     };
+     search.oninput=list.onchange=update;update();
+    });
+    await Promise.all(loads);
+    if(rev===revision)submit.disabled=false;
+   }catch(e){if(rev===revision)error.textContent='读取资源失败，请重新选择地域。'+e.message}
+  }
+  function change(){
+   const k=kind.value,options=k==='instance'?[['ids','指定实例'],['tag','指定标签'],['all','本地域全部实例']]:k==='make'?[['instance','来源实例'],['snapshot','来源快照']]:[];
+   q('[data-ecs-actions]').innerHTML=ecsChecks(ecsTypes[k][1])+(options.length?'<label>资源范围<select data-ecs-mode>'+options.map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('')+'</select></label>':'');
+   if(options.length)q('[data-ecs-mode]').onchange=show;
+   show();
+  }
+  kind.onchange=change;region.onchange=show;change();
+  ecsList('region').then(res=>{
+   owner=res.account;
+   region.innerHTML='<option value="">选择地域</option>'+ecsOptions(res.items);
+  }).catch(e=>{region.innerHTML='<option value="">地域加载失败</option>';error.textContent=e.message});
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   if(submit.disabled)return;
+   try{
+    const k=kind.value,reg=region.value,mode=q('[data-ecs-mode]')?.value;
+    const actions=selectedOps(f);
+    if(!actions.length)throw Error('请勾选操作权限。');
+    const ids=t=>{
+     const arr=[...body.querySelectorAll('[data-kind="'+t+'"] :checked')].map(x=>x.value);
+     if(!arr.length)throw Error('请选择'+ecsNames[t]+'。');
+     if(arr.some(x=>!/^[a-zA-Z0-9._-]+$/.test(x)))throw Error('无效的资源 ID。');
+     return arr;
+    };
+    const arn=(t,id)=>'acs:ecs:'+reg+':'+owner+':'+t+'/'+id;
+    const selected=t=>ids(t).map(id=>arn(t,id));
+    const key=q('[data-tag-key]')?.value||'',val=q('[data-tag-value]')?.value||'';
+    if((mode==='tag'||key||val)&&(!key.trim()||!val.trim()||/[*/?\s]/.test(key)||/[?*]/.test(val)))throw Error('请完整填写精确标签键和值，不能使用通配符。');
+    const resource=k==='create'?'*':k==='make'?[arn('image','*'),...selected(mode)]:
+     k==='disk'?[...selected('instance'),...selected('disk')]:k==='instance'&&mode!=='ids'?[arn('instance','*')]:selected(k);
+    const row={Effect:'Allow',Action:actions,Resource:resource};
+    if(k==='create'){
+     const eq={'vpc:VPC':ids('vpc').map(id=>'acs:vpc:'+reg+':'+owner+':vpc/'+id),'ecs:InstanceType':ids('type'),'ecs:ImageSource':q('[data-image-source]').value};
+     if(key)eq['acs:RequestTag/'+key]=val;
+     row.Condition={StringEquals:eq};
+    }
+    if(mode==='tag')row.Condition={StringEquals:{['acs:ResourceTag/'+key]:val}};
+    add({rows:[row]});
+    returnDialog();
+   }catch(err){error.textContent=err.message}
+  };
+ }
+
+ const selectedOps=f=>[...f.querySelectorAll('[data-ecs-op]:checked')].map(x=>x.value);
+ const groupActions=ops=>ops.map(op=>actionName(op)).join('、')||'撤销本平台在该资源组的实例权限';
+ async function resourceGroups(target){
+  const esc=escapeHtml;
+  openDialog('动态资源组授权','<section class="ecs-form" data-rg>读取阿里云资源组及授权…</section>',{wide:true});
+  const box=dialog.querySelector('[data-rg]');
+  try{
+   const [{items},{versions,policies}]=await Promise.all([ecsList('group'),api('/api/ram/resource-groups?account='+encodeURIComponent(target))]);
+   await prepareAuditCards([{policies}]);
+   const current=policies.map(p=>'<h3>'+esc(items.find(x=>x.id===p.resourceGroup)?.name||'资源组')+' · '+esc(p.resourceGroup)+'</h3><div class="grant-grid">'+auditTiles(p)+'</div>'+auditDifference(p)).join('');
+   box.innerHTML='<p>仅对指定资源组内的实例生效。资源移入或移出时授权随之变化，其他授权来源保持不变。</p>'+
+    (current||'<small>未查到资源组绑定。</small>');
+   if(state.role!=='developer')return;
+   if(!items.length){box.insertAdjacentHTML('beforeend','<p>当前账号没有可选资源组。</p>');return}
+   box.insertAdjacentHTML('beforeend','<form class="rule"><label>资源组<select required><option value="">请选择</option>'+ecsOptions(items)+'</select></label><div data-rg-ops></div>'+ramFooter(false,false)+'</form>');
+   const f=box.querySelector('form'),select=f.querySelector('select');
+   let prior;
+   select.onchange=()=>{
+    prior=versions.find(v=>v.resourceGroup===select.value);
+    f.querySelector('[data-rg-ops]').innerHTML=select.value?ecsChecks(ecsTypes.instance[1],prior?.permissions)+(prior?.permissions.length?'<small>已勾选上次批准的操作。全部取消后提交将申请撤销。</small>':''):'';
+    f.querySelector('.primary').disabled=!select.value;
+   };
+   f.onsubmit=e=>{
+    e.preventDefault();e.stopPropagation();
+    const permissions=selectedOps(f);
+    if(!permissions.length){
+     if(!prior?.permissions.length){f.querySelector('.form-result').textContent='请至少勾选一个操作。';return}
+     if(!confirm('申请撤销本平台在该资源组的全部实例权限？'))return;
+    }
+    send('ecsGroup',{target,resourceGroup:select.value,permissions,reason:f.elements.reason.value,prior:prior?.id||0},f);
+   };
+  }catch(e){box.textContent='未核实资源组授权。'+e.message}
+ }
+ function resourceReview(r){
+  const esc=escapeHtml,pending=r.status==='待审批';
+  const requested=values(r.requestedDocument.Statement[0]?.Action);
+  const previous=state.ecsGroups.find(x=>x.id===r.prior);
+  openDialog('动态资源组授权 · #'+r.id,'<section class="ecs-form"><h3>'+esc(r.principal)+'</h3><strong>仅限资源组 '+esc(r.resourceGroup)+'</strong>'+
+   '<p>'+esc(r.applicant)+' · '+esc(r.reason)+'</p>'+(previous?'<p>上次批准 · '+esc(groupActions(previous.permissions))+'</p>':'')+
+   '<p>申请操作 · '+esc(groupActions(requested))+'</p>'+policySummary(r.requestedDocument,'查看申请策略 JSON')+
+   (pending?'<form class="rule">'+ecsChecks(ecsTypes.instance[1],requested)+ramFooter(true,true)+'</form>':
+    '<p>'+esc([r.status,r.by,r.note,r.at].filter(Boolean).join(' · '))+'</p>'+(r.approvedDocument?'<p>批准操作 · '+esc(groupActions(r.permissions))+'</p>'+policySummary(r.approvedDocument,'查看批准策略 JSON'):''))+'</section>',{wide:true});
+  if(!pending)return;
+  const f=dialog.querySelector('form');
+  f.querySelector('.primary').disabled=false;
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   const approve=e.submitter?.value==='submit',permissions=selectedOps(f);
+   if(approve&&!permissions.length&&!previous?.permissions.length){f.querySelector('.form-result').textContent='请勾选操作或驳回申请。';return}
+   send('ecsGroupReview',{id:r.id,approve,note:f.elements.reason.value,permissions},f);
+  };
+ }
+ app.addEventListener('click',e=>{
+  const id=e.target.closest('[data-ecs-review]')?.dataset.ecsReview;
+  if(id)resourceReview(state.ecsGroups.find(r=>String(r.id)===id));
+ });
  function actionName(action){
   if(Object.hasOwn(operations,action))return operations[action];
   const [service,op]=String(action).split(':');
+  if(service==='ecs'&&Object.hasOwn(ecsOps,op))return ecsOps[op];
   const verb={'Describe*':'查看详情','List*':'列举资源','Get*':'读取信息','Query*':'查询信息','*':'全部操作'};
   return Object.hasOwn(services,service)&&Object.hasOwn(verb,op)?services[service]+'的'+verb[op]:String(action);
  }
@@ -453,6 +637,7 @@ const reviewBridge=(()=>{
   const names={'ram:ServiceName':'服务名称','acs:SourceIp':'来源 IP','oss:Prefix':'目录前缀','acs:SecureTransport':'加密传输'};
   const operators={StringEquals:'等于',StringNotEquals:'不等于',StringLike:'匹配',StringNotLike:'不匹配',IpAddress:'属于',NotIpAddress:'不属于',Bool:'为'};
   return Object.entries(condition||{}).flatMap(([op,fields])=>Object.entries(fields||{}).map(([k,v])=>{
+   const ecs=ecsCondition(k,op,v);if(ecs)return ecs;
    const label=Object.hasOwn(names,k)?names[k]:k;
    const relation=Object.hasOwn(operators,op)?operators[op]:op;
    return label+' '+relation+' '+values(v).join('、');
@@ -464,7 +649,7 @@ const reviewBridge=(()=>{
   return '<ol class="rule-breakdown">'+rows.map((s,i)=>{
    const effect=s?.Effect==='Allow'?'允许':s?.Effect==='Deny'?'拒绝':'未知效果';
    const actions=values(s?.Action??s?.NotAction),resources=values(s?.Resource??s?.NotResource);
-   const scope=resources.map(r=>r==='*'?'全部资源':String(r).replace(/^acs:oss:\*:\*:/,'oss://'));
+   const scope=resources.map(ecsResource);
    const limits=conditions(s?.Condition);
    return '<li><div class="rule-title"><strong>规则 '+(i+1)+'</strong>'+chip(effect,s?.Effect==='Allow'?'good':'reject')+'</div><dl>'+
     field(s?.NotAction?'排除操作':'操作',actions.length?actions.map(actionName):['未指定，请核对原文'])+
@@ -476,8 +661,8 @@ const reviewBridge=(()=>{
  function policyTile(c,{key,description,status='',tone='',control='',guard=''}={}){
   const esc=escapeHtml,rows=c.rows;
   const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
-  const title=c.aliases?'多项预设规则相同':c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
-   c.path?'OSS · '+c.path:(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限';
+  const title=c.resourceGroup?'资源组 · '+c.resourceGroup:c.aliases?'多项预设规则相同':c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
+   c.path?'OSS · '+c.path:(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限';
   const labels=[...new Set(actions.map(actionName))];
   const summary=c.aliases?c.aliases.join('、'):c.k?(title===c.k?'权限策略':c.k):rows.some(s=>s?.NotAction)?'含排除操作，请查看规则':
    labels.some(x=>x.includes(':'))?actions.length+' 项操作':labels.join('、')||'查看规则原文';
@@ -487,7 +672,7 @@ const reviewBridge=(()=>{
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
    (deny||limited||guard?'<small class="rule-flags">'+(deny?'<b>含拒绝规则</b>':'')+(limited?'有条件限制':'')+esc(guard)+'</small>':'')+
    '<button type="button" class="rule-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则">查看 '+rows.length+' 条规则</button>'+
-   '<template>'+(c.aliases?'<p>以下预设的规则相同，无法仅凭 JSON 确定名称。</p><p>'+esc(summary)+'</p>':'')+ruleBreakdown(rows)+policySummary(rows,'查看规则 JSON')+'</template></article>';
+   '<template>'+(c.aliases?'<p>以下预设的规则相同，无法仅凭 JSON 确定名称。</p><p>'+esc(summary)+'</p>':'')+(c.resourceGroup?'<p>授权范围仅限资源组 '+esc(c.resourceGroup)+' 内的匹配资源。</p>':'')+ruleBreakdown(rows)+policySummary(rows,'查看规则 JSON')+'</template></article>';
  }
  dialog.addEventListener('click',e=>{
   const button=e.target.closest('[data-rule-view]');
@@ -664,7 +849,7 @@ const reviewBridge=(()=>{
   only.onclick=()=>{const on=only.getAttribute('aria-pressed')!=='true';only.setAttribute('aria-pressed',String(on));only.textContent=on?'显示全部':'只看已勾选';box.classList.toggle('picked-cards',on)};
   const panel=document.createElement('section');
   panel.className='policy-compose';
-  panel.innerHTML='<details><summary>添加指定 OSS 桶或目录权限</summary><p class="muted">仅需指定桶时，直接在这里添加。全局 OSS 授权仍生效。仅新增文件需桶侧禁止覆盖规则，普通上传允许覆盖。</p>'+
+  panel.innerHTML='<button type="button" class="secondary ecs-add" data-ecs-add>添加 ECS 权限</button><details><summary>添加指定 OSS 桶或目录权限</summary><p class="muted">仅需指定桶时，直接在这里添加。全局 OSS 授权仍生效。仅新增文件需桶侧禁止覆盖规则，普通上传允许覆盖。</p>'+
    '<div class="oss-buttons"><label>桶名<input data-bucket placeholder="example-bucket"></label><label>目录前缀<input data-prefix placeholder="images/（可选）"></label></div>'+
    '<div class="oss-buttons">'+[['GetObject','下载'],['ListObjects','列举'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([v,t])=>'<label><input type="checkbox" data-op value="'+v+'"> '+t+'</label>').join('')+
    '<label><input type="checkbox" data-no-overwrite>仅上传，不允许覆盖</label>'+
@@ -701,6 +886,16 @@ const reviewBridge=(()=>{
   }
   area.oninput=()=>{if(validate()){rebuild(parse().Statement);render(false)}};
   panel.querySelector('[data-pretty]').onclick=()=>{try{show(parse())}catch(e){warning.textContent=e.message}};
+  panel.querySelector('[data-ecs-add]').onclick=()=>{
+   try{
+    if(busy||(!validate()&&parse().Statement.length))return;
+    ecsBuilder(c=>{
+     const d=parse();d.Statement.push(...c.rows);
+     if(new TextEncoder().encode(JSON.stringify(d)).length>6144)throw Error('超过单份策略长度，请减少所选资源。');
+     append(c);
+    },audit?.dataset.subject);
+   }catch(e){warning.textContent=e.message}
+  };
   const protect=panel.querySelector('[data-no-overwrite]');
   protect.onchange=()=>{
    panel.querySelector('[data-region-row]').hidden=!protect.checked;
@@ -1102,7 +1297,11 @@ const reviewBridge=(()=>{
   let more='';
   if(r){
    add('申请单号','#'+r.id);add('申请对象',r.project||r.ramName||r.masked||r.name||r.account);
-   add('申请内容',r.content||r.reason||r.purpose);
+   add('申请内容',r.resourceGroup?r.reason:r.content||r.reason||r.purpose);
+   if(r.resourceGroup){
+    add('申请操作',groupActions(values(r.requestedDocument.Statement[0]?.Action)));
+    if(r.approvedDocument)add('批准操作',groupActions(r.permissions));
+   }
    if(r.ids)add('涉及账号',memberText(r.ids));
    if(r.owners)add('项目负责人',memberText(r.owners));
    add('审批人',r.by);add('意见',r.note);add('处理时间',r.withdrawnAt||r.at||r.updated);
@@ -1169,7 +1368,7 @@ const reviewBridge=(()=>{
    const note=p.status==='missing'?'仅平台有记录，未从此来源获得权限':p.document?'空策略':'正文未核实，不能判断具体授权';
    return '<article class="grant-tile '+p.status+'" data-key="'+esc(p.key)+'">'+auditMark(p.status)+'<strong>'+esc(p.key)+'</strong><small>'+note+'</small>'+policySummary(p.raw||p.approved||p.document,'查看原文')+'</article>';
   }
-  return p.cards.map(c=>policyTile(c,{key:p.key,description:c.description,status:auditMark(p.status),tone:p.status})).join('');
+  return p.cards.map(c=>policyTile({...c,resourceGroup:p.resourceGroup},{key:p.key,description:c.description,status:auditMark(p.status),tone:p.status})).join('');
  }
  function auditDifference(p){
   if(!['changed','missing','extra'].includes(p.status))return '';
@@ -1210,6 +1409,7 @@ const reviewBridge=(()=>{
     (inherited.map(auditSource).join('')||(partial?'<p>共享权限未完全核实</p>':'<p class="muted">暂无项目共享权限</p>'))+'</section>');
  }
  async function auditPanel(box,account){
+  box.dataset.subject=account;
   box.classList.add('ram-audit');
   box.innerHTML='<p role="status">正在核对阿里云授权和平台记录…</p>';
   box.bindings=null;
@@ -1222,6 +1422,10 @@ const reviewBridge=(()=>{
    await prepareAuditCards(groupOnly?data.sources.map(s=>({policies:s.policies.filter(p=>p.status==='extra')})):data.sources);
    box.redraw=()=>{
     renderAudit(box,data,groupOnly);
+    const link=document.createElement('button');
+    link.className='secondary';link.type='button';link.textContent='动态资源组授权';
+    link.dataset.ecsGroups=account;link.onclick=()=>resourceGroups(account);
+    box.append(link);
     box.querySelector('[data-recheck]').onclick=()=>auditPanel(box,account);
    };
    box.redraw();

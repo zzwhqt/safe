@@ -21,6 +21,8 @@ class TestRam {
     enum Op {
         ListPolicies,GetPolicy,GetPolicyVersion,
         CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,
+        DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
+        ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
@@ -71,8 +73,10 @@ class TestRam {
         boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
         var p=new TreeMap<String,String>();
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
-        boolean ecs=op==Op.DescribeInstances, cms=op==Op.DescribeMetricList;
-        p.putAll(Map.of("Version",ecs?"2014-05-26":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
+        boolean cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
+        boolean ecs=op.name().startsWith("Describe")&&!cms&&!vpc;
+        boolean rm=Set.of(Op.ListResourceGroups,Op.ListPolicyAttachments,Op.AttachPolicy,Op.DetachPolicy).contains(op);
+        p.putAll(Map.of("Version",rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
             "AccessKeyId",key,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
             "SignatureVersion","1.0","SignatureMethod","HMAC-SHA1","SignatureNonce",UUID.randomUUID().toString()));
         var q=new StringJoiner("&");
@@ -81,7 +85,7 @@ class TestRam {
             var mac=Mac.getInstance("HmacSHA1");
             mac.init(new SecretKeySpec((new String(secret)+"&").getBytes(UTF_8),"HmacSHA1"));
             String sig=Base64.getEncoder().encodeToString(mac.doFinal(("POST&%2F&"+RamReader.enc(q.toString())).getBytes(UTF_8)));
-            var req=HttpRequest.newBuilder(URI.create(ecs?"https://ecs.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
+            var req=HttpRequest.newBuilder(URI.create(rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(q+"&Signature="+RamReader.enc(sig))).build();
             var response=http.send(req,HttpResponse.BodyHandlers.ofByteArray());
@@ -485,6 +489,7 @@ class TestRam {
                 if(row.path("root").asInt()==0&&!row.has("targetKey")&&!row.path("operation").asText().equals("delete"))
                     SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
             }
+            else if(family.equals(EcsGroups.FAMILY))EcsGroups.sync(this,ledger,row);
             else if(family.equals(SharedKeys.FAMILY))SharedKeys.reconcile(ledger,this,row,strings(row.get("ids")),true);
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("session"))prepare(ledger,row);

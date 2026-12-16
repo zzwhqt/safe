@@ -116,7 +116,7 @@ public class Ledger {
         return switch(family){
             case "grants","personal" -> r.path("person").asInt(-1)==person;
             case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
-            case "program",ProjectRoles.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
+            case "program",ProjectRoles.FAMILY,EcsGroups.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
             default -> false;
         };
     }
@@ -129,7 +129,7 @@ public class Ledger {
             r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
                 "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
                 "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
-                "rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before");
+                "rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal");
             out.add(r.put("family",family));
         });
         return out;
@@ -223,6 +223,8 @@ public class Ledger {
             }
             result.put("groupDirectory",groups.values());
             result.put("programKeys",ProgramKeys.visible(this,id));
+            result.put("ecsGroups",list(EcsGroups.FAMILY).stream().filter(r->cto||id.equals(r.path("applicant").asText()))
+                .map(r->{r.remove(List.of("uid","receipts"));return r;}).toList());
             result.put("programMode",true);
         }
         return result;
@@ -290,6 +292,19 @@ public class Ledger {
         allow(live()&&PEOPLE.contains(p.getName()));
         return Teams.directory(this).stream().filter(c->c.id().equals(id)).findFirst()
             .orElseThrow(()->new Problem(404,"该人员已停用或不在系统中"));
+    }
+    @GetMapping("/api/ram/ecs-resources")
+    Map<String,Object> ecsResources(Principal p,@RequestParam String kind,@RequestParam(defaultValue="") String region){
+        allow(live()&&NAMES.containsKey(p.getName()));
+        return EcsCatalog.read(this,p.getName(),kind,region);
+    }
+    @GetMapping("/api/ram/resource-groups")
+    Map<String,Object> resourceGroups(Principal p,@RequestParam String account){
+        allow(live()&&(PEOPLE.contains(p.getName())||"cto".equals(p.getName())));
+        var policies=EcsGroups.audit(this,p.getName(),account);
+        var versions=EcsGroups.latest(this,account).values().stream().map(r->Map.of(
+            "id",r.path("id"),"resourceGroup",r.path("resourceGroup"),"permissions",r.path("permissions"))).toList();
+        return Map.of("policies",policies,"versions",versions);
     }
     @GetMapping("/api/ram/reconciliation")
     @Transactional(readOnly=true)
@@ -568,6 +583,7 @@ public class Ledger {
         }
         int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
+            case "ecsGroup","ecsGroupReview"->EcsGroups.FAMILY;
             case "sharedAk","sharedAkReview"->SharedKeys.FAMILY;
             case "oss","roster","ossReview","team"->"oss";
             case "personal","personalReview"->"personal";
@@ -589,6 +605,7 @@ public class Ledger {
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
             switch(family){
+                case EcsGroups.FAMILY->EcsGroups.request(this,actor,data,row);
                 case SharedKeys.FAMILY->SharedKeys.request(this,person,data,row);
                 case "oss"->{
                     if(action.equals("team"))Teams.submit(this,person,data,row);
@@ -745,7 +762,7 @@ public class Ledger {
                 .put("status","已批准").set("final",r.get("requested"));
     }
     void decide(String family,ObjectNode r,ObjectNode d){
-        fields(d,"id approve note rules policies account direction newName document guards");
+        fields(d,family.equals(EcsGroups.FAMILY)?"id approve note permissions":"id approve note rules policies account direction newName document guards");
         check(d.path("approve").isBoolean());
         boolean approve=d.get("approve").asBoolean();
         String note=d.path("note").asText("").strip();
@@ -753,6 +770,7 @@ public class Ledger {
         r.put("status",approve?"已批准":"已驳回").put("at",time()).put("by",CTO).put("reviewer",CTO)
                 .put("note",note).put("decisionOrder",version()+1);
         switch(family){
+            case EcsGroups.FAMILY->{if(approve)EcsGroups.approve(this,r,d);}
             case SharedKeys.FAMILY->{if(approve)SharedKeys.approve(this,r,d);}
             case "oss"->{
                 if(!approve)return;

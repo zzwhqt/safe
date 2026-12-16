@@ -322,6 +322,27 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .roster-list .grant-plus{color:var(--accent)}
 .picked-cards .removed,.picked-cards .catalog-picker{display:none}
 .catalog-picker .grant-plus{font-size:20px;width:35px;padding:0}
+.ecs-form,.ecs-form [data-ecs-body],.ecs-form [data-ecs-actions],.ecs-picker{display:grid;gap:14px;min-width:0}
+.ecs-form{gap:20px;overflow-wrap:anywhere}
+.ecs-form p,.ecs-form h3{margin:0}
+.ecs-form small,.ecs-picker small{display:block;color:var(--muted)}
+.ecs-form .between{align-items:center;flex-wrap:wrap;gap:10px}
+.ecs-form select,.ecs-form input:not([type=checkbox]){width:100%;min-height:44px;background:white;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font:inherit}
+.ecs-form label{display:grid;gap:7px;min-width:0;font-weight:500}
+.ecs-top{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.ecs-checks{display:flex;gap:8px;flex-wrap:wrap}
+.ecs-form .ecs-checks label,.ecs-form .ecs-list label{display:flex;gap:9px;align-items:center;padding:10px 12px;cursor:pointer;border-radius:10px}
+.ecs-form .ecs-checks label,.ecs-picker{background:var(--wash)}
+.ecs-form .ecs-checks label:has(:checked),.ecs-list label:has(:checked){background:#e6efff;color:#154a99}
+.ecs-form input[type=checkbox]{margin:0;min-height:0;width:17px;height:17px;flex:none;accent-color:var(--accent)}
+.ecs-picker{padding:16px;border-radius:16px;gap:10px}
+.ecs-list{max-height:208px;overflow:auto;overscroll-behavior:contain;display:grid;gap:3px}
+.ecs-list label:hover{background:#edf3fc}
+.ecs-list label[hidden]{display:none}
+.ecs-list label>small{margin-left:auto}
+.ecs-add{text-align:left;padding:14px;color:var(--accent);background:var(--wash);border-radius:15px}
+.ecs-form .form-result:empty{display:none}
+@media(max-width:640px){.ecs-top{grid-template-columns:1fr}.ecs-form .between button{width:100%}}
 .policy-compose{display:grid;gap:10px;margin-block:18px;min-width:0}
 .policy-compose details{border-radius:15px;padding:14px;background:var(--wash)}
 .policy-compose summary{cursor:pointer;color:var(--accent);font-weight:600}
@@ -751,7 +772,7 @@ function permissionItem(r,family=r.family){
  const type={
   grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
   program:(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
-  projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
+  ecsGroup:'动态资源组授权',projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
   oss:({create:'创建组',join:'加入组',members:'项目人员变更',shared:'共享 RAM 权限变更'})[r.teamOp]||
    (r.membership?'项目人员变更':r.personal?'个人 OSS 权限':'组共享权限')
  }[family]||'权限申请';
@@ -764,12 +785,12 @@ function permissionTime(value){
 }
 function permissionReview(){
  const pending=[],history=[];
- const sources={grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
+ const sources={ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
  for(const [family,rows] of Object.entries(sources))for(const [index,r] of (rows||[]).entries()){
   const item=permissionItem(r,family);
   const actor=r.actor||r.owner||people[r.person]?.name||state.teamDirectory?.find(m=>m.login===r.applicant)?.name||r.applicant;
   const at=item.pending?item.at:permissionTime(r.withdrawnAt||r.at||r.reviewedAt||r.history?.at(-1)?.at)||item.at;
-  const attr={grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
+  const attr={ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
    personal:'data-personal-record="'+r.id+'"',oss:'data-oss-id="'+r.id+'"',sharedAk:'data-oss-id="'+r.id+'"',
    program:'data-program-review="'+r.id+'"',projectRole:'data-role-info="'+r.id+'"'}[family];
   const tone=item.pending?'warn':r.status==='已撤回'?'withdrawn':['已批准','已生效'].includes(r.status)?'good':'';

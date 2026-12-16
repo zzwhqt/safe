@@ -39,24 +39,34 @@ def check_policy_diff(page):
         assert not page.locator('#dialog-title').is_visible()
         held.pop().fulfill(json=data)
         spinner.wait_for(state='detached')
-        diff=page.locator('#ram-change [data-policy-diff]')
+        editor=page.locator('#ram-change .policy-json')
+        diff=editor.locator('[data-policy-diff]')
+        area=editor.locator('[data-document]')
+        assert not diff.is_visible() and 'JSON 变更对比' not in page.locator('#ram-change').inner_text()
+        editor.locator('summary').click()
         diff.wait_for()
+        assert not area.is_visible()
         assert diff.locator('pre del').all_text_contents()==['aa']
         assert diff.locator('pre ins').all_text_contents()==['bc']
+        editor.locator('[data-edit-json]').click()
+        assert not diff.is_visible() and json.loads(area.input_value())==doc('aabc')
+        editor.locator('[data-pretty]').click()
+        assert diff.is_visible() and not area.is_visible()
         page.locator('#ram-change .grant-tile.added [data-toggle]').click()
         assert not diff.locator('pre ins').count()
         assert 'aaaa' in ''.join(diff.locator('pre del').all_text_contents())
         page.locator('#ram-change .grant-tile.removed [data-toggle]').click()
         assert not diff.is_visible()
-        page.locator('#ram-change .policy-json summary').click()
-        area=page.locator('#ram-change [data-document]')
+        assert area.is_visible()
         assert json.loads(area.input_value())==old
         area.fill(json.dumps(doc('aabc')))
         assert diff.locator('pre ins').all_text_contents()==['bc']
         area.fill(json.dumps(old,sort_keys=True))
         assert not diff.is_visible()
         area.fill(json.dumps(doc('<em>新</em>')))
+        area.blur()
         assert not diff.locator('em').count() and '新' in diff.inner_text()
+        editor.locator('[data-edit-json]').click()
         area.fill('{')
         assert not diff.is_visible() and page.locator('#ram-change .primary').is_disabled()
         page.keyboard.press('Escape')
@@ -88,7 +98,8 @@ def check_policy_diff(page):
             btn.dataset.programReview='900002'; app.append(btn); btn.click();btn.remove();
             state.programKeys.splice(0,2);
         }""",[old,doc('aabc')])
-        assert page.locator('[data-program-detail] pre ins').all_text_contents()==['bc']
+        assert page.locator('[data-program-detail] details pre ins').all_text_contents()==['bc']
+        assert page.locator('[data-program-detail] pre').count()==1
         page.keyboard.press('Escape')
         print('Permission loading + inline diff + stale response + failure PASS',flush=True)
     finally:
@@ -297,6 +308,7 @@ def check_ecs(page):
             'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System'}
         form.locator('.policy-json summary').click()
         raw=area.input_value()
+        form.locator('[data-edit-json]').click()
         area.fill(json.dumps(json.loads(raw),sort_keys=True))
         cards=form.locator('.grant-tile')
         assert cards.count()==8 and '实例 i-test' in cards.first.inner_text()
@@ -312,6 +324,9 @@ def check_ecs(page):
             page.locator('[data-resource-group]').click()
             page.locator('[data-rg] select').select_option('rg-test')
             assert page.locator('[data-rg] [data-ecs-op]:checked').input_value()=='ecs:StartInstance'
+            page.locator('[data-rg] [value="ecs:StopInstance"]').check()
+            page.locator('[data-rg] form summary').click()
+            assert 'StopInstance' in ''.join(page.locator('[data-rg] form details pre ins').all_text_contents())
             page.locator('[data-action=return-dialog]').click()
             page.locator('[data-action=return-dialog]').click()
             page.keyboard.press('Escape')

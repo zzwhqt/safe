@@ -721,9 +721,45 @@ function developerHome(){
   (dueProjects.length?dueProjects.map(({project,totals})=>dashboardProjectRow(project,totals,today)).join(''):'<p class="muted">暂无临期项目。</p>')+'</div></section>'+
   dashboardApprovalList(entries)+dashboardNoticeList(currentDeveloperNotices())+'</div></div>';
 }
+function permissionItem(r,family=r.family){
+ const type={
+  grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
+  program:(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
+  projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
+  oss:({create:'创建组',join:'加入组',members:'项目人员变更',shared:'共享 RAM 权限变更'})[r.teamOp]||
+   (r.membership?'项目人员变更':r.personal?'个人 OSS 权限':'组共享权限')
+ }[family]||'权限申请';
+ const title=r.project||r.ramName||r.masked||(family!=='program'?r.name:'')||r.content||r.reason||r.purpose||'';
+ const at=r.requestedAt||permissionTime(r.created);
+ return {type,title,id:r.id,r,status:r.status,at,pending:['待审批','待 CTO 审批'].includes(r.status)};
+}
+function permissionTime(value){
+ return typeof value==='number'?value:Date.parse((value||'').replace(' ','T')+'+08:00')||0;
+}
 function permissionReview(){
- return intro('权限审批','查看申请内容，由 CTO 决定目标账号和实际绑定的策略。')+
- (javaMode?reviewBridge.roleReview():'')+personalHistory()+ossHistory()+'<section class="panel section-space"><h2>其他账号申请</h2>'+(state.grants.map(renderAccountRequest).join('')||'<p class="muted">暂无申请。开发成员提交后，可以在这里处理。</p>')+'</section>';
+ const pending=[],history=[];
+ const sources={grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
+ for(const [family,rows] of Object.entries(sources))for(const [index,r] of (rows||[]).entries()){
+  const item=permissionItem(r,family);
+  const actor=r.actor||r.owner||people[r.person]?.name||state.teamDirectory?.find(m=>m.login===r.applicant)?.name||r.applicant;
+  const at=item.pending?item.at:permissionTime(r.withdrawnAt||r.at||r.reviewedAt||r.history?.at(-1)?.at)||item.at;
+  const attr={grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
+   personal:'data-personal-record="'+r.id+'"',oss:'data-oss-id="'+r.id+'"',sharedAk:'data-oss-id="'+r.id+'"',
+   program:'data-program-review="'+r.id+'"',projectRole:'data-role-info="'+r.id+'"'}[family];
+  const tone=item.pending?'warn':r.status==='已撤回'?'withdrawn':['已批准','已生效'].includes(r.status)?'good':'';
+  const detail=[actor,item.title,r.by&&'处理人 '+r.by].filter(Boolean).join(' · ');
+  const html='<button type="button" class="dashboard-row" data-approval="'+family+'-'+r.id+'" '+attr+'>'+
+   '<span class="dashboard-row-main"><strong>'+escapeHtml(item.type)+' · #'+r.id+'</strong><small>'+escapeHtml(detail)+'</small></span>'+
+   '<span class="dashboard-row-end">'+chip(item.pending?'待审批':escapeHtml(r.status),tone)+'<small>'+(at?timelineTimeFormat.format(at):'')+'</small></span>'+
+   '<span class="access-chevron" aria-hidden="true">›</span></button>';
+  (item.pending?pending:history).push({id:r.id,at,html});
+ }
+ function section(label,items){
+  items.sort((a,b)=>b.at-a.at||b.id-a.id);
+  return '<section class="panel section-space" aria-label="'+label+'"><div class="head"><h2>'+label+'</h2><small>'+items.length+' 条</small></div>'+
+   '<div class="dashboard-list-body request-feed">'+(items.map(x=>x.html).join('')||'<p class="muted">'+(items===pending?'暂无待审批申请':'暂无审批记录')+'</p>')+'</div></section>';
+ }
+ return section('待审批',pending)+section('审批记录',history);
 }
 function setDemoRoute(page){
  if(!allowedPage(page))page=accounts[state.role].home;
@@ -3021,6 +3057,10 @@ document.addEventListener('click',event=>{
   const index=Number(button.dataset.openProject);
   openDeliveryDetail(index);
   return;
+ }
+ if(button.dataset.grantHistory!==undefined&&state.role==='cto'){
+  const index=Number(button.dataset.grantHistory);
+  return openDialog('RAM 申请详情',renderAccountRequest(state.grants[index],index));
  }
  if(button.dataset.reviewGrant!==undefined){openAccountReview(Number(button.dataset.reviewGrant));return;}
  if(button.dataset.page&&allowedPage(button.dataset.page)){

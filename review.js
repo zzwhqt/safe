@@ -301,10 +301,6 @@ const reviewBridge=(()=>{
  function roleRows(rows){
   return rows.map(r=>'<button class="oss-record" data-role-info="'+r.id+'"><span><strong>'+escapeHtml(r.project)+'</strong><small>'+escapeHtml(roleMember(r))+' · '+escapeHtml(r.batch||r.tag)+'</small></span>'+chip(escapeHtml(r.status),r.status==='已生效'?'good':'')+'</button>').join('');
  }
- function roleReview(){
-  const rows=roleList().slice().sort((a,b)=>Number(b.status.startsWith('待'))-Number(a.status.startsWith('待')));
-  return '<section class="panel section-space"><h2>项目角色</h2>'+(roleRows(rows)||'<p class="muted">暂无角色申请</p>')+'</section>';
- }
  function groupRoles(group){
   const rows=roleList().filter(r=>r.root===group.root&&!['已撤回','已撤销','已驳回'].includes(r.status));
   return '<section><div class="head"><h3>项目角色</h3>'+((state.role==='cto'||ownsGroup(group))?'<button class="secondary" data-role-new="'+group.id+'">创建角色</button>':'')+'</div>'+
@@ -350,7 +346,7 @@ const reviewBridge=(()=>{
     pending?'<label>驳回原因<textarea name="note" maxlength="400"></textarea></label><div class="actions"><button class="primary" value="approve">批准并创建</button><button class="secondary oss-reject" value="reject">驳回</button></div>':
     '<div class="actions">'+(action==='retry'?'<button class="primary" value="retry">重新下发</button>':'')+'<button class="secondary oss-reject" value="revoke">撤销角色授权</button></div>';
   const target=r?'':'<label>指定项目成员<select name="target">'+g.ids.map(id=>'<option value="'+id+'">'+escapeHtml(roleMember({target:id}))+'</option>').join('')+'</select></label>';
-  const info=r?facts([['成员账号',escapeHtml(roleMember(r))],['状态',statusText(r.status)],['角色名称',escapeHtml(r.role)],['审批人',escapeHtml(r.by||'待审批')],['有效期',r.until?timelineTimeFormat.format(r.until):r.batch?'至停传或完成':'至撤销'],['申请原因',escapeHtml(r.purpose||'交付审批自动配置')]])+
+  const info=r?facts([['成员账号',escapeHtml(roleMember(r))],['状态',statusText(r.status)],['角色名称',escapeHtml(r.role)],['审批人',escapeHtml(r.by||(pending?'待审批':'—'))],['有效期',r.until?timelineTimeFormat.format(r.until):r.batch?'至停传或完成':'至撤销'],['申请原因',escapeHtml(r.purpose||'交付审批自动配置')]])+
     (r.note?'<p>'+escapeHtml(r.note)+'</p>':'')+
     (r.arn?'<p class="mono">'+escapeHtml(r.arn)+'</p>':''):'';
   const rights=edit?Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join(''):'<p>'+r.permissions.map(key=>roleOptions[key]).join('、')+'</p>';
@@ -954,22 +950,11 @@ const reviewBridge=(()=>{
     }catch(err){result.textContent=err.message}finally{btn.disabled=false}
    };
   }
-  if(state.programMode&&cto&&state.page==='permission-review'&&state.programKeys.length)
-   app.append(keyPanel(state.programKeys));
+
  }
  function applications(){
   const items=[];
-  for(const r of state.myApplications||[]){
-   const type={
-    grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
-    program:(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
-    projectRole:'项目角色申请',sharedAk:'共享 AK 权限变更',
-    oss:({create:'创建组',join:'加入组',members:'项目人员变更',shared:'共享 RAM 权限变更'})[r.teamOp]||
-     (r.membership?'项目人员变更':r.personal?'个人 OSS 权限':'组共享权限')
-   }[r.family]||'权限申请';
-   const title=r.project||r.ramName||r.masked||(r.family!=='program'?r.name:'')||r.content||r.reason||r.purpose||'';
-   items.push({type,title,id:r.id,r,status:r.status,at:r.requestedAt||Date.parse((r.created||'').replace(' ','T')+'+08:00')||0});
-  }
+  for(const r of state.myApplications||[])items.push(permissionItem(r));
   for(const [idx,b] of projects.entries()){
    if(b.requesterAccount===aliases[identity]){
     const status=b.everApproved?'已批准':b.status;
@@ -1132,15 +1117,23 @@ const reviewBridge=(()=>{
    detail.append(history);
   }
  });
+ app.addEventListener('click',e=>{
+  const b=e.target.closest('[data-program-review]');
+  if(!b||state.role!=='cto')return;
+  const k=state.programKeys.find(x=>x.id===Number(b.dataset.programReview));
+  if(!k)return;
+  openDialog(escapeHtml(permissionItem(k,'program').type)+' · #'+k.id,'<div data-program-detail></div>',{wide:true});
+  dialog.querySelector('[data-program-detail]').append(keyPanel([k]));
+ });
  function keyPanel(items,group,consoleMode=false,readOnly=false){
   const cto=state.role==='cto',panel=document.createElement('section');
   panel.className='section-space';
-  panel.innerHTML=(group&&!cto?'<button class="secondary" data-program="request">申请项目'+(consoleMode?'账号':' AK')+'</button>':cto&&state.page==='permission-review'?'<h2>账号与 AK 审批</h2>':'')+
+  panel.innerHTML=(group&&!cto?'<button class="secondary" data-program="request">申请项目'+(consoleMode?'账号':' AK')+'</button>':'')+
     items.map(k=>{
      const btn=(op,title)=>'<button class="secondary" data-program="'+op+'" data-id="'+k.id+'">'+title+'</button>';
      const status=keyStatus(k);
      const controls=readOnly?(!cto&&k.keyState==='Active'?btn('show','验证后查看'):''):cto?(k.status==='待审批'?btn('approve','批准并下发')+btn('reject','驳回'):k.console?'':k.keyState==='Active'?btn('disable','停用密钥'):k.keyState==='Inactive'?btn('delete','删除密钥'):''):k.keyState==='Active'?btn('show','验证后查看')+btn('change',k.console?'账号权限变更':'AK 权限变更'):'';
-     return '<article class="row"><div class="between"><strong>'+(k.targetKey?'权限变更 · ':'')+escapeHtml(k.project?k.project+(k.console?' · 项目账号':' · 项目 AK'):'个人 AK')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p>'+programSummary(k)+(k.keyState&&latestProgram(k)!==k?policySummary(latestProgram(k).approvedDocument,'当前生效 JSON'):'')+'<small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||'待审批')+'　'+escapeHtml(k.note||'')+'</small><div class="oss-buttons">'+(group&&k.keyState?btn('inspect','查看权限'):'')+controls+'</div></article>';
+     return '<article class="row"><div class="between"><strong>'+(k.targetKey?'权限变更 · ':'')+escapeHtml(k.project?k.project+(k.console?' · 项目账号':' · 项目 AK'):'个人 AK')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p>'+programSummary(k)+(k.keyState&&latestProgram(k)!==k?policySummary(latestProgram(k).approvedDocument,'当前生效 JSON'):'')+'<small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||(k.status==='待审批'?'待审批':k.status))+'　'+escapeHtml(k.note||'')+'</small><div class="oss-buttons">'+(group&&k.keyState?btn('inspect','查看权限'):'')+controls+'</div></article>';
     }).join('');
   panel.onclick=e=>{
    const b=e.target.closest('[data-program]');if(!b)return;
@@ -1181,6 +1174,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {myHistory,keyDetails,personalKeyCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {myHistory,keyDetails,personalKeyCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

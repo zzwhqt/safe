@@ -96,6 +96,16 @@ with sync_playwright() as playwright:
                 assert metrics.value.status==200
                 assert "instances" in metrics.value.json() or "ecsError" in metrics.value.json()
             page.locator('nav [data-page="permission-review"]').click()
+            assert page.locator('#app h2').all_text_contents()==['待审批','审批记录']
+            ledger=result.value.json()
+            expected={"待审批":set(),"审批记录":set()}
+            for family,key in [('grants','grants'),('personal','personal'),('oss','oss'),('sharedAk','sharedAk'),('program','programKeys'),('projectRole','projectRoles')]:
+                for row in ledger.get(key,[]):
+                    lane='待审批' if row['status'] in ['待审批','待 CTO 审批'] else '审批记录'
+                    expected[lane].add(f"{family}-{row['id']}")
+            for lane,ids in expected.items():
+                rows=page.locator(f'#app [aria-label="{lane}"] [data-approval]')
+                assert rows.count()==len(ids) and set(rows.evaluate_all('xs=>xs.map(x=>x.dataset.approval)'))==ids
         page.locator("#signout").click()
         page.wait_for_url(origin + "/login.html")
         assert page.request.get(origin + "/api/workspace").status == 401

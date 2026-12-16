@@ -100,7 +100,10 @@ public class Ledger {
         }
     }
     List<ObjectNode> list(String family){
-        return db.query("select data from java_requests where family=? order by id desc",(rs,i)->parse(rs.getString(1)),family);
+        var rows=db.query("select data from java_requests where family=? order by id desc",(rs,i)->parse(rs.getString(1)),family);
+        if(family.equals("oss"))rows.sort(Comparator.comparingLong((ObjectNode r)->
+            r.path("decisionOrder").asLong(r.path("submitOrder").asLong())).reversed());
+        return rows;
     }
     ObjectNode find(String family,int id){
         return list(family).stream().filter(x->x.path("id").asInt()==id).findFirst()
@@ -173,7 +176,7 @@ public class Ledger {
             }
             for(var x:list("oss"))if("待审批".equals(x.path("status").asText())){
                 var entry=groups.get(x.path("root").asInt());
-                if(entry!=null)entry.put("pending",true);
+                if(entry!=null&&x.path("membership").asBoolean())entry.put("pending",true);
             }
             result.put("groupDirectory",groups.values());
             result.put("programKeys",ProgramKeys.visible(this,id));
@@ -677,7 +680,11 @@ public class Ledger {
         switch(family){
             case "oss"->{
                 if(!approve)return;
-                if(r.has("previous"))current(latest(r.get("root").asInt()).get("id").equals(r.get("previous")));
+                if(r.has("previous")){
+                    var last=latest(r.get("root").asInt());
+                    if(live()&&!r.path("personal").asBoolean())Teams.align(this,r,last);
+                    else current(last.get("id").equals(r.get("previous")));
+                }
                 if(live()&&!r.path("personal").asBoolean())Teams.checkEntry(this,r);
                 if(r.path("membership").asBoolean()){
                     new ProjectRoles(this).guard(r.get("root").asInt(),strings(r.get("ids")),null);

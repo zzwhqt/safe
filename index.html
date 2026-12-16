@@ -1320,12 +1320,12 @@ function validRoster(base,ids){
   ids.includes(base.ids.find(id=>accountById(id).person===groupLeader(base)));
 }
 function membershipDetail(r){
- const base=ossRequests.find(x=>x.id===r.previous);
+ const base=ramTest&&r.status==='待审批'?latestGrant(r):ossRequests.find(x=>x.id===r.previous);
  const review=state.role==='cto'&&r.status==='待审批';
  const active=latestGrant(r)===r;
  openDialog('项目成员变更 · '+escapeHtml(r.name),'<div class="rule"><small>'+escapeHtml(r.owner)+' · '+r.created+' · '+r.status+'</small><p>'+escapeHtml(r.purpose)+'</p>'+
   memberDiff(base.ids,r.ids)+'<p>变更后名单　'+escapeHtml(memberText(r.ids))+'</p><small>仅调整本项目的共享授权，不影响个人和其他项目来源。</small>'+
-  '<h3>共享权限</h3>'+(policySummary(r.rules)||'<p>暂无共享规则</p>')+policyJSON(r.rules)+
+  '<h3>共享权限</h3>'+(review&&base?.approvedDocument?'<pre class="access-json">'+escapeHtml(JSON.stringify(base.approvedDocument,null,2))+'</pre>':(policySummary(r.rules)||'<p>暂无共享规则</p>')+policyJSON(r.rules))+
   (r.by?'<p>'+(r.direct?'操作人 ':'审批人 ')+escapeHtml(r.reviewer||r.by)+' · '+r.at+'　'+escapeHtml(r.note)+'</p>':'')+
   (active?memberButton(r)+'<button class="primary" data-oss-change="'+r.id+'">'+(state.role==='cto'?'编辑共享权限':'申请变更权限')+'</button>':'')+
   (review?'<form class="rule" data-form="member-review"><label>审核意见<textarea name="note" rows="2" placeholder="驳回时必填"></textarea></label><p class="form-result" role="alert"></p><div class="oss-buttons"><button class="primary" value="approve">批准并同步</button><button class="secondary oss-reject" value="reject">驳回</button></div></form>':'')+'</div>',{wide:true});

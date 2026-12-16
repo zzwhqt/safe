@@ -784,7 +784,7 @@ const reviewBridge=(()=>{
   const menu=[['shared','共享权限'],['console','项目账号'],['api','项目 AK'],['members','项目人员']];
   openDialog(escapeHtml(r.name),'<div class="group-overview"><section><h3>项目负责人</h3><p>'+escapeHtml(memberText(owners(r)))+'</p><h3>项目内容</h3><p>'+escapeHtml(root.purpose)+'</p><small>创建于 '+escapeHtml(root.created)+' · '+r.ids.length+' 位成员</small></section>'+
    '<div class="team-menu">'+menu.map(([op,title])=>'<button class="secondary" data-team-menu="'+op+'">'+title+' ›</button>').join('')+'</div>'+
-   (pendingGroup(r)?'<p class="muted">有一笔变更待 CTO 审批</p>':'')+groupRoles(r)+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
+   ossRequests.filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':'共享权限变更')+'待 CTO 审批</p>').join('')+groupRoles(r)+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
   dialog.querySelectorAll('[data-team-menu]').forEach(b=>b.onclick=()=>{
    const op=b.dataset.teamMenu;
    if(op==='api'||op==='console'){
@@ -799,7 +799,11 @@ const reviewBridge=(()=>{
  }
  function teamRecord(r){
   const base=ossRequests.find(x=>x.id===r.previous);
-  if(state.role==='cto'&&r.status==='待审批')return teamForm(r.teamOp,base,r);
+  if(state.role==='cto'&&r.status==='待审批'){
+   const current=r.previous?latestGrant(r):base;
+   const request=r.membership||!current?r:{...r,ids:current.ids,owners:owners(current)};
+   return teamForm(r.teamOp,current,request);
+  }
   openDialog(escapeHtml(r.name),'<p>'+escapeHtml(r.owner+' · '+r.status+' · '+r.created)+'</p><p>'+escapeHtml(r.purpose)+'</p><p>负责人　'+escapeHtml(memberText(owners(r)))+'</p><p>成员　'+escapeHtml(memberText(r.ids))+'</p>'+policySummary(r.requestedDocument,'申请 JSON')+policySummary(r.approvedDocument,'共享权限 JSON')+'<p>'+escapeHtml(r.by||'')+'　'+escapeHtml(r.note||'')+'</p>');
  }
  async function teamForm(op,base,review){
@@ -808,7 +812,8 @@ const reviewBridge=(()=>{
   const title=({members:'项目人员',join:'申请加入组',create:'创建组',shared:'共享权限'})[op];
   if(!review&&(join||create)&&!state.eligible.includes(self))return openDialog(title,'<p>请先开通个人 RAM 控制台账号，并确保至少一把个人 AK 处于启用状态。</p>');
   if(!review&&join&&!dir.length)return openDialog(title,'<p>暂无可加入的组。</p>');
-  const writable=!!review||!admin&&(!base||!pendingGroup(base)&&(!member||isOwner(base)));
+  const pending=base&&ossRequests.find(x=>x.root===base.root&&x.status==='待审批'&&!!x.membership===member);
+  const writable=!!review||!admin&&(!base||!pending&&(!member||isOwner(base)));
   const roster=teamIds.map((id,i)=>{
    const a=accountById(id),ok=state.eligible.includes(id),existing=base?.ids.includes(id);
    const role=existing?(owners(base).includes(id)?'owner':'member'):'none';
@@ -819,7 +824,7 @@ const reviewBridge=(()=>{
   const fields=join&&!review?'<label>选择组<select name="root" required>'+dir.map(g=>'<option value="'+g.root+'" '+(g.pending?'disabled':'')+'>'+escapeHtml(g.name)+(g.pending?' · 变更待审批':'')+'</option>').join('')+'</select></label>':create&&!review?'<label>项目名称<input name="title" maxlength="64" required></label><p>负责人　'+escapeHtml(memberText([self]))+'</p>':'<h3>'+escapeHtml(review?.name||base.name)+'</h3>';
   openDialog((review?'审批 · ':'')+title,'<form class="rule" id="team-form">'+fields+info+
    (member?(join||review?'':roster):'<div data-group-editor>正在读取权限…</div>')+
-   (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因'):'<p class="muted">'+(pendingGroup(base)?'第 '+pendingGroup(base).id+' 号'+(pendingGroup(base).membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
+   (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因').replace('提交给 CTO',op==='shared'?'提交共享权限变更申请':'提交给 CTO'):'<p class="muted">'+(pending?'第 '+pending.id+' 号'+(pending.membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
   const f=dialog.querySelector('#team-form');
   if(!writable&&member)return;
   const result=f.querySelector('.form-result');

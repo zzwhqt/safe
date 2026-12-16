@@ -5,6 +5,34 @@ import java.util.*;
 import static safe.Ledger.*;
 
 final class Teams {
+    static boolean conflicts(ObjectNode other,int root,boolean members){
+        return other.path("root").asInt()==root&&"待审批".equals(other.path("status").asText())
+            &&other.path("membership").asBoolean()==members;
+    }
+    // Retain the approved change on the other track, never reapply its earlier snapshot.
+    static void align(Ledger l,ObjectNode request,ObjectNode last){
+        int root=request.path("root").asInt(),prev=request.path("previous").asInt();
+        boolean members=request.path("membership").asBoolean();
+        var cursor=last;
+        var seen=new HashSet<Integer>();
+        while(cursor.path("id").asInt()!=prev){
+            current(seen.add(cursor.path("id").asInt())&&cursor.path("root").asInt()==root
+                &&cursor.has("previous")&&cursor.path("membership").asBoolean()!=members);
+            cursor=l.find("oss",cursor.get("previous").asInt());
+        }
+        if(members){
+            request.set("rules",last.get("final"));
+            for(String key:List.of("approvedDocument","approvedGuards","policies")){
+                if(last.has(key))request.set(key,last.get(key));else request.remove(key);
+            }
+            if(!request.has("owners"))request.set("owners",l.mapper.valueToTree(owners(l,last)));
+        }else{
+            current(l.owns(last,request.get("creator").asInt()));
+            request.set("ids",last.get("ids"));
+            request.set("owners",l.mapper.valueToTree(owners(l,last)));
+        }
+        if(prev!=last.get("id").asInt())request.put("submittedAgainst",prev).put("previous",last.get("id").asInt());
+    }
     static List<String> eligible(Ledger l){
         var eligible=new ArrayList<String>();
         var logins=l.db.queryForList("""
@@ -45,7 +73,8 @@ final class Teams {
         }else{
             allow(!base.path("personal").asBoolean());
             current(base.get("id").asInt()==d.path("base").asInt());
-            for(var x:l.list("oss"))if(x.path("root").asInt()==root)current(!"待审批".equals(x.path("status").asText()));
+            for(var x:l.list("oss"))if(conflicts(x,root,!op.equals("shared")))
+                throw new Problem(409,op.equals("shared")?"已有共享权限申请待审批":"已有人员变更待审批");
             name=base.get("name").asText();
             r.put("previous",base.get("id").asInt());
             ids.addAll(strings(base.get("ids")));leaders.addAll(owners(l,base));

@@ -1566,6 +1566,7 @@ function rightsBoard(){
  const cto=state.role==='cto',change=cto?'编辑权限':'申请变更';
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
  const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
+ if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
  const shared=currentProjects().map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"','查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{

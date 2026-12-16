@@ -861,20 +861,50 @@ const reviewBridge=(()=>{
     }catch(err){result.textContent=err.message}finally{btn.disabled=false}
    };
   }
-  if(!state.programMode||!(state.page==='access'||cto&&state.page==='permission-review'))return;
-  const review=state.page==='permission-review';
-  const host=review?app:app.querySelector('[aria-label="个人密钥"]');
-  if(!host)return;
-  const items=state.programKeys.filter(k=>review||!k.root&&(!cto||k.applicant===['zhao','wang','zhou'][audience()]));
-  if(items.length)host.append(keyPanel(items));
+  if(state.programMode&&cto&&state.page==='permission-review'&&state.programKeys.length)
+   app.append(keyPanel(state.programKeys));
  }
+ const keyStatus=k=>({Active:'使用中',Inactive:'已停用',Deleted:'已删除'})[k.keyState]||k.status;
+ function personalKeys(){
+  const actor=state.role==='cto'?['zhao','wang','zhou'][audience()]:identity;
+  return state.programKeys.filter(k=>!k.root&&!k.console&&!k.targetKey&&k.applicant===actor);
+ }
+ function personalKeyCards(){
+  return personalKeys().map(k=>{
+   const pending=state.programKeys.some(r=>r.targetKey===k.id&&r.status==='待审批');
+   const edit=state.role==='developer'&&k.keyState==='Active'&&!pending;
+   const attr='data-personal-key="'+k.id+'"';
+   return rightsCard('AK',k.keyState==='Active'?'green':'orange',k.masked||'个人 AK 申请 #'+k.id,
+    '个人 AK · '+keyStatus(k)+(pending?' · 变更待审批':'')+' · '+k.purpose,attr,
+    edit?'data-key-change="'+k.id+'"':attr,edit?'AK 权限变更':pending?'查看变更申请':'查看详情');
+  });
+ }
+ app.addEventListener('click',e=>{
+  const b=e.target.closest('[data-personal-key],[data-key-change]');
+  if(!b)return;
+  const key=personalKeys().find(k=>k.id===Number(b.dataset.personalKey||b.dataset.keyChange));
+  if(!key)return;
+  if(b.dataset.keyChange)return programForm([],null,key);
+  const changes=state.programKeys.filter(r=>r.targetKey===key.id);
+  openDialog('个人 AK · '+escapeHtml(key.masked||'#'+key.id),
+   '<div class="group-overview" data-key-detail></div>',{wide:true});
+  const detail=dialog.querySelector('[data-key-detail]');
+  detail.append(keyPanel([key]));
+  if(changes.length){
+   const history=document.createElement('details');
+   history.innerHTML='<summary>权限变更记录（'+changes.length+'）</summary>';
+   history.open=changes.some(r=>r.status==='待审批');
+   history.append(keyPanel(changes));
+   detail.append(history);
+  }
+ });
  function keyPanel(items,group,consoleMode=false){
   const cto=state.role==='cto',panel=document.createElement('section');
   panel.className='section-space';
   panel.innerHTML=(group&&!cto?'<button class="secondary" data-program="request">申请项目'+(consoleMode?'账号':' AK')+'</button>':cto&&state.page==='permission-review'?'<h2>账号与 AK 审批</h2>':'')+
     items.map(k=>{
      const btn=(op,title)=>'<button class="secondary" data-program="'+op+'" data-id="'+k.id+'">'+title+'</button>';
-     const status=({Active:'使用中',Inactive:'已停用',Deleted:'已删除'})[k.keyState]||k.status;
+     const status=keyStatus(k);
      const controls=cto?(k.status==='待审批'?btn('approve','批准并下发')+btn('reject','驳回'):k.console?'':k.keyState==='Active'?btn('disable','停用密钥'):k.keyState==='Inactive'?btn('delete','删除密钥'):''):k.keyState==='Active'?btn('show','验证后查看')+btn('change',k.console?'账号权限变更':'AK 权限变更'):'';
      return '<article class="row"><div class="between"><strong>'+(k.targetKey?'权限变更 · ':'')+escapeHtml(k.project?k.project+(k.console?' · 项目账号':' · 项目 AK'):'个人 AK')+' · '+escapeHtml(k.masked||'#'+k.id)+'</strong>'+chip(escapeHtml(status),k.keyState==='Active'?'good':'')+'</div><p>'+escapeHtml(k.purpose)+'</p>'+programSummary(k)+(k.keyState&&latestProgram(k)!==k?policySummary(latestProgram(k).approvedDocument,'当前生效 JSON'):'')+'<small>'+escapeHtml(nameOf(k.applicant))+' · '+escapeHtml(k.created)+'　'+escapeHtml(k.by||'待审批')+'　'+escapeHtml(k.note||'')+'</small><div class="oss-buttons">'+controls+'</div></article>';
     }).join('');
@@ -913,6 +943,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {personalKeyCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,roleReview,deliveryRole,deliveryCards,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

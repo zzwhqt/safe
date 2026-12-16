@@ -1,4 +1,5 @@
 """服务器验收环境专用，只读取登录凭证并检查本人可见的页面。"""
+import json
 from pathlib import Path
 from os import environ
 from urllib.parse import urlsplit
@@ -12,6 +13,52 @@ live = environ.get("SAFE_TEST_RAM") == "1"
 for line in Path("/var/lib/safe-public/本机登录.txt").read_text().splitlines():
     name, role, username, password = line.split("  ")
     users[username] = (name, password)
+
+def check_group_cards(page):
+    """仅使用隔离组与只读接口桩，核对时不能覆盖编辑草稿。"""
+    scope='acs:oss:*:*:example-video'
+    approved={'Version':'1','Statement':[
+        {'Effect':'Allow','Action':['oss:ListObjects'],'Resource':[scope]},
+        {'Effect':'Allow','Action':['oss:GetObject'],'Resource':[scope+'/*']}]}
+    policy={'key':'Custom/safe-lab-p-98765','version':'v1','status':'normal','document':approved,'approved':approved}
+    src={'group':'safe-lab-g-98765','label':'测试组','membership':'normal','policies':[policy]}
+    def reconcile(route):
+        route.fulfill(json={'at':'2026-12-16 12:30:00','sources':[src],'warnings':[]})
+    def catalog(route):
+        route.fulfill(json={'available':[],'catalog':[]})
+    url="**/api/ram/reconciliation?account=group-98765"
+    page.route(url,reconcile)
+    page.route("**/api/ram/policies",catalog)
+    try:
+        page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
+            owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],
+            cloudPolicy:'safe-lab-p-98765',approvedDocument:doc})""",approved)
+        form=page.locator('#team-form')
+        tile=form.locator('.grant-tile')
+        tile.locator('.audit-tone.normal').wait_for()
+        assert tile.count()==1 and '列举文件、下载' in tile.inner_text()
+        assert not form.locator('.audit-diff,.inherited-grants').count()
+        tile.locator('[data-toggle]').click()
+        draft=form.locator('[data-document]')
+        assert not json.loads(draft.input_value())['Statement']
+        policy.update(status='changed',document={'Version':'1','Statement':approved['Statement'][:1]})
+        form.locator('[data-recheck]').click()
+        form.locator('.audit-diff summary').wait_for()
+        assert tile.count()==1 and '恢复' in tile.inner_text()
+        tile.locator('[data-toggle]').click()
+        assert tile.locator('.audit-tone.changed').count()==1
+        assert json.loads(draft.input_value())==approved
+        form.locator('.audit-diff summary').click()
+        assert form.locator('.audit-diff pre').count()==2
+        policy.update(status='missing')
+        policy.pop('document')
+        form.locator('[data-recheck]').click()
+        tile.locator('.audit-tone.missing').wait_for()
+        assert tile.count()==1 and json.loads(draft.input_value())==approved
+        page.keyboard.press("Escape")
+    finally:
+        page.unroute(url,reconcile)
+        page.unroute("**/api/ram/policies",catalog)
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=environ.get("SAFE_BROWSER"))
@@ -42,6 +89,7 @@ with sync_playwright() as playwright:
                 page.locator(f'nav [data-page="{route}"]').click()
                 assert page.locator("#app").inner_text().strip()
                 if live and route=="access":
+                    check_group_cards(page)
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()
                     page.locator("#dialog-title").wait_for()
                     assert not page.locator("#personal-ak-form select[name=root]").count()

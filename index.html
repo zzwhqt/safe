@@ -284,7 +284,12 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .ram-audit .grant-tile details{margin-top:auto}
 .ram-audit .grant-tile pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
 .audit-tone{font-size:13px;font-weight:600;color:#217447}
-.audit-tone.extra,.audit-tone.unknown{color:#985305}
+.audit-tone.extra{color:#985305}
+.audit-tone.unknown{color:var(--secondary,#65666b)}
+.audit-diff{margin:10px 0;padding:10px 14px;border-radius:12px;background:var(--wash)}
+.audit-diff summary{font-size:14px;font-weight:600}
+.audit-diff[open] summary{margin-bottom:10px}
+.grant-tile [data-policy-status]{display:inline-block;overflow-wrap:anywhere}
 .audit-tone.missing,.audit-tone.changed,.audit-tone.deny{color:var(--danger)}
 .ram-audit .grant-tile:is(.missing,.changed){background:#fff0ef}
 .ram-audit .grant-tile:is(.extra,.unknown){background:#fff6df}

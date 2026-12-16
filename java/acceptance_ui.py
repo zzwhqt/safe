@@ -14,6 +14,88 @@ for line in Path("/var/lib/safe-public/本机登录.txt").read_text().splitlines
     name, role, username, password = line.split("  ")
     users[username] = (name, password)
 
+def check_policy_diff(page):
+    """故意挂起对账，模拟审批和手写策略，绝不提交。"""
+    key='Custom/safe-lab-json-98765'
+    def doc(name):
+        return dict(Version='1',Statement=[dict(Effect='Allow',Action='oss:GetObject',Resource='acs:oss:*:*:demo/'+name)])
+    old=doc('aaaa')
+    src=dict(group='',membership='normal',policies=[dict(key=key,status='normal',document=old)])
+    data=dict(at='测试',sources=[src],warnings=[])
+    routes=['**/api/ram/policies','**/api/ram/policy-document?key=*','**/api/ram/reconciliation?account=ram-zhao-yu']
+    held=[]
+    page.route(routes[0],lambda r:r.fulfill(json=dict(available=[],catalog=[])))
+    page.route(routes[1],lambda r:r.fulfill(json=old))
+    page.route(routes[2],lambda r:held.append(r))
+    try:
+        page.evaluate("""r=>{
+            state.role='cto';
+            reviewBridge.ramChange(accountById('ram-zhao-yu'),r);
+        }""",dict(id=98766,actor='测试申请人',created='2026-12-16',reason='对比测试',before=[key],requestedDocument=doc('aabc')))
+        spinner=page.locator('#dialog .policy-loader')
+        spinner.wait_for()
+        page.locator('#ram-change [data-document]').wait_for(state='attached')
+        assert not page.locator('#ram-change').is_visible()
+        assert not page.locator('#dialog-title').is_visible()
+        held.pop().fulfill(json=data)
+        spinner.wait_for(state='detached')
+        diff=page.locator('#ram-change [data-policy-diff]')
+        diff.wait_for()
+        assert diff.locator('pre del').all_text_contents()==['aa']
+        assert diff.locator('pre ins').all_text_contents()==['bc']
+        page.locator('#ram-change .grant-tile.added [data-toggle]').click()
+        assert not diff.locator('pre ins').count()
+        assert 'aaaa' in ''.join(diff.locator('pre del').all_text_contents())
+        page.locator('#ram-change .grant-tile.removed [data-toggle]').click()
+        assert not diff.is_visible()
+        page.locator('#ram-change .policy-json summary').click()
+        area=page.locator('#ram-change [data-document]')
+        assert json.loads(area.input_value())==old
+        area.fill(json.dumps(doc('aabc')))
+        assert diff.locator('pre ins').all_text_contents()==['bc']
+        area.fill(json.dumps(old,sort_keys=True))
+        assert not diff.is_visible()
+        area.fill(json.dumps(doc('<em>新</em>')))
+        assert not diff.locator('em').count() and '新' in diff.inner_text()
+        area.fill('{')
+        assert not diff.is_visible() and page.locator('#ram-change .primary').is_disabled()
+        page.keyboard.press('Escape')
+        page.evaluate("""()=>{
+            state.role='developer';
+            openDialog('验证关闭','<section data-test-audit></section>');
+            reviewBridge.keyDetails(dialog.querySelector('[data-test-audit]'),accountById('ram-zhao-yu'));
+        }""")
+        spinner.wait_for()
+        page.keyboard.press('Escape')
+        page.evaluate("()=>openDialog('新窗口','<p>内容不变</p>')")
+        held.pop().fulfill(json=data)
+        assert page.locator('#dialog-title').inner_text()=='新窗口'
+        page.keyboard.press('Escape')
+        page.evaluate("""()=>{
+            openDialog('验证失败','<section data-test-audit></section>');
+            reviewBridge.keyDetails(dialog.querySelector('[data-test-audit]'),accountById('ram-zhao-yu'));
+        }""")
+        spinner.wait_for()
+        held.pop().fulfill(status=409,json={'message':'测试加载错误'})
+        page.locator('#dialog [data-recheck]').wait_for()
+        assert not spinner.count() and '测试加载错误' in page.locator('#dialog').inner_text()
+        page.keyboard.press('Escape')
+        page.evaluate("""([prior,next])=>{
+            state.role='cto';
+            state.programKeys.unshift({id:900001,approvedDocument:prior},
+                {id:900002,previousGrant:900001,targetKey:900001,status:'待审批',requestedDocument:next,applicant:'wang'});
+            const btn=document.createElement('button');
+            btn.dataset.programReview='900002'; app.append(btn); btn.click();btn.remove();
+            state.programKeys.splice(0,2);
+        }""",[old,doc('aabc')])
+        assert page.locator('[data-program-detail] pre ins').all_text_contents()==['bc']
+        page.keyboard.press('Escape')
+        print('Permission loading + inline diff + stale response + failure PASS',flush=True)
+    finally:
+        page.evaluate("()=>{state.role='developer'}")
+        for url in routes:
+            page.unroute(url)
+
 def check_group_cards(page):
     """仅使用隔离组与只读接口桩，核对时不能覆盖编辑草稿。"""
     scope='acs:oss:*:*:example-video'
@@ -41,6 +123,8 @@ def check_group_cards(page):
         tile.locator('[data-toggle]').click()
         draft=form.locator('[data-document]')
         assert not json.loads(draft.input_value())['Statement']
+        assert 'oss:GetObject' in ''.join(form.locator('[data-policy-diff] pre del').all_text_contents())
+        assert not form.locator('[data-policy-diff] pre ins').count()
         policy.update(status='changed',document={'Version':'1','Statement':approved['Statement'][:1]})
         form.locator('[data-recheck]').click()
         form.locator('.audit-diff summary').wait_for()
@@ -243,6 +327,8 @@ def check_manual_rules(page,lib):
     form.locator('.policy-json summary').click()
     area=form.locator('[data-document]')
     area.fill(json.dumps(doc))
+    assert not form.locator('[data-policy-diff] pre del').count()
+    assert 'asrs:*' in ''.join(form.locator('[data-policy-diff] pre ins').all_text_contents())
     tile=form.locator('.grant-grid .grant-tile')
     assert tile.count()==1 and 'ASRSFullAccess' in tile.inner_text()
     assert not form.locator('[name=policy]').count()
@@ -287,6 +373,7 @@ with sync_playwright() as playwright:
                     lib=page.request.get(origin+'/api/ram/system-policy-map').json()
                     check_library(page,lib)
                     check_manual_rules(page,lib)
+                    check_policy_diff(page)
                     check_ecs(page)
                     check_group_cards(page)
                     check_preset_card(page)

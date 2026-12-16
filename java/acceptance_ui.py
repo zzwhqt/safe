@@ -55,9 +55,18 @@ def check_policy_diff(page):
         assert diff.locator('pre del').all_text_contents()==['aa']
         assert diff.locator('pre ins').all_text_contents()==['bc']
         assert preview_draft()==area.input_value()
-        editor.locator('[data-edit-json]').click()
+        toggle=editor.locator('[data-edit-json]')
+        assert toggle.inner_text()=='编辑'
+        toggle.click()
+        assert toggle.inner_text()=='查看差异'
         assert not diff.is_visible() and json.loads(area.input_value())==doc('aabc')
         editor.locator('[data-pretty]').click()
+        assert area.is_visible() and not diff.is_visible()
+        editor.locator('summary').click()
+        editor.locator('summary').click()
+        assert area.is_visible() and toggle.inner_text()=='查看差异'
+        toggle.click()
+        assert toggle.inner_text()=='编辑'
         assert diff.is_visible() and not area.is_visible()
         page.locator('#ram-change .grant-tile.added [data-toggle]').click()
         assert not diff.locator('pre ins').count()
@@ -75,10 +84,15 @@ def check_policy_diff(page):
             raw=json.dumps(doc('<em>新</em>'),ensure_ascii=escaped)
             area.fill(raw)
             area.blur()
+            assert area.is_visible() and toggle.inner_text()=='查看差异'
+            toggle.click()
+            assert diff.is_visible() and toggle.inner_text()=='编辑'
             assert not diff.locator('em').count()
             assert preview_draft()==area.input_value()==raw
             editor.locator('[data-edit-json]').click()
         area.fill('{')
+        toggle.click()
+        assert area.is_visible() and area.input_value()=='{' and toggle.inner_text()=='查看差异'
         assert not diff.is_visible() and page.locator('#ram-change .primary').is_disabled()
         page.keyboard.press('Escape')
         # Reproduce a ten-statement application with differently ordered cloud keys.
@@ -106,6 +120,9 @@ def check_policy_diff(page):
         custom=json.dumps(json.loads(original),indent=4,sort_keys=True)
         area.fill(custom)
         area.blur()
+        assert not diff.is_visible() and toggle.inner_text()=='查看差异'
+        toggle.click()
+        assert diff.is_visible() and toggle.inner_text()=='编辑'
         assert preview_draft()==custom and not diff.locator('del').count()
         page.keyboard.press('Escape')
         page.evaluate("""()=>{
@@ -380,6 +397,10 @@ def check_manual_rules(page,lib):
     form.locator('.policy-json summary').click()
     area=form.locator('[data-document]')
     area.fill(json.dumps(doc))
+    toggle=form.locator('[data-edit-json]')
+    assert toggle.inner_text()=='查看差异'
+    toggle.click()
+    assert not area.is_visible() and toggle.inner_text()=='编辑'
     assert not form.locator('[data-policy-diff] pre del').count()
     assert 'asrs:*' in ''.join(form.locator('[data-policy-diff] pre ins').all_text_contents())
     tile=form.locator('.grant-grid .grant-tile')
@@ -388,6 +409,7 @@ def check_manual_rules(page,lib):
     custom=json.loads(json.dumps(doc))
     custom['Statement'][0]['Resource']='acs:asrs:*:*:example'
     custom['Statement'][1]['Condition']['StringEquals']['ram:ServiceName']='example.invalid'
+    toggle.click()
     area.fill(json.dumps(custom))
     assert tile.count()==2 and '混合云存储设备自定义权限' in tile.first.inner_text()
     assert 'ASRSFullAccess' not in form.locator('.grant-grid').inner_text()

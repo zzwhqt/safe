@@ -958,17 +958,25 @@ const reviewBridge=(()=>{
   const area=panel.querySelector('[data-document]'),warning=panel.querySelector('[data-warning]'),button=f.querySelector('.primary');
   const allowEmpty=old.length>0||!!data.groupBase;
   const diff=panel.querySelector('[data-policy-diff]'),edit=panel.querySelector('[data-edit-json]');
+  let editing=false;
   function displayJson(){
-   const preview=diff.childElementCount>0&&document.activeElement!==area;
-   diff.hidden=!preview;area.hidden=preview;edit.hidden=!preview||area.readOnly;
+   const preview=diff.childElementCount>0&&!editing;
+   diff.hidden=!preview;area.hidden=preview;
+   edit.hidden=area.readOnly||(!editing&&!preview);
+   edit.textContent=editing?'查看差异':'编辑';
    const pre=diff.firstElementChild,first=pre?.querySelector('del,ins');
    if(pre?.clientHeight&&first&&first.offsetTop>pre.clientHeight-32)pre.scrollTop=first.offsetTop-48;
   }
   edit.onclick=()=>{
+   if(editing){
+    if(!validate()){area.focus();return}
+    editing=false;displayJson();
+    return;
+   }
    const scroll=diff.firstElementChild.scrollTop;
-   area.hidden=false;area.focus({preventScroll:true});area.scrollTop=scroll;
+   editing=true;displayJson();
+   area.focus({preventScroll:true});area.scrollTop=scroll;
   };
-  area.onfocus=area.onblur=displayJson;
   panel.querySelector('.policy-json').ontoggle=displayJson;
   function compare(d){
    const bound=audit?.bindings;
@@ -1001,7 +1009,11 @@ const reviewBridge=(()=>{
     return d;
    }catch(err){compare(null);warning.textContent=err.message}
   }
-  area.oninput=()=>{if(validate()){rebuild(parse().Statement);render(false)}};
+  area.oninput=()=>{
+   editing=true;
+   const doc=validate();
+   if(doc){rebuild(doc.Statement);render(false)}
+  };
   panel.querySelector('[data-pretty]').onclick=()=>{try{show(parse())}catch(e){warning.textContent=e.message}};
   panel.querySelector('[data-ecs-add]').onclick=()=>{
    try{
@@ -1050,6 +1062,7 @@ const reviewBridge=(()=>{
    const active=cards.filter(c=>!c.removed);
    f.ossGuards=[...new Set(active.filter(guarded).map(c=>protections.get(c.path)))];
    area.readOnly=!!f.ossGuards.length;
+   if(area.readOnly)editing=false;
    grid.innerHTML=tiles();
    audit?.updateCards();
    box.querySelector('[data-inputs]').innerHTML=[...new Set(active.filter(c=>!c.inferred).map(c=>c.k).filter(Boolean))].map(k=>'<input type="hidden" name="'+field+'" value="'+esc(k)+'">').join('');
@@ -1087,7 +1100,7 @@ const reviewBridge=(()=>{
     templates.set(k,rows);
     busy=false;append({k,rows});
    }catch(err){busy=false;validate();warning.textContent=err.message}
-   finally{area.readOnly=!!f.ossGuards.length;b.disabled=false;b.removeAttribute('aria-busy')}
+   finally{area.readOnly=!!f.ossGuards.length;displayJson();b.disabled=false;b.removeAttribute('aria-busy')}
   };
   render(false);
   show({Version:'1',Statement:target});

@@ -28,7 +28,7 @@ final class ProjectRemoval {
         l.db.update("""
             update approvals a join java_requests j on j.id=a.request_id
             set a.scope_id=? where a.scope_id is null and (
-              (j.family in ('oss','program','projectRole','sharedAk') and j.data->>'$.root'=?)
+              (j.family in ('oss','program','projectRole','sharedAk','imported') and j.data->>'$.root'=?)
               or (j.family='ecsGroup' and (j.data->>'$.target' in (?,?) or j.data->>'$.target' in
                 (select concat('program-',request_id) from program_secrets where scope_id=?))))
             """,scope,""+root,"group-"+root,"sharedAk-"+root,scope);
@@ -39,7 +39,7 @@ final class ProjectRemoval {
         event.put("cancelled",cancelled);
         require(l.db.queryForObject("""
             select count(*) from java_requests j left join approvals a on a.request_id=j.id
-            where j.family in ('oss','sharedAk','program','projectRole') and j.data->>'$.root'=?
+            where j.family in ('oss','sharedAk','program','projectRole','imported') and j.data->>'$.root'=?
             and (a.scope_id is null or a.scope_id<>?)
             """,Integer.class,""+root,scope)==0,"项目审批归属不完整，请先核对");
         l.test.apply(l,"deleteTeam",event);
@@ -63,6 +63,9 @@ final class ProjectRemoval {
         var actions=new ArrayList<Runnable>();
         var team=l.latest(root);
         var users=new HashSet<String>();
+        var archive=new RamArchive(l);
+        for(var item:archive.imported().values())if(item.path("root").asInt()==root)
+            archive.planRemoval(item,actions);
         for(String id:strings(team.get("ids")))users.add(ram.checkUser(l,id));
         group(l,actions,team,TestRam.group(team),"group-"+root,users);
         var shared=SharedKeys.active(l).get(root);

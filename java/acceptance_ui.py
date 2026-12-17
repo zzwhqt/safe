@@ -14,6 +14,88 @@ for line in Path("/var/lib/safe-public/本机登录.txt").read_text().splitlines
     name, role, username, password = line.split("  ")
     users[username] = (name, password)
 
+def check_ram_archive(page):
+    """在隔离浏览器使用虚构用户，拦截绑定、申请及审批写请求。"""
+    user=dict(uid='mock-archive',name='external-reader',display='归档演示',keySet='mock',keys=[
+        dict(masked='ABCD••••1234',status='Active'),dict(masked='ABCD••••5678',status='Inactive')])
+    policy={'key':'Custom/read','status':'binding','version':'v1','document':{'Version':'1','Statement':[
+        {'Effect':'Allow','Resource':'*','Action':'oss:GetObject'}]}}
+    info=dict(account=user,stamp='fixture',warnings=[],sources=[dict(group='',policies=[policy])])
+    requests=[]
+    def intercept(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(status=409,json={'message':'已拦截归档验收请求'})
+    paths={
+        '**/api/ram/inventory':lambda r:r.fulfill(json=dict(users=[user,dict(uid='managed',name='internal',keys=[],owner='已托管')],at='2026-12-17 10:00')),
+        '**/api/workspace/commands':intercept,
+        '**/api/ram/archived?*':lambda r:r.fulfill(json=info),
+        '**/api/ram/policies':lambda r:r.fulfill(json=dict(catalog=[],available=[]))}
+    for url,handler in paths.items():
+        page.route(url,handler)
+    try:
+        assert not page.locator('[data-archive-tab]').count()
+        page.evaluate("""()=>{
+          window.restoreArchive={role:state.role,page:state.page,archivedRam:state.archivedRam,importedChanges:state.importedChanges,
+            groupDirectory:state.groupDirectory,archiveOpen:state.archiveOpen,connected:state.connected};
+          state.role='cto';state.archiveOpen=false;state.connected=true;
+          state.groupDirectory=[{root:888888,name:'测试项目'}];setDemoRoute('access');
+        }""")
+        page.locator('[data-archive-tab=inventory]').click()
+        page.locator('[data-bind-index]').wait_for()
+        assert page.locator('[data-results] article').count()==1
+        page.locator('[data-kind=all]').click()
+        assert page.locator('[data-results] article').count()==2
+        page.locator('[data-inventory] input').fill('5678')
+        assert page.locator('[data-results] article').count()==1
+        for width in [390,1440]:
+            page.set_viewport_size({'width':width,'height':900})
+            assert page.evaluate("()=>{const b=document.querySelector('[data-inventory]');return b.scrollWidth<=b.clientWidth+1}")
+        page.locator('[data-preview-index]').click()
+        page.locator('[data-direct] .grant-tile').first.wait_for()
+        assert not page.locator('[data-detach]').count()
+        page.keyboard.press('Escape')
+        page.locator('[data-bind-index]').click()
+        assert page.locator('#ram-archive .archive-keys span').count()==2
+        page.locator('#ram-archive [name=owner]').select_option('wang')
+        page.locator('#ram-archive [name=kind]').select_option('root')
+        page.locator('#ram-archive [name=owner]').select_option('888888')
+        assert page.locator('[data-retire]').is_visible()
+        page.locator('#ram-archive [data-proof]').fill('dummy')
+        page.locator('#ram-archive button.primary').click()
+        page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
+        assert requests[-1]['action']=='archiveRam' and requests[-1]['data']['root']==888888
+        page.evaluate("""u=>{
+            closeDialog();state.role='developer';state.archiveOpen=false;
+            state.archivedRam=[{...u,member:'wang',owner:'王熠明',canApply:true}];setDemoRoute('access');
+        }""",user)
+        page.locator('[data-import-change="mock-archive"]').click()
+        page.locator('[data-detach]').click()
+        assert page.locator('[data-detach]').inner_text()=='恢复'
+        page.locator('#imported-account [name=reason]').fill('解除绑定')
+        page.locator('#imported-account button.primary').click()
+        page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
+        assert requests[-1]['action']=='imported' and requests[-1]['data']['remove']==['Custom/read']
+        page.evaluate("""p=>{
+            closeDialog();state.role='cto';state.importedChanges=[{id:98801,name:'external-reader',uid:'mock-archive',applicant:'wang',
+            reason:'解除绑定',keys:state.archivedRam[0].keys,stamp:'fixture',original:[p],requestedRemove:[p.key],
+            requestedDocument:{Version:'1',Statement:[]},status:'待审批'}];setDemoRoute('permission-review');
+        }""",policy)
+        page.locator('[data-import-review="98801"]').click()
+        page.locator('[data-detach]').wait_for()
+        assert page.locator('[data-detach]').inner_text()=='恢复'
+        page.locator('[data-detach]').click()
+        assert page.locator('[data-detach]').inner_text()=='移除'
+        page.locator('#imported-account [name=reason]').fill('验收')
+        page.locator('#imported-account [data-proof]').fill('dummy')
+        page.locator('#imported-account [value=reject]').click()
+        page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
+        assert requests[-1]['action']=='importedReview' and not requests[-1]['data']['approve']
+        print('Archive filters, responsive layout, binding, member request and CTO review PASS',flush=True)
+    finally:
+        for url,handler in paths.items():
+            page.unroute(url,handler)
+        page.evaluate("()=>{closeDialog();Object.assign(state,window.restoreArchive);setDemoRoute(state.page)}")
+
 def check_delivery_scope(page):
     """只模拟申请和审批页面，所有写请求均在浏览器内截断。"""
     scope='oss://source/raw/\noss://source/output/\noss://egoscale-v4/'
@@ -681,6 +763,7 @@ with sync_playwright() as playwright:
                     check_role_cards(page,result.value.json()['version'])
                     check_delivery_scope(page)
                     check_delivery_group(page)
+                    check_ram_archive(page)
                     check_policy_diff(page)
                     check_ecs(page)
                     check_group_cards(page)

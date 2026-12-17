@@ -38,9 +38,27 @@ class DeliveryGroupsTest {
             var result=json.createObjectNode();
             String name=args.length>1?args[1]:"";
             switch(op){
+                case ListUsers -> {
+                    boolean first=args.length==2;
+                    result.put("IsTruncated",first);
+                    if(first)result.put("Marker","more");
+                    var users=result.putObject("Users").putArray("User");
+                    for(String n:first?List.of("ceshi","safe-lab-wang"):List.of("external","outside"))
+                        users.addObject().put("UserName",n).put("UserId","uid-"+n);
+                }
+                case ListPoliciesForUser -> {
+                    var ps=result.putObject("Policies").putArray("Policy");
+                    for(String p:bindings.getOrDefault(name,Set.of()))
+                        ps.addObject().put("PolicyType",p.split("/")[0]).put("PolicyName",p.split("/")[1]);
+                }
+                case GetPolicy -> result.putObject("Policy").put("DefaultVersion","v1");
+                case GetPolicyVersion -> result.putObject("PolicyVersion").putObject("PolicyDocument").put("Version","1")
+                    .putArray("Statement").addObject().put("Action","oss:ListBuckets").put("Effect","Allow").put("Resource","*");
+                case ListGroupsForUser -> result.putObject("Groups").putArray("Group");
                 case GetAccountAlias -> result.put("AccountAlias","fixture");
                 case GetGroup -> result.putObject("Group").put("GroupId","fixture-group");
                 case ListPolicyAttachments -> {
+                    if(!args[3].contains("@group.")){result.put("TotalCount",0);break;}
                     result.put("TotalCount",resourcePolicy==null?0:1);
                     if(resourcePolicy!=null)result.putObject("PolicyAttachments").putArray("PolicyAttachment").addObject()
                         .put("PrincipalName",args[3]).put("PrincipalType","IMSGroup").put("ResourceGroupId","rg-test")
@@ -68,6 +86,7 @@ class DeliveryGroupsTest {
                 }
                 case ListAccessKeys -> {
                     var entries=result.putObject("AccessKeys").putArray("AccessKey");
+                    if(name.equals("external"))entries.addObject().put("AccessKeyId","fixture-second-key").put("Status","Inactive");
                     if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+name).put("Status",keys.get(name));
                 }
                 case DeleteAccessKey -> assertNotNull(keys.remove(name));
@@ -236,6 +255,7 @@ class DeliveryGroupsTest {
         send("wang","team","{\"op\":\"create\",\"purpose\":\"测试清理\",\"name\":\"独立项目\","+draft+"}");
         int root=l.list("oss").getFirst().get("id").asInt();
         send("cto","ossReview","{\"id\":"+root+",\"approve\":true,"+draft+"}");
+        archiveAccounts(ram,root,doc);
         String args="\"root\":"+root+",\"base\":"+root;
         String remove="{"+args+"}";
         assertThrows(Ledger.Problem.class,()->send("cto","deleteTeam",remove));
@@ -275,6 +295,9 @@ class DeliveryGroupsTest {
         ram.people.get(group).remove("unexpected");
         send("wang","deleteTeam",remove);
         assertTrue(ram.deleted.containsAll(users));
+        assertTrue(ram.deleted.contains("outside"));
+        assertFalse(ram.deleted.contains("external"));
+        assertEquals(Set.of("uid-external"),new RamArchive(l).imported().keySet());
         assertNull(ram.resourcePolicy);
         assertTrue(EcsGroups.latest(l,"group-"+root).isEmpty());
         assertTrue(ram.deleted.contains(sts));
@@ -284,7 +307,7 @@ class DeliveryGroupsTest {
         assertTrue(ram.deleted.stream().anyMatch(s->s.startsWith("login/")));
         assertFalse(ram.deleted.contains("safe-lab-wang"));
         assertFalse(ram.deleted.contains("safe-lab-api-2"));
-        assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
+        assertEquals(2,Collections.frequency(ram.keys.values(),"Active"));
         assertThrows(Ledger.Problem.class,()->l.latest(root));
         assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam",remove));
         assertThrows(Ledger.Problem.class,()->send("cto","ossReview","{\"id\":"+pending+",\"approve\":true}"));
@@ -300,5 +323,46 @@ class DeliveryGroupsTest {
         assertTrue(Files.exists(ram.home.resolve("pending.json")));
         assertEquals(other,l.latest(other).get("id").asInt());
         assertEquals(1,db.queryForObject("select count(*) from java_events where action='删除权限项目'",Integer.class));
+    }
+    void archiveAccounts(Cloud ram,int root,String doc){
+        ram.keys.put("external","Active");
+        ram.keys.put("outside","Active");
+        ram.bindings.put("external",new HashSet<>(List.of("Custom/legacy","Custom/keep")));
+        var api=new RamArchive(l);
+        assertThrows(Ledger.Problem.class,()->api.inventory("wang"));
+        var all=api.inventory("cto").get("users");
+        assertEquals(4,all.size());
+        assertTrue(all.get(0).path("protected").asBoolean());
+        assertTrue(all.get(1).path("managed").asBoolean());
+        assertEquals(2,all.get(2).get("keys").size());
+        assertFalse(all.toString().contains("fixture-second-key"));
+        for(var item:all){
+            var b=((ObjectNode)item).deepCopy().retain("uid","name","keySet").put("member","wang");
+            if(item.has("owner")){
+                assertThrows(Ledger.Problem.class,()->send("cto","archiveRam",b.toString()));
+                continue;
+            }
+            if("outside".equals(item.path("name").asText())){b.remove("member");b.put("root",root);}
+            assertThrows(Ledger.Problem.class,()->send("wang","archiveRam",b.toString()));
+            assertThrows(Ledger.Problem.class,()->api.bind("cto",b,"wrong"));
+            assertThrows(Ledger.Problem.class,()->send("cto","archiveRam",b.deepCopy().put("keySet","old").toString()));
+            send("cto","archiveRam",b.toString());
+            assertThrows(Ledger.Problem.class,()->send("cto","archiveRam",b.toString()));
+        }
+        assertTrue(api.canApply(api.imported().get("uid-outside"),"wang"));
+        assertFalse(api.canApply(api.imported().get("uid-outside"),"zhou"));
+        assertThrows(Ledger.Problem.class,()->api.details("zhou","uid-external"));
+        var snapshot=api.details("wang","uid-external");
+        String draft="\"policies\":[],\"remove\":[\"Custom/legacy\"],\"document\":"+doc;
+        String request="{\"uid\":\"uid-external\",\"reason\":\"读取对象\",\"stamp\":"+snapshot.get("stamp")+","+draft+"}";
+        assertThrows(Ledger.Problem.class,()->send("zhou","imported",request));
+        send("wang","imported",request);
+        int id=l.list("imported").getFirst().get("id").asInt();
+        String approve="{\"id\":"+id+",\"approve\":true,"+draft+"}";
+        ram.bindings.get("external").add("Custom/drift");
+        assertThrows(Ledger.Problem.class,()->send("cto","importedReview",approve));
+        ram.bindings.get("external").remove("Custom/drift");
+        send("cto","importedReview",approve);
+        assertEquals(Set.of("Custom/keep","Custom/safe-lab-json-"+id),ram.direct("external"));
     }
 }

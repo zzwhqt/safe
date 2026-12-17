@@ -92,6 +92,15 @@ final class ConsoleLogin {
                                     ram.direct(name);
                                 }
                                 out.println("测试云身份与已绑定 RAM 用户回读成功");
+                            }else if("verify-inventory".equals(command)){
+                                var users=new RamArchive(ledger).inventory("cto").get("users");
+                                int keys=0,unknown=0,incomplete=0;
+                                for(var u:users){
+                                    keys+=u.path("keys").size();
+                                    if(!u.has("owner"))unknown++;
+                                    if(u.has("warning"))incomplete++;
+                                }
+                                out.println("RAM 用户 "+users.size()+"，AK "+keys+"，未归档用户 "+unknown+"，需核对 "+incomplete);
                             }else if("verify-roles".equals(command)){
                                 ram.verifyOperator();
                                 var roles=new ProjectRoles(ledger);

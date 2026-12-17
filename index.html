@@ -394,6 +394,32 @@ dialog button.policy-loader{display:grid;place-items:center;width:100%;height:10
 .viewer-picker:not(:has(option[value="selected"]:checked)) .viewer-choices,
 .viewer-picker:not(:has(option[value="all"]:checked)) .viewer-all,
 .viewer-picker:not(.validate-viewers:has(option[value="selected"]:checked):not(:has([data-viewer]:checked))) [role=alert]{display:none}
+.archive-tabs{display:inline-flex;gap:3px;background:var(--line);padding:4px;border-radius:14px;margin-bottom:18px}
+.archive-tabs button{font-size:.9rem;min-height:36px;padding:6px 19px;text-align:center}
+.archive-tabs button[aria-pressed=true]{background:var(--panel);font-weight:650}
+.archive-tools,.archive-tally,.archive-tools>div{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.archive-tools,.archive-tally{justify-content:space-between;margin-bottom:16px}
+.archive-tally strong{font-size:1.35rem;font-variant-numeric:tabular-nums}
+.archive-tools input{flex:0 1 320px;min-width:0;max-width:100%}
+.archive-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1.15fr) minmax(0,.8fr) 112px;gap:18px;align-items:center;padding:16px 8px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.archive-row small,.archive-keys span{display:block;font-variant-numeric:tabular-nums}
+.archive-keys span{font-size:.91rem;line-height:1.85}
+.archive-row button{justify-self:end;min-height:36px;font-size:.9rem}
+.archive-row .archive-preview{padding:0;min-height:28px;color:var(--accent);font-size:1rem;font-weight:650;overflow-wrap:anywhere}
+.archive-row .archive-preview:hover{text-decoration:underline}
+.archive-pending{color:var(--warn)}
+.archive-empty{text-align:center;padding:42px 12px}
+.archive-row .archive-keys small{display:inline}
+.archive-cell-label{display:none}
+.archive-policy{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.archive-policy.removed{color:var(--danger)}
+.archive-policy.removed .grant-tile{background:var(--warn-bg)}
+@media(max-width:760px){
+ .archive-row{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding-inline:0}
+ .archive-row.archive-labels{display:none}
+ .archive-row>button{grid-area:1/2}.archive-row .archive-keys{grid-column:1/-1}
+ .archive-cell-label{display:inline;color:var(--muted)}.archive-tools input{flex:1 1 100%}
+}
 </style>
 </head>
 <body>
@@ -499,7 +525,11 @@ async function loadLiveRam(){
 function access(){
  if(state.role==='developer')return developerAccess();
  const p=people[state.person];
- return intro('权限与密钥','按人员追查云身份、授权来源与拉取、上传活动。','<button class="primary" data-page="permission-review">查看权限审批</button>')+
+ const archive=ramTest&&state.archiveOpen;
+ const tabs=ramTest?'<div class="archive-tabs" role="group" aria-label="权限视图"><button data-archive-tab="people" aria-pressed="'+!archive+'">人员权限</button><button data-archive-tab="inventory" aria-pressed="'+!!archive+'">未归档权限</button></div>':'';
+ const header=intro('权限与密钥',archive?'按 RAM 用户核对归属，名下所有 AK 一并归档。':'按人员追查云身份、授权来源与拉取、上传活动。','<button class="primary" data-page="permission-review">查看权限审批</button>')+tabs;
+ if(archive)return header+'<section class="panel" data-inventory aria-label="阿里云账号归属"></section>';
+ return header+
  '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>'+
  '<div><div class="head"><h2>'+p.name+'</h2><button class="secondary" data-activity>查看模拟活动</button></div>'+rightsBoard()+'</div></div>';
 }
@@ -798,6 +828,7 @@ function developerHome(){
 }
 function permissionItem(r,family=r.family){
  const type={
+  imported:'归档 RAM 权限变更',
   grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
   program:r.batch?(r.targetKey?'交付 AK 延期':'交付 AK 自动下发'):(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
   ecsGroup:'动态资源组授权',projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
@@ -813,14 +844,14 @@ function permissionTime(value){
 }
 function permissionReview(){
  const pending=[],history=[];
- const sources={ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
+ const sources={imported:state.importedChanges,ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
  for(const [family,rows] of Object.entries(sources))for(const [index,r] of (rows||[]).entries()){
   const item=permissionItem(r,family);
   const actor=r.actor||r.owner||people[r.person]?.name||state.teamDirectory?.find(m=>m.login===r.applicant)?.name||r.applicant;
   const at=item.pending?item.at:permissionTime(r.withdrawnAt||r.at||r.reviewedAt||r.history?.at(-1)?.at)||item.at;
   const attr={ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
    personal:'data-personal-record="'+r.id+'"',oss:'data-oss-id="'+r.id+'"',sharedAk:'data-oss-id="'+r.id+'"',
-   program:'data-program-review="'+r.id+'"',projectRole:'data-role-info="'+r.id+'"'}[family];
+   program:'data-program-review="'+r.id+'"',projectRole:'data-role-info="'+r.id+'"',imported:'data-import-review="'+r.id+'"'}[family];
   const tone=item.pending?'warn':r.status==='已撤回'?'withdrawn':['已批准','已生效'].includes(r.status)?'good':'';
   const detail=[actor,item.title,r.by&&'处理人 '+r.by].filter(Boolean).join(' · ');
   const html='<button type="button" class="dashboard-row" data-approval="'+family+'-'+r.id+'" '+attr+'>'+
@@ -1746,6 +1777,7 @@ function rightsBoard(){
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
  const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
+ if(ramTest)users.push(...reviewBridge.archivedCards());
  const shared=currentProjects().map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"','查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{

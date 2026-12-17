@@ -121,7 +121,7 @@ public class Ledger {
         return switch(family){
             case "grants","personal" -> r.path("person").asInt(-1)==person;
             case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
-            case "program",ProjectRoles.FAMILY,EcsGroups.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
+            case "program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
             default -> false;
         };
     }
@@ -139,7 +139,7 @@ public class Ledger {
             r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
                 "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
                 "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
-                "rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal");
+                "rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
             out.add(r.put("family",family));
         });
         return out;
@@ -216,6 +216,7 @@ public class Ledger {
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
             if(live())result.put("sharedAk",list(SharedKeys.FAMILY).stream()
                 .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
+            if(live())new RamArchive(this).workspace(result,id,visible);
             for(String family:List.of("personal","grants"))
                 result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).map(r->{
                     r.remove("targetUid");return r;
@@ -325,6 +326,19 @@ public class Ledger {
         var versions=EcsGroups.latest(this,account).values().stream().map(r->Map.of(
             "id",r.path("id"),"resourceGroup",r.path("resourceGroup"),"permissions",r.path("permissions"))).toList();
         return Map.of("policies",policies,"versions",versions);
+    }
+    @GetMapping("/api/ram/inventory")
+    ObjectNode inventory(Principal p){return new RamArchive(this).inventory(p.getName());}
+    @GetMapping("/api/ram/archived")
+    ObjectNode archived(Principal p,@RequestParam String uid,@RequestParam(defaultValue="") String name){
+        var archive=new RamArchive(this);
+        if(name.isBlank())return archive.details(p.getName(),uid);
+        allow(live()&&p.getName().equals("cto"));
+        test.verifyOperator();
+        archive.checkUser(name,uid);
+        var item=mapper.createObjectNode().put("uid",uid).put("name",name);
+        archive.keys(item);
+        return archive.readPermissions(item);
     }
     @GetMapping("/api/ram/reconciliation")
     @Transactional(readOnly=true)
@@ -549,6 +563,10 @@ public class Ledger {
         }
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("archiveRam".equals(action)){
+            new RamArchive(this).bind(actor,data,cmd.proof());
+            return workspace(p);
+        }
         if("deleteTeam".equals(action)){
             ProjectRemoval.delete(this,actor,data,cmd.proof(),confirmation);
             return workspace(p);
@@ -577,6 +595,7 @@ public class Ledger {
         }
         int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
+            case "imported","importedReview"->RamArchive.FAMILY;
             case "ecsGroup","ecsGroupReview"->EcsGroups.FAMILY;
             case "sharedAk","sharedAkReview"->SharedKeys.FAMILY;
             case "oss","roster","ossReview","team"->"oss";
@@ -599,6 +618,7 @@ public class Ledger {
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
             switch(family){
+                case RamArchive.FAMILY->new RamArchive(this).request(actor,data,row);
                 case EcsGroups.FAMILY->EcsGroups.request(this,actor,data,row);
                 case SharedKeys.FAMILY->SharedKeys.request(this,person,data,row);
                 case "oss"->{
@@ -756,7 +776,8 @@ public class Ledger {
                 .put("status","已批准").set("final",r.get("requested"));
     }
     void decide(String family,ObjectNode r,ObjectNode d){
-        fields(d,family.equals(EcsGroups.FAMILY)?"id approve note permissions":"id approve note rules policies account direction newName document guards");
+        fields(d,family.equals(RamArchive.FAMILY)?"id approve note document guards policies remove":
+            family.equals(EcsGroups.FAMILY)?"id approve note permissions":"id approve note rules policies account direction newName document guards");
         check(d.path("approve").isBoolean());
         boolean approve=d.get("approve").asBoolean();
         String note=d.path("note").asText("").strip();
@@ -764,6 +785,7 @@ public class Ledger {
         r.put("status",approve?"已批准":"已驳回").put("at",time()).put("by",CTO).put("reviewer",CTO)
                 .put("note",note).put("decisionOrder",version()+1);
         switch(family){
+            case RamArchive.FAMILY->{allow(live());if(approve)new RamArchive(this).draft(d,r,true);}
             case EcsGroups.FAMILY->{if(approve)EcsGroups.approve(this,r,d);}
             case SharedKeys.FAMILY->{if(approve)SharedKeys.approve(this,r,d);}
             case "oss"->{

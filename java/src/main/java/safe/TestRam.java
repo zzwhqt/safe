@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.nio.file.*;
 import java.security.*;
 import java.time.*;
@@ -124,9 +126,27 @@ class TestRam {
             operator=name;operatorArn=arn;
         }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
+    private volatile Thread pendingOwner;
     String status(){
-        if(Files.exists(home.resolve("pending.json")))return "上次执行结果需人工核对，已暂停写入";
+        return status(Files.exists(home.resolve("pending.json")));
+    }
+    private String status(boolean pending){
+        if(pending)return pendingOwner!=null?"云端变更正在执行，请稍后刷新":"上次执行结果需人工核对，已暂停写入";
         return operator==null?"未连接控制用户，暂不能下发":"已连接控制账号 "+operator;
+    }
+    private void reportStatus(Map<String,Object> result){
+        boolean pending=Files.exists(home.resolve("pending.json"));
+        result.put("connected",operator!=null&&!pending);
+        result.put("cloudState",status(pending));
+    }
+    void workspaceStatus(Map<String,Object> result){
+        reportStatus(result);
+        // The controller constructs the response inside the same transaction as the cloud write.
+        if(pendingOwner==Thread.currentThread()){
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+                @Override public void afterCompletion(int status){reportStatus(result);}
+            });
+        }
     }
     ObjectNode document(JsonNode rules){
         var doc=json.createObjectNode().put("Version","1");
@@ -515,11 +535,26 @@ class TestRam {
         if(!enabled||!row.path("status").asText().equals("已批准"))return;
         verifyOperator();
         Path journal=home.resolve("pending.json");
-        require(!Files.exists(journal),status());
+        require(!Files.exists(journal),status(true));
+        require(TransactionSynchronizationManager.isSynchronizationActive(),"云端变更需要数据库事务");
         var intent=json.createObjectNode().put("operator",operator).put("family",family).put("time",Instant.now().toString());
         intent.set("approval",row.deepCopy());
         try{Files.writeString(journal,intent.toString(),StandardOpenOption.CREATE_NEW);}
         catch(Exception e){throw blocked("无法建立测试执行记录");}
+        pendingOwner=Thread.currentThread();
+        var cleanup=new TransactionSynchronization(){
+            boolean verified;
+            @Override public void afterCompletion(int status){
+                if(verified&&status==STATUS_COMMITTED){
+                    try{Files.deleteIfExists(journal);}
+                    catch(java.io.IOException e){
+                        org.slf4j.LoggerFactory.getLogger(TestRam.class).error("审批已提交，执行记录未清除，暂停后续写入",e);
+                    }
+                }
+                if(pendingOwner==Thread.currentThread())pendingOwner=null;
+            }
+        };
+        TransactionSynchronizationManager.registerSynchronization(cleanup);
         receipts.clear();
         receiptOwner=Thread.currentThread();
         writing=true;
@@ -548,10 +583,7 @@ class TestRam {
             }
             else account(ledger,family,row);
             row.put("cloudOperator",operator).put("cloudAt",Instant.now().toString()).set("receipts",json.valueToTree(receipts));
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                new org.springframework.transaction.support.TransactionSynchronization(){
-                    public void afterCommit(){try{Files.delete(journal);}catch(Exception ignored){}}
-                });
+            cleanup.verified=true;
         }catch(RuntimeException e){
             String detail=e instanceof Problem?e.getMessage():"执行异常";
             boolean changed=mutationAttempted;

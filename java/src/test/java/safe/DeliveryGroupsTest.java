@@ -119,11 +119,13 @@ class DeliveryGroupsTest {
         }
     }
     void send(String actor,String action,String payload){
-        tx.executeWithoutResult(s->{
-            try{l.change(()->actor,UUID.randomUUID(),new Ledger.Command(l.version(),action,l.parse(payload),"proof"),"test-ram");}
+        var response=tx.execute(s->{
+            try{return l.change(()->actor,UUID.randomUUID(),new Ledger.Command(l.version(),action,l.parse(payload),"proof"),"test-ram");}
             catch(RuntimeException e){throw e;}
             catch(Exception e){throw new AssertionError(e);}
         });
+        assertEquals(true,response.get("connected"),action);
+        assertEquals("已连接控制账号 ceshi",response.get("cloudState"),action);
     }
     @Test void expiryCannotBeRemoved(){
         var key=json.createObjectNode().put("batch","A").put("until",12345);
@@ -190,6 +192,7 @@ class DeliveryGroupsTest {
             @Override void recheck(String user,String proof){allow("proof".equals(proof));}
         };
         l.mysql=true;
+        assertTrue(new SystemPolicies(l,ram,db).matching(Map.of()).isEmpty());
         db.update("insert into cloud_context values(1,?)",ram.pin);
         Ledger.NAMES.forEach((login,n)->db.update("insert into members(login,display_name,password_hash) values(?,?,'fixture')",login,n));
         for(int i=0;i<3;i++){
@@ -421,7 +424,14 @@ class DeliveryGroupsTest {
         send("cto","ossReview","{\"id\":"+other+",\"approve\":true,"+draft+"}");
         var issue=new Ledger.Issue(other,"ram-zhao-yu","proof");
         assertThrows(Ledger.Problem.class,()->l.issue(()->"wang",issue,"test-ram"));
-        tx.executeWithoutResult(t->l.issue(()->"cto",issue,"test-ram"));
+        var issued=tx.execute(t->{
+            var response=l.issue(()->"cto",issue,"test-ram");
+            assertTrue(Files.exists(ram.home.resolve("pending.json")));
+            assertTrue(ram.status().contains("正在执行"));
+            return response;
+        });
+        assertEquals(true,issued.get("connected"));
+        assertFalse(Files.exists(ram.home.resolve("pending.json")));
         String ticket=db.queryForObject("select id from session_tickets where grant_id=?",String.class,other);
         var collect=new Ledger.Collect(ticket,"proof");
         assertThrows(Ledger.Problem.class,()->l.collect(()->"zhou",collect));
@@ -454,6 +464,9 @@ class DeliveryGroupsTest {
         ram.failDelete=true;
         assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam","{\"root\":"+other+",\"base\":"+grant+"}"));
         assertTrue(Files.exists(ram.home.resolve("pending.json")));
+        var blocked=l.workspace(()->"cto");
+        assertEquals(false,blocked.get("connected"));
+        assertTrue(blocked.get("cloudState").toString().contains("人工核对"));
         assertEquals(grant,l.latest(other).get("id").asInt());
         assertEquals(1,db.queryForObject("select count(*) from java_events where action='删除权限项目'",Integer.class));
     }

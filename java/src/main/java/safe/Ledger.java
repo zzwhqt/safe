@@ -198,8 +198,7 @@ public class Ledger {
                 where t.used=0 and t.deadline>? and (t.actor=? or ?=1)
                 """:"select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
                     Instant.now().getEpochSecond(),id,cto?1:0));
-            result.put("cloudState",test.status());
-            result.put("connected",test.operator!=null&&!java.nio.file.Files.exists(test.home.resolve("pending.json")));
+            test.workspaceStatus(result);
             if(person>=0||cto)result.put("targets",test.targets(db).values().stream().map(a->{
                 if(!cto&&RAM.get(a.get("id").asText())!=person)a.putArray("policies");
                 a.remove("uid");

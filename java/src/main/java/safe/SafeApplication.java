@@ -88,6 +88,10 @@ public class SafeApplication {
                     try{
                         var current=(WorkspaceUser)directory.loadUserByUsername(signed.getUsername());
                         valid=signed.marker.equals(current.marker);
+                        if(valid&&signed.marker.startsWith("initial-")&&req.getRequestURI().startsWith("/api/")
+                            &&!Set.of("/api/csrf","/api/me/password","/api/workspace","/api/logout","/api/login").contains(req.getRequestURI())){
+                            res.setStatus(403);return;
+                        }
                     }catch(UsernameNotFoundException missing){valid=false;}
                     if(!valid){
                         new org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler().logout(req,res,authentication);
@@ -128,10 +132,15 @@ public class SafeApplication {
                                         @Value("${safe.home}") String home){
         return args->{
             if(ledger.usesMySql()){
-                if(test.enabled && (!test.home.equals(Path.of("/var/lib/safe-live")) ||
+                if(test.corporate){
+                    if(!"safe_company".equals(db.queryForObject("select database()",String.class))||
+                       test.pin!=null&&!test.pin.equals(db.queryForObject("select account_hash from cloud_context where id=1",String.class)))
+                        throw new IllegalStateException("公司环境必须使用独立公司库并核对云账号指纹");
+                }else if(test.enabled && (!test.home.equals(Path.of("/var/lib/safe-live")) ||
                     !"safe_live".equals(db.queryForObject("select database()",String.class))))
                     throw new IllegalStateException("真实 RAM 仅允许专用测试库");
             }else{
+            if(test.corporate)throw new IllegalStateException("公司环境只允许 MySQL");
             db.execute("CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,role TEXT,password TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,title TEXT UNIQUE,owner TEXT,version INTEGER,spec TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT, data TEXT)");

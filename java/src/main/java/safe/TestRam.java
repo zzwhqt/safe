@@ -29,9 +29,12 @@ class TestRam {
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
     }
     static final Set<String> SYSTEM=Set.of("AliyunOSSReadOnlyAccess","AliyunECSReadOnlyAccess");
-    static final List<String> IDS=List.of("ram-lin-xiao","ram-zhao-yu","ram-zhou-ming");
+    static final List<String> IDS=List.of("ram-lin-xiao","ram-zhao-yu","ram-zhou-ming","ram-xiaoyang","ram-lihong");
     final boolean enabled;
     final Path home;
+    final boolean corporate;
+    String operatorPin;
+    String confirmation(){return corporate?"company-ram":"test-ram";}
     final ObjectMapper json;
     final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
     String key;
@@ -48,14 +51,22 @@ class TestRam {
         this.enabled=enabled;
         this.json=json;
         home=Path.of(folder);
+        corporate=home.equals(Path.of("/var/lib/safe-live/company"));
+        if(corporate&&(!enabled||prompt))throw new IllegalStateException("公司模式必须使用受控连接");
         if(!enabled){
             if(port==18780||home.getFileName().toString().equals("ram-test"))throw new IllegalStateException("测试目录只能用于测试模式");
             return;
         }
         if(!(port==18780&&home.getFileName().toString().equals("ram-test")) &&
-           !(port==18783&&home.equals(Path.of("/var/lib/safe-live"))&&Boolean.getBoolean("safe.operatorSocket")))
+           !(port==18783&&(corporate||home.equals(Path.of("/var/lib/safe-live")))&&Boolean.getBoolean("safe.operatorSocket")))
             throw new IllegalStateException("测试环境必须使用独立端口及目录");
+        if(corporate){
+            if(!Files.exists(home.resolve("account.sha256")))return;
+            operatorPin=Files.readString(home.resolve("operator.sha256")).strip();
+            require(operatorPin.matches("[0-9a-f]{64}"),"未固定公司控制身份");
+        }
         pin=Files.readString(home.resolve("account.sha256")).trim();
+        if(corporate)require(!pin.equals(Files.readString(home.getParent().resolve("account.sha256")).strip()),"公司账号与测试账号不能相同");
         if(!pin.matches("[0-9a-f]{64}"))throw new IllegalStateException("未固定测试账号");
         if(prompt){
             var console=Objects.requireNonNull(System.console(),"请从终端启动");
@@ -70,6 +81,8 @@ class TestRam {
     static Problem blocked(String detail){return new Problem(409,detail);}
     static void require(boolean ok,String reason){if(!ok)throw blocked(reason);}
     JsonNode call(Op op,String... args) {
+        if(corporate&&!op.name().matches("(Get|List|Describe).*|AssumeRole"))
+            require(writing&&receiptOwner==Thread.currentThread(),"公司云写入只能在审批执行中进行");
         require(enabled&&secret!=null,"未连接测试控制用户。请先核对测试环境配置。");
         boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
         var p=new TreeMap<String,String>();
@@ -104,9 +117,9 @@ class TestRam {
             String uid=identity.path("AccountId").asText();
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(uid.getBytes(UTF_8)));
             String arn=identity.path("Arn").asText(),prefix="acs:ram::"+uid+":user/";
-            require(hash.equals(pin)&&arn.startsWith(prefix)&&identity.path("IdentityType").asText().equals("RAMUser"),"控制用户不属于已核实的测试账号");
+            require(hash.equals(pin)&&arn.startsWith(prefix)&&identity.path("IdentityType").asText().equals("RAMUser"),"控制用户不属于已核实的云账号");
             String name=arn.substring(prefix.length());
-            require(name.equals("ceshi"),"仅允许指定的测试控制身份");
+            require(corporate?RamArchive.hash(arn).equals(operatorPin):name.equals("ceshi"),"仅允许指定的控制身份");
             require(operator==null||operator.equals(name),"控制身份已变化");
             operator=name;operatorArn=arn;
         }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
@@ -242,7 +255,7 @@ class TestRam {
         require(expected.equals(direct(name)),"云端策略回读不一致");
     }
     void initialize(org.springframework.jdbc.core.JdbcTemplate db){
-        boolean sqlite=!home.equals(Path.of("/var/lib/safe-live"));
+        boolean sqlite=!corporate&&!home.equals(Path.of("/var/lib/safe-live"));
         if(sqlite)db.execute("create table if not exists test_targets(id text primary key,name text unique,uid text,created integer,policies text)");
         // The former demo mapping never represented a managed RAM user.
         if(db.queryForObject("select count(*) from test_targets where name='ceshi'",Integer.class)>0){
@@ -464,7 +477,7 @@ class TestRam {
     }
     void prepare(Ledger ledger,ObjectNode ticket){
         var g=ledger.find("oss",ticket.get("grant").asInt());
-        if(ticket.has("tagKey"))InstanceTags.session(g,ticket.get("tagKey").asText(),ticket.get("tagValue").asText());
+        if(ticket.has("tagKey"))InstanceTags.session(g,ticket.get("tagKey").asText(),ticket.get("tagValue").asText(),InstanceTags.approved(ledger,g));
         String id=ticket.get("target").asText();
         checkBinding(ledger,g,id);
         String policy=g.get("cloudPolicy").asText();

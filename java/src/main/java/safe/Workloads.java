@@ -35,7 +35,7 @@ final class Workloads {
         r.set("instances",d.get("instances"));
         check(d.path("guards").isEmpty());
         PolicyDraft.save(d,r,false,false);
-        InstanceTags.validate(l.latest(root),r,false);
+        InstanceTags.validate(l,l.latest(root),r,false);
     }
     static void approve(Ledger l,ObjectNode r){
         allow(l.live());
@@ -43,7 +43,7 @@ final class Workloads {
         if(r.has("revoke"))current(active(l.find(FAMILY,r.get("revoke").asInt())));
         else{
             r.set("approvedDocument",r.get("requestedDocument"));
-            InstanceTags.validate(l.latest(r.get("root").asInt()),r,true);
+            InstanceTags.validate(l,l.latest(r.get("root").asInt()),r,true);
         }
     }
     static void verify(TestRam ram,ObjectNode r,boolean attached){
@@ -65,7 +65,11 @@ final class Workloads {
         require(role.equals("safe-lab-svc-"+r.get(remove?"revoke":"id").asInt()),"服务角色名称不匹配");
         var expected=new HashSet<>(strings(r.get("instances")));
         var list=ram.call(DescribeInstances,"RegionId",region,"InstanceIds",ids,"PageSize","50").at("/Instances/Instance");
-        for(var instance:list)check(expected.remove(instance.path("InstanceId").asText()));
+        var allowed=InstanceTags.approved(l,l.latest(r.get("root").asInt()));
+        for(var instance:list){
+            check(expected.remove(instance.path("InstanceId").asText()));
+            require(remove||allowed.contains(InstanceTags.resourceValue(instance)),"目标实例不属于本项目已批准的标签范围");
+        }
         require(expected.isEmpty(),"实例已变化，请重新选择");
         verify(ram,r,remove);
         if(!remove){

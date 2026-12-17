@@ -55,7 +55,15 @@ final class EcsGroups {
         require(until==0||until>System.currentTimeMillis(),"交付授权已到期");
         var d=l.mapper.createObjectNode().put("Version","1");
         d.putArray("Statement");
-        if(!actions.isEmpty())ProjectRoles.statement(d,actions,"acs:ecs:*:"+l.test.operatorArn.split(":")[3]+":instance/*",until);
+        if(!actions.isEmpty()){
+            var rule=ProjectRoles.statement(d,actions,"acs:ecs:*:"+l.test.operatorArn.split(":")[3]+":instance/*",until);
+            if(!target.isEmpty()){
+                int id=Integer.parseInt(target.split("-")[1]);
+                int root=target.startsWith("program-")?l.find("program",id).get("root").asInt():id;
+                var values=InstanceTags.approved(l,l.latest(root));
+                rule.withObject("/Condition").putObject("StringEquals").set("acs:ResourceTag/SafeProject",l.mapper.valueToTree(values));
+            }
+        }
         return d;
     }
     static Map<String,ObjectNode> latest(Ledger l,String target){
@@ -102,7 +110,9 @@ final class EcsGroups {
         require(rg.equals(l.test.call(ListResourceGroups,"ResourceGroupId",rg).at("/ResourceGroups/ResourceGroup/0/Id").asText()),"资源组不存在或不可访问");
         var actions=strings(d.path("permissions"));
         check(!actions.isEmpty()||old!=null&&old.path("permissions").size()>0);
-        r.set("approvedDocument",policy(l,actions,target));r.set("permissions",d.get("permissions"));
+        var doc=policy(l,actions,target);
+        if(!actions.isEmpty())current(doc.at("/Statement/0/Condition/StringEquals").equals(r.at("/requestedDocument/Statement/0/Condition/StringEquals")));
+        r.set("approvedDocument",doc);r.set("permissions",d.get("permissions"));
     }
     static Map<String,Set<String>> bindings(TestRam ram,Subject who){
         var out=new TreeMap<String,Set<String>>();

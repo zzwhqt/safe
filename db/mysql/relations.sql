@@ -9,7 +9,7 @@ BEGIN
   DECLARE aid BIGINT;
   SELECT account_hash INTO cloud FROM cloud_context WHERE id=1;
   SELECT id INTO who FROM members WHERE login=CASE account_ref
-    WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' END;
+    WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' END;
   IF cloud_user<>'' AND who IS NOT NULL THEN
     INSERT INTO principals(cloud_uid,external_id,kind,member_id) VALUES(cloud,cloud_user,'PERSON_CONSOLE',who)
       ON DUPLICATE KEY UPDATE disabled_at=NULL;
@@ -52,7 +52,7 @@ BEGIN
   SELECT account_hash INTO cloud FROM cloud_context WHERE id=1;
   SELECT MAX(id),MAX(scope_id) INTO aid,scope_key FROM approvals WHERE request_id=NEW.id AND decision='APPROVED';
   IF aid IS NOT NULL AND NEW.family IN ('grants','personal') AND COALESCE(item->>'$.operation','')<>'close' THEN
-    SET who=ELT(1+CAST(item->>'$.person' AS UNSIGNED),'ram-lin-xiao','ram-zhao-yu','ram-zhou-ming');
+    SET who=ELT(1+CAST(item->>'$.person' AS UNSIGNED),'ram-lin-xiao','ram-zhao-yu','ram-zhou-ming','ram-xiaoyang','ram-lihong');
     CALL sync_console(who,(SELECT uid FROM test_targets WHERE id=who),(SELECT policies FROM test_targets WHERE id=who));
   END IF;
   IF aid IS NOT NULL AND NEW.family='program' AND item->>'$.operation'='approve' THEN

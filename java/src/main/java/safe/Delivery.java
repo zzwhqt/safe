@@ -183,7 +183,7 @@ final class Delivery {
                     b.put("status","传输中").put("everApproved",true);
                     auth=b.putObject("authorization").put("id",(l.live()?"AK-":"DEMO-STS-")+key+"-V"+b.get("revision").asInt()).put("simulated",!l.live()).put("expiryMode",mode);
                     if(l.live()){
-                        allow("test-ram".equals(confirmation));
+                        allow(l.test.confirmation().equals(confirmation));
                         l.recheck(user,proof);
                         DeliveryGroups.prepare(l,p,owner,b);
                     }

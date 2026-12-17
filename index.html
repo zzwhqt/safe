@@ -256,6 +256,9 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .team-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .instance-scope{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;background:var(--wash);padding:12px 16px;border-radius:14px;margin:10px 0;font-size:14px}
 .instance-scope code{color:#1253a7;overflow-wrap:anywhere;user-select:all;font-size:14px}
+.scope-choice{min-width:0;border:0;padding:12px;background:var(--wash);border-radius:14px;margin:12px 0}
+.scope-choice legend{font-weight:600;font-size:14px}
+.tag-request-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 18px}
 .team-menu button.secondary{padding:18px;text-align:left;font-size:16px;border-radius:16px}
 .grant-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 20px}
 .grant-grid .grant-tile{min-width:0}
@@ -454,6 +457,7 @@ const people = [
  {name:'赵佳俊', team:'算法研发', cloud:'阿里云 OSS', identity:'ram/lin-xiao', key:'LTAI••••72K9', grant:'周明', approval:'陈琪', scope:'training-video/project-a/', read:28, write:1.4},
  {name:'王熠明', team:'数据研发', cloud:'阿里云 OSS', identity:'ram/zhao-yu', key:'LTAI••••66F2', grant:'周明', approval:'陈琪', scope:'training-video/project-b/', read:16, write:2.1},
  {name:'周明', team:'平台运维', cloud:'腾讯云 COS', identity:'cam/zhou-ming', key:'AKID••••08C3', grant:'陈琪', approval:'赵佳俊', scope:'delivery-archive/project-c/', read:3, write:6.2},
+ ...['xiaoyang','lihong'].map(name=>({name,team:'项目成员',cloud:'未绑定',identity:'未绑定',key:'',read:0,write:0})),
  {name:'交付服务', team:'业务身份', cloud:'阿里云 OSS', identity:'role/delivery-worker', key:'STS••••91D8', grant:'周明', approval:'袁日正', scope:'customer-delivery/vision/batch-03/', read:52, write:52}
 ];
 const projects = [
@@ -570,6 +574,7 @@ const members=[
  {name:'王熠明',job:'数据研发',account:'zhao.yu'},
  {name:'陈琪',job:'后端开发',account:'chen.qi'},
  {name:'周明',job:'平台运维',account:'zhou.ming'},
+ ...['xiaoyang','lihong'].map(account=>({name:account,job:'项目成员',account})),
  projectDirectoryCto
 ];
 const demoDate='2026-12-10';
@@ -838,7 +843,7 @@ function developerHome(){
 }
 function permissionItem(r,family=r.family){
  const type={
-  workload:r.revoke?'撤销项目服务角色':'创建项目服务角色',imported:'归档 RAM 权限变更',
+  instanceTags:'实例归属标签申请',workload:r.revoke?'撤销项目服务角色':'创建项目服务角色',imported:'归档 RAM 权限变更',
   grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
   program:r.batch?(r.targetKey?'交付 AK 延期':'交付 AK 自动下发'):(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
   ecsGroup:'动态资源组授权',projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
@@ -854,12 +859,12 @@ function permissionTime(value){
 }
 function permissionReview(){
  const pending=[],history=[];
- const sources={workload:state.workloads,imported:state.importedChanges,ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
+ const sources={instanceTags:state.tagRequests,workload:state.workloads,imported:state.importedChanges,ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
  for(const [family,rows] of Object.entries(sources))for(const [index,r] of (rows||[]).entries()){
   const item=permissionItem(r,family);
   const actor=r.actor||r.owner||people[r.person]?.name||state.teamDirectory?.find(m=>m.login===r.applicant)?.name||r.applicant;
   const at=item.pending?item.at:permissionTime(r.withdrawnAt||r.at||r.reviewedAt||r.history?.at(-1)?.at)||item.at;
-  const attr={workload:'data-work-review="'+r.id+'"',ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
+  const attr={instanceTags:'data-tag-review="'+r.id+'"',workload:'data-work-review="'+r.id+'"',ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
    personal:'data-personal-record="'+r.id+'"',oss:'data-oss-id="'+r.id+'"',sharedAk:'data-oss-id="'+r.id+'"',
    program:'data-program-review="'+r.id+'"',projectRole:'data-role-info="'+r.id+'"',imported:'data-import-review="'+r.id+'"'}[family];
   const tone=item.pending?'warn':r.status==='已撤回'?'withdrawn':['已批准','已生效'].includes(r.status)?'good':'';
@@ -1338,9 +1343,9 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
  if(javaMode){
   reviewBridge.addProof(dialog.querySelector("form"));
   const hint=dialog.querySelector('.oss-editor > .muted');
-  if(hint)hint.textContent=ramTest?'经 CTO 确认后将实际变更测试云账号权限。':'仅更新本机审批记录和权限预览，阿里云不会发生任何变更。';
+  if(hint)hint.textContent=ramTest?(state.corporate?'公司阿里云 · 审批通过后将实际变更权限。':'经 CTO 确认后将实际变更测试云账号权限。'):'仅更新本机审批记录和权限预览，阿里云不会发生任何变更。';
   const opts=dialog.querySelector('[data-approval-settings] legend');
-  if(opts)opts.textContent=ramTest?'测试云账号 · 真实执行':'拟定 RAM 方案 · 仅记录，不执行';
+  if(opts)opts.textContent=ramTest?(state.corporate?'公司阿里云 · 审批后执行':'测试云账号 · 真实执行'):'拟定 RAM 方案 · 仅记录，不执行';
  }
  if(javaMode&&(dialogHistory.at(-1)?.account||dialog.querySelector('[data-form=completion]'))){
   const tip=dialog.querySelector('form .muted.meta');
@@ -1400,6 +1405,7 @@ const ramAccounts=[
   policyGrants:{AliyunECSReadOnlyAccess:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-31'},TrainingVideoProjectBReadOnly:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-15'}}},
  {id:'ram-zhao-yu-delivery',name:'zhao-yu-delivery',person:1,active:true,grantedBy:demoCtoAccount,maskedKey:'LTAI••••3D18',
   policies:['CustomerDeliveryProjectBWrite'],policyGrants:{CustomerDeliveryProjectBWrite:{by:demoCtoAccount,from:'2026-12-01',until:'2027-01-31'}}},
+ ...['xiaoyang','lihong'].map((name,i)=>({id:'ram-'+name,name,person:i+3,active:false,policies:[],policyGrants:{}})),
  {id:'ram-zhou-ming',name:'zhou-ming',person:2,active:true,grantedBy:demoCtoAccount,policies:[],policyGrants:{}}
 ];
 const accessServices={
@@ -2060,7 +2066,7 @@ function openAccountReview(index){
   '<p class="form-result" role="status"></p><button class="primary">确认处理</button></form>');
  const form=dialog.querySelector('form');
  if(ramTest&&form.elements.newName){
-  form.elements.newName.value='safe-lab-'+['zhao','wang','zhou'][request.person];
+  form.elements.newName.value='safe-lab-'+['zhao','wang','zhou','xiaoyang','lihong'][request.person];
   form.elements.newName.pattern='safe-lab-[a-z0-9\\-]{1,32}';
  }
  renderRamReviewPolicies(form,request);
@@ -3088,7 +3094,7 @@ function action(button){
  if(type==='investigation-batch'){openDeliveryDetail(0);return;}
  if(type==='investigation-finding'){openInvestigationFinding();return;}
  if(type==='linked-access'){
-  const person=people[3];
+  const person=people.at(-1);
   openDialog('关联云账号',facts([['归属人',escapeHtml(person.name)],['平台',escapeHtml(person.cloud)],
    ['云身份',escapeHtml(person.identity)],['AK 标识',escapeHtml(person.key)],['权限开通人',escapeHtml(person.grant)],['资源范围',escapeHtml(person.scope)]]));
   return;

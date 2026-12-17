@@ -24,6 +24,7 @@ final class EcsCatalog {
         boolean regional=!Set.of("region","group","type").contains(kind);
         if(regional)Ledger.check(region.matches("[a-z]{2}-[a-z0-9-]{2,28}"));
         var ram=l.test;
+        if(ram.corporate&&!actor.equals("cto"))Ledger.allow(Set.of("region","group","vpc","type","instance").contains(kind));
         ram.verifyOperator();
         String account=ram.operatorArn.split(":")[3];
         var result=new LinkedHashMap<String,ObjectNode>();
@@ -46,6 +47,7 @@ final class EcsCatalog {
                 String id=row.path(spec.id).asText();
                 require(!id.isBlank(),"资源 ID 缺失");
                 var item=l.mapper.createObjectNode().put("id",id).put("name",row.path(spec.label).asText());
+                if(kind.equals("instance")&&ram.corporate)item.put("projectTag",InstanceTags.resourceValue(row));
                 if(kind.equals("instance")&&actor.equals("cto")){
                     var ip=row.at("/VpcAttributes/PrivateIpAddress/IpAddress/0");
                     item.put("ip",ip.asText(row.at("/InnerIpAddress/IpAddress/0").asText("")));
@@ -65,6 +67,13 @@ final class EcsCatalog {
                 if(result.size()>=total)break;
                 require(!list.isEmpty(),"资源清单缺页");
             }
+        }
+        if(kind.equals("instance")&&ram.corporate&&!actor.equals("cto")){
+            Set<String> tags=new HashSet<>();
+            Set<Integer> seen=new HashSet<>();
+            for(var g:l.list("oss"))if("已批准".equals(g.path("status").asText())&&seen.add(g.path("root").asInt())
+                &&l.owns(g,Ledger.PEOPLE.indexOf(actor)))tags.addAll(InstanceTags.approved(l,g));
+            result.values().removeIf(x->!tags.contains(x.path("projectTag").asText()));
         }
         return Map.of("items",result.values(),"account",account);
     }

@@ -409,6 +409,21 @@ def check_delivery_group(page):
         page.locator('[data-group-detail="98761"]').first.click()
         assert page.locator('[data-team-menu]').count()==7
         assert 'SafeProject = delivery-req-demo' in page.locator('#dialog .instance-scope').first.inner_text()
+        page.locator('[data-request-tag]').click()
+        page.locator('#tag-form [name=tags]').fill('alpha\nbeta')
+        page.locator('#tag-form [name=reason]').fill('验证负责人申请')
+        recorded=[]
+        def tag_submit(route):
+            recorded.append(route.request.post_data_json)
+            route.fulfill(status=409,json={'message':'仅验证标签表单'})
+        page.route('**/api/workspace/commands',tag_submit)
+        try:
+            page.locator('#tag-form .primary').click()
+            page.get_by_text('仅验证标签表单',exact=True).wait_for()
+            assert recorded[0]['action']=='tag' and recorded[0]['data']['tags']==['alpha','beta']
+        finally:
+            page.unroute('**/api/workspace/commands',tag_submit)
+        page.locator('[data-action=return-dialog]').click()
         page.locator('[data-team-menu="service"]').click()
         assert page.locator('[data-new-service]').count()==1
         page.locator('[data-action=return-dialog]').click()
@@ -563,6 +578,24 @@ def check_group_cards(page):
         tile.locator('[data-expire]').fill('')
         assert json.loads(draft.input_value())==approved
         print('Shared card use and Beijing expiry PASS')
+        page.evaluate("()=>{state.tagRequests=[{id:98766,root:98765,tags:['alpha','beta'],status:'已批准'}]}")
+        page.keyboard.press("Escape")
+        page.route("**/api/ram/ecs-resources?*",lambda r:r.fulfill(json={'account':'123','items':[{'id':'cn-beijing','name':'北京'}]}))
+        page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
+            owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],
+            cloudPolicy:'safe-lab-p-98765',approvedDocument:doc})""",approved)
+        form.locator('[data-ecs-add]').click()
+        picker=page.locator('[data-ecs-builder]')
+        picker.locator('[data-ecs-region]').select_option('cn-beijing')
+        picker.locator('[data-ecs-op]').first.check()
+        picker.locator('[data-scope-tag]').first.uncheck()
+        picker.locator('[data-scope-tag][value=alpha]').check()
+        picker.locator('[data-scope-tag][value=beta]').check()
+        picker.locator('.primary').click()
+        assert json.loads(draft.input_value())['Statement'][-1]['Condition']['StringEquals']['acs:ResourceTag/SafeProject']==['alpha','beta']
+        print('Multi-value SafeProject OR policy PASS')
+        page.unroute("**/api/ram/ecs-resources?*")
+        page.evaluate("()=>{state.tagRequests=[]}")
         page.keyboard.press("Escape")
     finally:
         page.unroute(url,reconcile)

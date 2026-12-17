@@ -35,15 +35,15 @@ final class ProjectRoles {
     }
     static ObjectNode policy(ObjectNode r){
         var doc=JsonNodeFactory.instance.objectNode().put("Version","1");
-        String tag=r.get("tag").asText();
         var options=strings(r.path("permissions"));
         check(!options.isEmpty()&&RIGHTS.keySet().containsAll(options));
         long until=r.path("until").asLong();
         for(String option:options){
             var s=statement(doc,RIGHTS.get(option),"*",until);
             var eq=s.withObject("/Condition").putObject("StringEquals");
-            if(option.equals("create")||option.equals("image"))eq.put("acs:RequestTag/SafeProject",tag);
-            if(!option.equals("create"))eq.put("acs:ResourceTag/SafeProject",tag);
+            var scope=r.has("instanceTags")?r.get("instanceTags"):r.get("tag");
+            if(option.equals("create")||option.equals("image"))eq.set("acs:RequestTag/SafeProject",scope);
+            if(!option.equals("create"))eq.set("acs:ResourceTag/SafeProject",scope);
         }
         if(options.contains("create"))statement(doc,List.of("ecs:DescribeRegions","ecs:DescribeZones",
             "ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource"),"*",until);
@@ -229,9 +229,10 @@ final class ProjectRoles {
         ObjectNode r;
         if(cto){
             l.recheck(actor,proof);
-            if(l.test.enabled&&!op.equals("reject"))allow("test-ram".equals(confirmation));
+            if(l.test.enabled&&!op.equals("reject"))allow(l.test.confirmation().equals(confirmation));
         }
         if(op.equals("request")){
+            require(!cto||!l.test.corporate,"公司项目角色须由负责人申请后审批");
             int root=d.path("root").asInt();
             var project=l.latest(root);
             int owner=l.find("oss",root).get("creator").asInt();
@@ -241,6 +242,8 @@ final class ProjectRoles {
             for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&live(a))
                 throw new Problem(409,"该成员已有角色或待审申请，请先撤销原角色");
             r=fresh(project.get("name").asText(),target,InstanceTags.value(project),actor);
+            var tags=InstanceTags.approved(l,project);
+            if(tags.size()>1)r.set("instanceTags",l.mapper.valueToTree(tags));
             r.put("root",root).put("owner",PEOPLE.get(owner)).put("purpose",text(d,"purpose",400));
             if(d.hasNonNull("until")&&!d.path("until").asText().isBlank()){
                 long end=Delivery.stamp(text(d,"until",16));
@@ -284,7 +287,7 @@ final class ProjectRoles {
     void delivery(ObjectNode b,String op,String actor,String proof,String confirm){
         String key=b.get("batch").asText();
         if(op.equals("delivery-approval")){
-            if(l.test.enabled&&!l.live()){allow("test-ram".equals(confirm));l.recheck(actor,proof);}
+            if(l.test.enabled&&!l.live()){allow(l.test.confirmation().equals(confirm));l.recheck(actor,proof);}
             int index=PEOPLE.stream().map(NAMES::get).toList().indexOf(b.get("sender").asText());
             require(index>=0,"请选择拥有个人工作台身份的交付人员");
             String target=TestRam.IDS.get(index);
@@ -315,7 +318,7 @@ final class ProjectRoles {
             }else if(op.equals("ak-extension-review")&&b.at("/authorization/expiresAt").asLong()!=r.get("until").asLong()){
                 r.put("until",b.at("/authorization/expiresAt").asLong());
                 if(r.has("arn")){
-                    if(l.test.enabled){allow("test-ram".equals(confirm));l.recheck(actor,proof);}
+                    if(l.test.enabled){allow(l.test.confirmation().equals(confirm));l.recheck(actor,proof);}
                     r.put("renew",true).put("status","已批准");
                     r.set("policy",policy(r));l.test.apply(l,FAMILY,r);r.remove("renew");r.put("status","已生效");
                 }

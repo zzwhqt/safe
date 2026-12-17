@@ -120,7 +120,7 @@ final class Teams {
             PolicyDraft.shared(d,r,false);
             l.test.validateConsole(strings(d.path("policies")));
             r.set("requestedPolicies",d.get("policies"));
-            InstanceTags.validate(r,r,false);
+            InstanceTags.validate(l,r,r,false);
         }
     }
     static void sync(Ledger l,ObjectNode r){

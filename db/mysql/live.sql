@@ -55,7 +55,7 @@ BEGIN
     WHEN family_name='oss' AND item->>'$.personal'='false' AND item->>'$.previous' IS NULL THEN 'PROJECT' ELSE 'POLICY' END;
   SET result=CASE WHEN item->>'$.status' LIKE '待%审批' THEN 'PENDING'
     WHEN item->>'$.status'='已驳回' THEN 'REJECTED' ELSE 'APPROVED' END;
-  SET who=COALESCE(item->>'$.applicant',ELT(1+CAST(COALESCE(item->>'$.person',item->>'$.creator') AS UNSIGNED),'zhao','wang','zhou'));
+  SET who=COALESCE(item->>'$.applicant',ELT(1+CAST(COALESCE(item->>'$.person',item->>'$.creator') AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong'));
   IF item->>'$.direct'='true' THEN SET who='cto'; END IF;
   SELECT id INTO applicant FROM members WHERE login=who;
   IF result<>'PENDING' THEN
@@ -69,12 +69,12 @@ BEGIN
     DELETE FROM principal_bindings WHERE scope_id=scope_key AND target_kind='CONSOLE_GROUP';
     DELETE FROM permission_members WHERE scope_id=scope_key AND NOT EXISTS(
       SELECT 1 FROM JSON_TABLE(item,'$.ids[*]' COLUMNS (account_name VARCHAR(64) PATH '$')) a
-      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' END
+      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' END
       WHERE m.id=permission_members.member_id);
     INSERT INTO permission_members(scope_id,member_id,is_owner)
-      SELECT scope_key,m.id,m.login=ELT(1+CAST(j.data->>'$.creator' AS UNSIGNED),'zhao','wang','zhou')
+      SELECT scope_key,m.id,m.login=ELT(1+CAST(j.data->>'$.creator' AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong')
       FROM JSON_TABLE(item,'$.ids[*]' COLUMNS (account_name VARCHAR(64) PATH '$')) a
-      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' END
+      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' END
       JOIN java_requests j ON j.id=root_id
       ON DUPLICATE KEY UPDATE is_owner=permission_members.is_owner;
   END IF;

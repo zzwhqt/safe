@@ -15,10 +15,10 @@ import java.nio.charset.StandardCharsets;
 
 @RestController
 public class Ledger {
-    static final Map<String,String> NAMES=Map.of("wang","王熠明","zhao","赵佳俊","zhou","周明","cto","技术负责人","ceo","袁日正");
-    static final Map<String,String> LOGIN=Map.of("wang","zhao.yu","zhao","lin.xiao","zhou","zhou.ming","cto","cto.chenming","ceo","yuan.rizheng");
-    static final List<String> PEOPLE=List.of("zhao","wang","zhou");
-    static final Map<String,Integer> RAM=Map.of("ram-lin-xiao",0,"ram-zhao-yu",1,"ram-zhao-yu-delivery",1,"ram-zhou-ming",2);
+    static final Map<String,String> NAMES=Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","王熠明","zhao","赵佳俊","zhou","周明","cto","技术负责人","ceo","袁日正");
+    static final Map<String,String> LOGIN=Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","zhao.yu","zhao","lin.xiao","zhou","zhou.ming","cto","cto.chenming","ceo","yuan.rizheng");
+    static final List<String> PEOPLE=List.of("zhao","wang","zhou","xiaoyang","lihong");
+    static final Map<String,Integer> RAM=Map.of("ram-lin-xiao",0,"ram-zhao-yu",1,"ram-zhao-yu-delivery",1,"ram-zhou-ming",2,"ram-xiaoyang",3,"ram-lihong",4);
     static final Set<String> POLICIES=Set.of("AdministratorAccess","AliyunOSSFullAccess","AliyunOSSReadOnlyAccess",
             "AliyunECSFullAccess","AliyunECSReadOnlyAccess","TrainingVideoProjectBReadOnly","CustomerDeliveryProjectBWrite");
     static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
@@ -122,7 +122,7 @@ public class Ledger {
         return switch(family){
             case "grants","personal" -> r.path("person").asInt(-1)==person;
             case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
-            case Workloads.FAMILY,"program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
+            case InstanceTags.FAMILY,Workloads.FAMILY,"program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
             default -> false;
         };
     }
@@ -140,7 +140,7 @@ public class Ledger {
             r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
                 "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
                 "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
-                "revoke","region","instances","requestedNotes","approvedNotes","rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
+                "tags","revoke","region","instances","requestedNotes","approvedNotes","rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
             out.add(r.put("family",family));
         });
         return out;
@@ -178,6 +178,13 @@ public class Ledger {
         int person=PEOPLE.indexOf(id);
         boolean cto=id.equals("cto");
         var result=new HashMap<String,Object>(session(p));
+        if(test.corporate){
+            result.put("corporate",true);
+            if(users.loadUserByUsername(id).getPassword().startsWith("pbkdf2:sha256:600000$initial-")){
+                result.put("initialPassword",true);
+                return result;
+            }
+        }
         if(person>=0)result.put("myApplications",applications(id));
         result.put("version",version());
         result.put("projectRoles",new ProjectRoles(this).visible(id));
@@ -220,6 +227,8 @@ public class Ledger {
             }
             result.put("oss",timeline.stream().filter(r->cto||visible.contains(r.path("root").asInt())||
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
+            if(live())result.put("tagRequests",list(InstanceTags.FAMILY).stream()
+                .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
             if(live())result.put("workloads",list(Workloads.FAMILY).stream()
                 .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
             if(live())result.put("sharedAk",list(SharedKeys.FAMILY).stream()
@@ -433,12 +442,14 @@ public class Ledger {
                         db.update("""
                             insert into cloud_resources(scope_id,cloud_uid,region_code,resource_type,external_id,created_at)
                             select a.scope_id,?,?,'ECS',?,? from approvals a
-                            where a.kind='ROLE' and a.scope_id is not null and a.decision='APPROVED'
-                            and a.approved_snapshot->>'$.tag'=? order by a.id desc limit 1
+                            join permission_projects pp on pp.id=a.scope_id and pp.archived_at is null
+                            where a.decision='APPROVED' and
+                            (a.approved_snapshot->>'$.tag'=? or a.approved_snapshot->>'$.instanceTag'=? or
+                             json_contains(a.approved_snapshot->'$.tags',json_quote(?))) order by a.id desc limit 1
                             on duplicate key update external_id=cloud_resources.external_id
                             """,test.pin,region,instance.path("InstanceId").asText(),
                             LiveProjects.utc(Instant.parse(instance.path("CreationTime").asText().replaceFirst("T(\\d\\d:\\d\\d)Z$","T$1:00Z")).toEpochMilli()),
-                            tag.path("TagValue").asText());
+                            tag.path("TagValue").asText(),tag.path("TagValue").asText(),tag.path("TagValue").asText());
                     }
                 }
             }
@@ -484,7 +495,7 @@ public class Ledger {
     @Transactional
     @PostMapping("/api/test-sessions")
     Map<String,Object> issue(Principal p,@RequestBody Issue input,@RequestHeader("X-Confirm-Cloud") String confirm){
-        allow(test.enabled&&p.getName().equals("cto")&&"test-ram".equals(confirm));
+        allow(test.enabled&&p.getName().equals("cto")&&test.confirmation().equals(confirm));
         lockCloud();
         recheck("cto",input.proof());
         ObjectNode g=find("oss",input.grant());
@@ -497,7 +508,7 @@ public class Ledger {
                 .put("target",input.target()).put("grant",input.grant());
         if(input.tagKey()!=null||input.tagValue()!=null){
             allow(live());
-            InstanceTags.session(g,input.tagKey(),input.tagValue());
+            InstanceTags.session(g,input.tagKey(),input.tagValue(),InstanceTags.approved(this,g));
             ticket.put("tagKey",input.tagKey()).put("tagValue",input.tagValue());
         }
         test.apply(this,"session",ticket);
@@ -523,7 +534,7 @@ public class Ledger {
         if(live()){
             var event=parse(db.queryForObject("select snapshot from java_events where action='sessionIssued' and target=? and snapshot->>'$.id'=?",String.class,actor,input.ticket()));
             current(event.path("grant").asInt()==g.path("id").asInt()&&id.equals(event.path("target").asText()));
-            if(event.has("tagKey"))InstanceTags.session(g,event.path("tagKey").asText(),event.path("tagValue").asText());
+            if(event.has("tagKey"))InstanceTags.session(g,event.path("tagKey").asText(),event.path("tagValue").asText(),InstanceTags.approved(this,g));
         }
         var target=test.targets(db).get(id);
         allow(target!=null&&target.get("uid").asText().equals(t.get("uid")));
@@ -595,6 +606,7 @@ public class Ledger {
             return workspace(p);
         }
         if("deleteTeam".equals(action)){
+            TestRam.require(!test.corporate,"公司项目删除涉及云端账号回收，不能由负责人直接执行");
             ProjectRemoval.delete(this,actor,data,cmd.proof(),confirmation);
             return workspace(p);
         }
@@ -617,11 +629,12 @@ public class Ledger {
         allow(reviewer||person>=0);
         if(reviewer&&!"project".equals(action)){
             recheck(actor,cmd.proof());
-            if(test.enabled&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
-                allow("test-ram".equals(confirmation));
+            if(test.enabled&&!action.equals("tagReview")&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
+                allow(test.confirmation().equals(confirmation));
         }
         int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
+            case "tag","tagReview"->InstanceTags.FAMILY;
             case "workload","workloadReview"->Workloads.FAMILY;
             case "imported","importedReview"->RamArchive.FAMILY;
             case "ecsGroup","ecsGroupReview"->EcsGroups.FAMILY;
@@ -640,7 +653,7 @@ public class Ledger {
             row=find(family,data.path("id").asInt());
             current(row.path("status").asText().startsWith("待"));
             decide(family,row,data);
-            test.apply(this,family,row);
+            if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
         }else if("project".equals(action)){
 
@@ -649,6 +662,7 @@ public class Ledger {
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
             switch(family){
                 case RamArchive.FAMILY->new RamArchive(this).request(actor,data,row);
+                case InstanceTags.FAMILY->InstanceTags.request(this,actor,data,row);
                 case Workloads.FAMILY->Workloads.request(this,actor,data,row);
                 case EcsGroups.FAMILY->EcsGroups.request(this,actor,data,row);
                 case SharedKeys.FAMILY->SharedKeys.request(this,person,data,row);
@@ -691,7 +705,7 @@ public class Ledger {
                 }
             }
             if(test.enabled&&family.equals("oss"))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
-            test.apply(this,family,row);
+            if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
             if(live()&&family.equals("personal")&&row.has("approvedDocument")){
                 String account=row.path("account").asText();
@@ -819,6 +833,7 @@ public class Ledger {
                 .put("note",note).put("decisionOrder",version()+1);
         switch(family){
             case RamArchive.FAMILY->{allow(live());if(approve)new RamArchive(this).draft(d,r,true);}
+            case InstanceTags.FAMILY->{fields(d,"id approve note");if(approve)InstanceTags.checkRequest(this,r);}
             case Workloads.FAMILY->{fields(d,"id approve note");if(approve)Workloads.approve(this,r);}
             case EcsGroups.FAMILY->{if(approve)EcsGroups.approve(this,r,d);}
             case SharedKeys.FAMILY->{if(approve)SharedKeys.approve(this,r,d);}
@@ -837,7 +852,7 @@ public class Ledger {
                     r.set("final",r.get("rules"));
                 }else if(r.has("teamOp")){
                     PolicyDraft.shared(d,r,true);
-                    InstanceTags.validate(r,r,true);
+                    InstanceTags.validate(this,r,r,true);
                     test.validateConsole(strings(d.path("policies")));
                     r.set("policies",d.get("policies"));r.putArray("final");
                 }else r.set("final",rules(d.path("rules"),r.has("previous")));

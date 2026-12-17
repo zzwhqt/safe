@@ -235,6 +235,7 @@ final class RamArchive {
         var before=strings(row.get("before"));
         check(before.containsAll(remove));
         PolicyDraft.save(data,row,approve,true);
+        if(row.has("root"))InstanceTags.validate(l,l.latest(row.get("root").asInt()),row,approve);
         require(!remove.isEmpty()||!data.at("/document/Statement").isEmpty(),"请选择移除的策略或添加权限");
         var policies=strings(data.path("policies"));
         if(!policies.isEmpty())ram.validateConsole(policies);

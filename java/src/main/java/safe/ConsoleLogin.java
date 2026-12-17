@@ -63,7 +63,7 @@ final class ConsoleLogin {
     static void start(Ledger ledger){
         var ram=ledger.test;
         var db=ledger.db;
-        if(!ram.home.equals(Path.of("/var/lib/safe-live")))
+        if(!ram.corporate&&!ram.home.equals(Path.of("/var/lib/safe-live")))
             db.execute("create table if not exists console_logins(uid text primary key,login text,nonce blob,secret blob,active integer)");
         if(!Boolean.getBoolean("safe.operatorSocket"))return;
         Path path=ram.home.resolve("operator.sock");
@@ -80,12 +80,13 @@ final class ConsoleLogin {
                             String command=in.readLine();
                             if("connect".equals(command)){
                                 require(ram.operator==null,"控制账号已连接");
+                                require(ram.pin!=null,"请先核验并固定云账号身份");
                                 ram.key=in.readLine();ram.secret=in.readLine().toCharArray();
                                 try{ram.verifyOperator();ram.direct(ram.operator);}
                                 catch(Exception e){ram.key=null;ram.secret=null;ram.operator=null;throw e;}
                                 out.println(ram.status());
                             }else if("connect-company".equals(command)){
-                                require(ledger.live()&&ledger.company==null,"公司读取凭证已配置或当前环境不支持");
+                                require(!ram.corporate&&ledger.live()&&ledger.company==null,"公司读取凭证已配置或当前环境不支持");
                                 ledger.company=new CompanyRam(ledger.mapper,ram.pin,in.readLine());
                                 out.println("公司读取凭证已载入内存");
                             }else if("verify".equals(command)){
@@ -123,6 +124,7 @@ final class ConsoleLogin {
                                     catch(Ledger.Problem e){out.println(label+"未核实 "+e.getMessage());}
                                 }
                             }else if("enable-login".equals(command)){
+                                require(!ram.corporate,"公司账号须经审批开通");
                                 String id=in.readLine(),name=in.readLine();
                                 ram.verifyOperator();
                                 var t=ram.targets(db).get(id);

@@ -78,7 +78,7 @@ class DeliveryGroupsTest {
                     result.putObject("Credentials").put("AccessKeyId","fixture-id")
                         .put("AccessKeySecret","fixture-only").put("SecurityToken","fixture-token").put("Expiration","2030-01-01T00:00:00Z");
                 }
-                case DescribeInstances -> result.putObject("Instances").putArray("Instance").addObject().put("InstanceId","i-fixture");
+                case DescribeInstances -> result.putObject("Instances").putArray("Instance").addObject().put("InstanceId","i-fixture").putObject("Tags").putArray("Tag").addObject().put("TagKey","SafeProject").put("TagValue","alpha");
                 case DescribeInstanceRamRole -> result.put("TotalCount",1).putObject("InstanceRamRoleSets").putArray("InstanceRamRoleSet")
                     .addObject().put("InstanceId","i-fixture").put("RamRoleName",instanceRole);
                 case AttachInstanceRamRole -> instanceRole=args[3];
@@ -319,6 +319,27 @@ class DeliveryGroupsTest {
         int root=l.list("oss").getFirst().get("id").asInt();
         send("cto","ossReview","{\"id\":"+root+",\"approve\":true,"+draft+"}");
         assertEquals("读取对象",l.latest(root).at("/approvedNotes/0").asText());
+        String tagRequest="{\"root\":"+root+",\"tags\":[\"alpha\",\"beta\"],\"reason\":\"接管现有机器\"}";
+        assertThrows(Ledger.Problem.class,()->send("zhou","tag",tagRequest));
+        assertThrows(Ledger.Problem.class,()->send("wang","tag",tagRequest.replace("alpha","*")));
+        send("wang","tag",tagRequest);
+        var team=l.latest(root);
+        assertEquals(List.of("project-"+root),InstanceTags.approved(l,team));
+        int tagId=l.list(InstanceTags.FAMILY).getFirst().path("id").asInt();
+        String approveTags="{\"id\":"+tagId+",\"approve\":true}";
+        assertThrows(Ledger.Problem.class,()->send("wang","tagReview",approveTags));
+        send("cto","tagReview",approveTags);
+        assertEquals(List.of("project-"+root,"alpha","beta"),InstanceTags.approved(l,team));
+        var tagged=json.createObjectNode();
+        var eq=ProjectRoles.statement(tagged.putObject("approvedDocument").put("Version","1"),List.of("ecs:StartInstance"),"*",0)
+            .putObject("Condition").putObject("StringEquals");
+        eq.putArray("acs:ResourceTag/SafeProject").add("alpha").add("beta");
+        InstanceTags.validate(l,team,tagged,true);
+        InstanceTags.session(tagged,"SafeProject","beta",InstanceTags.approved(l,team));
+        assertEquals("beta",tagged.at("/sessionDocument/Statement/0/Condition/StringEquals/acs:ResourceTag~1SafeProject").asText());
+        eq.putArray("acs:ResourceTag/SafeProject").add("alpha").add("other");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(l,team,tagged,true));
+        assertThrows(Ledger.Problem.class,()->send("wang","tag",tagRequest));
         String service="{\"root\":"+root+",\"name\":\"autoscaler\",\"region\":\"cn-beijing\",\"instances\":[\"i-fixture\"],\"reason\":\"测试实例\",\"document\":"+doc+"}";
         assertThrows(Ledger.Problem.class,()->send("zhou","workload",service));
         send("wang","workload",service);

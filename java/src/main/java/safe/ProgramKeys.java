@@ -99,7 +99,7 @@ final class ProgramKeys {
             if(root==0)PersonalIdentity.baseline(d,row,false);
             else{
                 PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
-                InstanceTags.validate(l.latest(root),row,false);
+                InstanceTags.validate(l,l.latest(root),row,false);
             }
             if(base!=null)DeliveryGroups.checkExpiry(base,row);
             row.set("requestedPolicies",d.get("requestedPolicies"));
@@ -115,7 +115,7 @@ final class ProgramKeys {
                 current(row.path("status").asText().equals("待审批"));
                 row.put("status","已驳回").put("note",text(d,"reason",400));
             }else{
-                allow("test-ram".equals(confirm));
+                allow(l.test.confirmation().equals(confirm));
                 switch(action){
                     case "approve" -> {
                         current(row.path("status").asText().equals("待审批"));
@@ -127,7 +127,7 @@ final class ProgramKeys {
                             PersonalIdentity.baseline(d,row,true);
                         }else{
                             PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
-                            InstanceTags.validate(l.latest(root),row,true);
+                            InstanceTags.validate(l,l.latest(root),row,true);
                         }
                         if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
                         l.test.validateSelection(policies,row.has("targetKey")?strings(row.get("before")):List.of());

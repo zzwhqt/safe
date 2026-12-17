@@ -97,7 +97,10 @@ final class ProgramKeys {
             l.test.validateSelection(requested,base==null?List.of():strings(row.get("before")));
             row.put("fullSelection",true);
             if(root==0)PersonalIdentity.baseline(d,row,false);
-            else PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
+            else{
+                PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
+                InstanceTags.validate(l.latest(root),row,false);
+            }
             if(base!=null)DeliveryGroups.checkExpiry(base,row);
             row.set("requestedPolicies",d.get("requestedPolicies"));
             if(root>0)row.put("project",l.latest(root).path("name").asText());
@@ -122,7 +125,10 @@ final class ProgramKeys {
                             require(!row.has("targetKey"),"个人 AK 权限由所属组管理");
                             PersonalIdentity.available(l,row.get("applicant").asText());
                             PersonalIdentity.baseline(d,row,true);
-                        }else PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
+                        }else{
+                            PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
+                            InstanceTags.validate(l.latest(root),row,true);
+                        }
                         if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
                         l.test.validateSelection(policies,row.has("targetKey")?strings(row.get("before")):List.of());
                         row.set("policies",d.get("policies"));

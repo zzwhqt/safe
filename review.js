@@ -261,7 +261,7 @@ const reviewBridge=(()=>{
   const cto=state.role==='cto', cards=[];
   for(const a of currentCards()){
    for(const g of accountGrants(a.id)){
-    if(!g.cloudPolicy||!(g.approvedDocument?ossSession(g).Statement.some(s=>s.Effect==='Allow'):g.final?.some(rule=>rule.effect==='Allow')))continue;
+    if(!g.cloudPolicy||!sessionTypes(g).length)continue;
     const ticket=state.tickets.find(t=>t.grant_id===g.id&&t.actor===state.teamDirectory.find(m=>m.id===a.id)?.login);
     if(!cto&&!ticket)continue;
     const action=ticket?(cto?'查看待领取':'领取临时凭证'):'下发临时会话';
@@ -277,21 +277,48 @@ const reviewBridge=(()=>{
   const g=ossRequests.find(r=>r.id===Number(sts)),a=accountById(target),cto=state.role==='cto';
   if(!g||!a)return;
   const action=cto?'下发临时会话':'领取临时凭证';
+  const bound=state.tickets.find(t=>t.id===ticket),types=sessionTypes(g);
+  const editable=cto&&!ticket;
+  const mode=editable?types[0]:bound?.tagKey?'ECS':'OSS';
+  if(!types.includes(mode))return openDialog(action,'<p>会话范围已变化，请刷新。</p>');
   openDialog(action,'<h3>'+escapeHtml(g.name)+'</h3><p>'+escapeHtml(people[a.person].name+' · '+a.name)+'</p>'+
-   (g.approvedDocument?policySummary(ossSession(g),'查看临时权限 JSON'):policyJSON(g.final))+'<p class="warning">仅限以上 OSS 范围。10 分钟内领取一次，领取后有效 15 分钟。已领取的凭证可能持续有效至到期。</p>'+
+   (editable?'<label>授权范围<select data-session-mode>'+types.map(t=>'<option>'+t+'</option>').join('')+'</select></label>':'<h3>'+mode+'</h3>')+
+   '<div data-session-ecs>'+tagInfo(groupTag(g))+(editable?'<div class="ecs-top"><label>附加标签键（可选）<input data-session-key placeholder="例如 Env" maxlength="64"></label><label>附加标签值<input data-session-value placeholder="例如 production" maxlength="128"></label></div>':'')+'</div><div data-session-preview></div>'+
+   '<p class="warning">仅发放所选范围。10 分钟内领取一次，领取后有效 15 分钟。</p>'+
    (cto&&ticket?'<p>等待员工本人领取</p>':'<form class="rule" data-sts-form><label>复验工作台登录密码<input type="password" autocomplete="current-password" required maxlength="128"></label><p role="alert" class="form-result"></p><button class="primary">'+action+'</button></form>'));
   const f=dialog.querySelector('[data-sts-form]');
+  const select=dialog.querySelector('[data-session-mode]'),ecs=dialog.querySelector('[data-session-ecs]'),preview=dialog.querySelector('[data-session-preview]');
+  function refresh(){
+   ecs.hidden=(select?.value||mode)!=='ECS';
+   let scope,params={};
+   if(ecs.hidden)scope=g.approvedDocument?ossSession(g):null;
+   else{
+    const key=editable?ecs.querySelector('[data-session-key]').value.trim():bound.tagKey;
+    const value=editable?ecs.querySelector('[data-session-value]').value.trim():bound.tagValue;
+    if((key||value)&&(!/^[A-Za-z0-9_.-]{1,64}$/.test(key)||!/^[A-Za-z0-9_.-]{1,128}$/.test(value)||editable&&/^safeproject$/i.test(key))){
+     preview.textContent='请填写完整的附加标签，使用字母、数字、点、下划线或短横线。';return null;
+    }
+    params={tagKey:key||'SafeProject',tagValue:value||groupTag(g)};
+    scope=ecsSession(g,params.tagKey,params.tagValue);
+   }
+   if(scope&&!scope.Statement.some(s=>s.Effect==='Allow')){preview.textContent='没有匹配该标签的已批准权限。';return null}
+   preview.innerHTML=scope?'<div class="grant-grid">'+scope.Statement.map(s=>policyTile({rows:[s]})).join('')+'</div>'+policySummary(scope,'查看临时权限 JSON'):policyJSON(g.final);
+   return params;
+  }
+  if(select)select.onchange=refresh;
+  ecs.oninput=refresh;refresh();
   if(!f)return;
   f.onsubmit=async e=>{
    e.preventDefault();e.stopPropagation();
    if(busy||!state.connected)return;
+   const params=refresh();if(!params)return;
    if(cto&&!confirm('确认在测试账号创建或复用专用角色，并允许 '+a.name+' 领取以上范围的临时凭证？'))return;
    const field=f.querySelector('input'),proof=field.value;
    field.value='';busy=true;f.querySelector('button').disabled=true;
    try{
     const result=await api('/api/test-sessions'+(cto?'':'/collect'),{method:'POST',
      headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf,'X-Confirm-Cloud':'test-ram'},
-     body:JSON.stringify(cto?{grant:g.id,target,proof}:{ticket,proof})});
+     body:JSON.stringify(cto?{grant:g.id,target,proof,...params}:{ticket,proof})});
     if(cto){
      apply(result);if(f.isConnected)closeDialog();render();notify('已下发，请员工在 10 分钟内领取');
     }else{
@@ -340,9 +367,9 @@ const reviewBridge=(()=>{
  }
  function deliveryRole(b){
   const r=roleBy(b.roleId),group=currentProjects().find(g=>g.root===b.groupRoot);
-  if(!r&&!group)return '';
+  if(!r&&!group)return b.instanceTag?tagInfo(b.instanceTag):'';
   const link=group?'<button class="secondary" data-delivery-team="'+group.id+'">查看所属组与项目 AK</button>':'';
-  return '<section class="row"><h3>交付项目权限</h3>'+(r?roleRows([r]):'')+link+'</section>';
+  return '<section class="row"><h3>交付项目权限</h3>'+tagInfo(r?.tag||groupTag(group))+(r?roleRows([r]):'')+link+'</section>';
  }
  document.addEventListener('click',e=>{
   const id=e.target.closest('[data-delivery-team]')?.dataset.deliveryTeam;
@@ -399,8 +426,8 @@ const reviewBridge=(()=>{
     '<p>'+escapeHtml(r.username||'未绑定')+'</p>'+(ownRole(r)?'<small>平台没有此个人 RAM 账号的可查看密码。</small>':''))+'</section>':'';
   const rights=edit?'<h3>'+(r?'审批选择':'角色权限')+'</h3>'+Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join(''):'';
   openDialog(r?'项目角色详情':'创建项目角色',
-   (r?roleInfo(r)+login+'<section class="role-permissions"><h3>'+(pending?'申请的角色权限':'角色权限')+'</h3>'+roleCards(r)+'</section>':
-    '<h3>'+escapeHtml(g.name)+'</h3><p class="muted">资源标签　<code>SafeProject = project-'+escapeHtml(g.root)+'</code></p><p class="muted">成员用个人 RAM 登录后切换角色。创建实例时需填写上述标签。</p>')+
+   (r?roleInfo(r)+login+tagInfo(r.tag)+'<section class="role-permissions"><h3>'+(pending?'申请的角色权限':'角色权限')+'</h3>'+roleCards(r)+'</section>':
+    '<h3>'+escapeHtml(g.name)+'</h3>'+tagInfo(groupTag(g))+'<p class="muted">成员用个人 RAM 登录后切换角色。创建实例时需填写上述标签。</p>')+
    '<form class="rule" data-form="project-role">'+target+rights+
    (r?(r.policy?'<details class="branch"><summary>策略 JSON</summary><pre class="access-json">'+escapeHtml(JSON.stringify(r.policy,null,2))+'</pre></details>':'')+
     '<details class="branch"><summary>操作记录</summary>'+(r.history||[]).map(h=>'<p>'+escapeHtml(h.at+' · '+h.actor+' · '+h.action+' · '+h.status)+'</p>').join('')+(r.note?'<p>处理意见　'+escapeHtml(r.note)+'</p>':'')+'</details>':
@@ -624,10 +651,10 @@ const reviewBridge=(()=>{
   const match=Object.entries(ecsTypes).find(([,v])=>values(s?.Action).length&&values(s.Action).every(a=>v[1].includes(String(a).replace(/^ecs:/,''))&&String(a).startsWith('ecs:')));
   if(!match||!values(s.Resource).length||s.NotAction||s.NotResource)return '';
   const [kind,[title]]=match,eq=s.Condition?.StringEquals||{};
-  const tag=Object.keys(eq).find(k=>k.startsWith('acs:ResourceTag/')||k.startsWith('acs:RequestTag/'));
+  const tags=Object.keys(eq).filter(k=>k.startsWith('acs:ResourceTag/')||k.startsWith('acs:RequestTag/'));
   const resources=values(s.Resource),ids=resources.map(x=>String(x).split('/').at(-1));
   const region=String(resources[0]).split(':')[2];
-  if(tag)return title+(region&&region!=='*'?' · '+region:'')+' / '+tag.split('/').slice(1).join('/')+' = '+values(eq[tag]).join('、');
+  if(tags.length)return (kind==='instance'&&ids[0]!=='*'?(ids.length===1?'实例 '+ids[0]:'指定 '+ids.length+' 台实例'):title)+(region&&region!=='*'?' · '+region:'')+' / '+tags.map(tag=>tag.split('/').slice(1).join('/')+' = '+values(eq[tag]).join('、')).join(' + ');
   if(kind==='create')return title+' / '+(values(eq['ecs:InstanceType']).join('、')||String(values(eq['vpc:VPC'])[0]).split(':')[2]||(s.Condition?'条件授权':'未设置条件'));
   if(kind==='instance'&&resources.some(r=>r!=='*'&&!/^acs:ecs:[^:]+:[^:]+:instance\/(?:\*|i-[a-zA-Z0-9_-]+)$/.test(r)))return '';
   if(kind==='instance')return ids.length>1?'指定 '+ids.length+' 台实例':ids[0]==='*'?(region&&region!=='*'?region+' 全部实例':'全部实例'):'实例 '+ids[0];
@@ -647,7 +674,16 @@ const reviewBridge=(()=>{
   if(k==='ecs:ImageSource')return '镜像来源 '+vs.map(x=>Object.hasOwn(imageSources,x)?imageSources[x]:x).join('、');
   return '';
  }
- function ecsBuilder(add,account){
+ function groupTag(g){
+  if(g?.instanceTag)return g.instanceTag;
+  const root=ossRequests.find(x=>x.id===g?.root);
+  const batch=g?.deliveryBatch||root?.deliveryBatch||g?.batch;
+  return batch?'delivery-'+batch.toLowerCase():'project-'+(g?.root||'pending');
+ }
+ function tagInfo(value){
+  return '<div class="instance-scope"><strong>实例归属标签</strong><code>SafeProject = '+escapeHtml(value==='project-pending'?'提交时自动生成':value)+'</code></div>';
+ }
+ function ecsBuilder(add,account,scope){
   const groupLink=account?'<button type="button" class="secondary" data-resource-group>按动态资源组单独授权</button>':'<small>动态资源组授权在账号或共享身份开通后单独申请。</small>';
   openDialog('添加 ECS 权限','<form class="ecs-form" data-ecs-builder>'+
    '<div class="ecs-top"><label>操作类别<select data-ecs-kind>'+Object.entries(ecsTypes).map(([id,[name]])=>'<option value="'+id+'">'+name+'</option>').join('')+'</select></label>'+
@@ -660,18 +696,19 @@ const reviewBridge=(()=>{
   if(account)q('[data-resource-group]').onclick=()=>resourceGroups(account);
   const picker=key=>'<section class="ecs-picker" data-kind="'+key+'"><div class="between"><strong>选择'+ecsNames[key]+'</strong><small></small></div>'+
    '<input type="search" aria-label="搜索'+ecsNames[key]+'" placeholder="搜索名称或 ID"><div class="ecs-list">正在加载…</div></section>';
-  const tagFields='<div class="ecs-top"><label>标签键<input data-tag-key maxlength="64" placeholder="例如 SafeProject"></label>'+
-   '<label>标签值<input data-tag-value maxlength="128" placeholder="输入精确值"></label></div>';
+  const tagFields='<div class="ecs-top"><label>附加标签键<input data-tag-key maxlength="64" placeholder="例如 Env"></label>'+
+   '<label>附加标签值<input data-tag-value maxlength="128" placeholder="例如 production"></label></div>';
   async function show(){
    const rev=++revision,k=kind.value,reg=region.value;
    submit.disabled=true;error.textContent='';body.replaceChildren();
    if(!reg||!owner)return;
    const mode=q('[data-ecs-mode]')?.value;
-   body.innerHTML=k==='instance'?(mode==='ids'?picker('instance'):mode==='tag'?tagFields+'<small>按实例已有的标签精确匹配。查询时请同时指定标签，其他来源的权限仍有效。</small>':'<p class="warning">包含此地域的全部实例，包括今后创建的实例。</p>'):
+   body.innerHTML=(scope&&['instance','create'].includes(k)?tagInfo(scope)+'<small>创建时必须带上归属标签，管理时按已有标签匹配。附加标签与归属标签须同时满足。</small>':'')+
+    (k==='instance'?(mode==='ids'?picker('instance'):mode==='tag'?tagFields+'<small>按已有标签精确匹配。其他来源的权限仍有效。</small>':scope?'<small>仅包含本地域符合归属标签的实例。</small>':'<p class="warning">包含此地域的全部实例，包括今后创建的实例。</p>'):
     k==='create'?'<p>创建操作必须指定所选地域的 VPC。镜像来源限制镜像类别，不限定具体镜像 ID。</p>'+picker('vpc')+picker('type')+
      '<label>镜像来源<select data-image-source required><option value="">请选择</option>'+ecsOptions(Object.entries(imageSources).map(([id,name])=>({id,name})))+'</select></label><strong>创建时必须携带的标签（可选）</strong>'+tagFields:
     k==='make'?picker(mode)+'<small>仅选择一种来源，同时包含本地域创建新镜像所需的镜像资源。</small>':
-    k==='disk'?picker('instance')+picker('disk'):picker(k);
+    k==='disk'?picker('instance')+picker('disk'):picker(k));
    try{
     const loads=[...body.querySelectorAll('.ecs-picker')].map(async node=>{
      const res=await ecsList(node.dataset.kind,reg);
@@ -692,7 +729,7 @@ const reviewBridge=(()=>{
    }catch(e){if(rev===revision)error.textContent='读取资源失败，请重新选择地域。'+e.message}
   }
   function change(){
-   const k=kind.value,options=k==='instance'?[['ids','指定实例'],['tag','指定标签'],['all','本地域全部实例']]:k==='make'?[['instance','来源实例'],['snapshot','来源快照']]:[];
+   const k=kind.value,options=k==='instance'?(scope?[['all','本组实例'],['tag','本组实例 + 附加标签'],['ids','本组内指定实例']]:[['ids','指定实例'],['tag','指定标签'],['all','本地域全部实例']]):k==='make'?[['instance','来源实例'],['snapshot','来源快照']]:[];
    q('[data-ecs-actions]').innerHTML=ecsChecks(ecsTypes[k][1])+(options.length?'<label>资源范围<select data-ecs-mode>'+options.map(([id,label])=>'<option value="'+id+'">'+label+'</option>').join('')+'</select></label>':'');
    if(options.length)q('[data-ecs-mode]').onchange=show;
    show();
@@ -728,6 +765,11 @@ const reviewBridge=(()=>{
      row.Condition={StringEquals:eq};
     }
     if(mode==='tag')row.Condition={StringEquals:{['acs:ResourceTag/'+key]:val}};
+    if(scope&&['instance','create'].includes(k)){
+     if(key.toLowerCase()==='safeproject')throw Error('归属标签由中台固定，请使用其他附加标签键。');
+     row.Condition??={StringEquals:{}};
+     row.Condition.StringEquals[(k==='create'?'acs:RequestTag/':'acs:ResourceTag/')+'SafeProject']=scope;
+    }
     add({rows:[row]});
     returnDialog();
    }catch(err){error.textContent=err.message}
@@ -935,6 +977,7 @@ const reviewBridge=(()=>{
   return groups.sort((a,b)=>a.index-b.index);
  }
  async function cardForm(f,box,data,review,field){
+  if(f.instanceTag&&!f.querySelector('.instance-scope'))box.insertAdjacentHTML('beforebegin',tagInfo(f.instanceTag));
   const before=review?.before||data.attached||[],requested=review?.requestedPolicies||review?.requested||[];
   const available=new Set(data.available),cache=new Map(),templates=new Map();
   const esc=escapeHtml,fold=s=>s.toLowerCase().replace(/\s/g,'');
@@ -1131,7 +1174,7 @@ const reviewBridge=(()=>{
      const d=parse();d.Statement.push(...c.rows);
      if(new TextEncoder().encode(JSON.stringify(d)).length>6144)throw Error('超过单份策略长度，请减少所选资源。');
      append(c);
-    },audit?.dataset.subject);
+    },audit?.dataset.subject,f.instanceTag);
    }catch(e){warning.textContent=e.message}
   };
   const protect=panel.querySelector('[data-no-overwrite]');
@@ -1243,7 +1286,7 @@ const reviewBridge=(()=>{
   return validate;
  }
  function programSummary(k){
-  return (k.batch?'<p>交付编号　'+escapeHtml(k.batch)+(k.targetKey?'':'　·　有效期至'+(k.until?timelineTimeFormat.format(k.until):'停传或完成'))+'</p>':'<p>申请模板　'+escapeHtml(k.requestedPolicies?.join('、')||'自定义或历史申请')+'</p>')+
+  return (k.root?tagInfo(groupTag(k)):'')+(k.batch?'<p>交付编号　'+escapeHtml(k.batch)+(k.targetKey?'':'　·　有效期至'+(k.until?timelineTimeFormat.format(k.until):'停传或完成'))+'</p>':'<p>申请模板　'+escapeHtml(k.requestedPolicies?.join('、')||'自定义或历史申请')+'</p>')+
    policySummary(k.requestedDocument,'申请 JSON')+policySummary(k.approvedDocument,'批准 JSON')+
    (!k.approvedDocument&&k.policies?'<p>批准策略　'+escapeHtml(k.policies.join('、')||'无')+'</p>':'');
  }
@@ -1265,6 +1308,7 @@ const reviewBridge=(()=>{
   const f=dialog.querySelector('form'),result=f.querySelector('.form-result');
   const finish=loadingPolicies();
   const keyId=target?.id||review?.targetKey;
+  if(project)f.instanceTag=groupTag(item||groups[0]);
   const audit=keyId?addAudit(f.querySelector('[data-list]'),'program-'+keyId):null;
   let read;
   f.onsubmit=e=>{
@@ -1364,9 +1408,31 @@ const reviewBridge=(()=>{
   return {Version:'1',Statement:(g.approvedDocument?.Statement||[]).filter(s=>s.Effect==='Deny'||
    values(s.Action).every(a=>/^oss:[A-Za-z*]+$/.test(a))&&values(s.Resource).every(x=>/^acs:oss:[^:]*:[^:]*:[a-z0-9][a-z0-9-]{1,61}[a-z0-9](\/.*)?$/.test(x)))};
  }
+ function ecsSession(g,key='SafeProject',value=groupTag(g)){
+  const Statement=[];
+  for(const row of g.approvedDocument?.Statement||[]){
+   if(row.Effect==='Deny'){Statement.push(row);continue}
+   const ops=values(row.Action);
+   const p=ops.every(a=>/^ecs:(RunInstances|CreateInstance)$/.test(a))?'acs:RequestTag/':
+    ops.every(a=>/^ecs:(DescribeInstances|StartInstances?|StopInstances?|RebootInstances?|DeleteInstances?)$/.test(a))?'acs:ResourceTag/':'';
+   const eq=row.Condition?.StringEquals;
+   if(!p||eq?.[p+'SafeProject']!==groupTag(g)||Object.hasOwn(eq,p+key)&&eq[p+key]!==value)continue;
+   const next=structuredClone(row);
+   next.Condition.StringEquals[p+key]=value;
+   Statement.push(next);
+  }
+  return {Version:'1',Statement};
+ }
+ function sessionTypes(g){
+  const allowed=doc=>doc.Statement.some(s=>s.Effect==='Allow');
+  const types=[];
+  if(g.approvedDocument?allowed(ossSession(g)):g.final?.some(s=>s.effect==='Allow'))types.push('OSS');
+  if(!g.personal&&allowed(ecsSession(g)))types.push('ECS');
+  return types;
+ }
  function projectSessions(g){
-  const scope=ossSession(g),cto=state.role==='cto';
-  const enabled=g.cloudPolicy&&(g.approvedDocument?scope.Statement.some(s=>s.Effect==='Allow'):g.final?.some(s=>s.effect==='Allow'));
+  const cto=state.role==='cto',types=sessionTypes(g);
+  const enabled=g.cloudPolicy&&types.length;
   const rows=g.ids.map(id=>{
    const a=accountById(id),login=state.teamDirectory.find(m=>m.id===id)?.login;
    if(!a||!login||(!cto&&login!==identity))return '';
@@ -1375,7 +1441,7 @@ const reviewBridge=(()=>{
    return '<div class="row between"><span>'+escapeHtml(people[a.person].name+' · '+a.name)+'</span><button class="secondary" data-sts="'+g.id+'" data-target="'+escapeHtml(id)+'" data-ticket="'+escapeHtml(ticket?.id||'')+'" '+((!!ticket===cto)?'disabled':'')+'>'+cmd+'</button></div>';
   }).join('');
   openDialog('项目 STS','<h3>'+escapeHtml(g.name)+'</h3><p>默认不签发。CTO 选择成员并验密后，成员有 10 分钟领取一次。凭证有效 15 分钟。</p>'+
-   (enabled?'<p>仅包含共享 RAM 中指定桶的 OSS 授权，保留拒绝规则和时间条件。</p>'+(g.approvedDocument?policySummary(scope,'查看临时权限 JSON'):policyJSON(g.final))+rows:'<p class="muted">当前没有可用的指定桶授权。请先在共享 RAM 权限中申请。</p>'));
+   (enabled?'<p>可选范围　'+types.join('、')+'。仅使用已批准的共享 RAM 权限，保留拒绝规则和时间条件。</p>'+(types.includes('ECS')?tagInfo(groupTag(g)):'')+rows:'<p class="muted">请先在共享 RAM 权限中申请指定桶或带组标签的实例权限。</p>'));
   dialog.querySelectorAll('[data-sts]').forEach(b=>b.onclick=()=>sessionDialog(b));
  }
  function serviceRoles(g){
@@ -1401,7 +1467,7 @@ const reviewBridge=(()=>{
  function serviceDetail(x){
   const review=state.role==='cto'&&x.status==='待审批';
   openDialog(x.revoke?'撤销项目服务角色':'项目服务角色','<h3>'+escapeHtml(x.project+' · '+x.name)+'</h3><p>'+escapeHtml(x.role+' · '+x.region)+'</p><p>绑定实例　'+escapeHtml(x.instances.join('、'))+'</p><p>申请人　'+escapeHtml(x.applicant+' · '+x.reason)+'</p>'+
-   '<p>同机程序可能共享该角色权限。已有其他角色的实例不会被替换。</p><div class="grant-grid">'+x.requestedDocument.Statement.map(s=>policyTile({rows:[s]})).join('')+'</div>'+policySummary(x.requestedDocument,'授权 JSON')+
+   tagInfo(groupTag(x))+'<p>同机程序可能共享该角色权限。已有其他角色的实例不会被替换。</p><div class="grant-grid">'+x.requestedDocument.Statement.map(s=>policyTile({rows:[s]})).join('')+'</div>'+policySummary(x.requestedDocument,'授权 JSON')+
    (review?'<form class="rule">'+ramFooter(true,true).replace(' disabled','')+'</form>':'<p>'+escapeHtml([x.revokedBy?'已撤销':x.status,x.by,x.note].filter(Boolean).join(' · '))+'</p>'),{wide:true});
   if(!review)return;
   const f=dialog.querySelector('form');
@@ -1413,6 +1479,7 @@ const reviewBridge=(()=>{
    '<label>服务名称<input name="service" required maxlength="64" placeholder="例如 autoscaler"></label><label>地域<select name="region" required></select></label><label>选择 ECS（最多 50 台）<select name="instances" multiple required size="5" style="height:auto"></select></label><p class="muted">请确认同机程序可以共享以下权限。</p><div data-editor></div>')+
    ramFooter(false,false)+'</form>',{wide:true});
   const f=dialog.querySelector('form'),msg=f.querySelector('.form-result');
+  f.instanceTag=groupTag(g);
   let read;
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
@@ -1451,7 +1518,7 @@ const reviewBridge=(()=>{
   const canDelete=isOwner(r)&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
   const menu=[['shared','共享 RAM 权限'],['sharedAk','共享 AK 权限'],['console','项目账号'],['api','项目 AK'],['service','项目服务角色'],['sts','项目 STS'],['members','项目人员编辑']];
   openDialog(escapeHtml(r.name),'<div class="group-overview"><section><h3>项目负责人</h3><p>'+escapeHtml(memberText(owners(r)))+'</p><h3>项目内容</h3><p>'+escapeHtml(root.purpose)+'</p><small>创建于 '+escapeHtml(root.created)+' · '+r.ids.length+' 位成员</small></section>'+
-   '<div class="team-menu">'+menu.map(([op,title])=>'<button class="secondary" data-team-menu="'+op+'">'+title+' ›</button>').join('')+'</div>'+
+   tagInfo(groupTag(r))+'<div class="team-menu">'+menu.map(([op,title])=>'<button class="secondary" data-team-menu="'+op+'">'+title+' ›</button>').join('')+'</div>'+
    [...ossRequests,...state.sharedAk].filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':x.teamOp==='sharedAk'?'共享 AK 权限变更':'共享 RAM 权限变更')+'待 CTO 审批</p>').join('')+groupRoles(r)+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
   const external=archivedCards(r.root);
   if(external.length)dialog.querySelector('.team-menu').insertAdjacentHTML('afterend','<section><h3>归档 RAM 账号</h3><div class="access-grid">'+external.join('')+'</div></section>');
@@ -1578,6 +1645,7 @@ const reviewBridge=(()=>{
    (member?(join||review?'':roster):'<div data-group-editor>正在读取权限…</div>')+
    (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因').replace('提交给 CTO',ak?'提交共享 AK 权限变更申请':op==='shared'?'提交共享权限变更申请':'提交给 CTO'):'<p class="muted">'+(pending?'第 '+pending.id+' 号'+(pending.membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
   const f=dialog.querySelector('#team-form');
+  f.instanceTag=groupTag(review||base);
   const selection=f.querySelector('[data-roster]')?rosterEditor(f.querySelector('[data-roster]'),base,writable):null;
   if(!writable&&member)return;
   const result=f.querySelector('.form-result');

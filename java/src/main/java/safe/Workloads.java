@@ -35,12 +35,16 @@ final class Workloads {
         r.set("instances",d.get("instances"));
         check(d.path("guards").isEmpty());
         PolicyDraft.save(d,r,false,false);
+        InstanceTags.validate(l.latest(root),r,false);
     }
     static void approve(Ledger l,ObjectNode r){
         allow(l.live());
         ProgramKeys.owned(l,r.get("root").asInt(),r.get("applicant").asText());
         if(r.has("revoke"))current(active(l.find(FAMILY,r.get("revoke").asInt())));
-        else r.set("approvedDocument",r.get("requestedDocument"));
+        else{
+            r.set("approvedDocument",r.get("requestedDocument"));
+            InstanceTags.validate(l.latest(r.get("root").asInt()),r,true);
+        }
     }
     static void verify(TestRam ram,ObjectNode r,boolean attached){
         String region=r.get("region").asText(),ids=r.get("instances").toString();

@@ -32,6 +32,7 @@ final class DeliveryGroups {
             .put("name",b.get("title").asText()+" · "+batch).put("purpose",project.at("/spec/name").asText()+" · "+b.get("title").asText())
             .put("personal",false).put("creator",PEOPLE.indexOf(owner)).put("owner",NAMES.get(owner))
             .put("created",time()).put("at",time()).put("status","已批准").put("by",LOGIN.get("ceo")).put("decisionOrder",l.version()+1);
+        group.put("instanceTag",InstanceTags.delivery(batch));
         group.set("ids",l.mapper.valueToTree(ids));group.set("owners",l.mapper.valueToTree(leaders));
         group.putArray("rules");group.putArray("final");group.putArray("policies");
         group.putObject("approvedDocument").put("Version","1").putArray("Statement");
@@ -88,6 +89,7 @@ final class DeliveryGroups {
                 copy.set(k,r.get(k));
             for(String k:List.of("root","name","deliveryBatch","final","approvedDocument","approvedNotes","approvedGuards","policies"))
                 if(base.has(k))copy.set(k,base.get(k));
+            copy.put("instanceTag",InstanceTags.value(base));
             copy.set("rules",base.get("final"));copy.set("priorOwners",base.get("owners"));
             ram.syncOss(l,copy);
             var grant=SharedKeys.active(l).get(root);
@@ -131,6 +133,7 @@ final class DeliveryGroups {
             .put("status","已批准").put("operation","approve").put("by",role.get("by").asText()).put("console",false);
         key.putArray("policies");
         key.set("approvedDocument",role.get("policy"));
+        InstanceTags.validate(group,key,true);
         if(role.has("viewers"))key.set("viewers",role.get("viewers"));
         l.db.update("insert into java_requests values(?,'program',?)",id,key.toString());
         ProgramKeys.execute(ram,l,key);

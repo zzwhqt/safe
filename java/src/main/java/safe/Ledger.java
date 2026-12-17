@@ -185,7 +185,11 @@ public class Ledger {
         if(test.enabled){
             result.put("sandbox",true);
             if(cto)result.put("companyAvailable",company!=null);
-            result.put("tickets",db.queryForList("select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
+            result.put("tickets",db.queryForList(live()?"""
+                select t.id,t.actor,t.grant_id,t.deadline,e.snapshot->>'$.tagKey' as tagKey,e.snapshot->>'$.tagValue' as tagValue
+                from session_tickets t left join java_events e on e.action='sessionIssued' and e.snapshot->>'$.id'=t.id
+                where t.used=0 and t.deadline>? and (t.actor=? or ?=1)
+                """:"select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
                     Instant.now().getEpochSecond(),id,cto?1:0));
             result.put("cloudState",test.status());
             result.put("connected",test.operator!=null&&!java.nio.file.Files.exists(test.home.resolve("pending.json")));
@@ -473,7 +477,9 @@ public class Ledger {
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",p.getName(),"查看账号密码",input.account(),Instant.now().toString(),"{}");
         return credentials.put("version",version());
     }
-    record Issue(int grant,String target,String proof){}
+    record Issue(int grant,String target,String proof,String tagKey,String tagValue){
+        Issue(int grant,String target,String proof){this(grant,target,proof,null,null);}
+    }
     record Collect(String ticket,String proof){}
     @Transactional
     @PostMapping("/api/test-sessions")
@@ -489,6 +495,11 @@ public class Ledger {
                 Integer.class,actor,input.grant(),Instant.now().getEpochSecond())==0);
         var ticket=mapper.createObjectNode().put("id",UUID.randomUUID().toString()).put("status","已批准")
                 .put("target",input.target()).put("grant",input.grant());
+        if(input.tagKey()!=null||input.tagValue()!=null){
+            allow(live());
+            InstanceTags.session(g,input.tagKey(),input.tagValue());
+            ticket.put("tagKey",input.tagKey()).put("tagValue",input.tagValue());
+        }
         test.apply(this,"session",ticket);
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                 "cto","sessionIssued",actor,Instant.now().toString(),ticket.toString());
@@ -509,6 +520,11 @@ public class Ledger {
         var g=find("oss",((Number)t.get("grant_id")).intValue());
         current(latest(g.get("root").asInt()).equals(g));
         String id=TestRam.IDS.get(PEOPLE.indexOf(actor));
+        if(live()){
+            var event=parse(db.queryForObject("select snapshot from java_events where action='sessionIssued' and target=? and snapshot->>'$.id'=?",String.class,actor,input.ticket()));
+            current(event.path("grant").asInt()==g.path("id").asInt()&&id.equals(event.path("target").asText()));
+            if(event.has("tagKey"))InstanceTags.session(g,event.path("tagKey").asText(),event.path("tagValue").asText());
+        }
         var target=test.targets(db).get(id);
         allow(target!=null&&target.get("uid").asText().equals(t.get("uid")));
         current(!java.nio.file.Files.exists(test.home.resolve("pending.json")));
@@ -821,8 +837,9 @@ public class Ledger {
                     r.set("final",r.get("rules"));
                 }else if(r.has("teamOp")){
                     PolicyDraft.shared(d,r,true);
+                    InstanceTags.validate(r,r,true);
                     test.validateConsole(strings(d.path("policies")));
-                    r.set("approvedDocument",d.get("document"));r.set("policies",d.get("policies"));r.putArray("final");
+                    r.set("policies",d.get("policies"));r.putArray("final");
                 }else r.set("final",rules(d.path("rules"),r.has("previous")));
             }
             case "personal"->{

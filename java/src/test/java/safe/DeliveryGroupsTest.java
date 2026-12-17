@@ -24,6 +24,7 @@ class DeliveryGroupsTest {
         final Set<String> deleted=new HashSet<>();
         String resourcePolicy;
         String instanceRole="";
+        String issuedPolicy;
         boolean failDelete,failKeyList;
         Cloud(Path path) throws Exception{
             super(DeliveryGroupsTest.this.json,true,path.toString(),18780,false);
@@ -72,8 +73,11 @@ class DeliveryGroupsTest {
                 }
                 case CreateLoginProfile,GetLoginProfile -> result.putObject("LoginProfile").put("MFABindRequired",true);
                 case CreateRole -> assertEquals(name.startsWith("safe-lab-sts-"),args[3].contains("ceshi"));
-                case AssumeRole -> result.putObject("Credentials").put("AccessKeyId","fixture-id")
-                    .put("AccessKeySecret","fixture-only").put("SecurityToken","fixture-token").put("Expiration","2030-01-01T00:00:00Z");
+                case AssumeRole -> {
+                    issuedPolicy=args[7];
+                    result.putObject("Credentials").put("AccessKeyId","fixture-id")
+                        .put("AccessKeySecret","fixture-only").put("SecurityToken","fixture-token").put("Expiration","2030-01-01T00:00:00Z");
+                }
                 case DescribeInstances -> result.putObject("Instances").putArray("Instance").addObject().put("InstanceId","i-fixture");
                 case DescribeInstanceRamRole -> result.put("TotalCount",1).putObject("InstanceRamRoleSets").putArray("InstanceRamRoleSet")
                     .addObject().put("InstanceId","i-fixture").put("RamRoleName",instanceRole);
@@ -129,6 +133,30 @@ class DeliveryGroupsTest {
         DeliveryGroups.checkExpiry(key,change);
         s.remove("Condition");
         assertThrows(Ledger.Problem.class,()->DeliveryGroups.checkExpiry(key,change));
+    }
+    @Test void enforceProjectTags(){
+        var team=json.createObjectNode().put("root",42).put("teamOp","create");
+        var doc=team.putObject("requestedDocument").put("Version","1");
+        var rule=ProjectRoles.statement(doc,List.of("ecs:RunInstances"),"*",0);
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,false));
+        var eq=rule.putObject("Condition").putObject("StringEquals").put("acs:RequestTag/SafeProject","project-pending");
+        InstanceTags.validate(team,team,false);
+        assertEquals("project-42",eq.path("acs:RequestTag/SafeProject").asText());
+        team.set("approvedDocument",doc);
+        rule.put("Action","ecs:DeleteInstance");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,true));
+        eq.removeAll().put("acs:ResourceTag/SafeProject","project-43");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,true));
+        eq.put("acs:ResourceTag/SafeProject","project-42").put("acs:ResourceTag/Env","prod");
+        InstanceTags.validate(team,team,true);
+        assertThrows(Ledger.Problem.class,()->InstanceTags.session(team,"Env","dev"));
+        assertThrows(Ledger.Problem.class,()->InstanceTags.session(team,"SafeProject","project-43"));
+        InstanceTags.session(team,"Env","prod");
+        assertEquals(doc,team.get("sessionDocument"));
+        for(String op:List.of("ecs:*","*","ecs:TagResources","ecs:UntagResources","ecs:DeleteTags")){
+            rule.put("Action",op);
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,true));
+        }
     }
     @Test void sessionScopeAndPersonalIdentity(){
         var g=json.createObjectNode();
@@ -204,10 +232,13 @@ class DeliveryGroupsTest {
         assertEquals(2,ram.keys.size());
         var roles=l.list(ProjectRoles.FAMILY);
         assertNotEquals(roles.get(0).get("root"),roles.get(1).get("root"));
+        assertNotEquals(roles.get(0).get("tag"),roles.get(1).get("tag"));
         for(var r:roles){
             int id=r.get("programId").asInt();
             var key=l.find("program",id);
             assertEquals(r.get("policy"),key.get("approvedDocument"));
+            assertEquals(r.get("tag"),key.get("instanceTag"));
+            assertEquals(r.get("tag"),l.latest(r.get("root").asInt()).get("instanceTag"));
             assertFalse(key.toString().contains("fixture-sensitive"));
             if(r==roles.getLast())assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",""+id).path("secret").asText());
             else assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",""+id));
@@ -379,10 +410,30 @@ class DeliveryGroupsTest {
         roster.add("safe-lab-wang");
         assertEquals("fixture-token",tx.execute(t->l.collect(()->"wang",collect)).path("SecurityToken").asText());
         assertThrows(Ledger.Problem.class,()->l.collect(()->"wang",collect));
+        String scoped="""
+            {"root":%d,"base":%d,"op":"shared","purpose":"管理本组","notes":["启动实例"],"policies":[],
+             "document":{"Version":"1","Statement":[{"Effect":"Allow","Action":"ecs:StartInstance","Resource":"*",
+             "Condition":{"StringEquals":{"acs:ResourceTag/SafeProject":"project-%d"}}}]}}
+            """.formatted(other,other,other);
+        send("wang","team",scoped);
+        int grant=l.list("oss").getFirst().path("id").asInt();
+        var approval=l.parse(scoped);
+        approval.remove(List.of("root","base","op","purpose"));
+        approval.put("id",grant).put("approve",true);
+        send("cto","ossReview",approval.toString());
+        var pick=new Ledger.Issue(grant,"ram-zhao-yu","proof","Env","prod");
+        tx.executeWithoutResult(t->l.issue(()->"cto",pick,"test-ram"));
+        String token=db.queryForObject("select id from session_tickets where grant_id=?",String.class,grant);
+        tx.executeWithoutResult(t->l.collect(()->"wang",new Ledger.Collect(token,"proof")));
+        assertTrue(ram.issuedPolicy.contains("acs:ResourceTag/Env")&&ram.issuedPolicy.contains("prod"));
+        assertFalse(ram.issuedPolicy.contains("oss:"));
+        otherCheck(ram,db,other,grant);
+    }
+    void otherCheck(Cloud ram,JdbcTemplate db,int other,int grant){
         ram.failDelete=true;
-        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam","{\"root\":"+other+",\"base\":"+other+"}"));
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam","{\"root\":"+other+",\"base\":"+grant+"}"));
         assertTrue(Files.exists(ram.home.resolve("pending.json")));
-        assertEquals(other,l.latest(other).get("id").asInt());
+        assertEquals(grant,l.latest(other).get("id").asInt());
         assertEquals(1,db.queryForObject("select count(*) from java_events where action='删除权限项目'",Integer.class));
     }
     void archiveAccounts(Cloud ram,int root,String doc){

@@ -420,7 +420,8 @@ class TestRam {
     String sessionPolicy(ObjectNode grant){
         String policy=grant.path("cloudPolicy").asText();
         require(policy.matches("safe-lab-p-[0-9]+"),"没有已下发的 OSS 策略");
-        String doc=grant.has("approvedDocument")?sessionScope(grant).toString():document(grant.path("final")).toString();
+        String doc=grant.has("sessionDocument")?grant.get("sessionDocument").toString():
+            grant.has("approvedDocument")?sessionScope(grant).toString():document(grant.path("final")).toString();
         require(doc.getBytes(UTF_8).length<2048,"会话策略过长，请缩小范围");
         require(doc.contains("\"Effect\":\"Allow\""),"策略没有允许的操作");
         return doc;
@@ -463,6 +464,7 @@ class TestRam {
     }
     void prepare(Ledger ledger,ObjectNode ticket){
         var g=ledger.find("oss",ticket.get("grant").asInt());
+        if(ticket.has("tagKey"))InstanceTags.session(g,ticket.get("tagKey").asText(),ticket.get("tagValue").asText());
         String id=ticket.get("target").asText();
         checkBinding(ledger,g,id);
         String policy=g.get("cloudPolicy").asText();

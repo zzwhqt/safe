@@ -26,6 +26,7 @@ final class SharedKeys {
         int prior=last==null?0:last.get("id").asInt();
         current(prior==d.path("prior").asInt());
         PolicyDraft.shared(d,r,false);
+        InstanceTags.validate(team,r,false);
         l.test.validateConsole(strings(d.path("policies")));
         r.put("root",root).put("prior",prior).put("teamOp","sharedAk").put("name",team.get("name").asText())
             .put("creator",person).put("owner",NAMES.get(PEOPLE.get(person))).put("purpose",text(d,"purpose",500));
@@ -39,6 +40,7 @@ final class SharedKeys {
         var prior=active(l).get(root);
         current((prior==null?0:prior.get("id").asInt())==r.get("prior").asInt());
         PolicyDraft.shared(d,r,true);
+        InstanceTags.validate(team,r,true);
         l.test.validateConsole(strings(d.path("policies")));
         r.set("ids",team.get("ids"));r.set("policies",d.get("policies"));
     }

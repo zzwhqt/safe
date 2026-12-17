@@ -408,6 +408,7 @@ def check_delivery_group(page):
     try:
         page.locator('[data-group-detail="98761"]').first.click()
         assert page.locator('[data-team-menu]').count()==7
+        assert 'SafeProject = delivery-req-demo' in page.locator('#dialog .instance-scope').first.inner_text()
         page.locator('[data-team-menu="service"]').click()
         assert page.locator('[data-new-service]').count()==1
         page.locator('[data-action=return-dialog]').click()
@@ -415,6 +416,29 @@ def check_delivery_group(page):
         assert '默认不签发' in page.locator('#dialog').inner_text()
         assert not page.locator('#dialog [data-sts]').count()
         page.locator('[data-action=return-dialog]').click()
+        page.evaluate("""()=>{
+          const g=ossRequests[0];
+          state.role='cto';
+          g.cloudPolicy='safe-lab-p-98761';
+          g.approvedDocument={Version:'1',Statement:[
+            {Action:'oss:GetObject',Effect:'Allow',Resource:'acs:oss:*:*:example/*'},
+            {Action:'ecs:StartInstance',Effect:'Allow',Resource:'*',Condition:{StringEquals:{'acs:ResourceTag/SafeProject':'delivery-req-demo'}}}
+          ]};
+        }""")
+        page.locator('[data-team-menu="sts"]').click()
+        page.locator('#dialog [data-sts]').first.click()
+        assert page.locator('[data-session-mode]').input_value()=='OSS'
+        page.locator('[data-session-mode]').select_option('ECS')
+        page.locator('[data-session-key]').fill('Env')
+        page.locator('[data-session-value]').fill('prod')
+        scope=page.locator('[data-session-preview] .access-json').last.text_content()
+        assert 'oss:GetObject' not in scope and 'ecs:StartInstance' in scope
+        assert json.loads(scope)['Statement'][0]['Condition']['StringEquals']=={
+            'acs:ResourceTag/Env':'prod','acs:ResourceTag/SafeProject':'delivery-req-demo'}
+        page.locator('[data-action=return-dialog]').click()
+        page.locator('[data-action=return-dialog]').click()
+        page.evaluate("()=>{state.role='developer';delete ossRequests[0].cloudPolicy;delete ossRequests[0].approvedDocument}")
+        print('Delivery tag and optional scoped STS preview PASS')
         assert not page.locator('[data-delete-team]').count()
         assert not page.locator('#app [data-role-info="98763"]').count()
         page.locator('[data-team-menu="members"]').click()
@@ -425,6 +449,7 @@ def check_delivery_group(page):
         page.locator('[data-action=return-dialog]').click()
         page.locator('[data-team-menu="api"]').click()
         assert 'mock****0001' in page.locator('#dialog').inner_text()
+        assert 'SafeProject = delivery-req-demo' in page.locator('#dialog').inner_text()
         assert page.locator('[data-program="show"]').count()==1
         page.locator('[data-program="visibility"]').click()
         assert page.locator('[data-viewer-mode]').input_value()=='owners'
@@ -685,7 +710,7 @@ def check_ecs(page):
             return json.loads(area.input_value())['Statement'][-1]
         prefix='acs:ecs:cn-hangzhou:123:'
         assert choose('instance','ids',['instance'])['Resource']==[prefix+'instance/i-test']
-        assert choose('instance','tag',[])['Condition']=={'StringEquals':{'acs:ResourceTag/Project':'alpha'}}
+        assert choose('instance','tag',[])['Condition']=={'StringEquals':{'acs:ResourceTag/Project':'alpha','acs:ResourceTag/SafeProject':'project-pending'}}
         assert choose('instance','all',[])['Resource']==[prefix+'instance/*']
         assert choose('disk',None,['instance','disk'])['Resource']==[prefix+'instance/i-test',prefix+'disk/d-test']
         assert choose('make','snapshot',['snapshot'])['Resource']==[prefix+'image/*',prefix+'snapshot/s-test']
@@ -693,7 +718,7 @@ def check_ecs(page):
         assert choose('securitygroup',None,['securitygroup'])['Resource']==[prefix+'securitygroup/sg-test']
         create=choose('create',None,['type','vpc'])
         assert create['Resource']=='*' and create['Condition']['StringEquals']=={
-            'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System'}
+            'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System','acs:RequestTag/SafeProject':'project-pending'}
         form.locator('.policy-json summary').click()
         raw=area.input_value()
         form.locator('[data-edit-json]').click()

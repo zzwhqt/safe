@@ -142,7 +142,8 @@ final class Delivery {
                 b=rows.addObject().put("batch","REQ-"+(l.version()+1)).put("projectId",pid).put("title",text(d,"title",80))
                     .put("requester",NAMES.get(user)).put("requesterAccount",LOGIN.get(user)).put("sender",sender)
                     .put("plannedAt",planned).put("due",due).put("createdOn",LocalDate.now(ZONE).toString());
-                label="创建交付申请";note="所属项目 "+spec.get("name").asText();
+                b.put("instanceTag",InstanceTags.delivery(b.get("batch").asText()));
+                label="创建交付申请";note="所属项目 "+spec.get("name").asText()+" · SafeProject="+b.get("instanceTag").asText();
                 if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
                 if(manifest(b,rows,pid,spec,proof))note+=" · 重复批次或超期安排已验密确认";
                 if(d.hasNonNull("previousBatch")&&!d.path("previousBatch").asText().isBlank()){

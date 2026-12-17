@@ -240,7 +240,7 @@ final class ProjectRoles {
             check(strings(project.get("ids")).contains(target));
             for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&live(a))
                 throw new Problem(409,"该成员已有角色或待审申请，请先撤销原角色");
-            r=fresh(project.get("name").asText(),target,"project-"+root,actor);
+            r=fresh(project.get("name").asText(),target,InstanceTags.value(project),actor);
             r.put("root",root).put("owner",PEOPLE.get(owner)).put("purpose",text(d,"purpose",400));
             if(d.hasNonNull("until")&&!d.path("until").asText().isBlank()){
                 long end=Delivery.stamp(text(d,"until",16));
@@ -288,7 +288,7 @@ final class ProjectRoles {
             int index=PEOPLE.stream().map(NAMES::get).toList().indexOf(b.get("sender").asText());
             require(index>=0,"请选择拥有个人工作台身份的交付人员");
             String target=TestRam.IDS.get(index);
-            var r=fresh(b.get("title").asText(),target,"delivery-"+key.toLowerCase(Locale.ROOT),actor);
+            var r=fresh(b.get("title").asText(),target,InstanceTags.delivery(key),actor);
             r.put("batch",key).put("by",LOGIN.get(actor)).put("until",b.at("/authorization/expiresAt").asLong());
             r.put("readSource",b.path("readSource").asText());
             if(b.has("ossAccess"))r.set("ossAccess",b.get("ossAccess"));

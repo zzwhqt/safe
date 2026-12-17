@@ -49,8 +49,10 @@ class WorkflowTest {
             .with(csrf()).param("username","zhou").param("password",password)).andExpect(status().is(expected)).andReturn();
         return (org.springframework.mock.web.MockHttpSession)result.getRequest().getSession(false);
     }
-    @Test void passwordOnlyChangesSelfAndExpiresOtherSessions() throws Exception {
-        String old=password("zhou"),next=key();
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints={8,128})
+    void passwordOnlyChangesSelfAndExpiresOtherSessions(int length) throws Exception {
+        String old=password("zhou"),next=key().repeat(4).substring(0,length);
         String before=db.queryForObject("select password from users where id='zhou'",String.class);
         var first=signin(old,204);
         var second=signin(old,204);
@@ -67,6 +69,12 @@ class WorkflowTest {
             mvc.perform(post(endpoint).session(first).header("Host",HOST).header("Origin","http://"+HOST)
                 .with(csrf()).contentType("application/json").content(body.toString())).andExpect(status().isUnprocessableEntity());
             body.remove("actor");
+            for(int invalid:new int[]{7,129}){
+                String value="a".repeat(invalid);
+                var bad=body.deepCopy().put("newPassword",value).put("confirmation",value);
+                mvc.perform(post(endpoint).session(first).header("Host",HOST).header("Origin","http://"+HOST)
+                    .with(csrf()).contentType("application/json").content(bad.toString())).andExpect(status().isUnprocessableEntity());
+            }
             mvc.perform(post(endpoint).session(first).header("Host",HOST).header("Origin","http://"+HOST)
                 .with(csrf()).contentType("application/json").content(body.toString())).andExpect(status().isOk());
             assertTrue(first.isInvalid());

@@ -828,6 +828,14 @@ with sync_playwright() as playwright:
         assert name in page.locator(".account-control").inner_text()
         page.locator("#change-password").click()
         assert page.locator("#password-change input[type=password]").count()==3
+        new_password=page.locator("#password-change [name=newPassword]")
+        assert new_password.get_attribute("minlength")=="8"
+        assert new_password.get_attribute("maxlength")=="128"
+        new_password.fill("x"*7)
+        assert not new_password.evaluate("field=>field.checkValidity()")
+        for length in (8,128):
+            new_password.fill("x"*length)
+            assert new_password.evaluate("field=>field.checkValidity()")
         assert page.locator("#password-change input[name=username]").input_value()==username
         page.keyboard.press("Escape")
         assert ("真实下发" if live else "云操作模拟") in page.locator("aside .foot").inner_text()

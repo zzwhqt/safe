@@ -274,9 +274,10 @@ public class Ledger {
             jakarta.servlet.http.HttpServletRequest request,jakarta.servlet.http.HttpServletResponse response){
         fields(input,"currentPassword newPassword confirmation");
         String actor=principal.getName();
-        String next=text(input,"newPassword",128);
-        if(!next.equals(input.path("newPassword").asText())||next.codePointCount(0,next.length())<15)
-            throw new Problem(422,"新密码需要 15–128 个字符，首尾不能有空白。");
+        String next=input.path("newPassword").textValue();
+        if(next==null||next.length()>128||next.codePointCount(0,next.length())<8||
+            !next.equals(next.strip())||next.indexOf(0)>=0)
+            throw new Problem(422,"新密码需要 8–128 个字符，首尾不能有空白。");
         if(!next.equals(input.path("confirmation").asText()))throw new Problem(422,"两次输入的新密码不一致。");
         String old=users.loadUserByUsername(actor).getPassword();
         String proof=input.path("currentPassword").asText("");

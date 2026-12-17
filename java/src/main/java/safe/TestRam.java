@@ -19,7 +19,7 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
-        ListPolicies,GetPolicy,GetPolicyVersion,
+        ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
         CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
@@ -491,6 +491,7 @@ class TestRam {
             else if(family.equals(EcsGroups.FAMILY))EcsGroups.sync(this,ledger,row);
             else if(family.equals(SharedKeys.FAMILY))SharedKeys.reconcile(ledger,this,row,strings(row.get("ids")),true);
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
+            else if(family.equals("deleteTeam"))ProjectRemoval.reclaim(ledger,row);
             else if(family.equals("session"))prepare(ledger,row);
             else if(family.equals("oss")){
                 syncOss(ledger,row);

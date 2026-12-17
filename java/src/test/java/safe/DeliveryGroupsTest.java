@@ -21,6 +21,9 @@ class DeliveryGroupsTest {
     class Cloud extends TestRam {
         final Map<String,Set<String>> bindings=new HashMap<>(),people=new HashMap<>();
         final Map<String,String> keys=new HashMap<>();
+        final Set<String> deleted=new HashSet<>();
+        String resourcePolicy;
+        boolean failDelete;
         Cloud(Path path) throws Exception{
             super(DeliveryGroupsTest.this.json,true,path.toString(),18780,false);
             operator="ceshi";operatorArn="acs:ram::123:user/ceshi";
@@ -28,6 +31,7 @@ class DeliveryGroupsTest {
         @Override void verifyOperator(){}
         @Override Map<String,Policy> catalog(boolean refresh){return Map.of();}
         @Override Set<String> names(Op op,String key,String value,String group,String element){
+            if(op==Op.ListGroupsForUser)return new HashSet<>();
             return new HashSet<>((op==Op.ListUsersForGroup?people:bindings).getOrDefault(value,Set.of()));
         }
         @Override JsonNode call(Op op,String... args){
@@ -35,20 +39,46 @@ class DeliveryGroupsTest {
             String name=args.length>1?args[1]:"";
             switch(op){
                 case GetAccountAlias -> result.put("AccountAlias","fixture");
+                case GetGroup -> result.putObject("Group").put("GroupId","fixture-group");
+                case ListPolicyAttachments -> {
+                    result.put("TotalCount",resourcePolicy==null?0:1);
+                    if(resourcePolicy!=null)result.putObject("PolicyAttachments").putArray("PolicyAttachment").addObject()
+                        .put("PrincipalName",args[3]).put("PrincipalType","IMSGroup").put("ResourceGroupId","rg-test")
+                        .put("PolicyType","Custom").put("PolicyName",resourcePolicy);
+                }
+                case DetachPolicy -> {
+                    assertEquals("rg-test",name);
+                    assertEquals(resourcePolicy,args[9]);
+                    resourcePolicy=null;
+                }
                 case CreateLoginProfile,GetLoginProfile -> {}
                 case CreateRole -> assertFalse(args[3].contains("ceshi"));
                 case CreateUser,CreateGroup,CreatePolicy,CreatePolicyVersion -> {}
-                case GetUser -> result.putObject("User").put("UserName",name).put("UserId","uid-"+name);
-                case AttachPolicyToRole,AttachPolicyToUser -> bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
-                case DetachPolicyFromRole,DetachPolicyFromUser -> assertTrue(bindings.get(name).remove("Custom/"+args[5]));
+                case GetUser -> {
+                    if(deleted.contains(name))throw blocked("GetUser · EntityNotExist.User");
+                    result.putObject("User").put("UserName",name).put("UserId","uid-"+name);
+                }
+                case AttachPolicyToGroup,AttachPolicyToRole,AttachPolicyToUser -> bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
+                case DetachPolicyFromGroup,DetachPolicyFromRole,DetachPolicyFromUser -> assertTrue(bindings.get(name).remove("Custom/"+args[5]));
                 case AddUserToGroup -> people.computeIfAbsent(name,x->new HashSet<>()).add(args[3]);
                 case RemoveUserFromGroup -> assertTrue(people.get(name).remove(args[3]));
                 case CreateAccessKey -> {
                     assertNull(keys.put(name,"Active"));
                     result.putObject("AccessKey").put("AccessKeyId","fixture-"+name).put("AccessKeySecret","fixture-sensitive");
                 }
-                case ListAccessKeys -> result.putObject("AccessKeys").putArray("AccessKey").addObject()
-                    .put("AccessKeyId","fixture-"+name).put("Status",keys.get(name));
+                case ListAccessKeys -> {
+                    var entries=result.putObject("AccessKeys").putArray("AccessKey");
+                    if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+name).put("Status",keys.get(name));
+                }
+                case DeleteAccessKey -> assertNotNull(keys.remove(name));
+                case DeleteLoginProfile -> deleted.add("login/"+name);
+                case DeleteGroup,DeleteRole,DeleteUser -> {
+                    if(failDelete)throw blocked("模拟云端回收失败");
+                    assertTrue(bindings.getOrDefault(name,Set.of()).isEmpty());
+                    assertTrue(people.getOrDefault(name,Set.of()).isEmpty());
+                    assertFalse(keys.containsKey(name));
+                    assertTrue(deleted.add(name));
+                }
                 case UpdateAccessKey -> keys.put(name,args[5]);
                 default -> fail(op.name());
             }
@@ -91,7 +121,9 @@ class DeliveryGroupsTest {
             db.update("insert into console_logins(uid,active) values(?,1)",uid);
             db.update("call sync_console(?,?,'[]')",id,uid);
             db.update("insert into java_requests values(?,'program',?)",i+1,"{\"applicant\":\""+login+"\",\"id\":"+(i+1)+",\"status\":\"已批准\"}");
-            db.update("insert into program_secrets values(?,?,null,?,?,?,null,null,'Active')",i+1,login,"api-"+login,"k-"+login,"masked");
+            String api="safe-lab-api-"+(i+1);
+            db.update("insert into program_secrets values(?,?,null,?,?,?,null,null,'Active')",i+1,login,api,"uid-"+api,"masked");
+            db.update("insert into principals(cloud_uid,external_id,kind,member_id) select ?,?,'PERSON_API',id from members where login=?",ram.pin,"uid-"+api,login);
         }
         send("wang","project","""
             {"name":"交付验收","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
@@ -134,6 +166,7 @@ class DeliveryGroupsTest {
             assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"wang",""+id).path("secret").asText());
         }
         int root=roles.getFirst().get("root").asInt();
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam","{\"root\":"+root+",\"base\":"+root+"}"));
         String selectedId=roles.getFirst().get("programId").asText();
         String change="{\"operation\":\"visibility\",\"id\":"+selectedId+",\"viewers\":[\"zhao\"]}";
         assertThrows(Ledger.Problem.class,()->send("zhao","program",change));
@@ -196,5 +229,76 @@ class DeliveryGroupsTest {
         assertEquals(root,l.list(ProjectRoles.FAMILY).getFirst().path("root").asInt());
         assertEquals(0,db.queryForObject("select count(*) from permission_members pm join members m on m.id=pm.member_id where m.login='wang'",Integer.class));
         assertEquals(0,db.queryForObject("select count(*) from java_requests where data like '%fixture-sensitive%'",Integer.class));
+        ordinaryProject(ram,db,doc);
+    }
+    void ordinaryProject(Cloud ram,JdbcTemplate db,String doc){
+        String draft="\"policies\":[],\"document\":"+doc;
+        send("wang","team","{\"op\":\"create\",\"purpose\":\"测试清理\",\"name\":\"独立项目\","+draft+"}");
+        int root=l.list("oss").getFirst().get("id").asInt();
+        send("cto","ossReview","{\"id\":"+root+",\"approve\":true,"+draft+"}");
+        String args="\"root\":"+root+",\"base\":"+root;
+        String remove="{"+args+"}";
+        assertThrows(Ledger.Problem.class,()->send("cto","deleteTeam",remove));
+        assertThrows(Ledger.Problem.class,()->send("zhou","deleteTeam",remove));
+        assertThrows(Ledger.Problem.class,()->ProjectRemoval.delete(l,"wang",l.parse(remove),"wrong","test-ram"));
+        String swap="{"+args+",\"op\":\"members\",\"purpose\":\"替换唯一负责人\",\"ids\":[\"ram-zhou-ming\"],\"owners\":[\"ram-zhou-ming\"]}";
+        assertThrows(Ledger.Problem.class,()->send("wang","team",swap));
+        send("wang","sharedAk","{"+args+",\"purpose\":\"共享读取\",\"prior\":0,"+draft+"}");
+        int shared=l.list(SharedKeys.FAMILY).getFirst().get("id").asInt();
+        send("cto","sharedAkReview","{\"id\":"+shared+",\"approve\":true,"+draft+"}");
+        var users=new HashSet<String>();
+        for(boolean console:List.of(true,false)){
+            send("wang","program","{\"operation\":\"request\",\"console\":"+console+",\"root\":"+root+
+                ",\"reason\":\"项目凭证\",\"requestedPolicies\":[],\"document\":"+doc+"}");
+            String id=l.list("program").getFirst().get("id").asText();
+            send("cto","program","{\"operation\":\"approve\",\"id\":"+id+","+draft+"}");
+            users.add("safe-lab-api-"+id);
+        }
+        send("cto","projectRole","{\"operation\":\"request\",\"root\":"+root+",\"target\":\"ram-zhao-yu\",\"purpose\":\"测试角色\",\"permissions\":[\"view\"]}");
+        String role=l.list(ProjectRoles.FAMILY).getFirst().path("role").asText();
+        send("zhou","team","{"+args+",\"op\":\"join\",\"purpose\":\"申请加入\"}");
+        int pending=l.list("oss").getFirst().get("id").asInt();
+        String group="safe-lab-g-"+root;
+        int rg=DeliveryGroups.next(l);
+        ram.resourcePolicy="safe-lab-rg-"+rg;
+        var resource=json.createObjectNode().put("id",rg).put("target","group-"+root).put("resourceGroup","rg-test")
+            .put("principal",group+"@group.fixture.onaliyun.com").put("uid","fixture-group").put("cloudPolicy",ram.resourcePolicy)
+            .put("status","已批准").put("applicant","wang").put("by",Ledger.CTO);
+        db.update("insert into java_requests values(?,'ecsGroup',?)",rg,resource.toString());
+        String sts="safe-lab-sts-fixture",policy=l.latest(root).get("cloudPolicy").asText();
+        db.update("insert into session_roles values(?,?)",policy,sts);
+        db.update("insert into session_tickets values('fixture-ticket','wang',?,'uid-safe-lab-wang',2147483647,0)",root);
+        ram.bindings.put(sts,new HashSet<>(Set.of("Custom/"+policy)));
+        ram.people.get(group).add("unexpected");
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam",remove));
+        assertTrue(ram.deleted.isEmpty());
+        ram.people.get(group).remove("unexpected");
+        send("wang","deleteTeam",remove);
+        assertTrue(ram.deleted.containsAll(users));
+        assertNull(ram.resourcePolicy);
+        assertTrue(EcsGroups.latest(l,"group-"+root).isEmpty());
+        assertTrue(ram.deleted.contains(sts));
+        assertEquals(1,db.queryForObject("select used from session_tickets where id='fixture-ticket'",Integer.class));
+        assertTrue(l.applications("zhou").stream().anyMatch(x->x.path("id").asInt()==pending&&"项目已删除".equals(x.path("status").asText())));
+        assertTrue(ram.deleted.containsAll(List.of(group,SharedKeys.group(root),role)));
+        assertTrue(ram.deleted.stream().anyMatch(s->s.startsWith("login/")));
+        assertFalse(ram.deleted.contains("safe-lab-wang"));
+        assertFalse(ram.deleted.contains("safe-lab-api-2"));
+        assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
+        assertThrows(Ledger.Problem.class,()->l.latest(root));
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam",remove));
+        assertThrows(Ledger.Problem.class,()->send("cto","ossReview","{\"id\":"+pending+",\"approve\":true}"));
+        assertEquals("WITHDRAWN",db.queryForObject("select decision from approvals where request_id=?",String.class,pending));
+        assertEquals(0,db.queryForObject("select count(*) from program_secrets k join permission_projects p on k.scope_id=p.id where p.root_request=? and (k.ciphertext is not null or k.state<>'Deleted')",Integer.class,root));
+        assertEquals(1,db.queryForObject("select count(*) from java_events where actor='wang' and action='删除权限项目'",Integer.class));
+        assertFalse(SharedKeys.active(l).containsKey(root));
+        send("wang","team","{\"op\":\"create\",\"purpose\":\"部分失败验收\",\"name\":\"回滚测试\","+draft+"}");
+        int other=l.list("oss").getFirst().get("id").asInt();
+        send("cto","ossReview","{\"id\":"+other+",\"approve\":true,"+draft+"}");
+        ram.failDelete=true;
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam","{\"root\":"+other+",\"base\":"+other+"}"));
+        assertTrue(Files.exists(ram.home.resolve("pending.json")));
+        assertEquals(other,l.latest(other).get("id").asInt());
+        assertEquals(1,db.queryForObject("select count(*) from java_events where action='删除权限项目'",Integer.class));
     }
 }

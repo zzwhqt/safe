@@ -320,11 +320,13 @@ def check_delivery_group(page):
     try:
         page.locator('[data-group-detail="98761"]').first.click()
         assert page.locator('[data-team-menu]').count()==5
+        assert not page.locator('[data-delete-team]').count()
         assert not page.locator('#app [data-role-info="98763"]').count()
         page.locator('[data-team-menu="members"]').click()
         assert '不能变更' in page.locator('[data-person-card="ram-lin-xiao"]').inner_text()
         assert not page.locator('[data-remove-person="ram-lin-xiao"]').count()
-        assert page.locator('[data-team-person="ram-zhao-yu"]').count()==1
+        assert not page.locator('[data-team-person="ram-zhao-yu"],[data-remove-person="ram-zhao-yu"]').count()
+        assert '另一位' in page.locator('[data-person-card="ram-zhao-yu"]').inner_text()
         page.locator('[data-action=return-dialog]').click()
         page.locator('[data-team-menu="api"]').click()
         assert 'mock****0001' in page.locator('#dialog').inner_text()
@@ -358,7 +360,33 @@ def check_delivery_group(page):
         page.locator('[data-team-menu="api"]').click()
         assert '暂无你可查看' in page.locator('#dialog').inner_text()
         assert not page.locator('[data-program="show"]').count()
-        print('Delivery group + role locks + credential viewers PASS',flush=True)
+        page.evaluate("""()=>{
+            const g=ossRequests[0];delete g.deliveryProject;delete g.deliveryBatch;delete g.lockedIds;
+            g.name='普通权限项目';g.rules=[];g.requestedDocument={Version:'1',Statement:[]};
+            reviewBridge.teamDetail(g)
+        }""")
+        assert not page.locator('[data-delete-team]').count()
+        page.evaluate("()=>{const g=ossRequests[0];g.owners.push('ram-zhao-yu');reviewBridge.teamDetail(g)}")
+        page.locator('[data-team-menu="members"]').click()
+        page.locator('[data-remove-person="ram-lin-xiao"]').click()
+        assert not page.locator('[data-remove-person="ram-zhao-yu"]').count()
+        page.locator('[data-restore="ram-lin-xiao"]').click()
+        assert page.locator('[data-remove-person="ram-zhao-yu"]').count()==1
+        page.locator('[data-action=return-dialog]').click()
+        page.locator('[data-delete-team]').click()
+        assert page.locator('#delete-team [data-proof]').is_visible()
+        assert '普通权限项目' in page.locator('#delete-team').inner_text()
+        page.route('**/api/workspace/commands',intercept)
+        try:
+            page.locator('#delete-team button').click()
+            assert len(saves)==1
+            page.locator('#delete-team [data-proof]').fill('dummy')
+            page.locator('#delete-team button').click()
+            page.get_by_text('已拦截设置',exact=True).wait_for()
+            assert saves[1]==dict(root=98761,base=98761)
+        finally:
+            page.unroute('**/api/workspace/commands',intercept)
+        print('Delivery group, sole owner, credential viewers and project deletion dialog PASS',flush=True)
     finally:
         page.evaluate("""()=>{
           dialog.close();ossRequests.shift();state.programKeys.shift();state.projectRoles.shift();render();

@@ -63,7 +63,12 @@ final class Teams {
     static void checkEntry(Ledger l,ObjectNode r){
         var old=r.has("previous")?strings(l.find("oss",r.get("previous").asInt()).get("ids")):List.<String>of();
         validate(strings(r.get("ids")),owners(l,r),old,eligible(l));
-        if(r.path("membership").asBoolean())DeliveryGroups.guardRoles(l,r);
+        if(r.path("membership").asBoolean()){
+            var before=owners(l,l.latest(r.get("root").asInt()));
+            if(before.size()==1&&!owners(l,r).contains(before.getFirst()))
+                throw new Problem(422,"唯一项目负责人不能移除或降级，请先增加负责人并等待审批通过");
+            DeliveryGroups.guardRoles(l,r);
+        }
     }
     static void submit(Ledger l,int person,ObjectNode d,ObjectNode r){
         allow(l.live()&&person>=0);

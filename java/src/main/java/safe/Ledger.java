@@ -100,7 +100,12 @@ public class Ledger {
         }
     }
     List<ObjectNode> list(String family){
-        var rows=db.query("select data from java_requests where family=? order by id desc",(rs,i)->parse(rs.getString(1)),family);
+        String sql=live()?"""
+            select j.data from java_requests j left join approvals a on a.request_id=j.id
+            left join permission_projects p on p.id=a.scope_id and p.delivery_id is null
+            where j.family=? and p.archived_at is null order by j.id desc
+            """:"select data from java_requests where family=? order by id desc";
+        var rows=db.query(sql,(rs,i)->parse(rs.getString(1)),family);
         if(family.equals("oss"))rows.sort(Comparator.comparingLong((ObjectNode r)->
             r.path("decisionOrder").asLong(r.path("submitOrder").asLong())).reversed());
         return rows;
@@ -122,10 +127,15 @@ public class Ledger {
     }
     List<ObjectNode> applications(String actor){
         List<ObjectNode> out=new ArrayList<>();
-        db.query("select family,data from java_requests order by id desc",(org.springframework.jdbc.core.RowCallbackHandler)rs->{
+        String sql=live()?"""
+            select j.family,j.data,p.archived_at from java_requests j left join approvals a on a.request_id=j.id
+            left join permission_projects p on p.id=a.scope_id and p.delivery_id is null order by j.id desc
+            """:"select family,data,null from java_requests order by id desc";
+        db.query(sql,(org.springframework.jdbc.core.RowCallbackHandler)rs->{
             String family=rs.getString(1);
             ObjectNode r=parse(rs.getString(2));
             if(!submittedBy(family,r,actor))return;
+            if(rs.getObject(3)!=null)r.put("status","项目已删除");
             r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
                 "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
                 "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
@@ -371,6 +381,7 @@ public class Ledger {
     @Transactional
     ObjectNode programReveal(Principal p,@RequestBody Reveal input){
         allow(live()&&PEOPLE.contains(p.getName()));
+        lockCloud();
         recheck(p.getName(),input.proof());
         return ProgramKeys.reveal(this,p.getName(),input.account());
     }
@@ -444,6 +455,7 @@ public class Ledger {
     @PostMapping("/api/test-sessions")
     Map<String,Object> issue(Principal p,@RequestBody Issue input,@RequestHeader("X-Confirm-Cloud") String confirm){
         allow(test.enabled&&p.getName().equals("cto")&&"test-ram".equals(confirm));
+        lockCloud();
         recheck("cto",input.proof());
         ObjectNode g=find("oss",input.grant());
         current(latest(g.get("root").asInt()).equals(g));
@@ -463,6 +475,7 @@ public class Ledger {
     ObjectNode collect(Principal p,@RequestBody Collect input){
         String actor=p.getName();
         allow(test.enabled&&PEOPLE.contains(actor));
+        lockCloud();
         recheck(actor,input.proof());
         long now=Instant.now().getEpochSecond();
         var rows=db.queryForList("select * from session_tickets where id=? and actor=? and deadline>? and used=0",
@@ -507,6 +520,10 @@ public class Ledger {
         }
         q.clear();
     }
+    // Serialize changes and credential reads with project removal before taking a MySQL snapshot.
+    void lockCloud(){
+        if(live())db.queryForObject("select id from cloud_context where id=1 for update",Integer.class);
+    }
     @Transactional
     @PostMapping("/api/workspace/commands")
     Map<String,Object> change(Principal p,@RequestHeader("Idempotency-Key") UUID key,@RequestBody Command cmd,
@@ -514,6 +531,7 @@ public class Ledger {
         String actor=p.getName(),action=cmd.action();
         ObjectNode data=cmd.data();
         check(action!=null&&data!=null&&data.toString().length()<=32000);
+        lockCloud();
         String fp=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
              .digest((cmd.version()+":"+action+":"+data).getBytes(StandardCharsets.UTF_8)));
         int inserted=db.update(mysql?"insert ignore into java_keys values(?,?,?)":"insert or ignore into java_keys values(?,?,?)",actor,key.toString(),fp);
@@ -531,6 +549,10 @@ public class Ledger {
         }
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("deleteTeam".equals(action)){
+            ProjectRemoval.delete(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
         if("program".equals(action)){
             allow(live()&&(reviewer||person>=0));
             ProgramKeys.command(this,actor,data,cmd.proof(),confirmation);

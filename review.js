@@ -169,7 +169,7 @@ const reviewBridge=(()=>{
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
   const cloud=ramTest&&field&&data.approve!==false;
-  if(cloud){
+  if(cloud&&action!=='deleteTeam'){
    if(!state.connected&&action!=='projectRole'){
     busy=false;
     form.querySelector('.form-result').textContent=state.cloudState;
@@ -196,7 +196,7 @@ const reviewBridge=(()=>{
     const saved=data.name&&memberProjects.find(x=>x.stored&&x.name===data.name);
     if(saved&&unchanged)openProjectDetail(saved.id);
    }else render();
-   notify(action==='program'&&data.operation==='visibility'?'已更新可见成员':action==='withdraw'?'申请已撤回':action==='projectRole'?'项目角色记录已更新，请查看状态':cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
+   notify(action==='deleteTeam'?'已删除项目并收回项目授权':action==='program'&&data.operation==='visibility'?'已更新可见成员':action==='withdraw'?'申请已撤回':action==='projectRole'?'项目角色记录已更新，请查看状态':cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
   }catch(err){
    const area=form.querySelector('.form-result');
    if(area&&form.isConnected)area.textContent=err.message;
@@ -1325,10 +1325,28 @@ const reviewBridge=(()=>{
  const akGrant=root=>state.sharedAk.find(r=>r.root===root&&r.status==='已批准');
  function teamDetail(r){
   const root=ossRequests.find(x=>x.id===r.root)||r;
+  const canDelete=isOwner(r)&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
   const menu=[['shared','共享 RAM 权限'],['sharedAk','共享 AK 权限'],['console','项目账号'],['api','项目 AK'],['members','项目人员编辑']];
   openDialog(escapeHtml(r.name),'<div class="group-overview"><section><h3>项目负责人</h3><p>'+escapeHtml(memberText(owners(r)))+'</p><h3>项目内容</h3><p>'+escapeHtml(root.purpose)+'</p><small>创建于 '+escapeHtml(root.created)+' · '+r.ids.length+' 位成员</small></section>'+
    '<div class="team-menu">'+menu.map(([op,title])=>'<button class="secondary" data-team-menu="'+op+'">'+title+' ›</button>').join('')+'</div>'+
    [...ossRequests,...state.sharedAk].filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':x.teamOp==='sharedAk'?'共享 AK 权限变更':'共享 RAM 权限变更')+'待 CTO 审批</p>').join('')+groupRoles(r)+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
+  if(canDelete){
+   const remove=document.createElement('button');
+   remove.type='button';remove.className='decision-rejected-text section-space';
+   remove.textContent='删除项目';remove.dataset.deleteTeam=r.root;
+   dialog.querySelector('.group-overview').append(remove);
+   remove.onclick=()=>{
+    openDialog('删除项目','<form class="rule" id="delete-team"><h3>'+escapeHtml(r.name)+'</h3>'+
+     '<p>删除后，'+r.ids.length+' 位成员将失去该项目的共享权限。项目账号、AK、角色和资源组授权会被收回，待审批申请将失效。</p>'+
+     '<p class="muted">保留个人账号、其他项目授权、服务器、OSS 文件和审计记录。</p>'+
+     roleProof()+'<p class="form-result" role="alert"></p><button class="decision-rejected-text">确认删除并收回授权</button></form>');
+    const form=dialog.querySelector('#delete-team');
+    form.onsubmit=e=>{
+     e.preventDefault();e.stopPropagation();
+     send('deleteTeam',{root:r.root,base:r.id},form);
+    };
+   };
+  }
   dialog.querySelectorAll('[data-team-menu]').forEach(b=>b.onclick=()=>{
    const op=b.dataset.teamMenu;
    if(op==='api'||op==='console'){
@@ -1358,10 +1376,13 @@ const reviewBridge=(()=>{
   const options=[['member','项目成员'],['owner','项目负责人']];
   function draw(){
    const keys=[...draft.keys()].sort((a,b)=>Number(draft.get(b)==='owner')-Number(draft.get(a)==='owner'));
+   const currentOwners=keys.filter(id=>draft.get(id)==='owner');
    const tiles=keys.map(id=>{
     const role=draft.get(id),prior=original.get(id),removed=role==='none';
+    const sole=role==='owner'&&(currentOwners.length===1||owners(base).length===1&&prior==='owner');
     const status=removed?'待移除':!prior?'新增':prior!==role?'身份变更':'';
-    const edit=base.lockedIds?.includes(id)?'<small>'+(role==='owner'?'项目负责人':'项目成员')+' · 角色绑定中，不能变更</small>':writable?'<select aria-label="'+escapeHtml(peopleName(id))+' 的身份" data-team-person="'+id+'" '+(removed?'disabled':'')+'>'+
+    const edit=base.lockedIds?.includes(id)?'<small>'+(role==='owner'?'项目负责人':'项目成员')+' · 角色绑定中，不能变更</small>':writable&&sole?
+     '<small>项目负责人</small><small>需先有另一位已获批的负责人，才能移除或降级。</small>':writable?'<select aria-label="'+escapeHtml(peopleName(id))+' 的身份" data-team-person="'+id+'" '+(removed?'disabled':'')+'>'+
      options.map(([k,t])=>'<option value="'+k+'" '+((removed?prior:role)===k?'selected':'')+'>'+t+'</option>').join('')+'</select>'+
      '<div class="between">'+(prior?'<button class="secondary" type="button" data-restore="'+id+'" '+(prior===role?'disabled':'')+'>恢复</button>':'')+
      (!removed?'<button class="secondary" type="button" data-remove-person="'+id+'">移除</button>':'')+'</div>':

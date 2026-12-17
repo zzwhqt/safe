@@ -115,9 +115,18 @@ final class Delivery {
         var rows=p.withArray("deliveries");
         if(op.equals("delete-project")||op.equals("complete-project")){
             allow(mine);
-            for(var r:rows)if(op.equals("delete-project"))current(!r.has("everApproved"));
+            for(var r:rows)if(op.equals("delete-project"))current(!r.has("everApproved")&&!r.has("authorization")
+                    &&r.path("gb").asDouble()==0&&r.path("sent").asLong()==0&&r.path("failed").asLong()==0);
                 else current(Set.of("已拒绝","已撤回","已完成").contains(r.get("status").asText()));
-            if(op.equals("delete-project"))p.put("deletedAt",now).put("deletedBy",LOGIN.get(user));
+            if(op.equals("delete-project")){
+                if(l.live())current(l.db.queryForObject("""
+                    select count(*) from projects p join deliveries d on d.project_id=p.id
+                    where p.public_id=? and (exists(select 1 from approvals a where a.delivery_id=d.id and a.decision='APPROVED')
+                      or exists(select 1 from permission_projects s join usage_events u on u.scope_id=s.id
+                                where s.delivery_id=d.id and u.byte_count>0))
+                    """,Integer.class,pid)==0);
+                p.put("deletedAt",now).put("deletedBy",LOGIN.get(user));
+            }
             else{
                 l.recheck(user,proof);
                 p.set("completion",event(l.mapper.createObjectNode().put("title",spec.get("name").asText()),"确认项目完成",

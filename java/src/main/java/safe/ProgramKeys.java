@@ -70,9 +70,13 @@ final class ProgramKeys {
             row.set("viewers",l.mapper.valueToTree(ids));
         }else if(action.equals("request")){
             allow(PEOPLE.contains(actor));
-            String purpose=text(d,"reason",500);
             var base=d.has("targetKey")?active(l,d.path("targetKey").asInt(),actor):null;
             int root=base==null?d.path("root").asInt():base.path("root").asInt();
+            if(root==0){
+                require(base==null,"个人 AK 权限由所属组管理");
+                PersonalIdentity.available(l,actor);
+            }
+            String purpose=root==0?"个人 AK":text(d,"reason",500);
             boolean console=(base==null?d:base).path("console").asBoolean();
             check(!console||root>0);
             check(root>=0);
@@ -92,7 +96,8 @@ final class ProgramKeys {
             }
             l.test.validateSelection(requested,base==null?List.of():strings(row.get("before")));
             row.put("fullSelection",true);
-            PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
+            if(root==0)PersonalIdentity.baseline(d,row,false);
+            else PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
             if(base!=null)DeliveryGroups.checkExpiry(base,row);
             row.set("requestedPolicies",d.get("requestedPolicies"));
             if(root>0)row.put("project",l.latest(root).path("name").asText());
@@ -113,7 +118,11 @@ final class ProgramKeys {
                         current(row.path("status").asText().equals("待审批"));
                         if(root>0)owned(l,root,row.get("applicant").asText());
                         var policies=strings(d.path("policies"));
-                        PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
+                        if(root==0){
+                            require(!row.has("targetKey"),"个人 AK 权限由所属组管理");
+                            PersonalIdentity.available(l,row.get("applicant").asText());
+                            PersonalIdentity.baseline(d,row,true);
+                        }else PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
                         if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
                         l.test.validateSelection(policies,row.has("targetKey")?strings(row.get("before")):List.of());
                         row.set("policies",d.get("policies"));
@@ -174,8 +183,8 @@ final class ProgramKeys {
                 require(alias.matches("[a-zA-Z0-9-]+"),"账号别名不可用");
                 String password=Base64.getUrlEncoder().withoutPadding().encodeToString(ConsoleLogin.random(18)).replace('_','c').replace('-','Z')+"a7!R";
                 String login=name+"@"+alias+".onaliyun.com";
-                ram.write(CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false");
-                ram.call(GetLoginProfile,"UserName",name);
+                ram.write(CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false","MFABindRequired","true");
+                require(ram.call(GetLoginProfile,"UserName",name).at("/LoginProfile/MFABindRequired").asBoolean(),"MFA 强制绑定未生效");
                 byte[] iv=ConsoleLogin.random(12);
                 var pair=l.mapper.createObjectNode().put("login",login).put("password",password);
                 byte[] cipher=ConsoleLogin.crypt(ram.home,Cipher.ENCRYPT_MODE,"api:"+uid,iv,pair.toString().getBytes(StandardCharsets.UTF_8));

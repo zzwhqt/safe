@@ -407,7 +407,14 @@ def check_delivery_group(page):
     }""")
     try:
         page.locator('[data-group-detail="98761"]').first.click()
-        assert page.locator('[data-team-menu]').count()==5
+        assert page.locator('[data-team-menu]').count()==7
+        page.locator('[data-team-menu="service"]').click()
+        assert page.locator('[data-new-service]').count()==1
+        page.locator('[data-action=return-dialog]').click()
+        page.locator('[data-team-menu="sts"]').click()
+        assert '默认不签发' in page.locator('#dialog').inner_text()
+        assert not page.locator('#dialog [data-sts]').count()
+        page.locator('[data-action=return-dialog]').click()
         assert not page.locator('[data-delete-team]').count()
         assert not page.locator('#app [data-role-info="98763"]').count()
         page.locator('[data-team-menu="members"]').click()
@@ -523,6 +530,14 @@ def check_group_cards(page):
         form.locator('[data-recheck]').click()
         tile.locator('.audit-tone.missing').wait_for()
         assert tile.count()==1 and json.loads(draft.input_value())==approved
+        tile.locator('[data-note]').fill('交付视频下载')
+        tile.locator('[data-expire]').fill('2030-01-02T09:30')
+        assert all(s['Condition']['DateLessThan']['acs:CurrentTime']=='2030-01-02T01:30:00.000Z'
+                   for s in json.loads(draft.input_value())['Statement'])
+        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['交付视频下载']*2
+        tile.locator('[data-expire]').fill('')
+        assert json.loads(draft.input_value())==approved
+        print('Shared card use and Beijing expiry PASS')
         page.keyboard.press("Escape")
     finally:
         page.unroute(url,reconcile)
@@ -648,8 +663,8 @@ def check_ecs(page):
     page.route(path,resources)
     page.route(group,lambda r:r.fulfill(json={'versions':[{'id':1,'resourceGroup':'rg-test','permissions':['ecs:StartInstance']}],'policies':[]}))
     try:
-        page.get_by_role('button',name='个人 AK 申请',exact=True).click()
-        form=page.locator('#personal-ak-form')
+        page.evaluate("()=>reviewBridge.teamForm('create')")
+        form=page.locator('#team-form')
         area=form.locator('[data-document]')
         picker=page.locator('[data-ecs-builder]')
         def choose(kind,mode,targets):
@@ -710,8 +725,8 @@ def check_ecs(page):
 
 def check_manual_rules(page,lib):
     doc=next(x['document'] for x in lib['entries'] if x['key']=='ASRSFullAccess')
-    page.get_by_role('button',name='个人 AK 申请',exact=True).click()
-    form=page.locator('#personal-ak-form')
+    page.evaluate("()=>reviewBridge.teamForm('create')")
+    form=page.locator('#team-form')
     form.locator('.policy-json summary').click()
     area=form.locator('[data-document]')
     area.fill(json.dumps(doc))
@@ -776,20 +791,10 @@ with sync_playwright() as playwright:
                     check_preset_card(page)
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()
                     page.locator("#dialog-title").wait_for()
-                    assert not page.locator("#personal-ak-form select[name=root]").count()
-                    if page.locator("#personal-ak-form").count():
-                        ak=page.locator("#personal-ak-form")
-                        ak.locator(".catalog-rows").wait_for()
-                        for name in ("AliyunOSSReadOnlyAccess","AliyunECSReadOnlyAccess"):
-                            ak.locator("input[type=search]").fill(name)
-                            ak.locator(f'[data-pick="{name}"]').click()
-                            ak.locator(f'.grant-tile.added[data-key="{name}"]').wait_for()
-                        assert ak.locator("[name=policy]").count()==2
-                        ak.locator(".primary:enabled").wait_for()
-                        doc=ak.locator("[data-document]").input_value().lower()
-                        assert "oss:" in doc and "ecs:" in doc
+                    assert not page.locator("#dialog [data-document],#dialog [name=reason]").count()
                     page.keyboard.press("Escape")
-                    if page.locator('[data-personal-edit]').count():
+                    assert not page.locator('[data-personal-edit]').count()
+                    if page.locator('[data-access-card]').count():
                         page.locator('[data-access-card]').first.click()
                         audit=page.locator('#dialog .ram-audit')
                         audit.locator('.audit-head').wait_for(timeout=30000)
@@ -798,29 +803,9 @@ with sync_playwright() as playwright:
                         audit.locator('[data-recheck]').click()
                         audit.locator('.audit-head').wait_for(timeout=30000)
                         page.keyboard.press("Escape")
-                        page.locator('[data-personal-edit]').first.click()
-                        picker=page.locator('#ram-change [data-add]')
-                    elif not any(g['status']=='待 CTO 审批' for g in result.value.json()['grants']):
-                        page.locator('[data-action="grant"]').click()
-                        page.locator("#ram-create [data-document]").wait_for(state="attached")
-                        assert not page.locator("#ram-create [data-document]").is_visible()
-                        picker=page.locator('#ram-create [data-list]')
                     else:
-                        picker=None
-                    if picker is not None:
-                        picker.locator('input[type=search]').wait_for()
-                        policy='AliyunRAMFullAccess'
-                        picker.locator('input[type=search]').fill(policy)
-                        if picker.locator(f'[data-pick="{policy}"]').count():
-                            picker.locator(f'[data-pick="{policy}"]').click()
-                            tile=picker.locator(f'.grant-tile.added[data-key="{policy}"]')
-                            tile.wait_for()
-                            assert not picker.locator(f'[data-pick="{policy}"]').count()
-                            picker.locator('[data-only]').click()
-                            tile.locator('[data-toggle]').click()
-                            assert not tile.count()
-                            picker.locator('[data-only]').click()
-                            assert picker.locator(f'[data-pick="{policy}"]').count()==1
+                        page.locator('[data-action="grant"]').click()
+                        assert not page.locator("#ram-create [data-document]").count()
                         page.keyboard.press("Escape")
         elif username == "cto":
             if live:
@@ -832,7 +817,7 @@ with sync_playwright() as playwright:
             assert page.locator('#app h2').all_text_contents()==['待审批','审批记录']
             ledger=result.value.json()
             expected={"待审批":set(),"审批记录":set()}
-            for family,key in [('grants','grants'),('personal','personal'),('oss','oss'),('sharedAk','sharedAk'),('program','programKeys'),('projectRole','projectRoles'),('ecsGroup','ecsGroups')]:
+            for family,key in [('workload','workloads'),('grants','grants'),('personal','personal'),('oss','oss'),('sharedAk','sharedAk'),('program','programKeys'),('projectRole','projectRoles'),('ecsGroup','ecsGroups')]:
                 for row in ledger.get(key,[]):
                     lane='待审批' if row['status'] in ['待审批','待 CTO 审批'] else '审批记录'
                     expected[lane].add(f"{family}-{row['id']}")

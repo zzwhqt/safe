@@ -68,6 +68,7 @@ final class EcsGroups {
         allow(l.live()&&PEOPLE.contains(actor));
         fields(d,"target resourceGroup permissions reason prior");
         String target=text(d,"target",64),rg=text(d,"resourceGroup",64);
+        projectOnly(l,target);
         check(rg.matches("rg-[a-zA-Z0-9]+"));
         var who=subject(l,actor,target);
         var old=latest(l,target).get(rg);
@@ -85,8 +86,14 @@ final class EcsGroups {
             .put("content",target+" / "+rg);
         r.set("requestedDocument",policy(l,actions,target));r.set("permissions",d.get("permissions"));
     }
+    static void projectOnly(Ledger l,String target){
+        require(!TestRam.IDS.contains(target),"个人 RAM 请通过组申请资源组授权");
+        if(target.matches("program-[1-9][0-9]{0,8}"))
+            require(l.find("program",Integer.parseInt(target.substring(8))).path("root").asInt()>0,"个人 AK 请通过组申请资源组授权");
+    }
     static void approve(Ledger l,ObjectNode r,ObjectNode d){
         allow(l.live());
+        projectOnly(l,r.path("target").asText());
         String target=r.get("target").asText(),rg=r.get("resourceGroup").asText();
         var old=latest(l,target).get(rg);
         current(r.path("prior").asInt()==(old==null?0:old.path("id").asInt()));

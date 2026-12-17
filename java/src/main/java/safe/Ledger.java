@@ -122,7 +122,7 @@ public class Ledger {
         return switch(family){
             case "grants","personal" -> r.path("person").asInt(-1)==person;
             case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
-            case "program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
+            case Workloads.FAMILY,"program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
             default -> false;
         };
     }
@@ -140,7 +140,7 @@ public class Ledger {
             r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
                 "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
                 "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
-                "rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
+                "revoke","region","instances","requestedNotes","approvedNotes","rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
             out.add(r.put("family",family));
         });
         return out;
@@ -216,6 +216,8 @@ public class Ledger {
             }
             result.put("oss",timeline.stream().filter(r->cto||visible.contains(r.path("root").asInt())||
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
+            if(live())result.put("workloads",list(Workloads.FAMILY).stream()
+                .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
             if(live())result.put("sharedAk",list(SharedKeys.FAMILY).stream()
                 .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
             if(live())new RamArchive(this).workspace(result,id,visible);
@@ -604,6 +606,7 @@ public class Ledger {
         }
         int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
+            case "workload","workloadReview"->Workloads.FAMILY;
             case "imported","importedReview"->RamArchive.FAMILY;
             case "ecsGroup","ecsGroupReview"->EcsGroups.FAMILY;
             case "sharedAk","sharedAkReview"->SharedKeys.FAMILY;
@@ -613,6 +616,8 @@ public class Ledger {
             case "project"->"project";
             default->throw new Problem(400,"不支持的请求");
         };
+        if(live()&&family.equals("personal")&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
+            throw new Problem(422,"个人 RAM 权限由所属组管理");
         ObjectNode row;
         if(action.endsWith("Review")){
             allow(reviewer);
@@ -628,12 +633,13 @@ public class Ledger {
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
             switch(family){
                 case RamArchive.FAMILY->new RamArchive(this).request(actor,data,row);
+                case Workloads.FAMILY->Workloads.request(this,actor,data,row);
                 case EcsGroups.FAMILY->EcsGroups.request(this,actor,data,row);
                 case SharedKeys.FAMILY->SharedKeys.request(this,person,data,row);
                 case "oss"->{
                     if(action.equals("team"))Teams.submit(this,person,data,row);
                     else{
-                        if(live())allow(data.path("personal").asBoolean());
+                        allow(!live());
                         submitOss(actor,data,row,action.equals("roster"));
                     }
                     if(live()&&!row.path("personal").asBoolean())Teams.checkEntry(this,row);
@@ -642,7 +648,9 @@ public class Ledger {
                 case "grants"->{
                     allow(person>=0);fields(data,"operation content requestedPolicies document guards");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
-                    if(test.enabled&&"create".equals(data.path("operation").asText()))
+                    if(live()&&"change".equals(data.path("operation").asText()))throw new Problem(422,"请申请组授权");
+                    if(live()&&"create".equals(data.path("operation").asText()))PersonalIdentity.baseline(data,row,false);
+                    else if(test.enabled&&"create".equals(data.path("operation").asText()))
                         PolicyDraft.save(data,row,false,false);
                     if(data.has("requestedPolicies")){
                         check("create".equals(data.path("operation").asText()));
@@ -786,7 +794,7 @@ public class Ledger {
     }
     void decide(String family,ObjectNode r,ObjectNode d){
         fields(d,family.equals(RamArchive.FAMILY)?"id approve note document guards policies remove":
-            family.equals(EcsGroups.FAMILY)?"id approve note permissions":"id approve note rules policies account direction newName document guards");
+            family.equals(EcsGroups.FAMILY)?"id approve note permissions":"id approve note notes rules policies account direction newName document guards");
         check(d.path("approve").isBoolean());
         boolean approve=d.get("approve").asBoolean();
         String note=d.path("note").asText("").strip();
@@ -795,10 +803,12 @@ public class Ledger {
                 .put("note",note).put("decisionOrder",version()+1);
         switch(family){
             case RamArchive.FAMILY->{allow(live());if(approve)new RamArchive(this).draft(d,r,true);}
+            case Workloads.FAMILY->{fields(d,"id approve note");if(approve)Workloads.approve(this,r);}
             case EcsGroups.FAMILY->{if(approve)EcsGroups.approve(this,r,d);}
             case SharedKeys.FAMILY->{if(approve)SharedKeys.approve(this,r,d);}
             case "oss"->{
                 if(!approve)return;
+                if(live())allow(!r.path("personal").asBoolean());
                 if(r.has("previous")){
                     var last=latest(r.get("root").asInt());
                     if(live()&&!r.path("personal").asBoolean())Teams.align(this,r,last);
@@ -810,7 +820,7 @@ public class Ledger {
                     check(!d.has("rules"));
                     r.set("final",r.get("rules"));
                 }else if(r.has("teamOp")){
-                    PolicyDraft.save(d,r,true,true);
+                    PolicyDraft.shared(d,r,true);
                     test.validateConsole(strings(d.path("policies")));
                     r.set("approvedDocument",d.get("document"));r.set("policies",d.get("policies"));r.putArray("final");
                 }else r.set("final",rules(d.path("rules"),r.has("previous")));
@@ -830,7 +840,9 @@ public class Ledger {
                 decision.putArray("policies");
                 if(approve){
                     String operation=r.get("operation").asText();
-                    if(test.enabled&&operation.equals("create"))PolicyDraft.save(d,r,true,false);
+                    if(live()&&operation.equals("change"))throw new Problem(422,"请申请组授权");
+                    if(live()&&operation.equals("create"))PersonalIdentity.baseline(d,r,true);
+                    else if(test.enabled&&operation.equals("create"))PolicyDraft.save(d,r,true,false);
                     String account=text(d,operation.equals("create")?"newName":"account",64);
                     if(operation.equals("create"))check(account.matches("[A-Za-z0-9_.@-]+"));
                     else allow(RAM.getOrDefault(account,-1)==r.get("person").asInt());

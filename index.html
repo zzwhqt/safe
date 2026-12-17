@@ -257,6 +257,8 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .team-menu button.secondary{padding:18px;text-align:left;font-size:16px;border-radius:16px}
 .grant-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 20px}
 .grant-grid .grant-tile{min-width:0}
+.grant-tile label{font-size:12px;display:grid;gap:5px;margin-top:4px}
+.grant-tile label input{min-width:0;width:100%;font-size:13px;background:white;padding:8px;border-radius:10px}
 .role-info .facts>div:nth-last-child(-n+2){grid-column:1/-1}
 .role-info .facts>div:nth-child(3) dd,.role-info .facts>div:nth-child(4) dd{user-select:all;font-variant-numeric:tabular-nums}
 .delivery-oss-notice{padding:12px 14px;background:var(--warn-bg);color:var(--warn);border-radius:12px;overflow-wrap:anywhere}
@@ -834,7 +836,7 @@ function developerHome(){
 }
 function permissionItem(r,family=r.family){
  const type={
-  imported:'归档 RAM 权限变更',
+  workload:r.revoke?'撤销项目服务角色':'创建项目服务角色',imported:'归档 RAM 权限变更',
   grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
   program:r.batch?(r.targetKey?'交付 AK 延期':'交付 AK 自动下发'):(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
   ecsGroup:'动态资源组授权',projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
@@ -850,12 +852,12 @@ function permissionTime(value){
 }
 function permissionReview(){
  const pending=[],history=[];
- const sources={imported:state.importedChanges,ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
+ const sources={workload:state.workloads,imported:state.importedChanges,ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
  for(const [family,rows] of Object.entries(sources))for(const [index,r] of (rows||[]).entries()){
   const item=permissionItem(r,family);
   const actor=r.actor||r.owner||people[r.person]?.name||state.teamDirectory?.find(m=>m.login===r.applicant)?.name||r.applicant;
   const at=item.pending?item.at:permissionTime(r.withdrawnAt||r.at||r.reviewedAt||r.history?.at(-1)?.at)||item.at;
-  const attr={ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
+  const attr={workload:'data-work-review="'+r.id+'"',ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
    personal:'data-personal-record="'+r.id+'"',oss:'data-oss-id="'+r.id+'"',sharedAk:'data-oss-id="'+r.id+'"',
    program:'data-program-review="'+r.id+'"',projectRole:'data-role-info="'+r.id+'"',imported:'data-import-review="'+r.id+'"'}[family];
   const tone=item.pending?'warn':r.status==='已撤回'?'withdrawn':['已批准','已生效'].includes(r.status)?'good':'';
@@ -1781,7 +1783,7 @@ function rightsCard(icon,color,title,detail,attr,action,label,extra=''){
 function rightsBoard(){
  const cto=state.role==='cto',change=cto?'编辑权限':'申请变更';
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
- const users=currentCards().map(c=>{const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
+ const users=currentCards().map(c=>{if(ramTest){const attr='data-access-card="'+c.id+'"';return rightsCard('RAM','blue','个人 RAM',c.account,attr,attr,'查看详情')}const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
  if(ramTest)users.push(...reviewBridge.archivedCards());
  const shared=currentProjects().map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"','查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));

@@ -86,7 +86,7 @@ final class DeliveryGroups {
                 .put("sourceRequest",r.get("id").asInt()).put("created",time()).put("purpose","项目人员同步 · 申请 #"+r.get("id").asInt());
             for(String k:List.of("personal","membership","teamOp","ids","owners","creator","owner","status","at","by","decisionOrder","deliveryProject"))
                 copy.set(k,r.get(k));
-            for(String k:List.of("root","name","deliveryBatch","final","approvedDocument","approvedGuards","policies"))
+            for(String k:List.of("root","name","deliveryBatch","final","approvedDocument","approvedNotes","approvedGuards","policies"))
                 if(base.has(k))copy.set(k,base.get(k));
             copy.set("rules",base.get("final"));copy.set("priorOwners",base.get("owners"));
             ram.syncOss(l,copy);

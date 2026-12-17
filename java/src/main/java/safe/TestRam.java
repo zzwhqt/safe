@@ -20,6 +20,7 @@ import static safe.Ledger.*;
 class TestRam {
     enum Op {
         ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
+        DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
         CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
@@ -74,7 +75,7 @@ class TestRam {
         var p=new TreeMap<String,String>();
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
         boolean cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
-        boolean ecs=op.name().startsWith("Describe")&&!cms&&!vpc;
+        boolean ecs=op.name().startsWith("Describe")&&!cms&&!vpc||op==Op.AttachInstanceRamRole||op==Op.DetachInstanceRamRole;
         boolean rm=Set.of(Op.ListResourceGroups,Op.ListPolicyAttachments,Op.AttachPolicy,Op.DetachPolicy).contains(op);
         p.putAll(Map.of("Version",rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
             "AccessKeyId",key,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
@@ -188,6 +189,7 @@ class TestRam {
         validateConsole(keys.stream().filter(k->!before.contains(k)).toList());
     }
     void validateConsole(Collection<String> keys){
+        if(keys.isEmpty())return;
         var options=catalog(false);
         for(String key:keys)require(options.containsKey(key)&&!options.get(key).managed(),"策略已失效或属于项目专用授权，请刷新目录");
     }
@@ -376,8 +378,18 @@ class TestRam {
             name=checkUser(ledger,id);
             before.addAll(strings(t.get("policies")));
             if(action.equals("close")){
-                require(t.get("created").asBoolean()&&direct(name).isEmpty()&&
+                var attached=direct(name);
+                boolean basic=attached.size()==1&&attached.equals(before)&&ledger.list("grants").stream().anyMatch(g->
+                    g.path("basic").asBoolean()&&name.equals(g.path("cloudTarget").asText())&&
+                    attached.contains("Custom/safe-lab-json-"+g.path("id").asInt()));
+                require(t.get("created").asBoolean()&&(attached.isEmpty()||basic)&&
                     names(Op.ListGroupsForUser,"UserName",name,"Groups","Group").isEmpty(),"只能注销本系统创建且无策略、无组的测试用户");
+                if(basic){
+                    var keys=call(Op.ListAccessKeys,"UserName",name);
+                    require(keys.at("/AccessKeys/AccessKey").isArray()&&keys.at("/AccessKeys/AccessKey").isEmpty(),"请先处理账号下的 AK");
+                    write(Op.DeleteLoginProfile,"UserName",name);
+                    write(Op.DetachPolicyFromUser,"UserName",name,"PolicyType","Custom","PolicyName",attached.iterator().next().substring(7));
+                }
                 write(Op.DeleteUser,"UserName",name);
                 try{
                     call(Op.GetUser,"UserName",name);
@@ -408,10 +420,26 @@ class TestRam {
     String sessionPolicy(ObjectNode grant){
         String policy=grant.path("cloudPolicy").asText();
         require(policy.matches("safe-lab-p-[0-9]+"),"没有已下发的 OSS 策略");
-        String doc=document(grant.path("final")).toString();
+        String doc=grant.has("approvedDocument")?sessionScope(grant).toString():document(grant.path("final")).toString();
         require(doc.getBytes(UTF_8).length<2048,"会话策略过长，请缩小范围");
         require(doc.contains("\"Effect\":\"Allow\""),"策略没有允许的操作");
         return doc;
+    }
+    static ObjectNode sessionScope(ObjectNode grant){
+        var scope=((ObjectNode)grant.get("approvedDocument")).deepCopy();
+        var statements=scope.putArray("Statement");
+        for(var s:grant.at("/approvedDocument/Statement")){
+            if("Deny".equals(s.path("Effect").asText())){statements.add(s);continue;}
+            if(matchesAll(s.path("Action"),"oss:[A-Za-z*]+")&&
+               matchesAll(s.path("Resource"),"acs:oss:[^:]*:[^:]*:[a-z0-9][a-z0-9-]{1,61}[a-z0-9](/.*)?"))statements.add(s);
+        }
+        return scope;
+    }
+    static boolean matchesAll(JsonNode n,String pattern){
+        if(n.isTextual())return n.asText().matches(pattern);
+        if(!n.isArray()||n.isEmpty())return false;
+        for(var v:n)if(!v.isTextual()||!v.asText().matches(pattern))return false;
+        return true;
     }
     void checkBinding(Ledger ledger,ObjectNode grant,String id){
         sessionPolicy(grant);
@@ -491,6 +519,7 @@ class TestRam {
             else if(family.equals(RamArchive.FAMILY))new RamArchive(ledger).apply(row);
             else if(family.equals(EcsGroups.FAMILY))EcsGroups.sync(this,ledger,row);
             else if(family.equals(SharedKeys.FAMILY))SharedKeys.reconcile(ledger,this,row,strings(row.get("ids")),true);
+            else if(family.equals(Workloads.FAMILY))Workloads.sync(this,ledger,row);
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("deleteTeam"))ProjectRemoval.reclaim(ledger,row);
             else if(family.equals("session"))prepare(ledger,row);

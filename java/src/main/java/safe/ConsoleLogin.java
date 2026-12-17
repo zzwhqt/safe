@@ -55,8 +55,8 @@ final class ConsoleLogin {
         String password=Base64.getUrlEncoder().withoutPadding().encodeToString(random(18)).replace('_','c').replace('-','Z')+"a7!R";
         byte[] nonce=random(12),sealed=crypt(ram.home,Cipher.ENCRYPT_MODE,uid,nonce,password.getBytes(UTF_8));
         db.update("replace into console_logins values(?,?,?,?,0)",uid,name+"@"+alias+".onaliyun.com",nonce,sealed);
-        ram.call(Op.CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false");
-        ram.call(Op.GetLoginProfile,"UserName",name);
+        ram.call(Op.CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false","MFABindRequired","true");
+        require(ram.call(Op.GetLoginProfile,"UserName",name).at("/LoginProfile/MFABindRequired").asBoolean(),"MFA 强制绑定未生效");
         db.update("update console_logins set active=1 where uid=?",uid);
         return "控制台登录已开通";
     }

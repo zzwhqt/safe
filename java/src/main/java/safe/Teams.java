@@ -22,7 +22,7 @@ final class Teams {
         }
         if(members){
             request.set("rules",last.get("final"));
-            for(String key:List.of("approvedDocument","approvedGuards","policies")){
+            for(String key:List.of("approvedDocument","approvedGuards","approvedNotes","policies")){
                 if(last.has(key))request.set(key,last.get(key));else request.remove(key);
             }
             if(!request.has("owners"))request.set("owners",l.mapper.valueToTree(owners(l,last)));
@@ -114,9 +114,10 @@ final class Teams {
         if(op.equals("join")||op.equals("members")){
             r.put("membership",true).set("rules",base.get("final"));
             if(base.has("approvedDocument"))r.set("approvedDocument",base.get("approvedDocument"));
+            if(base.has("approvedNotes"))r.set("approvedNotes",base.get("approvedNotes"));
             if(base.has("approvedGuards"))r.set("approvedGuards",base.get("approvedGuards"));
         }else{
-            PolicyDraft.save(d,r,false,true);
+            PolicyDraft.shared(d,r,false);
             l.test.validateConsole(strings(d.path("policies")));
             r.set("requestedDocument",d.get("document"));r.set("requestedPolicies",d.get("policies"));
         }

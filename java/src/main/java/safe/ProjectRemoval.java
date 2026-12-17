@@ -18,6 +18,8 @@ final class ProjectRemoval {
         current(team.get("id").equals(data.path("base")));
         allow(!team.path("personal").asBoolean()&&!team.has("deliveryProject")&&!team.has("deliveryBatch"));
         long scope=ProgramKeys.owned(l,root,actor);
+        for(var role:l.list(Workloads.FAMILY))if(role.path("root").asInt()==root)
+            require(!Workloads.active(role),"请先撤销项目服务角色，避免留下实例绑定");
         require(l.db.queryForObject("""
             select count(*) from java_events where action='archiveRam' and target like 'company/%'
             and snapshot->>'$.root'=?

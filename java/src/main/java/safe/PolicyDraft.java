@@ -6,6 +6,16 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static safe.Ledger.*;
 
 final class PolicyDraft {
+    static void shared(ObjectNode input,ObjectNode row,boolean approved){
+        save(input,row,approved,true);
+        var notes=input.path("notes");
+        var statements=input.at("/document/Statement");
+        if(!notes.isArray()||notes.size()!=statements.size())
+            throw new Problem(422,"请为每张共享权限卡片填写用途");
+        for(var note:notes)if(!note.isTextual()||note.asText().isBlank()||note.asText().length()>300)
+            throw new Problem(422,"每张共享权限卡片需要 1 到 300 字的用途");
+        row.set(approved?"approvedNotes":"requestedNotes",notes.deepCopy());
+    }
     static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty){
         var doc=input.path("document");
         validate(doc,empty);

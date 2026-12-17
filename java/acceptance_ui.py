@@ -20,7 +20,8 @@ def check_ram_archive(page):
         dict(masked='ABCD••••1234',status='Active'),dict(masked='ABCD••••5678',status='Inactive')])
     policy={'key':'Custom/read','status':'binding','version':'v1','document':{'Version':'1','Statement':[
         {'Effect':'Allow','Resource':'*','Action':'oss:GetObject'}]}}
-    info=dict(account=user,stamp='fixture',warnings=[],sources=[dict(group='',policies=[policy])])
+    info=dict(account=user,stamp='fixture',warnings=[],sources=[dict(group='',policies=[policy]),
+              dict(group='mock-team',label='mock-team',membership='normal',policies=[policy])])
     requests=[]
     def intercept(route):
         requests.append(route.request.post_data_json)
@@ -50,8 +51,13 @@ def check_ram_archive(page):
         for width in [390,1440]:
             page.set_viewport_size({'width':width,'height':900})
             assert page.evaluate("()=>{const b=document.querySelector('[data-inventory]');return b.scrollWidth<=b.clientWidth+1}")
-        page.locator('[data-preview-index]').click()
+        page.locator('.archive-preview').click()
         page.locator('[data-direct] .grant-tile').first.wait_for()
+        assert page.locator('[data-account-preview] .account-keys strong').count()==2
+        assert page.locator('[data-account-preview] .inherited-grants .grant-tile').count()==1
+        page.locator('[data-direct] [data-rule-view]').click()
+        page.locator('.rule-breakdown').wait_for()
+        page.locator('[data-action=return-dialog]').click()
         assert not page.locator('[data-detach]').count()
         page.keyboard.press('Escape')
         page.locator('[data-bind-index]').click()

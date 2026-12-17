@@ -83,9 +83,29 @@ final class RamArchive {
         return owners;
     }
     void checkUser(String name,String uid){
-        require(!name.isBlank()&&!name.equalsIgnoreCase(operator())&&!uid.isBlank(),"连接账号不可归档或变更");
+        require(!name.equalsIgnoreCase(operator()),"连接账号不可归档或变更");
+        verifyIdentity(name,uid);
+    }
+    private void verifyIdentity(String name,String uid){
+        check(!name.isBlank()&&!uid.isBlank());
         var current=read(GetUser,"UserName",name).path("User");
         require(name.equals(current.path("UserName").asText())&&uid.equals(current.path("UserId").asText()),"RAM 身份已变化，请刷新核对");
+    }
+    void previewKeys(ObjectNode item){
+        try{keys(item);}
+        catch(Problem e){
+            item.remove(List.of("keys","keySet"));
+            item.put("warning","AK 未完整读取");
+        }
+    }
+    ObjectNode preview(String actor,String uid,String name){
+        allow(l.live()&&actor.equals("cto"));
+        identify();
+        verifyIdentity(name,uid);
+        var item=l.mapper.createObjectNode().put("uid",uid).put("name",name);
+        if(company!=null)item.put("company",true);
+        previewKeys(item);
+        return readPermissions(item);
     }
     ObjectNode inventory(String actor){
         allow(l.live()&&actor.equals("cto"));
@@ -114,7 +134,7 @@ final class RamArchive {
                     item.put("owner",old.get("owner").asText()).put("imported",true).put("root",old.path("root").asInt());
                     if(!name.equals(old.get("name").asText()))item.put("warning","账号已更名，请核对");
                 }
-                try{keys(item);}catch(Problem e){item.remove("keys");item.put("warning","AK 未完整读取");}
+                previewKeys(item);
             }
             if(!response.path("IsTruncated").asBoolean())break;
             marker=response.path("Marker").asText();require(!marker.isBlank(),"用户清单缺少下一页标记");
@@ -190,7 +210,9 @@ final class RamArchive {
             for(var p:src.path("policies"))((ObjectNode)p).put("status",p.has("document")?"cloud":"unknown");
         }
         result.set("account",item);
-        return result.put("stamp",stamp(item,result.at("/sources/0/policies")));
+        // A read-only inventory preview has no binding revision and cannot supply a change stamp.
+        if(item.has("revision"))result.put("stamp",stamp(item,result.at("/sources/0/policies")));
+        return result;
     }
     static String stamp(ObjectNode item,JsonNode policies){
         var versions=new TreeMap<String,String>();

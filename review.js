@@ -850,7 +850,7 @@ const reviewBridge=(()=>{
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
    (deny||limited||guard?'<small class="rule-flags">'+(deny?'<b>含拒绝规则</b>':'')+(limited?'有条件限制':'')+esc(guard)+'</small>':'')+
    '<button type="button" class="rule-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则">查看 '+rows.length+' 条规则</button>'+
-   '<template>'+(c.aliases?'<p>以下预设的规则相同，无法仅凭 JSON 确定名称。</p><p>'+esc(summary)+'</p>':'')+(c.resourceGroup?'<p>授权范围仅限资源组 '+esc(c.resourceGroup)+' 内的匹配资源。</p>':'')+ruleBreakdown(rows)+policySummary(rows,'查看规则 JSON')+'</template></article>';
+   '<template>'+(c.aliases?'<p>以下预设的规则相同，无法仅凭 JSON 确定名称。</p><p>'+esc(summary)+'</p>':'')+(c.resourceGroup?'<p>授权范围仅限资源组 '+esc(c.resourceGroup)+' 内的匹配资源。</p>':'')+ruleBreakdown(rows)+policySummary(c.document||rows,c.document?'查看策略 JSON':'查看规则 JSON')+'</template></article>';
  }
  dialog.addEventListener('click',e=>{
   const button=e.target.closest('[data-rule-view]');
@@ -1552,7 +1552,7 @@ const reviewBridge=(()=>{
     if(![r.uid,r.name,r.owner,r.display,...(r.keys||[]).map(k=>k.masked)].some(x=>x?.toLowerCase().includes(q)))return '';
     const action=r.warning?'<small class="archive-pending">'+esc(r.warning)+'</small>':!r.owner?'<button class="primary" data-bind-index="'+i+'">绑定归属</button>':
       r.imported?'<button class="secondary" data-preview-index="'+i+'">查看权限</button>':'<small>'+(r.protected?'连接身份':'已托管')+'</small>';
-    const title=!r.owner&&!r.warning?'<button class="archive-preview" data-preview-index="'+i+'" aria-label="查看 '+esc(r.name)+' 的权限">'+esc(r.name)+'</button>':'<strong>'+esc(r.name)+'</strong>';
+    const title='<button type="button" aria-haspopup="dialog" class="archive-preview" data-preview-index="'+i+'" aria-label="查看 '+esc(r.name)+' 的权限和 AK">'+esc(r.name)+'</button>';
     return '<article class="archive-row"><div>'+title+'<small>UID '+esc(r.uid)+'</small></div>'+keyList(r.keys)+
      '<div><span class="archive-cell-label">归属　</span>'+(r.owner?esc(r.owner):'<span class="archive-pending">待绑定</span>')+'</div>'+action+'</article>';
    }).join('')||'<p class="archive-empty muted">'+(q?'没有匹配的账号':mode==='todo'?'当前没有待归档的 RAM 账号':'暂无账号')+'</p>';
@@ -1564,12 +1564,53 @@ const reviewBridge=(()=>{
    const btn=e.target.closest('[data-bind-index]');
    if(btn)archiveForm(rows[Number(btn.dataset.bindIndex)]);
    const preview=e.target.closest('[data-preview-index]');
-   if(preview){
-    const item=rows[Number(preview.dataset.previewIndex)];
-    importedDetail(item,false,null,!item.imported);
-   }
+   if(preview)previewAccount(rows[Number(preview.dataset.previewIndex)]);
   };
   draw();
+ }
+ function accountKeys(keys){
+  if(!keys)return '<p class="warning" role="status">AK 清单未核实，无法确认是否有密钥。</p>';
+  if(!keys.length)return '';
+  return '<section class="account-keys"><h3>关联 AK <small>'+keys.length+' 把</small></h3>'+keys.map(k=>{
+   const at=Date.parse(k.created),active=k.status==='Active';
+   return '<div><strong>'+escapeHtml(k.masked)+'</strong>'+chip(active?'启用':'停用',active?'good':'')+
+    (Number.isFinite(at)?'<small>创建于 '+timelineTimeFormat.format(at).slice(0,16)+'（北京时间）</small>':'')+'</div>';
+  }).join('')+'</section>';
+ }
+ function inventoryPolicies(source){
+  const cards=source.policies.map(p=>{
+   const rows=values(p.document?.Statement);
+   if(!rows.length)return auditTiles(p);
+   const system=p.key.startsWith('System/'),name=p.key.slice(p.key.indexOf('/')+1);
+   return policyTile({rows,document:p.document,k:system?name:undefined},{
+    key:p.key,heading:system?undefined:name,status:system?'系统策略':'自定义策略'
+   });
+  });
+  if(!cards.length)return '<p class="muted">'+(source.complete===false?'授权清单未核实':'暂无授权策略')+'</p>';
+  return '<div class="grant-grid">'+cards.join('')+'</div>';
+ }
+ async function previewAccount(item){
+  const esc=escapeHtml;
+  openDialog(esc(item.name),'<div class="group-overview" data-account-preview></div>',{wide:true});
+  const box=dialog.querySelector('[data-account-preview]'),finish=loadingPolicies();
+  try{
+   const params=new URLSearchParams({uid:item.uid,name:item.name,source:item.company?'company':'test'});
+   const data=await api('/api/ram/archived?'+params);
+   if(!box.isConnected)return;
+   const [direct,...groups]=data.sources;
+   box.innerHTML='<div><small>'+(item.company?'公司阿里云':'测试阿里云')+'　UID '+esc(item.uid)+'</small>'+
+    '<p>当前归属　'+esc(item.owner||'未绑定')+'</p></div>'+
+    accountKeys(data.account.keys)+data.warnings.map(w=>'<p class="warning" role="status">'+esc(w)+'</p>').join('')+
+    '<section data-direct><h3>直接授权</h3>'+inventoryPolicies(direct)+'</section>'+
+    (groups.length?'<section class="inherited-grants"><h3>用户组授权</h3>'+groups.map(g=>
+     '<h4>'+esc(g.group)+'</h4>'+inventoryPolicies(g)).join('')+'</section>':'');
+   if(!item.owner&&!item.warning&&data.account.keySet){
+    const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='绑定归属';
+    b.onclick=()=>archiveForm(data.account);box.append(b);
+   }
+  }catch(err){
+   box.innerHTML='<p class="warning" role="alert">'+esc(err.message)+'</p>';
+  }finally{finish()}
  }
  function archiveForm(item){
   const esc=escapeHtml;
@@ -1610,9 +1651,9 @@ const reviewBridge=(()=>{
   importedClick(e);
  });
  dialog.addEventListener('click',importedClick);
- async function importedDetail(item,edit,review,preview=false){
+ async function importedDetail(item,edit,review){
   const esc=escapeHtml;
-  openDialog(preview?'待归档 RAM 账号':edit?(review?'审批归档 RAM 权限变更':'归档 RAM 权限变更'):'归档 RAM 账号',
+  openDialog(edit?(review?'审批归档 RAM 权限变更':'归档 RAM 权限变更'):'归档 RAM 账号',
    '<form class="rule" id="imported-account"><h3>'+esc(item.name)+'</h3><small>UID '+esc(item.uid)+'　归属 '+esc(item.owner||'未绑定')+'</small>'+
    (review?'<p>申请人　'+esc(nameOf(review.applicant))+'</p><p>申请原因　'+esc(review.reason)+'</p>':'')+
    '<div data-bound></div><div data-additions></div>'+(edit?ramFooter(review,!!review):'')+'</form>',{wide:true});
@@ -1634,7 +1675,7 @@ const reviewBridge=(()=>{
    send('imported',{...payload,uid:item.uid,reason,stamp},f);
   };
   try{
-   const [data,catalog]=await Promise.all([api('/api/ram/archived?uid='+encodeURIComponent(item.uid)+(item.company?'&source=company':'')+(preview?'&name='+encodeURIComponent(item.name):'')),edit?api('/api/ram/policies'):null]);
+   const [data,catalog]=await Promise.all([api('/api/ram/archived?uid='+encodeURIComponent(item.uid)+(item.company?'&source=company':'')),edit?api('/api/ram/policies'):null]);
    stamp=data.stamp;
    const stale=review&&review.stamp!==stamp;
    const [direct,...groups]=data.sources;
@@ -1665,9 +1706,6 @@ const reviewBridge=(()=>{
     additions.innerHTML='<h3>新增权限</h3><div data-picker></div>';
     catalog.groupBase={Version:'1',Statement:[]};
     read=await cardForm(f,additions.querySelector('[data-picker]'),catalog,review?{...review,before:[]}:null,'policy');
-   }else if(preview){
-    const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='绑定归属';
-    b.onclick=()=>archiveForm(data.account);area.append(b);
    }else if(!edit&&item.canApply&&!importPending(item.uid)){
     const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='申请权限变更';
     b.dataset.importChange=item.uid;area.append(b);

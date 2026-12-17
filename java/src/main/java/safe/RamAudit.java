@@ -145,6 +145,7 @@ final class RamAudit {
         var bindings=new TreeSet<String>();
         boolean complete=present?(group.isEmpty()?collect(ListPoliciesForUser,"UserName",name,"Policy",bindings):
             collect(ListPoliciesForGroup,"GroupName",name,"Policy",bindings)):known;
+        block.put("complete",complete);
         var policies=block.putArray("policies");
         var keys=new LinkedHashSet<>(source.policies().keySet());keys.addAll(bindings);
         for(String key:keys){

@@ -346,13 +346,7 @@ public class Ledger {
                         @RequestParam(defaultValue="test") String source){
         var archive=archive(source);
         if(name.isBlank())return archive.details(p.getName(),uid);
-        allow(live()&&p.getName().equals("cto"));
-        archive.identify();
-        archive.checkUser(name,uid);
-        var item=mapper.createObjectNode().put("uid",uid).put("name",name);
-        if(archive.company!=null)item.put("company",true);
-        archive.keys(item);
-        return archive.readPermissions(item);
+        return archive.preview(p.getName(),uid,name);
     }
     @GetMapping("/api/ram/reconciliation")
     @Transactional(readOnly=true)

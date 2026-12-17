@@ -23,7 +23,7 @@ class DeliveryGroupsTest {
         final Map<String,String> keys=new HashMap<>();
         final Set<String> deleted=new HashSet<>();
         String resourcePolicy;
-        boolean failDelete;
+        boolean failDelete,failKeyList;
         Cloud(Path path) throws Exception{
             super(DeliveryGroupsTest.this.json,true,path.toString(),18780,false);
             operator="ceshi";operatorArn="acs:ram::123:user/ceshi";
@@ -85,6 +85,7 @@ class DeliveryGroupsTest {
                     result.putObject("AccessKey").put("AccessKeyId","fixture-"+name).put("AccessKeySecret","fixture-sensitive");
                 }
                 case ListAccessKeys -> {
+                    if(failKeyList)throw blocked("模拟密钥列表不可读");
                     var entries=result.putObject("AccessKeys").putArray("AccessKey");
                     if(name.equals("external"))entries.addObject().put("AccessKeyId","fixture-second-key").put("Status","Inactive");
                     if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+name).put("Status",keys.get(name));
@@ -336,6 +337,19 @@ class DeliveryGroupsTest {
         assertTrue(all.get(1).path("managed").asBoolean());
         assertEquals(2,all.get(2).get("keys").size());
         assertFalse(all.toString().contains("fixture-second-key"));
+        assertThrows(Ledger.Problem.class,()->api.preview("wang","uid-external","external"));
+        assertThrows(Ledger.Problem.class,()->api.preview("cto","uid-other","external"));
+        var preview=api.preview("cto","uid-external","external");
+        assertFalse(preview.has("stamp"));
+        assertEquals(2,preview.at("/account/keys").size());
+        assertEquals(2,preview.at("/sources/0/policies").size());
+        assertFalse(preview.toString().contains("fixture-second-key"));
+        ram.failKeyList=true;
+        var partial=api.preview("cto","uid-external","external");
+        assertTrue(partial.at("/account/keys").isMissingNode());
+        assertTrue(partial.at("/account/keySet").isMissingNode());
+        assertEquals(2,partial.at("/sources/0/policies").size());
+        ram.failKeyList=false;
         for(var item:all){
             var b=((ObjectNode)item).deepCopy().retain("uid","name","keySet").put("member","wang");
             if(item.has("owner")){

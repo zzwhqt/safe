@@ -18,6 +18,10 @@ final class ProjectRemoval {
         current(team.get("id").equals(data.path("base")));
         allow(!team.path("personal").asBoolean()&&!team.has("deliveryProject")&&!team.has("deliveryBatch"));
         long scope=ProgramKeys.owned(l,root,actor);
+        require(l.db.queryForObject("""
+            select count(*) from java_events where action='archiveRam' and target like 'company/%'
+            and snapshot->>'$.root'=?
+            """,Integer.class,""+root)==0,"项目关联了公司只读账号，不能从测试环境删除");
         current(l.db.queryForObject("""
             select count(*) from permission_projects where id=? and delivery_id is null and archived_at is null
             """,Integer.class,scope)==1);

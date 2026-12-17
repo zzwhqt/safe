@@ -15,7 +15,17 @@ final class RamArchive {
     static final String FAMILY="imported";
     final Ledger l;
     final TestRam ram;
-    RamArchive(Ledger l){this.l=l;ram=l.test;}
+    final CompanyRam company;
+    RamArchive(Ledger l){this(l,null);}
+    RamArchive(Ledger l,CompanyRam company){this.l=l;this.company=company;ram=l.test;}
+    JsonNode read(TestRam.Op op,String... args){
+        return company==null?ram.call(op,args):company.call(op,args);
+    }
+    void identify(){
+        if(company==null)ram.verifyOperator();else company.identify();
+    }
+    String operator(){return company==null?ram.operator:company.operator();}
+    String namespace(){return company==null?ram.pin:"company/"+company.pin();}
 
     static String hash(String id){
         try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(id.getBytes(UTF_8)));}
@@ -23,7 +33,7 @@ final class RamArchive {
     }
     static String mask(String id){return id.substring(0,4)+"••••"+id.substring(id.length()-4);}
     List<String> keyIds(String name,ArrayNode display){
-        var response=ram.call(ListAccessKeys,"UserName",name);
+        var response=read(ListAccessKeys,"UserName",name);
         var rows=response.at("/AccessKeys/AccessKey");
         require(rows.isArray()&&!response.path("IsTruncated").asBoolean(),"AK 清单不完整");
         var ids=new TreeSet<String>();
@@ -54,10 +64,11 @@ final class RamArchive {
                 if(root>0&&!projects.containsKey(root))return;
                 if(root>0)item.put("owner",projects.get(root));
                 out.put(item.get("uid").asText(),item);
-            },ram.pin+"/%");
+            },namespace()+"/%");
         return out;
     }
     Map<String,String> managed(){
+        if(company!=null)return Map.of();
         var owners=new HashMap<String,String>();
         l.db.query("""
             select p.external_id,coalesce(m.display_name,s.name,'系统托管') from principals p
@@ -72,14 +83,14 @@ final class RamArchive {
         return owners;
     }
     void checkUser(String name,String uid){
-        require(!name.isBlank()&&!name.equalsIgnoreCase(ram.operator)&&!uid.isBlank(),"控制账号不可归档或变更");
-        var current=ram.call(GetUser,"UserName",name).path("User");
+        require(!name.isBlank()&&!name.equalsIgnoreCase(operator())&&!uid.isBlank(),"连接账号不可归档或变更");
+        var current=read(GetUser,"UserName",name).path("User");
         require(name.equals(current.path("UserName").asText())&&uid.equals(current.path("UserId").asText()),"RAM 身份已变化，请刷新核对");
     }
     ObjectNode inventory(String actor){
         allow(l.live()&&actor.equals("cto"));
-        ram.verifyOperator();
-        var result=l.mapper.createObjectNode();
+        identify();
+        var result=l.mapper.createObjectNode().put("company",company!=null);
         var users=result.putArray("users");
         var archived=imported();
         var managed=managed();
@@ -88,14 +99,15 @@ final class RamArchive {
         String marker="";
         do{
             require(pages.add(marker),"用户清单分页重复");
-            var response=marker.isEmpty()?ram.call(ListUsers,"MaxItems","1000"):ram.call(ListUsers,"MaxItems","1000","Marker",marker);
+            var response=marker.isEmpty()?read(ListUsers,"MaxItems","1000"):read(ListUsers,"MaxItems","1000","Marker",marker);
             var rows=response.at("/Users/User");
             require(rows.isArray()&&response.hasNonNull("IsTruncated"),"RAM 用户清单不完整");
             for(var row:rows){
                 String name=row.path("UserName").asText(),uid=row.path("UserId").asText();
                 require(!name.isBlank()&&!uid.isBlank()&&seen.add(uid),"RAM 身份信息不完整，请刷新");
                 var item=users.addObject().put("uid",uid).put("name",name).put("display",row.path("DisplayName").asText());
-                if(name.equalsIgnoreCase(ram.operator))item.put("owner","系统控制账号").put("protected",true);
+                if(company!=null)item.put("company",true);
+                if(name.equalsIgnoreCase(operator()))item.put("owner",company==null?"系统控制账号":"公司查询账号").put("protected",true);
                 else if(managed.containsKey(uid))item.put("owner",managed.get(uid)).put("managed",true);
                 else if(archived.containsKey(uid)){
                     var old=archived.get(uid);
@@ -114,10 +126,11 @@ final class RamArchive {
         fields(data,"name uid keySet member root");
         l.recheck(actor,proof);
         String uid=text(data,"uid",80),name=text(data,"name",64);
-        ram.verifyOperator();
+        identify();
         checkUser(name,uid);
         require(!managed().containsKey(uid)&&!imported().containsKey(uid),"该账号已有归属，请刷新");
         var item=l.mapper.createObjectNode().put("name",name).put("uid",uid).put("at",time()).put("by",actor);
+        if(company!=null)item.put("company",true);
         keys(item);
         require(item.path("keySet").equals(data.path("keySet")),"AK 名单已变化，请重新核对");
         check(data.has("member")!=data.has("root"));
@@ -135,7 +148,7 @@ final class RamArchive {
             item.put("root",root).put("owner",team.get("name").asText());
         }
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
-            actor,"archiveRam",ram.pin+"/"+uid,Instant.now().toString(),item.toString());
+            actor,"archiveRam",namespace()+"/"+uid,Instant.now().toString(),item.toString());
     }
     boolean canApply(ObjectNode item,String actor){
         if(!PEOPLE.contains(actor))return false;
@@ -145,18 +158,22 @@ final class RamArchive {
     }
     void workspace(Map<String,Object> result,String actor,Set<Integer> visible){
         boolean cto=actor.equals("cto");
-        result.put("archivedRam",imported().values().stream()
+        var items=new ArrayList<>(imported().values());
+        if(l.company!=null&&l.company.pin()!=null)items.addAll(new RamArchive(l,l.company).imported().values());
+        result.put("archivedRam",items.stream()
             .filter(x->cto||actor.equals(x.path("member").asText())||visible.contains(x.path("root").asInt()))
-            .map(x->x.put("canApply",canApply(x,actor))).toList());
+            .map(x->x.put("canApply",!x.path("company").asBoolean()&&canApply(x,actor))).toList());
         result.put("importedChanges",l.list(FAMILY).stream().filter(r->cto||actor.equals(r.path("applicant").asText())).toList());
     }
     ObjectNode account(String uid,String actor,boolean write){
+        allow(!write||company==null);
+        if(company!=null)company.identify();
         var item=imported().get(uid);
         allow(item!=null);
         boolean member=item.has("root")&&l.owns(l.latest(item.get("root").asInt()),PEOPLE.indexOf(actor));
         allow(write?canApply(item,actor):actor.equals("cto")||member||actor.equals(item.path("member").asText()));
         require(!managed().containsKey(uid),"身份已转为系统托管，请刷新");
-        ram.verifyOperator();
+        identify();
         checkUser(item.get("name").asText(),uid);
         keys(item);
         return item;
@@ -166,7 +183,7 @@ final class RamArchive {
         return readPermissions(account(uid,actor,false));
     }
     ObjectNode readPermissions(ObjectNode item){
-        var audit=new RamAudit(l);
+        var audit=new RamAudit(l,company);
         var result=audit.inspectUser(item.get("name").asText());
         for(var src:result.path("sources")){
             ((ObjectNode)src).put("membership","normal");
@@ -219,6 +236,7 @@ final class RamArchive {
         draft(data,row,false);
     }
     void planRemoval(ObjectNode item,List<Runnable> actions){
+        allow(company==null&&!item.path("company").asBoolean());
         String uid=item.get("uid").asText(),name=item.get("name").asText();
         require(!managed().containsKey(uid),"归档账号同时存在托管记录，请核对");
         checkUser(name,uid);
@@ -265,6 +283,7 @@ final class RamArchive {
         ram.write(DetachPolicyFromUser,"UserName",name,"PolicyType",pair[0],"PolicyName",pair[1]);
     }
     void apply(ObjectNode row){
+        allow(company==null&&!row.path("company").asBoolean());
         var item=snapshot(row.get("applicant").asText(),row.get("uid").asText(),row.get("stamp").asText());
         String name=item.get("name").asText();
         current(name.equals(row.get("name").asText()));

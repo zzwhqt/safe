@@ -23,6 +23,7 @@ const reviewBridge=(()=>{
   state.grants=data.grants||[];state.myApplications=data.myApplications||[];
   state.programKeys=data.programKeys||[];
   state.archivedRam=data.archivedRam||[];
+  state.companyAvailable=!!data.companyAvailable;
   state.importedChanges=data.importedChanges||[];
   state.sharedAk=data.sharedAk||[];state.ecsGroups=data.ecsGroups||[];
   state.eligible=data.eligible||[];
@@ -170,7 +171,8 @@ const reviewBridge=(()=>{
   busy=true;
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
-  const cloud=ramTest&&field&&data.approve!==false&&action!=='archiveRam';
+  const binding=action==='archiveRam'||action==='archiveCompanyRam';
+  const cloud=ramTest&&field&&data.approve!==false&&!binding;
   if(cloud&&action!=='deleteTeam'){
    if(!state.connected&&action!=='projectRole'){
     busy=false;
@@ -200,7 +202,7 @@ const reviewBridge=(()=>{
     const saved=data.name&&memberProjects.find(x=>x.stored&&x.name===data.name);
     if(saved&&unchanged)openProjectDetail(saved.id);
    }else render();
-   notify(action==='archiveRam'?'已绑定 RAM 用户及名下全部 AK':action==='deleteTeam'?'已删除项目并收回项目授权':action==='program'&&data.operation==='visibility'?'已更新可见成员':action==='withdraw'?'申请已撤回':action==='projectRole'?'项目角色记录已更新，请查看状态':cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
+   notify(binding?'已绑定 RAM 用户及名下全部 AK':action==='deleteTeam'?'已删除项目并收回项目授权':action==='program'&&data.operation==='visibility'?'已更新可见成员':action==='withdraw'?'申请已撤回':action==='projectRole'?'项目角色记录已更新，请查看状态':cloud?'测试云操作已完成，回执已记录':action==='project'?'已保存交付项目':'记录已保存 · 云端未执行');
   }catch(err){
    const area=form.querySelector('.form-result');
    if(area&&form.isConnected)area.textContent=err.message;
@@ -1336,7 +1338,9 @@ const reviewBridge=(()=>{
    [...ossRequests,...state.sharedAk].filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':x.teamOp==='sharedAk'?'共享 AK 权限变更':'共享 RAM 权限变更')+'待 CTO 审批</p>').join('')+groupRoles(r)+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
   const external=archivedCards(r.root);
   if(external.length)dialog.querySelector('.team-menu').insertAdjacentHTML('afterend','<section><h3>归档 RAM 账号</h3><div class="access-grid">'+external.join('')+'</div></section>');
-  if(canDelete){
+  if(canDelete&&state.archivedRam.some(x=>x.root===r.root&&x.company)){
+   dialog.querySelector('.group-overview').insertAdjacentHTML('beforeend','<p class="muted">关联了公司只读账号，不能从测试环境删除此项目。</p>');
+  }else if(canDelete){
    const remove=document.createElement('button');
    remove.type='button';remove.className='decision-rejected-text section-space';
    remove.textContent='删除项目';remove.dataset.deleteTeam=r.root;
@@ -1495,25 +1499,39 @@ const reviewBridge=(()=>{
   }finally{finish()}
  }
  const keyList=keys=>'<div class="archive-keys">'+(keys?.map(k=>'<span>'+escapeHtml(k.masked)+'　<small>'+(k.status==='Active'?'启用':'停用')+'</small></span>').join('')||'<small>'+(keys?'无 AK':'未核实')+'</small>')+'</div>';
- const importByUid=uid=>state.archivedRam.find(x=>x.uid===uid);
+ const archiveRef=x=>(x.company?'company:':'')+x.uid;
+ const importByUid=uid=>state.archivedRam.find(x=>archiveRef(x)===uid);
  const importPending=uid=>state.importedChanges.some(x=>x.uid===uid&&x.status==='待审批');
  function archivedCards(root=0){
   const member=['zhao','wang','zhou'][audience()];
   return state.archivedRam.filter(x=>root?x.root===root:x.member===member).map(x=>{
-   const open='data-import-view="'+escapeHtml(x.uid)+'"',change=x.canApply&&!importPending(x.uid);
-   return rightsCard('RAM','blue',x.name,'归档时 '+x.keys.length+' 把 AK'+(importPending(x.uid)?' · 待审批':''),open,
+   const open='data-import-view="'+escapeHtml(archiveRef(x))+'"',change=x.canApply&&!importPending(x.uid);
+   return rightsCard('RAM','blue',x.name,(x.company?'公司只读　':'')+'归档时 '+x.keys.length+' 把 AK'+(!x.company&&importPending(x.uid)?' · 待审批':''),open,
     change?'data-import-change="'+escapeHtml(x.uid)+'"':open,change?'RAM 权限变更':'查看权限');
   });
  }
- async function inventory(box){
+ function inventoryView(box){
+  state.archiveSource??=state.companyAvailable?'company':'test';
+  const company=state.archiveSource==='company';
+  box.innerHTML='<div class="archive-tools"><div class="work-filter-buttons">'+
+   '<button class="work-filter" data-source-cloud="company" aria-pressed="'+company+'">公司阿里云 · 只读</button>'+
+   '<button class="work-filter" data-source-cloud="test" aria-pressed="'+!company+'">测试阿里云</button></div></div><div data-cloud-list></div>';
+  box.querySelectorAll('[data-source-cloud]').forEach(b=>b.onclick=()=>{
+   state.archiveSource=b.dataset.sourceCloud;inventoryView(box);
+  });
+  const hint=app.querySelector(':scope > .warning');
+  if(hint)hint.textContent=company?'公司阿里云仅供查询。绑定只在工作台记录归属，不会修改公司云权限。':'测试阿里云 · '+state.cloudState+'。审批下发及账号回收会实际操作测试云资源。';
+  inventory(box.querySelector('[data-cloud-list]'),company);
+ }
+ async function inventory(box,company){
   box.innerHTML='<p role="status" class="archive-empty">正在读取阿里云 RAM 用户及 AK 清单…</p>';
   box.setAttribute('aria-busy','true');
   const esc=escapeHtml;
   let data;
-  try{data=await api('/api/ram/inventory')}
+  try{data=await api('/api/ram/inventory'+(company?'?source=company':''))}
   catch(e){
    box.innerHTML='<p role="alert">'+esc(e.message)+'</p><button type="button" class="secondary">重新读取</button>';
-   box.querySelector('button').onclick=()=>inventory(box);return;
+   box.querySelector('button').onclick=()=>inventory(box,company);return;
   }finally{box.removeAttribute('aria-busy')}
   if(!box.isConnected)return;
   const rows=data.users,unassigned=rows.filter(r=>!r.owner).length;
@@ -1533,26 +1551,29 @@ const reviewBridge=(()=>{
     if(mode!=='all'&&(mode==='done')!==!!r.owner)return '';
     if(![r.uid,r.name,r.owner,r.display,...(r.keys||[]).map(k=>k.masked)].some(x=>x?.toLowerCase().includes(q)))return '';
     const action=r.warning?'<small class="archive-pending">'+esc(r.warning)+'</small>':!r.owner?'<button class="primary" data-bind-index="'+i+'">绑定归属</button>':
-      r.imported?'<button class="secondary" data-import-view="'+esc(r.uid)+'">查看权限</button>':'<small>'+(r.protected?'控制身份':'已托管')+'</small>';
+      r.imported?'<button class="secondary" data-preview-index="'+i+'">查看权限</button>':'<small>'+(r.protected?'连接身份':'已托管')+'</small>';
     const title=!r.owner&&!r.warning?'<button class="archive-preview" data-preview-index="'+i+'" aria-label="查看 '+esc(r.name)+' 的权限">'+esc(r.name)+'</button>':'<strong>'+esc(r.name)+'</strong>';
     return '<article class="archive-row"><div>'+title+'<small>UID '+esc(r.uid)+'</small></div>'+keyList(r.keys)+
      '<div><span class="archive-cell-label">归属　</span>'+(r.owner?esc(r.owner):'<span class="archive-pending">待绑定</span>')+'</div>'+action+'</article>';
    }).join('')||'<p class="archive-empty muted">'+(q?'没有匹配的账号':mode==='todo'?'当前没有待归档的 RAM 账号':'暂无账号')+'</p>';
   }
   search.oninput=draw;
-  box.querySelector('[data-refresh-inventory]').onclick=()=>inventory(box);
+  box.querySelector('[data-refresh-inventory]').onclick=()=>inventory(box,company);
   box.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{mode=b.dataset.kind;draw()});
   list.onclick=e=>{
    const btn=e.target.closest('[data-bind-index]');
    if(btn)archiveForm(rows[Number(btn.dataset.bindIndex)]);
    const preview=e.target.closest('[data-preview-index]');
-   if(preview)importedDetail(rows[Number(preview.dataset.previewIndex)],false,null,true);
+   if(preview){
+    const item=rows[Number(preview.dataset.previewIndex)];
+    importedDetail(item,false,null,!item.imported);
+   }
   };
   draw();
  }
  function archiveForm(item){
   const esc=escapeHtml;
-  openDialog('绑定归属','<form class="rule" id="ram-archive"><div><h3>'+esc(item.name)+'</h3><small>UID '+esc(item.uid)+'</small></div>'+
+  openDialog(item.company?'绑定公司账号归属':'绑定归属','<form class="rule" id="ram-archive"><div><h3>'+esc(item.name)+'</h3><small>UID '+esc(item.uid)+'</small></div>'+
    keyList(item.keys)+'<p class="muted">名下全部 AK 随该 RAM 用户归档。绑定不会修改云权限，也不会导入密码或密钥明文。</p>'+
    '<label>归属类型<select name="kind"><option value="member">员工</option><option value="root">项目</option></select></label>'+
    '<label><span data-owner-label></span><select name="owner" required></select></label><p class="warning" data-retire hidden>删除项目时，该 RAM 用户及名下全部 AK 也会被删除。</p>'+
@@ -1561,6 +1582,7 @@ const reviewBridge=(()=>{
   function choices(){
    const project=f.elements.kind.value==='root';
    f.querySelector('[data-retire]').hidden=!project;
+   if(item.company)f.querySelector('[data-retire]').textContent='项目成员可查看该账号的授权。关联公司只读账号后，不能从测试环境删除此项目。';
    f.querySelector('[data-owner-label]').textContent=project?'所属项目':'所属员工';
    const options=project?state.groupDirectory.map(x=>[x.root,x.name+' (#'+x.root+')']):
      state.teamDirectory.filter(x=>x.supported).map(x=>[x.login,x.name+' ('+x.login+')']);
@@ -1570,7 +1592,7 @@ const reviewBridge=(()=>{
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
    const {uid,name,keySet}=item,value=f.elements.owner.value;
-   send('archiveRam',{uid,name,keySet,...(f.elements.kind.value==='root'?{root:Number(value)}:{member:value})},f);
+   send(item.company?'archiveCompanyRam':'archiveRam',{uid,name,keySet,...(f.elements.kind.value==='root'?{root:Number(value)}:{member:value})},f);
   };
  }
  function importedClick(e){
@@ -1612,15 +1634,15 @@ const reviewBridge=(()=>{
    send('imported',{...payload,uid:item.uid,reason,stamp},f);
   };
   try{
-   const [data,catalog]=await Promise.all([api('/api/ram/archived?uid='+encodeURIComponent(item.uid)+(preview?'&name='+encodeURIComponent(item.name):'')),edit?api('/api/ram/policies'):null]);
+   const [data,catalog]=await Promise.all([api('/api/ram/archived?uid='+encodeURIComponent(item.uid)+(item.company?'&source=company':'')+(preview?'&name='+encodeURIComponent(item.name):'')),edit?api('/api/ram/policies'):null]);
    stamp=data.stamp;
    const stale=review&&review.stamp!==stamp;
    const [direct,...groups]=data.sources;
    if(review)direct.policies=review.original;
-   await prepareAuditCards(data.sources);
+   await prepareAuditCards(data.sources,item.company);
    const editable=edit&&!stale&&!data.warnings.length;
    area.innerHTML='<h3>关联 AK</h3>'+keyList(review?.keys||data.account.keys)+
-    '<p class="muted">权限变更影响该 RAM 用户及所有 AK。移除只解除该用户的策略绑定。</p>'+
+    (item.company?'<p class="muted">公司阿里云 · 只读</p>':'<p class="muted">权限变更影响该 RAM 用户及所有 AK。移除只解除该用户的策略绑定。</p>')+
     (stale?'<p class="warning">云端授权或 AK 已变化，请驳回后重新申请。以下为申请时的直接授权。</p>':'')+
     data.warnings.map(w=>'<p role="alert">'+esc(w)+'</p>').join('')+
     '<h3>直接授权</h3><div data-direct></div>'+
@@ -1654,7 +1676,7 @@ const reviewBridge=(()=>{
  }
  function livePanel(){
   const box=app.querySelector('[data-inventory]');
-  if(box&&state.role==='cto')inventory(box);
+  if(box&&state.role==='cto')inventoryView(box);
   const cto=state.role==='cto';
   if(cto&&state.page==='overview'){
    const panel=document.createElement('section');
@@ -1754,9 +1776,16 @@ const reviewBridge=(()=>{
    [...state.sharedAk,...ossRequests].find(x=>x.cloudPolicy&&'Custom/'+x.cloudPolicy===key);
   return [r?.policies,r?.review?.policies,r?.requestedPolicies,r?.requested,r?.before].filter(Array.isArray).flat();
  }
- async function prepareAuditCards(sources){
+ async function prepareAuditCards(sources,company=false){
   const policies=sources.flatMap(s=>s.policies).filter(p=>p.document);
   if(!policies.length)return;
+  if(company){
+   for(const p of policies){
+    const rows=values(p.document.Statement);
+    p.cards=p.key.startsWith('System/')?[{k:p.key.slice(7),rows}]:permissionGroups(rows);
+   }
+   return;
+  }
   const keys=new Set(policies.flatMap(p=>p.key.startsWith('System/')?[]:policyHints(p.key)));
   const catalog=await api('/api/ram/policies').catch(()=>null);
   const names=new Map((catalog?.catalog||[]).map(p=>[p.key,p.description]));

@@ -13,15 +13,21 @@ import static safe.TestRam.require;
 final class RamAudit {
     final Ledger ledger;
     final TestRam ram;
+    final CompanyRam company;
     final ObjectNode result;
     final ArrayNode sources,warnings;
     final Map<String,ObjectNode> versions=new HashMap<>();
     final Map<String,Source> expected=new LinkedHashMap<>();
     record Source(String label,Map<String,JsonNode> policies){}
-    RamAudit(Ledger l){
+    RamAudit(Ledger l){this(l,null);}
+    RamAudit(Ledger l,CompanyRam company){
+        this.company=company;
         ledger=l;ram=l.test;
         result=l.mapper.createObjectNode();
         sources=result.putArray("sources");warnings=result.putArray("warnings");
+    }
+    JsonNode readCloud(TestRam.Op op,String... args){
+        return company==null?ram.call(op,args):company.call(op,args);
     }
     ObjectNode read(String actor,String account){
         boolean cto=actor.equals("cto");
@@ -110,7 +116,7 @@ final class RamAudit {
         try{
             while(true){
                 require(seen.add(marker),"重复分页");
-                var page=marker.isEmpty()?ram.call(op,key,name):ram.call(op,key,name,"Marker",marker);
+                var page=marker.isEmpty()?readCloud(op,key,name):readCloud(op,key,name,"Marker",marker);
                 var rows=page.path(item.equals("Policy")?"Policies":"Groups").path(item);
                 // RAM membership and attachment responses normally omit pagination fields.
                 require(rows.isArray(),"缺少清单");
@@ -159,9 +165,9 @@ final class RamAudit {
         var row=ledger.mapper.createObjectNode();
         String[] pair=key.split("/",2);
         try{
-            String v=ram.call(GetPolicy,"PolicyType",pair[0],"PolicyName",pair[1]).at("/Policy/DefaultVersion").asText();
+            String v=readCloud(GetPolicy,"PolicyType",pair[0],"PolicyName",pair[1]).at("/Policy/DefaultVersion").asText();
             require(!v.isBlank(),"策略版本缺失");row.put("version",v);
-            var doc=ram.call(GetPolicyVersion,"PolicyType",pair[0],"PolicyName",pair[1],"VersionId",v).at("/PolicyVersion/PolicyDocument");
+            var doc=readCloud(GetPolicyVersion,"PolicyType",pair[0],"PolicyName",pair[1],"VersionId",v).at("/PolicyVersion/PolicyDocument");
             if(doc.isTextual()){
                 String body=doc.asText().strip();
                 if(body.startsWith("%"))body=URLDecoder.decode(body,StandardCharsets.UTF_8);

@@ -20,7 +20,7 @@ class RamReader {
     // No generic proxy, provider write method, or operation name supplied by the caller.
     enum Read {
         GetCallerIdentity("sts","2015-04-01"),
-        ListGroupsForUser, ListPoliciesForUser, ListPoliciesForGroup, GetPolicy, GetPolicyVersion,
+        ListUsers, GetUser, ListAccessKeys, ListGroupsForUser, ListPoliciesForUser, ListPoliciesForGroup, GetPolicy, GetPolicyVersion,
         ListPolicyAttachments("resourcemanager","2020-03-31");
         final String service,version;
         Read(){this("ram","2015-05-01");}
@@ -36,7 +36,7 @@ class RamReader {
     static String enc(String s){
         return URLEncoder.encode(s,StandardCharsets.UTF_8).replace("+","%20").replace("*","%2A").replace("%7E","~");
     }
-    private JsonNode read(String[] credentials,Read op,String... params) throws Exception {
+    JsonNode read(String[] credentials,Read op,String... params) throws Exception {
         var values=new TreeMap<String,String>();
         for(int i=0;i<params.length;i+=2)if(!params[i+1].isEmpty())values.put(params[i],params[i+1]);
         values.putAll(Map.of("Format","JSON","Version",op.version,"Action",op.name(),

@@ -84,6 +84,10 @@ final class ConsoleLogin {
                                 try{ram.verifyOperator();ram.direct(ram.operator);}
                                 catch(Exception e){ram.key=null;ram.secret=null;ram.operator=null;throw e;}
                                 out.println(ram.status());
+                            }else if("connect-company".equals(command)){
+                                require(ledger.live()&&ledger.company==null,"公司读取凭证已配置或当前环境不支持");
+                                ledger.company=new CompanyRam(ledger.mapper,ram.pin,in.readLine());
+                                out.println("公司读取凭证已载入内存");
                             }else if("verify".equals(command)){
                                 ram.verifyOperator();
                                 for(var t:ram.targets(db).values()){

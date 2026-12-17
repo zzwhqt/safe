@@ -28,6 +28,7 @@ public class Ledger {
     final PasswordEncoder encoder;
     final UserDetailsService users;
     final TestRam test;
+    volatile CompanyRam company;
     @org.springframework.beans.factory.annotation.Value("${safe.mysql:false}") boolean mysql;
     boolean usesMySql(){return mysql;}
     boolean live(){return mysql && test.enabled;}
@@ -183,6 +184,7 @@ public class Ledger {
         result.put("prefs",Delivery.prefs(this,id));
         if(test.enabled){
             result.put("sandbox",true);
+            if(cto)result.put("companyAvailable",company!=null);
             result.put("tickets",db.queryForList("select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
                     Instant.now().getEpochSecond(),id,cto?1:0));
             result.put("cloudState",test.status());
@@ -327,16 +329,28 @@ public class Ledger {
             "id",r.path("id"),"resourceGroup",r.path("resourceGroup"),"permissions",r.path("permissions"))).toList();
         return Map.of("policies",policies,"versions",versions);
     }
+    RamArchive archive(String source){
+        if("test".equals(source))return new RamArchive(this);
+        check("company".equals(source));
+        var reader=company;
+        TestRam.require(reader!=null,"公司读取凭证未连接");
+        return new RamArchive(this,reader);
+    }
     @GetMapping("/api/ram/inventory")
-    ObjectNode inventory(Principal p){return new RamArchive(this).inventory(p.getName());}
+    ObjectNode inventory(Principal p,@RequestParam(defaultValue="test") String source){
+        allow(live()&&p.getName().equals("cto"));
+        return archive(source).inventory(p.getName());
+    }
     @GetMapping("/api/ram/archived")
-    ObjectNode archived(Principal p,@RequestParam String uid,@RequestParam(defaultValue="") String name){
-        var archive=new RamArchive(this);
+    ObjectNode archived(Principal p,@RequestParam String uid,@RequestParam(defaultValue="") String name,
+                        @RequestParam(defaultValue="test") String source){
+        var archive=archive(source);
         if(name.isBlank())return archive.details(p.getName(),uid);
         allow(live()&&p.getName().equals("cto"));
-        test.verifyOperator();
+        archive.identify();
         archive.checkUser(name,uid);
         var item=mapper.createObjectNode().put("uid",uid).put("name",name);
+        if(archive.company!=null)item.put("company",true);
         archive.keys(item);
         return archive.readPermissions(item);
     }
@@ -563,8 +577,9 @@ public class Ledger {
         }
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
-        if("archiveRam".equals(action)){
-            new RamArchive(this).bind(actor,data,cmd.proof());
+        if("archiveRam".equals(action)||"archiveCompanyRam".equals(action)){
+            allow(reviewer);
+            archive(action.equals("archiveRam")?"test":"company").bind(actor,data,cmd.proof());
             return workspace(p);
         }
         if("deleteTeam".equals(action)){

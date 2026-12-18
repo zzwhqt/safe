@@ -136,6 +136,20 @@ class DeliveryGroupsTest {
         s.remove("Condition");
         assertThrows(Ledger.Problem.class,()->DeliveryGroups.checkExpiry(key,change));
     }
+    @Test void allInstanceListingDoesNotExemptWrites(){
+        var input=json.createObjectNode();
+        var doc=input.putObject("document").put("Version","1");
+        doc.putObject("applicationTags").putArray("test").add("cash");
+        var view=ProjectRoles.statement(doc,List.of("ecs:DescribeInstances","vpc:DescribeVpcs"),"*",0);
+        var change=ProjectRoles.statement(doc,List.of("ecs:StopInstance"),"*",0);
+        var row=json.createObjectNode();
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        change.putObject("Condition").putObject("StringEquals").put("acs:ResourceTag/test","cash");
+        PolicyDraft.save(input,row,true,false);
+        assertFalse(row.at("/approvedDocument/Statement/0").has("Condition"));
+        view.withArray("Action").add("ecs:DeleteInstance");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+    }
     @Test void fullManagementNeedsTagsAndDeny(){
         var input=json.createObjectNode();
         var doc=input.putObject("document").put("Version","1");

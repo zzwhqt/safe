@@ -580,9 +580,9 @@ def check_group_cards(page):
         picker.locator('.primary').click()
         assert json.loads(draft.input_value())['Statement'][-1]['Condition']['StringEquals']['acs:ResourceTag/Project']==['alpha','beta']
         rows=json.loads(draft.input_value())['Statement']
-        assert 'vpc:DescribeVpcs' in rows[-3]['Action']
-        assert rows[-2]['Action']=='ecs:DescribeInstances'
-        assert rows[-2]['Condition']['StringEquals']=={'acs:RequestTag/Project':['alpha','beta']}
+        assert {'ecs:DescribeInstances','vpc:DescribeVpcs'}<=set(rows[-2]['Action'])
+        assert rows[-2]['Resource']=='*' and 'Condition' not in rows[-2]
+        assert rows[-1]['Action']==['ecs:StartInstance']
         print('Shared RAM card scope PASS')
         page.keyboard.press("Escape")
         legacy={'Version':'1','Statement':[dict(rows[-1],Action=['ecs:DescribeInstances','ecs:StopInstance'])]}
@@ -606,6 +606,10 @@ def check_group_cards(page):
         assert form.locator('[data-card-tags]').count()==1 and json.loads(draft.input_value())==new
         assert form.locator('[data-note]').input_value()=='核对实例'
         page.evaluate("()=>{state.role='developer'}")
+        form.locator('[data-upgrade-list]').click()
+        upgraded=json.loads(draft.input_value())['Statement']
+        assert 'ecs:DescribeInstances' in upgraded[0]['Action'] and upgraded[0]['Resource']=='*'
+        assert upgraded[-1]==legacy['Statement'][0]
         print('Legacy upgrade and CTO tag review PASS')
         page.keyboard.press("Escape")
         page.evaluate("""()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
@@ -840,7 +844,7 @@ def check_ecs(page):
                 assert 'Condition' not in rows[-1]
                 assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
                 assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
-                assert 'ecs:ModifyUserBusinessBehavior' in rows[-2]['Action']
+                assert {'ecs:ModifyUserBusinessBehavior','ecs:DescribeInstances'}<=set(rows[-2]['Action'])
                 assert all(':Describe' in x or x=='ecs:ModifyUserBusinessBehavior' for x in rows[-2]['Action'])
             else:
                 assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
@@ -848,6 +852,11 @@ def check_ecs(page):
                 assert 'vpc:DescribeVpcs' in rows[-2]['Action']
             form.locator('.grant-tile.added [data-toggle]').first.click()
             assert not json.loads(area.input_value())['Statement']
+        form.locator('[data-ecs-add]').click()
+        assert '查看所有实例' in picker.inner_text()
+        picker.locator('.primary').click()
+        assert json.loads(area.input_value())['Statement'][-1]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*')
+        form.locator('.grant-tile.added [data-toggle]').first.click()
         unrestricted('instance')
         unrestricted('create')
         form.locator('[data-ecs-add]').click()
@@ -862,7 +871,7 @@ def check_ecs(page):
         rows=json.loads(area.input_value())['Statement']
         assert len(rows)==5 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
-        assert rows[2]['Action']=='ecs:DescribeInstances' and rows[2]['Condition']==rows[1]['Condition']
+        assert rows[2]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*')
         assert rows[3]['Action']=='ecs:*' and rows[3]['Condition']['StringEquals']=={'acs:ResourceTag/test':'cash'}
         assert rows[4]['Effect']=='Deny' and len(rows[4]['Action'])==4
         assert form.locator('.grant-tile').count()==1

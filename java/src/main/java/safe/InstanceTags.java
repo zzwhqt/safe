@@ -76,6 +76,10 @@ final class InstanceTags {
             &&Ledger.strings(d.path("Action")).containsAll(TAG_WRITES)),"完整管理必须同时禁止修改 ECS 标签，且期限一致");
         return true;
     }
+    static boolean instanceList(String action,JsonNode rule){
+        return action.equalsIgnoreCase("ecs:DescribeInstances")&&"*".equals(rule.path("Resource").asText())
+            &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
+    }
     static boolean auxiliary(String action){
         return BEHAVIOR.equalsIgnoreCase(action)||CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)||VIEW_READS.stream().anyMatch(action::equalsIgnoreCase);
     }
@@ -98,7 +102,7 @@ final class InstanceTags {
             var actions=rule.path("Action");
             for(var a:actions.isArray()?actions:List.of(actions)){
                 String op=a.asText().toLowerCase(Locale.ROOT);
-                if(auxiliary(op))continue;
+                if(auxiliary(op)||instanceList(op,rule))continue;
                 String prefix=prefix(op,eq);
                 boolean tagged=eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)||e.getKey().startsWith(EXISTING));
                 if(!global&&!tagged){broad.add(op);continue;}
@@ -157,6 +161,7 @@ final class InstanceTags {
                 require(action.equals("ecs:*")&&protectedFull(doc,rule)||!action.equals("*")&&!action.matches(".*[?*].*:.*")&&
                     !action.matches("ecs:.*[?*].*|(?:ecs|tag):(tagresources|untagresources|createtags|deletetags|addtags|removetags)"),
                     "请使用具体 ECS 操作，不能通过通配符或改标签权限绕过项目范围");
+                if(instanceList(action,rule))continue;
                 String p=prefix(action,rule.at("/Condition/StringEquals"));
                 if(p.isEmpty()){
                     require(!action.startsWith("ecs:")||auxiliary(action)
@@ -203,7 +208,7 @@ final class InstanceTags {
             for(var r:grant.at("/approvedDocument/Statement")){
                 if(!"Allow".equals(r.path("Effect").asText())||!r.path("Action").isArray())continue;
                 var ops=r.path("Action").valueStream().map(JsonNode::asText).toList();
-                if(!ops.containsAll(CREATION_READS)||!ops.stream().allMatch(InstanceTags::auxiliary))continue;
+                if(!ops.containsAll(CREATION_READS)||!ops.stream().allMatch(op->auxiliary(op)||instanceList(op,r)))continue;
                 var query=((ObjectNode)r).deepCopy();
                 var reads=query.putArray("Action");
                 CREATION_READS.forEach(reads::add);

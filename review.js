@@ -1975,7 +1975,11 @@ const reviewBridge=(()=>{
      }
     }
    }
-   if(!queue.length)throw Error('未取得地域清单');
+   if(!queue.length){
+    status.textContent='资源中心未检索到匹配实例，新建或修改标签后可能稍有延迟。';
+    for(const section of groups.values())section.querySelector('span').textContent='0 台';
+    return;
+   }
    await Promise.all([worker(),worker(),worker()]);
   }catch(e){status.textContent=e.message}
  }

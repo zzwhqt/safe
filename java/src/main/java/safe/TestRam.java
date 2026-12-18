@@ -23,7 +23,7 @@ class TestRam {
     enum Op {
         ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
         DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
-        CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,
+        CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,SearchResources,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
@@ -83,7 +83,7 @@ class TestRam {
     static Problem blocked(String detail){return new Problem(409,detail);}
     static void require(boolean ok,String reason){if(!ok)throw blocked(reason);}
     JsonNode call(Op op,String... args) {
-        if(corporate&&op!=Op.LookupEvents&&!op.name().matches("(Get|List|Describe).*|AssumeRole"))
+        if(corporate&&op!=Op.SearchResources&&op!=Op.LookupEvents&&!op.name().matches("(Get|List|Describe).*|AssumeRole"))
             require(writing&&receiptOwner==Thread.currentThread(),"公司云写入只能在审批执行中进行");
         require(enabled&&secret!=null,"未连接测试控制用户。请先核对测试环境配置。");
         boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
@@ -91,10 +91,10 @@ class TestRam {
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
         String auditRegion=op==Op.LookupEvents?p.remove("AuditRegion"):"";
         if(op==Op.LookupEvents)require(auditRegion!=null&&auditRegion.matches("[a-z]{2}-[a-z0-9-]{2,28}"),"审计地域无效");
-        boolean trail=op==Op.LookupEvents,cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
+        boolean search=op==Op.SearchResources,trail=op==Op.LookupEvents,cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
         boolean ecs=op.name().startsWith("Describe")&&!cms&&!vpc||op==Op.AttachInstanceRamRole||op==Op.DetachInstanceRamRole;
         boolean rm=Set.of(Op.ListResourceGroups,Op.ListPolicyAttachments,Op.AttachPolicy,Op.DetachPolicy).contains(op);
-        p.putAll(Map.of("Version",trail?"2020-07-06":rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
+        p.putAll(Map.of("Version",search?"2022-12-01":trail?"2020-07-06":rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
             "AccessKeyId",key,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
             "SignatureVersion","1.0","SignatureMethod","HMAC-SHA1","SignatureNonce",UUID.randomUUID().toString()));
         var q=new StringJoiner("&");
@@ -103,7 +103,7 @@ class TestRam {
             var mac=Mac.getInstance("HmacSHA1");
             mac.init(new SecretKeySpec((new String(secret)+"&").getBytes(UTF_8),"HmacSHA1"));
             String sig=Base64.getEncoder().encodeToString(mac.doFinal(("POST&%2F&"+RamReader.enc(q.toString())).getBytes(UTF_8)));
-            var req=HttpRequest.newBuilder(URI.create(trail?"https://actiontrail."+auditRegion+".aliyuncs.com/":rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
+            var req=HttpRequest.newBuilder(URI.create(search?"https://resourcecenter.aliyuncs.com/":trail?"https://actiontrail."+auditRegion+".aliyuncs.com/":rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(q+"&Signature="+RamReader.enc(sig))).build();
             var response=http.send(req,HttpResponse.BodyHandlers.ofByteArray());

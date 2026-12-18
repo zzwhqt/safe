@@ -9,6 +9,23 @@ import static safe.TestRam.Op.*;
 
 final class GroupInstances {
     record Scope(Map<String,String> tags) {
+        List<String> query(TestRam ram,boolean search){
+            TestRam.require(!tags.isEmpty(),"缺少组标签，已停止查询");
+            var args=new ArrayList<String>();
+            if(search)Collections.addAll(args,"MaxResults","500","Filter.1.Key","ResourceType","Filter.1.MatchType","Equals","Filter.1.Value.1","ACS::ECS::Instance");
+            int n=search?2:1;
+            for(var tag:tags.entrySet()){
+                String key=tag.getKey(),value=tag.getValue();
+                TestRam.require(!key.isBlank()&&!value.isBlank(),"组标签不完整");
+                if(search){
+                    String filter="Filter."+n+".";
+                    Collections.addAll(args,filter+"Key","Tag",filter+"MatchType","Contains",filter+"Value.1",
+                        ram.json.createObjectNode().put("key",key).put("value",value).toString());
+                }else Collections.addAll(args,"Tag."+n+".Key",key,"Tag."+n+".Value",value);
+                n++;
+            }
+            return args;
+        }
         boolean matches(JsonNode instance){
             var actual=new HashMap<String,String>();
             for(var pair:instance.at("/Tags/Tag"))
@@ -54,21 +71,54 @@ final class GroupInstances {
             collect(out,ProgramKeys.latest(l,r).path("approvedDocument"));
         return out;
     }
+    static List<Map<String,String>> regions(TestRam ram,Set<Scope> scopes){
+        if(scopes.isEmpty())return List.of();
+        ram.verifyOperator();
+        var hits=new TreeSet<String>();
+        for(var scope:scopes){
+            String token="";
+            var seen=new HashSet<String>();
+            do{
+                TestRam.require(seen.add(token)&&seen.size()<=500,"标签检索分页异常");
+                var args=scope.query(ram,true);
+                if(!token.isEmpty())Collections.addAll(args,"NextToken",token);
+                var page=ram.call(SearchResources,args.toArray(String[]::new));
+                TestRam.require(page.path("Resources").isArray(),"资源中心未返回检索结果");
+                for(var resource:page.path("Resources")){
+                    String region=resource.path("RegionId").asText();
+                    TestRam.require(region.matches("[a-z]{2}-[a-z0-9-]{2,28}"),"资源中心未返回有效地域");
+                    hits.add(region);
+                }
+                token=page.path("NextToken").asText("");
+            }while(!token.isBlank());
+        }
+        return hits.stream().map(region->Map.of("id",region)).toList();
+    }
     static Object read(Ledger l,String actor,int root,String region,String id){
         var scopes=scopes(l,actor,root);
         if(region.isEmpty()){
             check(id.isEmpty());
-            return Map.of("scopes",scopes,"regions",scopes.isEmpty()?List.of():EcsCatalog.read(l,actor,"region","").get("items"));
+            return Map.of("scopes",scopes,"regions",regions(l.test,scopes));
         }
         check(!scopes.isEmpty()&&region.matches("[a-z]{2}-[a-z0-9-]{2,28}")&&(id.isEmpty()||id.matches("i-[a-zA-Z0-9-]{1,60}")));
         var ram=l.test;
         ram.verifyOperator();
         var result=new LinkedHashMap<String,ObjectNode>();
+        for(var scope:scopes){
+            var match=load(l,actor,region,id,scopes,scope,result);
+            if(match!=null)return match;
+        }
+        if(!id.isEmpty())throw new Problem(404,"实例已释放或不再匹配组标签");
+        return result.values();
+    }
+    static ObjectNode load(Ledger l,String actor,String region,String id,Set<Scope> scopes,Scope scope,Map<String,ObjectNode> result){
+        var ram=l.test;
         String token="";
         var seen=new HashSet<String>();
         do{
             TestRam.require(seen.add(token)&&seen.size()<=500,"实例清单分页异常");
-            var args=new ArrayList<>(List.of("RegionId",region,"MaxResults","100"));
+            var args=scope.query(ram,false);
+            Collections.addAll(args,"RegionId",region,"MaxResults","100");
             if(!token.isEmpty())Collections.addAll(args,"NextToken",token);
             if(!id.isEmpty())Collections.addAll(args,"InstanceIds","[\""+id+"\"]");
             var response=ram.call(DescribeInstances,args.toArray(String[]::new));
@@ -76,7 +126,7 @@ final class GroupInstances {
             TestRam.require(items.isArray()||response.path("TotalCount").asInt(-1)==0,"实例列表未返回");
             for(var item:items){
                 String key=item.path("InstanceId").asText();
-                if(key.isBlank()||!region.equals(item.path("RegionId").asText()))continue;
+                if(key.isBlank()||result.containsKey(key)||!scope.matches(item)||!region.equals(item.path("RegionId").asText()))continue;
                 var matched=scopes.stream().filter(s->s.matches(item)).toList();
                 if(matched.isEmpty())continue;
                 var view=l.mapper.createObjectNode();
@@ -94,8 +144,7 @@ final class GroupInstances {
             }
             token=response.path("NextToken").asText("");
         }while(!token.isBlank());
-        if(!id.isEmpty())throw new Problem(404,"实例已释放或不再匹配组标签");
-        return result.values();
+        return null;
     }
     static Instant time(String raw){return OffsetDateTime.parse(raw).toInstant();}
     static String operator(TestRam ram,JsonNode item){

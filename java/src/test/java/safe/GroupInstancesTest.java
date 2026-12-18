@@ -24,6 +24,28 @@ class GroupInstancesTest {
         GroupInstances.collect(set,doc);
         assertTrue(set.isEmpty());
     }
+    @Test void cloudFiltersEveryPage()throws Exception{
+        var ram=new TestRam(json,false,".",0,false){
+            int pages;
+            void verifyOperator(){}
+            com.fasterxml.jackson.databind.JsonNode call(Op op,String...args){
+                assertEquals(Op.SearchResources,op);
+                var params=Arrays.asList(args);
+                assertTrue(params.containsAll(List.of("ACS::ECS::Instance","Filter.2.Value.1","Filter.3.Value.1")));
+                var data=json.createObjectNode();
+                data.putArray("Resources").addObject().put("RegionId","cn-test");
+                if(pages++==0)data.put("NextToken","second");
+                else assertTrue(params.contains("second"));
+                return data;
+            }
+        };
+        var scope=new GroupInstances.Scope(new TreeMap<>(Map.of("Env","prod","Project","test")));
+        assertTrue(GroupInstances.regions(ram,Set.of()).isEmpty());
+        assertEquals(List.of(Map.of("id","cn-test")),GroupInstances.regions(ram,Set.of(scope)));
+        assertEquals(2,ram.pages);
+        assertEquals(List.of("Tag.1.Key","Env","Tag.1.Value","prod","Tag.2.Key","Project","Tag.2.Value","test"),scope.query(ram,false));
+        assertThrows(Ledger.Problem.class,()->new GroupInstances.Scope(Map.of()).query(ram,false));
+    }
     @Test void audit(){
         assertEquals(0,GroupInstances.time("2026-12-18T08:00Z").getEpochSecond()%60);
         var instance=json.createObjectNode().put("RegionId","cn-test");

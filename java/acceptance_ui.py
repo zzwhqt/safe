@@ -721,6 +721,43 @@ def check_library(page,lib):
         page.unroute(url,reconcile)
         page.evaluate("n=>{if(state.programKeys[0]?.id===400000)state.programKeys.splice(0,n)}",len(entries))
 
+def check_oss_browser(page):
+    page.evaluate("()=>reviewBridge.teamForm('create')")
+    form=page.locator('#team-form')
+    form.locator('.policy-compose details summary').first.click()
+    def rows():
+        return json.loads(form.locator('[data-document]').input_value())['Statement']
+    form.locator('[data-op][value=DeleteObject]').check()
+    form.locator('[data-browser-read]').click()
+    assert form.locator('[data-op]:checked').count()==3
+    for version in range(3,7):
+        name='example-v'+str(version)
+        form.locator('[data-bucket]').fill(name)
+        form.locator('[data-append]').click()
+        assert rows().count(dict(Effect='Allow',Action='oss:ListBuckets',Resource='*'))==1
+        bucket,files=[s for s in rows() if s['Action']!='oss:ListBuckets'][-2:]
+        assert bucket==dict(Effect='Allow',Action=['oss:ListObjects','oss:GetBucketInfo'],Resource='acs:oss:*:*:'+name)
+        assert files==dict(Effect='Allow',Action=['oss:GetObject'],Resource=bucket['Resource']+'/*')
+    assert len(rows())==9
+    form.locator('[data-list-buckets]').click()
+    form.locator('[data-list-buckets]').click()
+    assert len(rows())==9 and rows().count(dict(Effect='Allow',Action='oss:ListBuckets',Resource='*'))==1
+    form.locator('.grant-tile').filter(has_text='OSS 全部桶名').locator('[data-toggle]').click()
+    assert len(rows())==8
+    form.locator('[data-bucket]').fill('example-dir')
+    form.locator('[data-prefix]').fill('camera/raw/')
+    form.locator('[data-append]').click()
+    assert rows().count(dict(Effect='Allow',Action='oss:ListBuckets',Resource='*'))==1
+    info,listing,files=[s for s in rows() if s['Action']!='oss:ListBuckets'][-3:]
+    assert info==dict(Effect='Allow',Action='oss:GetBucketInfo',Resource='acs:oss:*:*:example-dir')
+    assert listing['Condition']=={'StringLike':{'oss:Prefix':'camera/raw/*'}}
+    assert files['Resource']==info['Resource']+'/camera/raw/*'
+    while form.locator('.grant-tile').count()>1:
+        form.locator('.grant-tile [data-toggle]').first.click()
+    assert not rows()
+    page.keyboard.press('Escape')
+    print('OSS Browser four buckets, list, removal, prefix PASS',flush=True)
+
 def check_ecs(page):
     """隔离清单。只验证草稿、回显和分离审批，不执行云写入。"""
     from urllib.parse import parse_qs

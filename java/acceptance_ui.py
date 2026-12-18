@@ -863,6 +863,35 @@ def check_oss_browser(page):
     page.keyboard.press('Escape')
     print('OSS Browser four buckets, list, removal, prefix PASS',flush=True)
 
+def check_fleet(page):
+    path='**/api/ram/group-instances?*'
+    scope={'tags':{'Project':'alpha'}}
+    item=dict(InstanceId='i-mock',InstanceName='测试机器',RegionId='cn-test',ZoneId='cn-test-a',Status='Running',Cpu=8,Memory=16384,scopes=[scope])
+    def mock(route):
+        url=route.request.url
+        if 'instance=' in url:
+            route.fulfill(json=dict(item,StartTime='2026-01-01T00:00Z',now='2026-01-01T01:05:00Z',operator='mock-user'))
+        elif 'region=' in url:
+            route.fulfill(json=[item])
+        else:
+            route.fulfill(json=dict(scopes=[scope],regions=[dict(id='cn-test')]))
+    page.route(path,mock)
+    try:
+        page.evaluate("""()=>reviewBridge.teamDetail({root:99999,id:99999,name:'模拟实例组',ids:['ram-zhao-yu'],owners:['ram-zhao-yu'],purpose:'只读测试'})""")
+        card=page.locator('.machine-card')
+        card.wait_for()
+        assert 'Project = alpha' in page.locator('[data-fleet]').inner_text()
+        assert '8 核 / 16 GiB' in card.inner_text()
+        card.click()
+        details=page.locator('.machine-spec').inner_text()
+        assert 'mock-user' in details and '1 小时 5 分钟' in details and '内网 IP' not in details
+        page.locator('[data-action=return-dialog]').click()
+        card.wait_for()
+        page.keyboard.press('Escape')
+        print('Group instance cards PASS')
+    finally:
+        page.unroute(path,mock)
+
 def check_ecs(page):
     """隔离清单。只验证草稿、回显和分离审批，不执行云写入。"""
     from urllib.parse import parse_qs

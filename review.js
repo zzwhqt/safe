@@ -1917,6 +1917,68 @@ const reviewBridge=(()=>{
    f.querySelector('[data-no-overwrite]').closest('label').hidden=true;
   }catch(err){msg.textContent=err.message}finally{finish()}
  }
+ const instanceStatus=x=>({Running:'运行中',Stopped:'已停止',Starting:'启动中',Stopping:'停止中',Pending:'准备中'})[x.Status]||x.Status;
+ const machineConfig=x=>[x.Cpu&&x.Cpu+' 核',x.Memory&&x.Memory/1024+' GiB',x.GPUAmount>0&&x.GPUAmount+' × '+(x.GPUSpec||'GPU')].filter(Boolean).join(' / ');
+ const tagLabel=s=>Object.entries(s.tags).map(([k,v])=>k+' = '+v).join('，');
+ async function machineDetail(url,row){
+  openDialog(escapeHtml(row.InstanceName||row.InstanceId),'<section data-machine role="status">正在核对实例及开机记录…</section>',{wide:true});
+  const target=dialog.querySelector('[data-machine]');
+  try{
+   const x=await api(url+'&region='+encodeURIComponent(row.RegionId)+'&instance='+encodeURIComponent(row.InstanceId));
+   const date=v=>v?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录';
+   const mins=Math.floor((Date.parse(x.now)-Date.parse(x.StartTime))/60000);
+   const uptime=x.Status!=='Running'?'当前未运行':mins>=0?Math.floor(mins/1440)+' 天 '+Math.floor(mins%1440/60)+' 小时 '+mins%60+' 分钟':'暂无启动时间';
+   const fields=[['运行状态',instanceStatus(x)],['本次开机时长',uptime],['最近启动（北京时间）',date(x.StartTime)],['开机人（云端调用身份）',x.operator],['实例 ID',x.InstanceId],['地域 / 可用区',x.RegionId+' / '+x.ZoneId],['计算配置',machineConfig(x)],['实例规格',x.InstanceType],['操作系统',x.OSName],['公网出带宽上限',x.InternetMaxBandwidthOut!=null?x.InternetMaxBandwidthOut+' Mbps':''],['付费方式',({PostPaid:'按量付费',PrePaid:'包年包月'})[x.InstanceChargeType]||x.InstanceChargeType],['创建时间（北京时间）',date(x.CreationTime)]];
+   if(x.privateIp?.length)fields.push(['内网 IP',x.privateIp.join('，')]);
+   fields.push(['匹配标签',x.scopes.map(tagLabel).join('；')]);
+   target.innerHTML='<dl class="machine-spec">'+fields.map(([name,v])=>'<div><dt class="muted">'+name+'</dt><dd>'+escapeHtml(v||'未返回')+'</dd></div>').join('')+'</dl>';
+  }catch(e){target.textContent=e.message}
+ }
+ async function groupMachines(root,box){
+  const url='/api/ram/group-instances?root='+root;
+  box.innerHTML='<h3>实例标签与服务器</h3><p class="muted" role="status">正在读取标签…</p><div data-fleet></div>';
+  const status=box.querySelector('p'),fleet=box.querySelector('[data-fleet]');
+  try{
+   const {scopes,regions}=await api(url);
+   if(!scopes.length){status.textContent='暂无已批准的实例标签';return}
+   const groups=new Map(),failed=[];
+   for(const s of scopes){
+    const section=document.createElement('section');
+    section.innerHTML='<h4>'+escapeHtml(tagLabel(s))+'　<span class="muted">查询中</span></h4><div class="access-grid"></div>';
+    fleet.append(section);groups.set(tagLabel(s),section);
+   }
+   const queue=regions.slice(),ids=new Set();
+   let count=0;
+   async function worker(){
+    while(queue.length&&dialog.open){
+     const region=queue.shift();
+     try{
+      const rows=await api(url+'&region='+encodeURIComponent(region.id));
+      for(const x of rows){
+       ids.add(x.InstanceId);
+       for(const s of x.scopes){
+        const section=groups.get(tagLabel(s));
+        if(!section)throw Error('组标签已变化');
+        const button=document.createElement('button');
+        button.className='secondary machine-card';
+        button.innerHTML=[x.InstanceName||x.InstanceId,x.InstanceId,machineConfig(x),instanceStatus(x)+' · '+x.RegionId].map(v=>'<span>'+escapeHtml(v)+'</span>').join('');
+        button.onclick=()=>machineDetail(url,x);
+        section.querySelector('.access-grid').append(button);
+       }
+      }
+     }catch(e){failed.push(region.id)}
+     count++;
+     status.textContent=ids.size+' 台实例，已查询 '+count+' / '+regions.length+' 个地域'+(failed.length?'。未能查询 '+failed.join('、')+'，请重新打开组重试。':'');
+     for(const section of groups.values()){
+      const n=section.querySelector('.access-grid').childElementCount;
+      section.querySelector('span').textContent=n+' 台'+(count<regions.length?'，查询中':failed.length?'，结果不完整':'');
+     }
+    }
+   }
+   if(!queue.length)throw Error('未取得地域清单');
+   await Promise.all([worker(),worker(),worker()]);
+  }catch(e){status.textContent=e.message}
+ }
  function teamDetail(r){
   const root=ossRequests.find(x=>x.id===r.root)||r;
   const canDelete=!state.corporate&&isOwner(r)&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
@@ -1926,6 +1988,9 @@ const reviewBridge=(()=>{
    state.tagRequests.filter(x=>x.root===r.root).map(x=>'<button class="rights-link" data-tag-record="'+x.id+'">标签申请 #'+x.id+' · '+escapeHtml(x.status)+'</button>').join('')+'</div><div class="team-menu">'+menu.map(([op,title])=>'<button class="secondary" data-team-menu="'+op+'">'+title+' ›</button>').join('')+'</div>'+
    [...ossRequests,...state.sharedAk].filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':x.teamOp==='sharedAk'?'共享 AK 权限变更':'共享 RAM 权限变更')+'待 CTO 审批</p>').join('')+groupRoles(r)+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
   dialog.querySelectorAll('[data-tag-record]').forEach(b=>b.onclick=()=>tagForm(r,state.tagRequests.find(x=>x.id===Number(b.dataset.tagRecord))));
+  const fleet=document.createElement('section');
+  dialog.querySelector('.team-menu').after(fleet);
+  groupMachines(r.root,fleet);
   const external=archivedCards(r.root);
   if(external.length)dialog.querySelector('.team-menu').insertAdjacentHTML('afterend','<section><h3>归档 RAM 账号</h3><div class="access-grid">'+external.join('')+'</div></section>');
   if(canDelete&&state.archivedRam.some(x=>x.root===r.root&&x.company)){

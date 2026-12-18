@@ -338,6 +338,12 @@ public class Ledger {
         allow(live()&&(PEOPLE.contains(p.getName())||"cto".equals(p.getName())));
         return Map.of("region",OssGuard.lookup(test,bucket));
     }
+    @GetMapping("/api/ram/group-instances")
+    Object groupInstances(Principal p,@RequestParam int root,@RequestParam(defaultValue="") String region,
+                          @RequestParam(defaultValue="") String instance){
+        allow(live()&&root>0);
+        return GroupInstances.read(this,p.getName(),root,region,instance);
+    }
     @GetMapping("/api/ram/ecs-resources")
     Map<String,Object> ecsResources(Principal p,@RequestParam String kind,@RequestParam(defaultValue="") String region){
         allow(live()&&NAMES.containsKey(p.getName()));

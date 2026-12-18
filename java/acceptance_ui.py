@@ -409,21 +409,7 @@ def check_delivery_group(page):
         page.locator('[data-group-detail="98761"]').first.click()
         assert page.locator('[data-team-menu]').count()==7
         assert 'SafeProject = delivery-req-demo' in page.locator('#dialog .instance-scope').first.inner_text()
-        page.locator('[data-request-tag]').click()
-        page.locator('#tag-form [name=tags]').fill('alpha\nbeta')
-        page.locator('#tag-form [name=reason]').fill('验证负责人申请')
-        recorded=[]
-        def tag_submit(route):
-            recorded.append(route.request.post_data_json)
-            route.fulfill(status=409,json={'message':'仅验证标签表单'})
-        page.route('**/api/workspace/commands',tag_submit)
-        try:
-            page.locator('#tag-form .primary').click()
-            page.get_by_text('仅验证标签表单',exact=True).wait_for()
-            assert recorded[0]['action']=='tag' and recorded[0]['data']['tags']==['alpha','beta']
-        finally:
-            page.unroute('**/api/workspace/commands',tag_submit)
-        page.locator('[data-action=return-dialog]').click()
+        assert not page.locator('[data-request-tag]').count()
         page.locator('[data-team-menu="service"]').click()
         assert page.locator('[data-new-service]').count()==1
         page.locator('[data-action=return-dialog]').click()
@@ -588,12 +574,39 @@ def check_group_cards(page):
         picker=page.locator('[data-ecs-builder]')
         picker.locator('[data-ecs-region]').select_option('cn-beijing')
         picker.locator('[data-ecs-op]').first.check()
-        picker.locator('[data-scope-tag]').first.uncheck()
-        picker.locator('[data-scope-tag][value=alpha]').check()
-        picker.locator('[data-scope-tag][value=beta]').check()
+        picker.locator('[data-add-tag]').click()
+        picker.locator('[data-tag-key]').fill('Project')
+        picker.locator('[data-tag-value]').fill('alpha、beta')
         picker.locator('.primary').click()
-        assert json.loads(draft.input_value())['Statement'][-1]['Condition']['StringEquals']['acs:ResourceTag/SafeProject']==['alpha','beta']
-        print('Multi-value SafeProject OR policy PASS')
+        assert json.loads(draft.input_value())['Statement'][-1]['Condition']['StringEquals']['acs:ResourceTag/Project']==['alpha','beta']
+        rows=json.loads(draft.input_value())['Statement']
+        assert 'vpc:DescribeVpcs' in rows[-3]['Action']
+        assert rows[-2]['Action']=='ecs:DescribeInstances'
+        assert rows[-2]['Condition']['StringEquals']=={'acs:RequestTag/Project':['alpha','beta']}
+        print('Shared RAM card scope PASS')
+        page.keyboard.press("Escape")
+        legacy={'Version':'1','Statement':[dict(rows[-1],Action=['ecs:DescribeInstances','ecs:StopInstance'])]}
+        page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
+            owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],
+            cloudPolicy:'safe-lab-p-98765',approvedDocument:doc})""",legacy)
+        form.locator('[data-add-reads]').click()
+        form.locator('[data-note]').fill('核对实例')
+        new=json.loads(draft.input_value())
+        assert new['Statement'][-1]==legacy['Statement'][0]
+        assert 'vpc:DescribeVpcs' in new['Statement'][0]['Action']
+        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['核对实例']*3
+        page.keyboard.press("Escape")
+        page.evaluate("""doc=>{
+            state.role='cto';
+            const base={id:98765,root:98765,name:'测试组',owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu']};
+            return reviewBridge.teamForm('shared',base,{...base,id:98766,requestedScope:{Project:['alpha','beta']},
+              requestedDocument:doc,requestedNotes:['核对实例','核对实例','核对实例'],purpose:'核对',created:'2026-12-18 10:30'});
+        }""",new)
+        assert form.locator('[data-tag-value]').input_value()=='alpha、beta'
+        assert form.locator('[data-card-tags]').count()==1 and json.loads(draft.input_value())==new
+        assert form.locator('[data-note]').input_value()=='核对实例'
+        page.evaluate("()=>{state.role='developer'}")
+        print('Legacy upgrade and CTO tag review PASS')
         page.unroute("**/api/ram/ecs-resources?*")
         page.evaluate("()=>{state.tagRequests=[]}")
         page.keyboard.press("Escape")
@@ -729,12 +742,13 @@ def check_ecs(page):
             form.locator('[data-ecs-add]').click()
             picker.locator('[data-ecs-kind]').select_option(kind)
             picker.locator('[data-ecs-region]').select_option('cn-hangzhou')
-            if mode:
+            if mode and mode!='tag':
                 picker.locator('[data-ecs-mode]').select_option(mode)
             picker.locator('[data-ecs-op]').first.check()
             if kind=='create':
                 picker.locator('details summary').click()
             if mode=='tag':
+                picker.locator('[data-add-tag]').click()
                 picker.locator('[data-tag-key]').fill('Project')
                 picker.locator('[data-tag-value]').fill('alpha')
             for t in targets:
@@ -742,7 +756,7 @@ def check_ecs(page):
             if kind=='create':
                 picker.locator('[data-image-source]').select_option('System')
             picker.locator('.primary').click()
-            return json.loads(area.input_value())['Statement'][-1]
+            return json.loads(area.input_value())['Statement'][-1] if area.input_value() else None
         prefix='acs:ecs:cn-hangzhou:123:'
         def unrestricted(kind):
             form.locator('[data-ecs-add]').click()
@@ -752,38 +766,66 @@ def check_ecs(page):
             picker.locator('.primary').click()
             rows=json.loads(area.input_value())['Statement']
             if kind=='create':
-                assert rows[-1]['Condition']=={'StringEquals':{'acs:RequestTag/SafeProject':'project-pending'}}
+                assert 'Condition' not in rows[-1]
                 assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
                 assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
                 assert all(':Describe' in x for x in rows[-2]['Action'])
             else:
                 assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
-                assert rows[-1]['Condition']=={'StringEquals':{'acs:ResourceTag/SafeProject':'project-pending'}}
+                assert 'Condition' not in rows[-1]
+                assert 'vpc:DescribeVpcs' in rows[-2]['Action']
             form.locator('.grant-tile.added [data-toggle]').first.click()
             assert not json.loads(area.input_value())['Statement']
         unrestricted('instance')
         unrestricted('create')
+        choose('instance','tag',[])
+        form.locator('[data-add-tag]').click()
+        form.locator('[data-tag-key]').fill('Project')
+        form.locator('[data-tag-value]').fill('alpha、beta')
+        assert json.loads(area.input_value())['Statement'][-1]['Condition']['StringEquals']=={'acs:ResourceTag/Project':'alpha'}
+        form.locator('[data-tag-value]').fill('beta')
+        assert not area.input_value() and form.locator('.primary').is_disabled()
+        form.locator('[data-tag-value]').fill('alpha、beta')
+        form.locator('[data-card-tags]').click()
+        page.locator('#dialog [data-tag-value]').fill('beta、gamma')
+        page.locator('[data-save-tags]').click()
+        assert json.loads(area.input_value())['Statement'][-1]['Condition']['StringEquals']=={'acs:ResourceTag/Project':'beta'}
+        form.locator('[data-tag-rows] button').click()
+        assert json.loads(area.input_value())['Statement'][-1]['Condition']['StringEquals']=={'acs:ResourceTag/Project':['beta','gamma']}
+        form.locator('.grant-tile.added [data-toggle]').first.click()
+        print('Card and application intersection PASS',flush=True)
         assert choose('instance','ids',['instance'])['Resource']==[prefix+'instance/i-test']
-        assert choose('instance','tag',[])['Condition']=={'StringEquals':{'acs:ResourceTag/Project':'alpha','acs:ResourceTag/SafeProject':'project-pending'}}
-        assert choose('instance','all',[])['Resource']==[prefix+'instance/*']
+        form.locator('.grant-tile.added [data-toggle]').first.click()
+        assert choose('instance','tag',[])['Condition']=={'StringEquals':{'acs:ResourceTag/Project':'alpha'}}
+        assert choose('instance','all',[]) is None
+        assert form.locator('.primary').is_disabled()
+        form.locator('.grant-tile.added [data-toggle]').last.click()
         assert choose('disk',None,['instance','disk'])['Resource']==[prefix+'instance/i-test',prefix+'disk/d-test']
         assert choose('make','snapshot',['snapshot'])['Resource']==[prefix+'image/*',prefix+'snapshot/s-test']
         assert choose('image',None,['image'])['Resource']==[prefix+'image/m-test']
         assert choose('securitygroup',None,['securitygroup'])['Resource']==[prefix+'securitygroup/sg-test']
         create=choose('create',None,['type','vpc'])
         assert create['Resource']=='*' and create['Condition']['StringEquals']=={
-            'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System','acs:RequestTag/SafeProject':'project-pending'}
+            'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System'}
         form.locator('.policy-json summary').click()
         raw=area.input_value()
         form.locator('[data-edit-json]').click()
         area.fill(json.dumps(json.loads(raw),sort_keys=True))
         cards=form.locator('.grant-tile')
-        assert cards.count()==8 and '实例 i-test' in cards.first.inner_text()
-        assert 'Project = alpha' in cards.nth(1).inner_text()
-        cards.nth(1).locator('[data-rule-view]').click()
+        assert cards.count()==6 and 'Project = alpha' in cards.first.inner_text()
+        cards.first.locator('[data-rule-view]').click()
         assert '已有资源标签 Project = alpha' in page.locator('.rule-breakdown').inner_text()
         page.locator('[data-action=return-dialog]').click()
         assert json.loads(area.input_value())==json.loads(raw)
+        for action in ['ecs:*','*']:
+            area.fill(json.dumps({'Version':'1','Statement':[{'Effect':'Allow','Action':action,'Resource':'*'}]}))
+            assert not form.locator('.primary').is_disabled()
+            form.locator('[data-add-tag]').click()
+            form.locator('[data-tag-key]').fill('Project')
+            form.locator('[data-tag-value]').fill('alpha')
+            assert form.locator('.primary').is_disabled() and not area.input_value()
+            form.locator('[data-tag-rows] button').click()
+            assert json.loads(area.input_value())['Statement'][0]['Action']==action
         page.keyboard.press('Escape')
         if page.locator('[data-personal-edit]').count():
             page.locator('[data-personal-edit]').first.click()

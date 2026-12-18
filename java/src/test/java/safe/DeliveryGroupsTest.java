@@ -136,6 +136,31 @@ class DeliveryGroupsTest {
         s.remove("Condition");
         assertThrows(Ledger.Problem.class,()->DeliveryGroups.checkExpiry(key,change));
     }
+    @Test void independentApplicationTags(){
+        var input=json.createObjectNode();
+        var doc=input.putObject("document").put("Version","1");
+        var rule=ProjectRoles.statement(doc,List.of("ecs:*"),"*",0);
+        var row=json.createObjectNode();
+        PolicyDraft.save(input,row,false,false);
+        var tags=doc.putObject("applicationTags");
+        tags.putArray("Project").add("A").add("B");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        rule.put("Action","*");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        rule.put("Action","ecs:StopInstance");
+        var eq=rule.putObject("Condition").putObject("StringEquals").put("acs:ResourceTag/Project","A");
+        ProjectRoles.statement(doc,InstanceTags.VIEW_READS,"*",0);
+        PolicyDraft.save(input,row,true,false);
+        assertFalse(row.path("approvedDocument").has("applicationTags"));
+        assertEquals(tags,row.path("approvedScope"));
+        eq.put("acs:ResourceTag/Project","C");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        rule.put("Action","ecs:RunInstances");
+        eq.removeAll().put("acs:RequestTag/Project","B");
+        PolicyDraft.save(input,row,true,false);
+        rule.put("Action","ecs:TagResources");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+    }
     @Test void enforceProjectTags(){
         var role=json.createObjectNode().put("tag","project-42").put("consoleReads",true);
         role.putArray("permissions").add("create");
@@ -352,7 +377,7 @@ class DeliveryGroupsTest {
         InstanceTags.session(tagged,"SafeProject","beta",InstanceTags.approved(l,team));
         assertEquals("beta",tagged.at("/sessionDocument/Statement/0/Condition/StringEquals/acs:ResourceTag~1SafeProject").asText());
         eq.putArray("acs:ResourceTag/SafeProject").add("alpha").add("other");
-        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(l,team,tagged,true));
+        InstanceTags.validate(l,team,tagged,true); // Ordinary grants no longer inherit a project tag list.
         assertThrows(Ledger.Problem.class,()->send("wang","tag",tagRequest));
         String service="{\"root\":"+root+",\"name\":\"autoscaler\",\"region\":\"cn-beijing\",\"instances\":[\"i-fixture\"],\"reason\":\"测试实例\",\"document\":"+doc+"}";
         assertThrows(Ledger.Problem.class,()->send("zhou","workload",service));

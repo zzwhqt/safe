@@ -60,8 +60,9 @@ final class EcsGroups {
             if(!target.isEmpty()){
                 int id=Integer.parseInt(target.split("-")[1]);
                 int root=target.startsWith("program-")?l.find("program",id).get("root").asInt():id;
-                var values=InstanceTags.approved(l,l.latest(root));
-                rule.withObject("/Condition").putObject("StringEquals").set("acs:ResourceTag/SafeProject",l.mapper.valueToTree(values));
+                var team=l.latest(root);
+                if(team.hasNonNull("deliveryBatch"))
+                    rule.withObject("/Condition").putObject("StringEquals").putArray("acs:ResourceTag/SafeProject").add(InstanceTags.value(team));
             }
         }
         return d;

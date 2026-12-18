@@ -17,7 +17,14 @@ final class PolicyDraft {
         row.set(approved?"approvedNotes":"requestedNotes",notes.deepCopy());
     }
     static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty){
-        var doc=input.path("document");
+        var doc=input.path("document").deepCopy();
+        String key=approved?"approvedScope":"requestedScope";
+        if(doc instanceof ObjectNode obj&&obj.has("applicationTags")){
+            var tags=obj.remove("applicationTags");
+            check(tags.isObject());
+            row.set(key,tags);
+        }
+        if(row.has(key))InstanceTags.validateScope(doc,row.get(key));
         validate(doc,empty);
         var guards=input.path("guards");
         OssGuard.scopes(guards,doc);

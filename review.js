@@ -744,6 +744,9 @@ const reviewBridge=(()=>{
   query.Condition.StringEquals=Object.fromEntries(Object.entries(eq).map(([k,v])=>[k.replace(/^acs:ResourceTag\//,'acs:RequestTag/'),v]));
   return query;
  }
+ const tagReads=['tag:ListTagKeys','tag:ListTagValues'];
+ const withTags=ops=>[...new Set([...ops,...tagReads])];
+ const withoutTags=ops=>values(ops).filter(a=>!tagReads.includes(a));
  const listInstances='ecs:DescribeInstances';
  const listsAll=s=>s?.Effect==='Allow'&&s.Resource==='*'&&values(s.Action).includes(listInstances)&&Object.keys(s.Condition||{}).every(k=>k==='DateLessThan');
  const behavior='ecs:ModifyUserBusinessBehavior';
@@ -755,13 +758,13 @@ const reviewBridge=(()=>{
  const fullOps=()=>[...new Set([...creationOps(),...state.viewReads])];
  const fullRule=s=>s?.Effect==='Allow'&&s.Action==='ecs:*'&&Object.keys(s.Condition?.StringEquals||{}).some(k=>k.startsWith('acs:ResourceTag/'));
  const fullBundle=rows=>(rows.length===5||rows.length===6&&isRelease(rows[5],rows[3]))&&fullRule(rows[3])&&rows[4]?.Effect==='Deny'&&rows[4].Resource==='*'&&
-  statementKey(rows[4].Action)===statementKey(tagWrites)&&statementKey(rows[0].Action)===statementKey(fullOps())&&
+  statementKey(rows[4].Action)===statementKey(tagWrites)&&statementKey(withoutTags(rows[0].Action))===statementKey(fullOps())&&
   rows[1].Effect==='Allow'&&statementKey(rows[1].Action)===statementKey(['ecs:RunInstances','ecs:CreateInstance'])&&
   rows[2].Effect==='Allow'&&rows[2].Action==='ecs:DescribeInstances';
  function scopedRule(s,tags,full=false){
   if(!Object.keys(tags).length||s.Effect!=='Allow')return s;
   const actions=values(s.Action);
-  if(actions.every(a=>a===listInstances&&listsAll(s)||a===behavior||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
+  if(actions.every(a=>a===listInstances&&listsAll(s)||a===behavior||tagReads.includes(a)||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
   const create=actions.every(a=>['ecs:RunInstances','ecs:CreateInstance'].includes(a));
   if(!create&&!full&&!fullRule(s)&&statementKey(actions)!==statementKey(releaseOps)&&!actions.every(a=>/^ecs:(DescribeInstances|DescribeInstanceStatus|DescribeInstanceMonitorData|StartInstances?|StopInstances?|RebootInstances?|DeleteInstances?)$/.test(a)))
    throw Error('无法按实例标签限制 '+actions.join('、')+'，请分开申请。管理员和全权策略不能叠加标签。');
@@ -824,7 +827,7 @@ const reviewBridge=(()=>{
    if(!reg&&k!=='create'&&(k!=='instance'||mode==='ids')){error.textContent='指定具体资源时请先选择地域。';return}
    if(!owner&&k!=='create')return;
    tagBox.hidden=!['instance','create'].includes(k);
-   body.innerHTML=(['instance','create'].includes(k)?(scope?tagInfo(scope):'')+'<small>默认查看所有地域的实例，包括其他项目的名称和 IP。标签、地域和实例选择只限制创建或管理操作。</small>':'')+
+   body.innerHTML=(['instance','create'].includes(k)?(scope?tagInfo(scope):'')+'<small>默认查看所有地域的实例及账号标签键和值，包括其他项目的名称和 IP。标签、地域和实例选择只限制创建或管理操作。</small>':'')+
     (k==='instance'?(mode==='ids'?picker('instance'):'<p>含实例查询和网络、交换机、安全组、标签等只读查询。未设置标签时，所选操作适用于范围内所有实例。</p>'):
     k==='create'?'<p>默认不限网络、可用区、实例规格、付费类型和镜像来源。设置标签后创建时必须携带指定标签。额外标签键未受这条策略限制。</p>'+
      '<small>包含网络、镜像、价格等查询及用户级默认设置写入（含抢占式协议确认，不受标签限制）。不会授权新建网络。</small>'+
@@ -865,7 +868,7 @@ const reviewBridge=(()=>{
    if(options.length)q('[data-ecs-mode]').onchange=show;
    if(k==='instance'){
     const checks=q('.ecs-checks'),mode=q('[data-ecs-mode]');
-    checks.insertAdjacentHTML('afterbegin','<strong>查看所有实例</strong>');
+    checks.insertAdjacentHTML('afterbegin','<strong>查看所有实例和标签</strong>');
     checks.insertAdjacentHTML('beforeend','<label><input type="checkbox" data-create-instance> 创建（含批量）</label>');
     checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">必须指定标签。包含创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。显式拒绝修改 ECS 标签，对此身份的其他组授权也生效。</p>');
     const full=q('[data-full-ecs]'),create=q('[data-create-instance]');
@@ -908,7 +911,7 @@ const reviewBridge=(()=>{
     const local=readTags?.()||{};
     if(k==='instance'&&!actions.length){
      if(!state.viewReads.length)throw Error('请刷新工作台获取辅助查询权限。');
-     add({rows:[{Effect:'Allow',Action:state.viewReads,Resource:'*'},{Effect:'Allow',Action:listInstances,Resource:'*'}]});
+     add({rows:[{Effect:'Allow',Action:withTags(state.viewReads),Resource:'*'},{Effect:'Allow',Action:listInstances,Resource:'*'}]});
      returnDialog();return;
     }
     const resource=k==='create'?'*':k==='make'?[arn('image','*'),...selected(mode)]:
@@ -925,7 +928,7 @@ const reviewBridge=(()=>{
     if(k==='create'||k==='instance'){
      if(!state.creationReads.length||!state.viewReads.length)throw Error('请刷新工作台获取辅助查询权限。');
      const restrict=s=>scopedRule(scopedRule(s,local,full),scope?{SafeProject:values(scope)}:{},full);
-     const aux=ops=>({Effect:'Allow',Action:ops,Resource:'*'});
+     const aux=ops=>({Effect:'Allow',Action:Array.isArray(ops)?withTags(ops):ops,Resource:'*'});
      const grants=[];
      if(full){
       const tags=application();
@@ -1023,6 +1026,8 @@ const reviewBridge=(()=>{
   if(id)resourceReview(state.ecsGroups.find(r=>String(r.id)===id));
  });
  function actionName(action){
+  if(action==='tag:ListTagKeys')return '查看标签键';
+  if(action==='tag:ListTagValues')return '查看标签值';
   if(action==='ecs:ModifyInstanceAutoReleaseTime')return '设置或取消定时释放';
   if(action===behavior)return '修改用户默认设置（含抢占式协议）';
   if(Object.hasOwn(operations,action))return operations[action];
@@ -1071,6 +1076,7 @@ const reviewBridge=(()=>{
   return '<article class="grant-tile policy-tile '+tone+'" data-key="'+esc(key||c.k||c.path||'custom')+'">'+
    '<div class="between"><small>'+status+'</small>'+control+'</div>'+
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
+   (tagReads.every(a=>actions.includes(a))?'<small>可查看账号标签键和值</small>':'')+
    (all?'<small>可查看全部实例，包括其他项目的 IP</small>':'')+
    (deny||limited||guard?'<small class="rule-flags">'+(deny?'<b>含拒绝规则</b>':'')+(limited?'有条件限制':'')+esc(guard)+'</small>':'')+
    '<button type="button" class="rule-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则">查看 '+rows.length+' 条规则</button>'+
@@ -1271,7 +1277,8 @@ const reviewBridge=(()=>{
      (c.rows.length===5?'<button type="button" class="secondary" data-migrate-release="'+i+'">改为默认禁止释放</button>':
      '<label><input type="checkbox" data-release="'+i+'" '+(c.rows[5].Effect==='Allow'?'checked':'')+'> 单独授权释放实例（单台、批量、定时）</label>'):'';
     const upgradeList=!data.readOnly&&!c.removed&&!c.rows.some(listsAll)&&(fullBundle(c.rows)||editable&&c.rows.length>=2);
-    const legacyCreate=editable&&c.rows.length===2&&statementKey(c.rows[0].Action)===statementKey(state.creationReads);
+    const upgradeTags=!data.readOnly&&!c.removed&&(fullBundle(c.rows)||isCreationRead(c.rows[0]))&&!tagReads.every(a=>c.rows[0].Action.includes(a));
+    const legacyCreate=editable&&c.rows.length===2&&statementKey(withoutTags(c.rows[0].Action))===statementKey(state.creationReads);
     const upgrade=legacyCreate || editable&&c.rows.length===1&&values(last.Action).some(a=>['ecs:DescribeInstances','ecs:CreateInstance','ecs:RunInstances'].includes(a))&&
      Object.keys(last.Condition||{}).every(k=>['StringEquals','DateLessThan'].includes(k))&&Object.keys(last.Condition?.DateLessThan||{}).every(k=>k==='acs:CurrentTime');
     return policyTile(shown,{
@@ -1280,7 +1287,7 @@ const reviewBridge=(()=>{
      status:c.removed?'待删除':c.added?'新增':badges||'已有',
      guard:guarded(c)?'禁止覆盖 '+protections.get(c.path).region:'',
      control:data.readOnly?'':'<button type="button" class="secondary" data-toggle="'+i+'">'+(c.removed?'恢复':'删除')+'</button>'
-    }).replace('</article>',()=>releaseControl+(upgradeList?'<button type="button" class="secondary" data-upgrade-list="'+i+'">补齐查看所有实例</button>':'')+(upgrade?'<button type="button" class="secondary" data-add-reads="'+i+'">'+(legacyCreate?'补齐协议权限':'补齐辅助查询')+'</button>':'')+(editable?'<button type="button" class="rights-link" data-card-tags="'+i+'">编辑标签</button>':'')+annotations(c,i)+'</article>');
+    }).replace('</article>',()=>releaseControl+(upgradeTags?'<button type="button" class="secondary" data-tag-reads="'+i+'">补齐标签查看</button>':'')+(upgradeList?'<button type="button" class="secondary" data-upgrade-list="'+i+'">补齐查看所有实例</button>':'')+(upgrade?'<button type="button" class="secondary" data-add-reads="'+i+'">'+(legacyCreate?'补齐协议权限':'补齐辅助查询')+'</button>':'')+(editable?'<button type="button" class="rights-link" data-card-tags="'+i+'">编辑标签</button>':'')+annotations(c,i)+'</article>');
    }).join('')||(data.readOnly?'<p class="muted">该组尚未授予共享权限。</p>':'<p class="muted">从下方列表添加权限，或指定 OSS 桶和目录。</p>');
   }
   const mapNotice=library.incomplete?'<small class="muted">系统策略库尚未完整加载，部分规则可能未识别。授权内容不变。</small>':'';
@@ -1550,12 +1557,19 @@ const reviewBridge=(()=>{
    render();
   };
   grid.onclick=e=>{
+   const tagButtonRead=e.target.closest('[data-tag-reads]');
+   if(tagButtonRead&&!busy){
+    const c=cards[tagButtonRead.dataset.tagReads],source=c.rows[0];
+    c.note=c.note??noteOf(source);
+    c.rows=[{...source,Action:withTags(source.Action)},...c.rows.slice(1)];
+    c.added=true;delete c.k;render();return;
+   }
    const migrate=e.target.closest('[data-migrate-release]');
    if(migrate&&!busy)return setRelease(migrate.dataset.migrateRelease,false);
    const listButton=e.target.closest('[data-upgrade-list]');
    if(listButton&&!busy){
     const c=cards[listButton.dataset.upgradeList],full=fullBundle(c.rows),source=full?c.rows[2]:c.rows[0];
-    const query={Effect:'Allow',Action:full?listInstances:[...source.Action,listInstances],Resource:'*'};
+    const query={Effect:'Allow',Action:full?listInstances:withTags([...source.Action,listInstances]),Resource:'*'};
     if(source.Condition?.DateLessThan)query.Condition={DateLessThan:source.Condition.DateLessThan};
     c.note=c.note??noteOf(source);
     c.rows=c.rows.map((s,i)=>i===(full?2:0)?query:s);
@@ -1565,10 +1579,10 @@ const reviewBridge=(()=>{
    if(upgrade&&!busy){
     const c=cards[upgrade.dataset.addReads],row=c.rows.at(-1);
     if(c.rows.length===2){
-     c.note=noteOf(row);c.rows=[{...c.rows[0],Action:creationOps()},row];c.added=true;delete c.k;render();return;
+     c.note=noteOf(row);c.rows=[{...c.rows[0],Action:withTags(creationOps())},row];c.added=true;delete c.k;render();return;
     }
     const reads=values(row.Action).includes('ecs:DescribeInstances')?state.viewReads:creationOps();
-    const query={Effect:'Allow',Action:reads,Resource:'*'};
+    const query={Effect:'Allow',Action:withTags(reads),Resource:'*'};
     if(row.Condition?.DateLessThan)query.Condition={DateLessThan:row.Condition.DateLessThan};
     c.note=noteOf(row);c.rows=[query,row];c.added=true;delete c.k;
     render();return;
@@ -1749,7 +1763,7 @@ const reviewBridge=(()=>{
    values(s.Action).every(a=>/^oss:[A-Za-z*]+$/.test(a))&&values(s.Resource).every(x=>/^acs:oss:[^:]*:[^:]*:[a-z0-9][a-z0-9-]{1,61}[a-z0-9](\/.*)?$/.test(x)))};
  }
  function isCreationRead(s){
-  return s?.Effect==='Allow'&&s.Resource==='*'&&[state.creationReads,state.viewReads,creationOps(),[...state.viewReads,listInstances],[...creationOps(),listInstances]].some(list=>list?.length&&statementKey(s.Action)===statementKey(list));
+  return s?.Effect==='Allow'&&s.Resource==='*'&&[state.creationReads,state.viewReads,creationOps(),[...state.viewReads,listInstances],[...creationOps(),listInstances]].some(list=>list?.length&&statementKey(withoutTags(s.Action))===statementKey(list));
  }
  function ecsSession(g,key='SafeProject',value=groupTag(g)){
   const Statement=[];
@@ -1767,7 +1781,7 @@ const reviewBridge=(()=>{
   if(Statement.some(s=>s.Effect==='Allow'&&values(s.Action).some(a=>['ecs:RunInstances','ecs:CreateInstance'].includes(a))))
    for(const row of g.approvedDocument.Statement){
     const ops=values(row.Action);
-    if(row.Effect==='Allow'&&state.creationReads.length&&state.creationReads.every(a=>ops.includes(a))&&ops.every(a=>fullOps().includes(a)||a===listInstances&&listsAll(row)))
+    if(row.Effect==='Allow'&&state.creationReads.length&&state.creationReads.every(a=>ops.includes(a))&&ops.every(a=>fullOps().includes(a)||tagReads.includes(a)||a===listInstances&&listsAll(row)))
      Statement.push({...row,Action:state.creationReads});
    }
   return {Version:'1',Statement};

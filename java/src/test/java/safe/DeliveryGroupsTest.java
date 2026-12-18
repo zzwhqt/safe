@@ -140,7 +140,9 @@ class DeliveryGroupsTest {
         var input=json.createObjectNode();
         var doc=input.putObject("document").put("Version","1");
         doc.putObject("applicationTags").putArray("test").add("cash");
-        var view=ProjectRoles.statement(doc,List.of("ecs:DescribeInstances","vpc:DescribeVpcs"),"*",0);
+        var view=ProjectRoles.statement(doc,List.of("ecs:DescribeInstances","vpc:DescribeVpcs","tag:ListTagKeys","tag:ListTagValues"),"*",0);
+        assertFalse(InstanceTags.auxiliary("tag:TagResources"));
+        assertFalse(InstanceTags.auxiliary("tag:UntagResources"));
         var change=ProjectRoles.statement(doc,List.of("ecs:StopInstance"),"*",0);
         var row=json.createObjectNode();
         assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));

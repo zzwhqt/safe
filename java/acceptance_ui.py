@@ -618,6 +618,9 @@ def check_group_cards(page):
               {Effect:'Allow',Action:state.creationReads,Resource:'*'},
               {Effect:'Allow',Action:['ecs:RunInstances','ecs:CreateInstance'],Resource:'*',Condition:{StringEquals:{'acs:RequestTag/test':'cash'}}}
             ]}})""")
+        form.locator('[data-tag-reads]').click()
+        assert {'tag:ListTagKeys','tag:ListTagValues'}<=set(json.loads(draft.input_value())['Statement'][0]['Action'])
+        assert not form.locator('[data-tag-reads]').count()
         assert form.locator('[data-add-reads]').inner_text()=='补齐协议权限'
         form.locator('[data-add-reads]').click()
         upgraded=json.loads(draft.input_value())['Statement']
@@ -856,12 +859,13 @@ def check_ecs(page):
             picker.locator('[data-create-instance]' if kind=='create' else '[data-ecs-op]').first.check()
             picker.locator('.primary').click()
             rows=json.loads(area.input_value())['Statement']
+            assert {'tag:ListTagKeys','tag:ListTagValues'}<=set(rows[0]['Action'])
             if kind=='create':
                 assert 'Condition' not in rows[-1]
                 assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
                 assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
                 assert {'ecs:ModifyUserBusinessBehavior','ecs:DescribeInstances'}<=set(rows[-2]['Action'])
-                assert all(':Describe' in x or x=='ecs:ModifyUserBusinessBehavior' for x in rows[-2]['Action'])
+                assert all(':Describe' in x or x in ['ecs:ModifyUserBusinessBehavior','tag:ListTagKeys','tag:ListTagValues'] for x in rows[-2]['Action'])
             else:
                 assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
                 assert 'Condition' not in rows[-1]
@@ -886,6 +890,7 @@ def check_ecs(page):
         picker.locator('.primary').click()
         rows=json.loads(area.input_value())['Statement']
         assert len(rows)==6 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
+        assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
         assert rows[2]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*')
         assert rows[3]['Action']=='ecs:*' and rows[3]['Condition']['StringEquals']=={'acs:ResourceTag/test':'cash'}

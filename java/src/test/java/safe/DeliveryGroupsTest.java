@@ -136,6 +136,26 @@ class DeliveryGroupsTest {
         s.remove("Condition");
         assertThrows(Ledger.Problem.class,()->DeliveryGroups.checkExpiry(key,change));
     }
+    @Test void fullManagementNeedsTagsAndDeny(){
+        var input=json.createObjectNode();
+        var doc=input.putObject("document").put("Version","1");
+        var row=json.createObjectNode();
+        var full=ProjectRoles.statement(doc,List.of("ecs:*"),"*",0).put("Action","ecs:*");
+        var eq=full.putObject("Condition").putObject("StringEquals").put("acs:ResourceTag/test","cash");
+        doc.putObject("applicationTags").putArray("test").add("cash");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        var deny=ProjectRoles.statement(doc,InstanceTags.TAG_WRITES,"*",0).put("Effect","Deny");
+        ProjectRoles.statement(doc,List.of(InstanceTags.BEHAVIOR),"*",0);
+        PolicyDraft.save(input,row,false,false);
+        PolicyDraft.save(input,row,true,false);
+        deny.putObject("Condition").putObject("DateLessThan").put("acs:CurrentTime","2027-01-01T00:00:00Z");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        deny.remove("Condition");
+        eq.removeAll().put("acs:RequestTag/test","cash");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        full.remove("Condition");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+    }
     @Test void independentApplicationTags(){
         var input=json.createObjectNode();
         var doc=input.putObject("document").put("Version","1");

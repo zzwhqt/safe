@@ -61,8 +61,23 @@ final class InstanceTags {
         "vpc:DescribeVpcAttribute","vpc:DescribeVSwitchAttributes","vpc:DescribeZones");
     static final List<String> VIEW_READS=List.of("ecs:DescribeRegions","ecs:DescribeZones","ecs:DescribeInstanceTypes",
         "ecs:DescribeImages","ecs:DescribeSecurityGroups","ecs:DescribeTags","vpc:DescribeVpcs","vpc:DescribeVSwitches");
+    static final String BEHAVIOR="ecs:ModifyUserBusinessBehavior";
+    static final List<String> TAG_WRITES=List.of("ecs:TagResources","ecs:UntagResources","ecs:CreateTags","ecs:DeleteTags");
+    static boolean protectedFull(JsonNode doc,JsonNode rule){
+        if(!rule.path("Action").asText().equals("ecs:*"))return false;
+        var eq=rule.at("/Condition/StringEquals");
+        require(!eq.isEmpty()&&eq.properties().stream().allMatch(e->e.getKey().startsWith(EXISTING)
+            &&e.getKey().length()>EXISTING.length()&&!e.getKey().matches(".*[?*].*")&&!e.getValue().toString().matches(".*[?*].*")),
+            "完整管理必须指定精确的已有资源标签");
+        var limit=rule.at("/Condition/DateLessThan");
+        require(doc.path("Statement").valueStream().anyMatch(d->"Deny".equals(d.path("Effect").asText())
+            &&"*".equals(d.path("Resource").asText())&&d.path("Action").isArray()
+            &&d.path("Condition").size()==(limit.isMissingNode()?0:1)&&limit.equals(d.at("/Condition/DateLessThan"))
+            &&Ledger.strings(d.path("Action")).containsAll(TAG_WRITES)),"完整管理必须同时禁止修改 ECS 标签，且期限一致");
+        return true;
+    }
     static boolean auxiliary(String action){
-        return CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)||VIEW_READS.stream().anyMatch(action::equalsIgnoreCase);
+        return BEHAVIOR.equalsIgnoreCase(action)||CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)||VIEW_READS.stream().anyMatch(action::equalsIgnoreCase);
     }
     static void validateScope(JsonNode doc,JsonNode scope){
         boolean global=!scope.isMissingNode()&&!scope.isEmpty();
@@ -88,6 +103,7 @@ final class InstanceTags {
                 boolean tagged=eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)||e.getKey().startsWith(EXISTING));
                 if(!global&&!tagged){broad.add(op);continue;}
                 if(!global&&!op.startsWith("ecs:")){broad.add(op);continue;}
+                if(op.equals("ecs:*"))require(protectedFull(doc,rule),"请单独配置标签管理");
                 require(!prefix.isEmpty(),"此操作不能套用实例标签，请分开申请："+op);
                 var tags=eq.properties().stream().filter(e->e.getKey().startsWith(prefix)).toList();
                 require(!tags.isEmpty()&&tags.size()<=20,"请核对创建或已有实例的标签条件");
@@ -100,7 +116,7 @@ final class InstanceTags {
             }
         }
         if(scoped)for(String op:broad)
-            require(!op.equals("*")&&!op.matches(".*[?*].*:.*|(?:ecs|tag):.*[?*].*")&&!op.matches("(ecs|tag):(tagresources|untagresources|createtags|deletetags|addtags|removetags)")&&!narrow.contains(op),
+            require(!op.equals("*")&&!op.matches(".*[?*].*:.*|(?:ecs|tag):.*[?*].*")&&!op.matches("(ecs|tag):(tagresources|untagresources|createtags|deletetags|addtags|removetags)")&&!narrow.contains(op)&&!(narrow.contains("ecs:*")&&op.startsWith("ecs:")),
                 "标签授权不能混用全权、改标签或同操作的无限制授权："+op);
     }
     static String delivery(String batch){return "delivery-"+batch.toLowerCase(Locale.ROOT);}
@@ -118,6 +134,7 @@ final class InstanceTags {
     }
     static String prefix(String action){
         return switch(action.toLowerCase(Locale.ROOT)){
+            case "ecs:*" -> EXISTING;
             case "ecs:runinstances","ecs:createinstance" -> CREATE;
             case "ecs:describeinstances","ecs:describeinstancestatus","ecs:describeinstancemonitordata",
                  "ecs:startinstance","ecs:startinstances","ecs:stopinstance","ecs:stopinstances",
@@ -137,7 +154,7 @@ final class InstanceTags {
             var actions=rule.path("Action");
             for(var a:actions.isArray()?actions:List.of(actions)){
                 String action=a.asText().toLowerCase(Locale.ROOT);
-                require(!action.equals("*")&&!action.matches(".*[?*].*:.*")&&
+                require(action.equals("ecs:*")&&protectedFull(doc,rule)||!action.equals("*")&&!action.matches(".*[?*].*:.*")&&
                     !action.matches("ecs:.*[?*].*|(?:ecs|tag):(tagresources|untagresources|createtags|deletetags|addtags|removetags)"),
                     "请使用具体 ECS 操作，不能通过通配符或改标签权限绕过项目范围");
                 String p=prefix(action,rule.at("/Condition/StringEquals"));
@@ -182,10 +199,16 @@ final class InstanceTags {
         require(list.valueStream().anyMatch(r->"Allow".equals(r.path("Effect").asText())),"没有匹配该标签的实例授权");
         if(list.valueStream().anyMatch(r->r.path("Effect").asText().equals("Allow")&&
             TestRam.matchesAll(r.path("Action"),"ecs:(RunInstances|CreateInstance)"))){
-            for(var r:grant.at("/approvedDocument/Statement"))
-                if("Allow".equals(r.path("Effect").asText())&&r.path("Action").isArray()&&
-                    r.path("Action").size()==CREATION_READS.size()&&r.path("Action").valueStream().allMatch(a->CREATION_READS.contains(a.asText())))
-                    list.add(r);
+            // Console preferences are never needed by the program session.
+            for(var r:grant.at("/approvedDocument/Statement")){
+                if(!"Allow".equals(r.path("Effect").asText())||!r.path("Action").isArray())continue;
+                var ops=r.path("Action").valueStream().map(JsonNode::asText).toList();
+                if(!ops.containsAll(CREATION_READS)||!ops.stream().allMatch(InstanceTags::auxiliary))continue;
+                var query=((ObjectNode)r).deepCopy();
+                var reads=query.putArray("Action");
+                CREATION_READS.forEach(reads::add);
+                list.add(query);
+            }
         }
         grant.set("sessionDocument",doc);
     }

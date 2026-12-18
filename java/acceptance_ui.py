@@ -607,6 +607,40 @@ def check_group_cards(page):
         assert form.locator('[data-note]').input_value()=='核对实例'
         page.evaluate("()=>{state.role='developer'}")
         print('Legacy upgrade and CTO tag review PASS')
+        page.keyboard.press("Escape")
+        page.evaluate("""()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
+            owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],
+            approvedDocument:{Version:'1',Statement:[
+              {Effect:'Allow',Action:state.creationReads,Resource:'*'},
+              {Effect:'Allow',Action:['ecs:RunInstances','ecs:CreateInstance'],Resource:'*',Condition:{StringEquals:{'acs:RequestTag/test':'cash'}}}
+            ]}})""")
+        assert form.locator('[data-add-reads]').inner_text()=='补齐协议权限'
+        form.locator('[data-add-reads]').click()
+        upgraded=json.loads(draft.input_value())['Statement']
+        assert 'ecs:ModifyUserBusinessBehavior' in upgraded[0]['Action']
+        assert upgraded[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
+        form.locator('.grant-tile [data-toggle]').first.click()
+        form.locator('[data-ecs-add]').click()
+        picker.locator('[data-full-ecs]').check()
+        picker.locator('[data-add-tag]').click()
+        picker.locator('[data-tag-key]').fill('test')
+        picker.locator('[data-tag-value]').fill('cash')
+        picker.locator('.primary').click()
+        form.locator('[data-expire]').fill('2030-01-01T10:00')
+        final=json.loads(draft.input_value())
+        page.keyboard.press("Escape")
+        page.evaluate("""doc=>{
+            state.role='cto';
+            const base={id:98765,root:98765,name:'测试组',owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu']};
+            return reviewBridge.teamForm('shared',base,{...base,id:98766,requestedDocument:doc,
+                requestedNotes:Array(5).fill('管理授权'),purpose:'测试',created:'2026-12-18 10:30'});
+        }""",final)
+        assert '标签范围内完整管理' in form.locator('.grant-tile.added').inner_text()
+        assert 'test = cash' in form.locator('.grant-tile.added').inner_text()
+        assert form.locator('[data-expire]').input_value()=='2030-01-01T10:00'
+        assert json.loads(draft.input_value())==final
+        page.evaluate("()=>{state.role='developer'}")
+        print('Legacy behavior, CTO full management and expiry PASS',flush=True)
         page.unroute("**/api/ram/ecs-resources?*")
         page.evaluate("()=>{state.tagRequests=[]}")
         page.keyboard.press("Escape")
@@ -777,11 +811,11 @@ def check_ecs(page):
         picker=page.locator('[data-ecs-builder]')
         def choose(kind,mode,targets):
             form.locator('[data-ecs-add]').click()
-            picker.locator('[data-ecs-kind]').select_option(kind)
+            picker.locator('[data-ecs-kind]').select_option('instance' if kind=='create' else kind)
             picker.locator('[data-ecs-region]').select_option('cn-hangzhou')
             if mode and mode!='tag':
                 picker.locator('[data-ecs-mode]').select_option(mode)
-            picker.locator('[data-ecs-op]').first.check()
+            picker.locator('[data-create-instance]' if kind=='create' else '[data-ecs-op]').first.check()
             if kind=='create':
                 picker.locator('details summary').click()
             if mode=='tag':
@@ -797,16 +831,17 @@ def check_ecs(page):
         prefix='acs:ecs:cn-hangzhou:123:'
         def unrestricted(kind):
             form.locator('[data-ecs-add]').click()
-            picker.locator('[data-ecs-kind]').select_option(kind)
+            picker.locator('[data-ecs-kind]').select_option('instance' if kind=='create' else kind)
             assert picker.locator('[data-ecs-region]').input_value()==''
-            picker.locator('[data-ecs-op]').first.check()
+            picker.locator('[data-create-instance]' if kind=='create' else '[data-ecs-op]').first.check()
             picker.locator('.primary').click()
             rows=json.loads(area.input_value())['Statement']
             if kind=='create':
                 assert 'Condition' not in rows[-1]
                 assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
                 assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
-                assert all(':Describe' in x for x in rows[-2]['Action'])
+                assert 'ecs:ModifyUserBusinessBehavior' in rows[-2]['Action']
+                assert all(':Describe' in x or x=='ecs:ModifyUserBusinessBehavior' for x in rows[-2]['Action'])
             else:
                 assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
                 assert 'Condition' not in rows[-1]
@@ -815,6 +850,36 @@ def check_ecs(page):
             assert not json.loads(area.input_value())['Statement']
         unrestricted('instance')
         unrestricted('create')
+        form.locator('[data-ecs-add]').click()
+        assert not picker.locator('[data-ecs-kind] option[value=create]').count()
+        picker.locator('[data-full-ecs]').check()
+        picker.locator('.primary').click()
+        assert '必须填写' in picker.locator('.form-result').inner_text()
+        picker.locator('[data-add-tag]').click()
+        picker.locator('[data-tag-key]').fill('test')
+        picker.locator('[data-tag-value]').fill('cash')
+        picker.locator('.primary').click()
+        rows=json.loads(area.input_value())['Statement']
+        assert len(rows)==5 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
+        assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
+        assert rows[2]['Action']=='ecs:DescribeInstances' and rows[2]['Condition']==rows[1]['Condition']
+        assert rows[3]['Action']=='ecs:*' and rows[3]['Condition']['StringEquals']=={'acs:ResourceTag/test':'cash'}
+        assert rows[4]['Effect']=='Deny' and len(rows[4]['Action'])==4
+        assert form.locator('.grant-tile').count()==1
+        form.locator('[data-note]').fill('按标签管理')
+        form.locator('[data-expire]').fill('2030-01-01T10:00')
+        assert all(s['Condition']['DateLessThan'] for s in json.loads(area.input_value())['Statement'])
+        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*5
+        form.locator('.grant-tile [data-toggle]').click()
+        form.locator('[data-ecs-add]').click()
+        picker.locator('[data-create-instance]').check()
+        picker.locator('[value="ecs:StartInstance"]').check()
+        picker.locator('.primary').click()
+        assert form.locator('.grant-tile').count()==2
+        assert len(json.loads(area.input_value())['Statement'])==4
+        for _ in range(2):
+            form.locator('.grant-tile [data-toggle]').first.click()
+        print('ECS tagged full mode and combined create PASS',flush=True)
         choose('instance','tag',[])
         form.locator('[data-add-tag]').click()
         form.locator('[data-tag-key]').fill('Project')

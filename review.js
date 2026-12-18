@@ -744,7 +744,7 @@ const reviewBridge=(()=>{
   query.Condition.StringEquals=Object.fromEntries(Object.entries(eq).map(([k,v])=>[k.replace(/^acs:ResourceTag\//,'acs:RequestTag/'),v]));
   return query;
  }
- const tagReads=['tag:ListTagKeys','tag:ListTagValues'];
+ const tagReads=['tag:ListTagKeys','tag:ListTagValues','ecs:ListTagResources'];
  const withTags=ops=>[...new Set([...ops,...tagReads])];
  const withoutTags=ops=>values(ops).filter(a=>!tagReads.includes(a));
  const listInstances='ecs:DescribeInstances';
@@ -1026,6 +1026,7 @@ const reviewBridge=(()=>{
   if(id)resourceReview(state.ecsGroups.find(r=>String(r.id)===id));
  });
  function actionName(action){
+  if(action==='ecs:ListTagResources')return '查看 ECS 资源绑定的标签';
   if(action==='tag:ListTagKeys')return '查看标签键';
   if(action==='tag:ListTagValues')return '查看标签值';
   if(action==='ecs:ModifyInstanceAutoReleaseTime')return '设置或取消定时释放';
@@ -1492,7 +1493,7 @@ const reviewBridge=(()=>{
      const limited=Object.keys(s.Condition?.StringEquals||{}).some(k=>/^acs:(Request|Resource)Tag\//.test(k));
      for(const op of values(s.Action))if(/^ecs:/i.test(op)&&!(op===listInstances&&listsAll(s)))(limited?restricted:wide).add(op.toLowerCase());
     }
-    if(restricted.has('ecs:*')&&[...wide].some(op=>![...fullOps()].some(a=>a.toLowerCase()===op)))throw Error('请移除不受标签限制的 ECS 操作。');
+    if(restricted.has('ecs:*')&&[...wide].some(op=>!tagReads.some(a=>a.toLowerCase()===op)&&![...fullOps()].some(a=>a.toLowerCase()===op)))throw Error('请移除不受标签限制的 ECS 操作。');
     if(restricted.size&&allowed.some(s=>!fullRule(s)&&values(s.Action).some(a=>a==='*'||/^(ecs|tag):.*[?*]|^(ecs|tag):(TagResources|UntagResources|CreateTags|DeleteTags|AddTags|RemoveTags)$/i.test(a)||restricted.has(a.toLowerCase())&&wide.has(a.toLowerCase()))))
      throw Error('存在全权、改标签或同操作的不限标签授权，请先移除冲突。');
     if([...wide].some(a=>/^ecs:(describeinstances|startinstance|stopinstance|rebootinstance|deleteinstance|runinstances|createinstance)$/.test(a)))notice.textContent='部分实例操作未限制标签，请核对资源范围。';
@@ -1922,6 +1923,45 @@ const reviewBridge=(()=>{
    }else teamForm(op,r);
   });
  }
+ function permissionHistory(entry,stage='both'){
+  const ak=entry.teamOp==='sharedAk'||entry.family==='sharedAk';
+  const list=ak?state.sharedAk:ossRequests;
+  const group=ak||entry.family==='oss'||entry.teamOp;
+  const r=(group&&list.find(x=>x.id===entry.id))||entry;
+  if(r.membership)return '';
+  const requested=r.requestedDocument?.Statement,approved=r.approvedDocument?.Statement;
+  const prev=ak?r.prior:r.submittedAgainst||r.previous;
+  const baseline=group&&prev?list.find(x=>x.id===prev&&x.root===r.root)?.approvedDocument?.Statement:
+   r.teamOp==='create'||ak&&prev===0?[]:undefined;
+  function compare(title,before,after){
+   if(!Array.isArray(after))return '';
+   if(!Array.isArray(before))return '<details class="permission-change"><summary>'+title+' · 查看权限明细</summary><small>缺少变更前快照，以下仅展示本次记录。</small>'+ruleBreakdown(after)+'</details>';
+   const expand=rows=>rows.flatMap(s=>values(s.Action).map(Action=>({...s,Action})));
+   const old=expand(before),next=expand(after);
+   const keys=rows=>new Set(rows.map(ruleKey));
+   const minus=(rows,other)=>{
+    const map=new Map();
+    for(const s of rows){
+     if(other.has(ruleKey(s)))continue;
+     const key=ruleKey({...s,Action:[]});
+     if(!map.has(key))map.set(key,{...s,Action:[]});
+     const actions=map.get(key).Action;
+     if(!actions.includes(s.Action))actions.push(s.Action);
+    }
+    return [...map.values()];
+   };
+   const added=minus(next,keys(old)),removed=minus(old,keys(next));
+   const count=rows=>rows.reduce((n,s)=>n+s.Action.length,0);
+   if(!added.length&&!removed.length)return '<p class="muted">'+title+' · 权限无变化</p>';
+   return '<details class="permission-change"><summary>'+title+' · 新增 '+count(added)+' 项，移除 '+count(removed)+' 项</summary>'+
+    (added.length?'<strong class="delta-add">新增规则</strong>'+ruleBreakdown(added):'')+
+    (removed.length?'<strong class="delta-remove">移除规则</strong>'+ruleBreakdown(removed):'')+'</details>';
+  }
+  const result=stage!=='request'&&r.status!=='已撤回'&&r.status!=='已驳回'&&Array.isArray(approved);
+  const proposal=stage==='decision'&&result?'':compare('申请变更',baseline,requested);
+  const outcome=result?compare('最终批准',baseline,approved)+(requested?compare('审批调整',requested,approved):''):'';
+  return proposal+outcome;
+ }
  function teamRecord(r){
   const base=r.teamOp==='sharedAk'?latestGrant(r):ossRequests.find(x=>x.id===r.previous);
   if(state.role==='cto'&&r.status==='待审批'){
@@ -1929,7 +1969,7 @@ const reviewBridge=(()=>{
    const request=r.membership||!current?r:{...r,ids:current.ids,owners:owners(current)};
    return teamForm(r.teamOp,current,request);
   }
-  openDialog(escapeHtml(r.name),'<p>'+escapeHtml(r.owner)+' · '+statusText(r.status)+' · '+escapeHtml(r.created)+'</p><p>'+escapeHtml(r.purpose)+'</p><p>负责人　'+escapeHtml(memberText(owners(r)))+'</p><p>成员　'+escapeHtml(memberText(r.ids))+'</p>'+policySummary(r.requestedDocument,'申请 JSON')+policySummary(r.approvedDocument,'共享权限 JSON')+'<p>'+escapeHtml(r.by||'')+'　'+escapeHtml(r.note||'')+'</p>');
+  openDialog(escapeHtml(r.name),'<p>'+escapeHtml(r.owner)+' · '+statusText(r.status)+' · '+escapeHtml(r.created)+'</p><p>'+escapeHtml(r.purpose)+'</p><p>负责人　'+escapeHtml(memberText(owners(r)))+'</p><p>成员　'+escapeHtml(memberText(r.ids))+'</p>'+permissionHistory(r)+policySummary(r.requestedDocument,'申请 JSON')+policySummary(r.approvedDocument,'共享权限 JSON')+'<p>'+escapeHtml(r.by||'')+'　'+escapeHtml(r.note||'')+'</p>');
  }
  function rosterEditor(box,base,writable){
   const original=new Map(base.ids.map(id=>[id,owners(base).includes(id)?'owner':'member']));
@@ -2335,7 +2375,7 @@ const reviewBridge=(()=>{
    add('申请策略',(r.requestedPolicies||r.requested||[]).join('、'));
    add('申请移除',r.requestedRemove?.join('、'));
    add('批准移除',r.remove?.join('、'));
-   more=policySummary(r.requestedDocument||r.policy||r.rules,'申请原文')+policySummary(r.approvedDocument,'批准策略');
+   more=permissionHistory(r)+policySummary(r.requestedDocument||r.policy||r.rules,'申请原文')+policySummary(r.approvedDocument,'批准策略');
   }else{
    add('所属项目',b.name);add('交付',b.title);add('批次',b.batch);
    if(x){add('延期时长',x.hours+' 小时');add('申请理由',x.reason);add('意见',x.decisionNote)}
@@ -2601,6 +2641,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {myHistory,keyDetails,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {permissionHistory,myHistory,keyDetails,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

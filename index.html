@@ -316,6 +316,11 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .rule-open:hover{text-decoration:underline}
 .rule-open:active{transform:translateY(1px)}
 .rule-open:focus-visible,.rule-breakdown+details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.permission-change{margin:8px 0;overflow-wrap:anywhere}
+.permission-change summary{cursor:pointer;color:var(--accent);padding:6px 0}
+.permission-change summary:focus-visible{outline:2px solid var(--accent)}
+.permission-change .delta-add{color:var(--good)}
+.permission-change .delta-remove{color:var(--warn)}
 .rule-breakdown{list-style:none;margin:0;padding:0}
 .rule-breakdown li{padding:16px 0;border-bottom:1px solid var(--line)}
 .rule-breakdown li:first-child{padding-top:4px}
@@ -1585,13 +1590,14 @@ function projectPermissionEvents(project){
   const prior=ossRequests.find(x=>x.id===r.previous);
   const push=(decision,label,note)=>{
    const time=decision?r.at:r.created;
-   events.push({label,note,actorLabel:r.direct?'操作人':decision?'审批人':'申请人',actor:decision?(r.direct?r.by:r.reviewer||r.by):r.owner,title:r.name,subject:r.name,
-    at:Date.parse(time.replace(' ','T')+'+08:00'),sequence:(decision?r.decisionOrder:r.submitOrder)??events.length,source:'演示记录'});
+   events.push({label,note,permission:javaMode&&!r.membership?{entry:r,stage:decision?'decision':'request'}:null,actorLabel:r.direct?'操作人':decision?'审批人':'申请人',actor:decision?(r.direct?r.by:r.reviewer||r.by):r.owner,title:r.name,subject:r.name,
+    at:Date.parse(time.replace(' ','T')+'+08:00'),sequence:(decision?r.decisionOrder:r.submitOrder)??events.length,source:javaMode?'申请 #'+r.id:'演示记录'});
   };
   if(r.deliveryBatch&&!prior){push(true,'批准交付并创建组','项目负责人 '+memberText(r.owners)+' · '+r.purpose);continue;}
   if(r.teamOp==='sharedAk'){
    push(false,'申请共享 AK 权限',r.purpose);
-   if(r.by)push(true,(r.status==='已批准'?'批准':'驳回')+'共享 AK 权限',r.note||'已处理');
+   if(r.status==='已撤回')events.push({...events.at(-1),label:'撤回共享 AK 权限',at:permissionTime(r.withdrawnAt),note:'申请已撤回，授权未变更'});
+   else if(r.by)push(true,(r.status==='已批准'?'批准':'驳回')+'共享 AK 权限',r.note||'已处理');
    continue;
   }
   if(r.direct){
@@ -1609,7 +1615,7 @@ function projectPermissionEvents(project){
   if(r.by){
    const decision=r.status==='已驳回'?'驳回': '批准';
    const result=!r.final?'原有授权不变':r.membership?'成员名单已更新':
-    JSON.stringify(r.final)===JSON.stringify(r.rules)?'按申请授权':'审核时调整：'+changes(r.rules,r.final);
+    javaMode&&r.approvedDocument?'已批准，具体变更见下方':JSON.stringify(r.final)===JSON.stringify(r.rules)?'按申请授权':'审核时调整：'+changes(r.rules,r.final);
    push(true,decision+action,result+(r.note?'；意见：'+r.note:''));
   }
  }
@@ -2226,7 +2232,7 @@ function timelineMarkup(title,entries){
    '<li><div class="between timeline-event-top">'+(deliveryDecisionClass(event.label)?chip(escapeHtml(event.label),deliveryDecisionClass(event.label)==='decision-approved-text'?'approve':'reject'):'<strong>'+escapeHtml(event.label)+'</strong>')+'<time datetime="'+new Date(event.at).toISOString()+'">'+timelineTimeFormat.format(event.at)+'</time></div>'+
    '<div class="timeline-event-heading"><strong>'+escapeHtml(event.title)+'</strong><span class="muted">'+escapeHtml(event.actorLabel||'操作人')+' '+escapeHtml(event.actor)+'</span></div>'+
    '<p class="timeline-event-content">'+escapeHtml(event.note)+(event.subject!==event.title?' · 批次 '+escapeHtml(event.subject):'')+
-   '<span class="muted meta timeline-event-source">'+escapeHtml(event.source)+'</span></p>'+bindingLine(event.binding)+'</li>').join('')+'</ol></div></details>';
+   '<span class="muted meta timeline-event-source">'+escapeHtml(event.source)+'</span></p>'+bindingLine(event.binding)+(javaMode&&event.permission?.entry?reviewBridge.permissionHistory(event.permission.entry,event.permission.stage):'')+'</li>').join('')+'</ol></div></details>';
 }
 function boundBatchName(batch){
  return batch.sourceManifest?.key||batch.batch;

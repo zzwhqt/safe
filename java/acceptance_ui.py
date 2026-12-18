@@ -778,7 +778,38 @@ def check_library(page,lib):
         page.unroute(url,reconcile)
         page.evaluate("n=>{if(state.programKeys[0]?.id===400000)state.programKeys.splice(0,n)}",len(entries))
 
+def check_permission_history(page):
+    page.evaluate("""()=>{
+        const row=(...Action)=>({Effect:'Allow',Resource:'acs:oss:*:*:example/history/*',Action});
+        const doc=(...actions)=>({Version:'1',Statement:[row(...actions)]});
+        const base={root:99771,id:99771,name:'时间线验收',owner:'测试人员',ids:['ram-zhao-yu'],creator:1,
+            created:'2026-12-17 10:00',at:'2026-12-17 10:01',purpose:'只读',by:'审批人',status:'已批准',
+            teamOp:'create',rules:[],final:[],requestedDocument:doc('oss:GetObject'),approvedDocument:doc('oss:GetObject')};
+        const change={...base,id:99772,previous:99771,teamOp:'shared',created:'2026-12-18 10:00',at:'2026-12-18 10:01',
+            requestedDocument:doc('oss:PutObject','oss:DeleteObject'),approvedDocument:doc('oss:PutObject')};
+        ossRequests.unshift(change,base);
+        const ak={...change,id:99773,teamOp:'sharedAk',prior:0,created:'2026-12-18 11:00',at:'2026-12-18 11:01',
+            status:'已驳回',approvedDocument:null};
+        state.sharedAk.unshift(ak);
+        try{openDialog('权限历史',timelineMarkup('操作时间线',projectPermissionEvents(change)))}
+        finally{ossRequests.splice(0,2);state.sharedAk.shift()}
+    }""")
+    timeline=page.locator('#dialog .business-timeline')
+    timeline.locator('summary').first.click()
+    request=timeline.locator('.timeline-list>li').filter(has_text='申请共享权限变更')
+    assert not request.locator('.permission-change[open]').count()
+    request.locator('.permission-change summary').click()
+    assert '新增 2 项，移除 1 项' in request.inner_text() and 'example/history' in request.inner_text()
+    decision=timeline.locator('.timeline-list>li').filter(has_text='批准共享权限变更')
+    assert '最终批准 · 新增 1 项，移除 1 项' in decision.inner_text()
+    assert '审批调整 · 新增 0 项，移除 1 项' in decision.inner_text()
+    rejected=timeline.locator('.timeline-list>li').filter(has_text='驳回共享 AK 权限')
+    assert '申请变更' in rejected.inner_text() and '最终批准' not in rejected.inner_text()
+    page.keyboard.press('Escape')
+    print('Permission timeline and approval changes PASS',flush=True)
+
 def check_oss_browser(page):
+    check_permission_history(page)
     page.evaluate("()=>reviewBridge.teamForm('create')")
     form=page.locator('#team-form')
     form.locator('.policy-compose details summary').first.click()
@@ -865,7 +896,7 @@ def check_ecs(page):
                 assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
                 assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
                 assert {'ecs:ModifyUserBusinessBehavior','ecs:DescribeInstances'}<=set(rows[-2]['Action'])
-                assert all(':Describe' in x or x in ['ecs:ModifyUserBusinessBehavior','tag:ListTagKeys','tag:ListTagValues'] for x in rows[-2]['Action'])
+                assert all(':Describe' in x or x in ['ecs:ModifyUserBusinessBehavior','tag:ListTagKeys','tag:ListTagValues','ecs:ListTagResources'] for x in rows[-2]['Action'])
             else:
                 assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
                 assert 'Condition' not in rows[-1]
@@ -890,6 +921,7 @@ def check_ecs(page):
         picker.locator('.primary').click()
         rows=json.loads(area.input_value())['Statement']
         assert len(rows)==6 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
+        assert 'ecs:ListTagResources' in rows[0]['Action']
         assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
         assert rows[2]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*')

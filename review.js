@@ -1920,7 +1920,23 @@ const reviewBridge=(()=>{
  const instanceStatus=x=>({Running:'运行中',Stopped:'已停止',Starting:'启动中',Stopping:'停止中',Pending:'准备中'})[x.Status]||x.Status;
  const machineConfig=x=>[x.Cpu&&x.Cpu+' 核',x.Memory&&x.Memory/1024+' GiB',x.GPUAmount>0&&x.GPUAmount+' × '+(x.GPUSpec||'GPU')].filter(Boolean).join(' / ');
  const tagLabel=s=>Object.entries(s.tags).map(([k,v])=>k+' = '+v).join('，');
- async function machineDetail(url,row){
+ const yuan=v=>v==null?'待同步':v!==0&&Math.abs(v)<.01?(v<0?'−':'')+'不足 ¥0.01':'¥'+v.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+ function costSummary(b){
+  const rows=Object.entries(b.machines||{}).sort((a,c)=>(c[1].total??-Infinity)-(a[1].total??-Infinity));
+  const tags=Object.entries(b.tags||{});
+  return '<section class="ecs-cost"><h4>已出账费用</h4><div class="cost-totals">'+[['今日',b.today],['本月',b.month],['累计',b.total]].map(([name,v])=>'<div><small>'+name+'</small><strong>'+yuan(v)+'</strong></div>').join('')+'</div>'+
+   '<small>'+(b.since?'自 '+escapeHtml(b.since)+' 起统计。':'暂无归属记录。')+(b.updated?'最近同步 '+new Date(b.updated.replace(' ','T')+'Z').toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'。':'')+'账单可能延迟 24 小时。'+(b.pending?'部分日期暂无账单。':'')+'</small>'+
+   (b.failed?'<p class="warning">部分账单同步失败，保留上次成功金额。</p>':'')+(b.conflict?'<p class="warning">存在跨组归属冲突，相关实例当天费用未计入。</p>':'')+
+   (rows.length?'<details><summary>实例费用排名（含历史实例）</summary>'+rows.map(([id,m])=>'<div class="between"><span>'+escapeHtml(id)+'<br><small>最后记录 '+escapeHtml(m.lastSeen)+'</small></span><b>'+yuan(m.total)+'</b></div>').join('')+'</details>':'')+
+   (tags.length?'<details><summary>标签累计费用</summary><small>多标签可重复命中，组总额按实例去重。</small>'+tags.map(([t,v])=>'<div class="between"><span>'+escapeHtml(t)+'</span><b>'+yuan(v)+'</b></div>').join('')+'</details>':'')+'</section>';
+ }
+ function costTrend(m){
+  const days=Object.entries(m?.days||{}).sort().slice(-14);
+  if(!days.length)return '';
+  const max=Math.max(.01,...days.map(([,v])=>Math.abs(v)));
+  return '<section class="ecs-cost"><h4>最近 '+days.length+' 个出账日</h4>'+days.map(([d,v])=>'<div class="cost-bar"><time>'+escapeHtml(d)+'</time><span><i style="width:'+100*Math.abs(v)/max+'%"></i></span><b>'+yuan(v)+'</b></div>').join('')+'</section>';
+ }
+ async function machineDetail(url,row,m){
   openDialog(escapeHtml(row.InstanceName||row.InstanceId),'<section data-machine role="status">正在核对实例及开机记录…</section>',{wide:true});
   const target=dialog.querySelector('[data-machine]');
   try{
@@ -1928,10 +1944,12 @@ const reviewBridge=(()=>{
    const date=v=>v?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录';
    const mins=Math.floor((Date.parse(x.now)-Date.parse(x.StartTime))/60000);
    const uptime=x.Status!=='Running'?'当前未运行':mins>=0?Math.floor(mins/1440)+' 天 '+Math.floor(mins%1440/60)+' 小时 '+mins%60+' 分钟':'暂无启动时间';
-   const fields=[['运行状态',instanceStatus(x)],['本次开机时长',uptime],['最近启动（北京时间）',date(x.StartTime)],['开机人（云端调用身份）',x.operator],['实例 ID',x.InstanceId],['地域 / 可用区',x.RegionId+' / '+x.ZoneId],['计算配置',machineConfig(x)],['实例规格',x.InstanceType],['操作系统',x.OSName],['公网出带宽上限',x.InternetMaxBandwidthOut!=null?x.InternetMaxBandwidthOut+' Mbps':''],['付费方式',({PostPaid:'按量付费',PrePaid:'包年包月'})[x.InstanceChargeType]||x.InstanceChargeType],['创建时间（北京时间）',date(x.CreationTime)]];
+   const fields=[['运行状态',instanceStatus(x)],['本次开机时长',uptime],['最近启动（北京时间）',date(x.StartTime)],['开机人（云端调用身份）',x.operator],['实例 ID',x.InstanceId],['地域 / 可用区',x.RegionId+' / '+x.ZoneId],['计算配置',machineConfig(x)],['实例规格',x.InstanceType],['操作系统',x.OSName],['公网出带宽上限',x.InternetMaxBandwidthOut!=null?x.InternetMaxBandwidthOut+' Mbps':''],['计费方式',x.SpotStrategy&&x.SpotStrategy!=='NoSpot'?'抢占式实例':({PostPaid:'按量付费',PrePaid:'包年包月'})[x.InstanceChargeType]||x.InstanceChargeType],['创建时间（北京时间）',date(x.CreationTime)]];
+   fields.push(['今日已出账',yuan(m?.today)],['本月已出账',yuan(m?.month)],['累计已出账',yuan(m?.total)]);
+   for(const [category,value] of Object.entries(m?.items||{}))fields.push([category+'费用',yuan(value)]);
    if(x.privateIp?.length)fields.push(['内网 IP',x.privateIp.join('，')]);
    fields.push(['匹配标签',x.scopes.map(tagLabel).join('；')]);
-   target.innerHTML='<dl class="machine-spec">'+fields.map(([name,v])=>'<div><dt class="muted">'+name+'</dt><dd>'+escapeHtml(v||'未返回')+'</dd></div>').join('')+'</dl>';
+   target.innerHTML='<dl class="machine-spec">'+fields.map(([name,v])=>'<div><dt class="muted">'+name+'</dt><dd>'+escapeHtml(v||'未返回')+'</dd></div>').join('')+'</dl>'+costTrend(m);
   }catch(e){target.textContent=e.message}
  }
  async function groupMachines(root,box){
@@ -1939,7 +1957,8 @@ const reviewBridge=(()=>{
   box.innerHTML='<h3>实例标签与服务器</h3><p class="muted" role="status">正在读取标签…</p><div data-fleet></div>';
   const status=box.querySelector('p'),fleet=box.querySelector('[data-fleet]');
   try{
-   const {scopes,regions}=await api(url);
+   const {scopes,regions,billing={}}=await api(url);
+   status.insertAdjacentHTML('beforebegin',costSummary(billing));
    if(!scopes.length){status.textContent='暂无已批准的实例标签';return}
    const groups=new Map(),failed=[];
    for(const s of scopes){
@@ -1961,8 +1980,9 @@ const reviewBridge=(()=>{
         if(!section)throw Error('组标签已变化');
         const button=document.createElement('button');
         button.className='secondary machine-card';
-        button.innerHTML=[x.InstanceName||x.InstanceId,x.InstanceId,machineConfig(x),instanceStatus(x)+' · '+x.RegionId].map(v=>'<span>'+escapeHtml(v)+'</span>').join('');
-        button.onclick=()=>machineDetail(url,x);
+        const bill=billing.machines?.[x.InstanceId];
+        button.innerHTML=[x.InstanceName||x.InstanceId,x.InstanceId,machineConfig(x),instanceStatus(x)+' · '+x.RegionId,'今日 '+yuan(bill?.today),'累计 '+yuan(bill?.total)].map(v=>'<span>'+escapeHtml(v)+'</span>').join('');
+        button.onclick=()=>machineDetail(url,x,bill);
         section.querySelector('.access-grid').append(button);
        }
       }

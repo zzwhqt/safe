@@ -338,6 +338,10 @@ public class Ledger {
         allow(live()&&(PEOPLE.contains(p.getName())||"cto".equals(p.getName())));
         return Map.of("region",OssGuard.lookup(test,bucket));
     }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=30000,fixedDelay=3600000)
+    public void syncInstanceBills(){
+        if(live()&&test.operator!=null)InstanceBilling.sync(this);
+    }
     @GetMapping("/api/ram/group-instances")
     Object groupInstances(Principal p,@RequestParam int root,@RequestParam(defaultValue="") String region,
                           @RequestParam(defaultValue="") String instance){

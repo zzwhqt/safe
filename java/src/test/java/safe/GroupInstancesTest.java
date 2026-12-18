@@ -46,6 +46,25 @@ class GroupInstancesTest {
         assertEquals(List.of("Tag.1.Key","Env","Tag.1.Value","prod","Tag.2.Key","Project","Tag.2.Value","test"),scope.query(ram,false));
         assertThrows(Ledger.Problem.class,()->new GroupInstances.Scope(Map.of()).query(ram,false));
     }
+    @Test void dailyCharges()throws Exception{
+        var ram=new TestRam(json,false,".",0,false){
+            com.fasterxml.jackson.databind.JsonNode call(Op op,String...args){
+                assertEquals(Op.DescribeInstanceBill,op);
+                var list=Arrays.asList(args);
+                assertTrue(list.containsAll(List.of("InstanceID","DAILY","BillingDate","2026-12-18")));
+                var result=json.createObjectNode().put("Success",true);
+                var data=result.putObject("Data").put("TotalCount",2);
+                boolean more=!list.contains("NextToken");
+                if(more)data.put("NextToken","page2");
+                data.putArray("Items").addObject().put("InstanceID","i-demo").put("BillingDate","2026-12-18")
+                    .put("Currency","CNY").put("PretaxAmount",more?"1.23":"-0.05").put("BillingItemCode","SystemDiskSize");
+                return result;
+            }
+        };
+        var day=java.time.LocalDate.parse("2026-12-18");
+        assertEquals("1.18",InstanceBilling.charges(ram,"i-demo",day).get("云盘").toString());
+        assertThrows(Ledger.Problem.class,()->InstanceBilling.charges(ram,"i-other",day));
+    }
     @Test void audit(){
         assertEquals(0,GroupInstances.time("2026-12-18T08:00Z").getEpochSecond()%60);
         var instance=json.createObjectNode().put("RegionId","cn-test");

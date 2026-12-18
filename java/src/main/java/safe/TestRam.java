@@ -23,7 +23,7 @@ class TestRam {
     enum Op {
         ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
         DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
-        CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,SearchResources,
+        CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,SearchResources,DescribeInstanceBill,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
@@ -92,9 +92,10 @@ class TestRam {
         String auditRegion=op==Op.LookupEvents?p.remove("AuditRegion"):"";
         if(op==Op.LookupEvents)require(auditRegion!=null&&auditRegion.matches("[a-z]{2}-[a-z0-9-]{2,28}"),"审计地域无效");
         boolean search=op==Op.SearchResources,trail=op==Op.LookupEvents,cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
-        boolean ecs=op.name().startsWith("Describe")&&!cms&&!vpc||op==Op.AttachInstanceRamRole||op==Op.DetachInstanceRamRole;
+        boolean bill=op==Op.DescribeInstanceBill;
+        boolean ecs=op.name().startsWith("Describe")&&!bill&&!cms&&!vpc||op==Op.AttachInstanceRamRole||op==Op.DetachInstanceRamRole;
         boolean rm=Set.of(Op.ListResourceGroups,Op.ListPolicyAttachments,Op.AttachPolicy,Op.DetachPolicy).contains(op);
-        p.putAll(Map.of("Version",search?"2022-12-01":trail?"2020-07-06":rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
+        p.putAll(Map.of("Version",bill?"2017-12-14":search?"2022-12-01":trail?"2020-07-06":rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
             "AccessKeyId",key,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
             "SignatureVersion","1.0","SignatureMethod","HMAC-SHA1","SignatureNonce",UUID.randomUUID().toString()));
         var q=new StringJoiner("&");
@@ -103,13 +104,13 @@ class TestRam {
             var mac=Mac.getInstance("HmacSHA1");
             mac.init(new SecretKeySpec((new String(secret)+"&").getBytes(UTF_8),"HmacSHA1"));
             String sig=Base64.getEncoder().encodeToString(mac.doFinal(("POST&%2F&"+RamReader.enc(q.toString())).getBytes(UTF_8)));
-            var req=HttpRequest.newBuilder(URI.create(search?"https://resourcecenter.aliyuncs.com/":trail?"https://actiontrail."+auditRegion+".aliyuncs.com/":rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
+            var req=HttpRequest.newBuilder(URI.create(bill?"https://business.aliyuncs.com/":search?"https://resourcecenter.aliyuncs.com/":trail?"https://actiontrail."+auditRegion+".aliyuncs.com/":rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(q+"&Signature="+RamReader.enc(sig))).build();
             var response=http.send(req,HttpResponse.BodyHandlers.ofByteArray());
             var result=json.readTree(response.body());
             String code=result.path("Code").asText("Unknown").replaceAll("[^A-Za-z0-9._-]","");
-            if(response.statusCode()!=200||(result.has("Code")&&!(cms&&code.equals("200")&&result.path("Success").asBoolean())))throw blocked(op.name()+" · "+code);
+            if(response.statusCode()!=200||(result.has("Code")&&!((cms&&code.equals("200")||bill&&code.equals("Success"))&&result.path("Success").asBoolean())))throw blocked(op.name()+" · "+code);
             require(result.hasNonNull("RequestId"),"缺少云端回执");
             if(receiptOwner==Thread.currentThread()&&!ecs&&!cms)receipts.add(op.name()+" "+result.get("RequestId").asText());
             return result;

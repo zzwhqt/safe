@@ -26,6 +26,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
 @SpringBootApplication
+@org.springframework.scheduling.annotation.EnableScheduling
 @RestController
 public class SafeApplication {
     public static void main(String[] args) throws Exception {

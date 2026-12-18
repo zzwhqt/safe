@@ -279,6 +279,14 @@ class DeliveryGroupsTest {
             @Override void recheck(String user,String proof){allow("proof".equals(proof));}
         };
         l.mysql=true;
+        db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,charges,observed_at) values(?,?,?,?,?,utc_timestamp())",
+            java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",909,"[\"Project = X\",\"Env = prod\"]","{\"计算\":2.34,\"云盘\":0.56}");
+        var summary=json.valueToTree(InstanceBilling.summary(l,909));
+        assertEquals(2.90,summary.path("today").asDouble(),0.000001);
+        assertEquals(2.90,summary.at("/tags/Env = prod").asDouble(),0.000001);
+        db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,observed_at) values(?,?,?,?,utc_timestamp())",
+            java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",910,"[]");
+        assertFalse(json.valueToTree(InstanceBilling.summary(l,909)).has("total"));
         assertTrue(new SystemPolicies(l,ram,db).matching(Map.of()).isEmpty());
         db.update("insert into cloud_context values(1,?)",ram.pin);
         Ledger.NAMES.forEach((login,n)->db.update("insert into members(login,display_name,password_hash) values(?,?,'fixture')",login,n));

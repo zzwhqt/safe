@@ -874,7 +874,8 @@ def check_fleet(page):
         elif 'region=' in url:
             route.fulfill(json=[item])
         else:
-            route.fulfill(json=dict(scopes=[scope],regions=[dict(id='cn-test')]))
+            bill=dict(today=1.2,total=3.45,month=3.45,items={'计算':3.45},days={'2026-01-01':3.45},lastSeen='2026-01-01')
+            route.fulfill(json=dict(scopes=[scope],regions=[dict(id='cn-test')],billing=dict(today=1.2,month=3.45,total=3.45,machines={'i-mock':bill},tags={'Project = alpha':3.45})))
     page.route(path,mock)
     try:
         page.evaluate("""()=>reviewBridge.teamDetail({root:99999,id:99999,name:'模拟实例组',ids:['ram-zhao-yu'],owners:['ram-zhao-yu'],purpose:'只读测试'})""")
@@ -882,8 +883,10 @@ def check_fleet(page):
         card.wait_for()
         assert 'Project = alpha' in page.locator('[data-fleet]').inner_text()
         assert '8 核 / 16 GiB' in card.inner_text()
+        assert '累计 ¥3.45' in card.inner_text() and '今日 ¥1.20' in card.inner_text()
         card.click()
         details=page.locator('.machine-spec').inner_text()
+        assert '计算费用' in details and '¥3.45' in page.locator('.cost-bar').inner_text()
         assert 'mock-user' in details and '1 小时 5 分钟' in details and '内网 IP' not in details
         page.locator('[data-action=return-dialog]').click()
         card.wait_for()

@@ -72,6 +72,9 @@ final class GroupInstances {
         return out;
     }
     static List<Map<String,String>> regions(TestRam ram,Set<Scope> scopes){
+        return search(ram,scopes,(scope,id)->{});
+    }
+    static List<Map<String,String>> search(TestRam ram,Set<Scope> scopes,java.util.function.BiConsumer<Scope,String> hit){
         if(scopes.isEmpty())return List.of();
         ram.verifyOperator();
         var hits=new TreeSet<String>();
@@ -88,6 +91,7 @@ final class GroupInstances {
                     String region=resource.path("RegionId").asText();
                     TestRam.require(region.matches("[a-z]{2}-[a-z0-9-]{2,28}"),"资源中心未返回有效地域");
                     hits.add(region);
+                    hit.accept(scope,resource.path("ResourceId").asText());
                 }
                 token=page.path("NextToken").asText("");
             }while(!token.isBlank());
@@ -98,7 +102,7 @@ final class GroupInstances {
         var scopes=scopes(l,actor,root);
         if(region.isEmpty()){
             check(id.isEmpty());
-            return Map.of("scopes",scopes,"regions",regions(l.test,scopes));
+            return Map.of("scopes",scopes,"regions",regions(l.test,scopes),"billing",InstanceBilling.summary(l,root));
         }
         check(!scopes.isEmpty()&&region.matches("[a-z]{2}-[a-z0-9-]{2,28}")&&(id.isEmpty()||id.matches("i-[a-zA-Z0-9-]{1,60}")));
         var ram=l.test;
@@ -130,7 +134,7 @@ final class GroupInstances {
                 var matched=scopes.stream().filter(s->s.matches(item)).toList();
                 if(matched.isEmpty())continue;
                 var view=l.mapper.createObjectNode();
-                for(String k:List.of("InstanceName","InstanceId","RegionId","ZoneId","InstanceType","Status","Cpu","Memory","GPUAmount","GPUSpec","OSName","CreationTime","StartTime","InstanceChargeType","InternetMaxBandwidthOut","ExpiredTime"))
+                for(String k:List.of("InstanceName","InstanceId","RegionId","ZoneId","InstanceType","Status","Cpu","Memory","GPUAmount","GPUSpec","OSName","CreationTime","StartTime","InstanceChargeType","SpotStrategy","InternetMaxBandwidthOut","ExpiredTime"))
                     if(item.hasNonNull(k))view.set(k,item.get(k));
                 view.set("scopes",l.mapper.valueToTree(matched));
                 if(!id.isEmpty()){

@@ -63,12 +63,21 @@ final class InstanceTags {
         "ecs:DescribeImages","ecs:DescribeSecurityGroups","ecs:DescribeTags","vpc:DescribeVpcs","vpc:DescribeVSwitches");
     static final String BEHAVIOR="ecs:ModifyUserBusinessBehavior";
     static final List<String> TAG_WRITES=List.of("ecs:TagResources","ecs:UntagResources","ecs:CreateTags","ecs:DeleteTags");
+    static final List<String> RELEASE=List.of("ecs:DeleteInstance","ecs:DeleteInstances","ecs:ModifyInstanceAutoReleaseTime");
+    static void checkRelease(JsonNode doc,JsonNode rule){
+        var decisions=doc.path("Statement").valueStream().filter(d->
+            d.path("Action").isArray()&&d.path("Action").size()==RELEASE.size()
+            &&d.path("Resource").equals(rule.path("Resource"))&&d.path("Condition").equals(rule.path("Condition"))
+            &&Ledger.strings(d.path("Action")).containsAll(RELEASE)).toList();
+        require(decisions.size()==1,"请在完整管理卡片中单独确认释放权限，标签、地域和期限必须一致");
+    }
     static boolean protectedFull(JsonNode doc,JsonNode rule){
         if(!rule.path("Action").asText().equals("ecs:*"))return false;
         var eq=rule.at("/Condition/StringEquals");
         require(!eq.isEmpty()&&eq.properties().stream().allMatch(e->e.getKey().startsWith(EXISTING)
             &&e.getKey().length()>EXISTING.length()&&!e.getKey().matches(".*[?*].*")&&!e.getValue().toString().matches(".*[?*].*")),
             "完整管理必须指定精确的已有资源标签");
+        checkRelease(doc,rule);
         var limit=rule.at("/Condition/DateLessThan");
         require(doc.path("Statement").valueStream().anyMatch(d->"Deny".equals(d.path("Effect").asText())
             &&"*".equals(d.path("Resource").asText())&&d.path("Action").isArray()
@@ -142,7 +151,7 @@ final class InstanceTags {
             case "ecs:runinstances","ecs:createinstance" -> CREATE;
             case "ecs:describeinstances","ecs:describeinstancestatus","ecs:describeinstancemonitordata",
                  "ecs:startinstance","ecs:startinstances","ecs:stopinstance","ecs:stopinstances",
-                 "ecs:rebootinstance","ecs:rebootinstances","ecs:deleteinstance","ecs:deleteinstances" -> EXISTING;
+                 "ecs:rebootinstance","ecs:rebootinstances","ecs:deleteinstance","ecs:deleteinstances","ecs:modifyinstanceautoreleasetime" -> EXISTING;
             default -> "";
         };
     }

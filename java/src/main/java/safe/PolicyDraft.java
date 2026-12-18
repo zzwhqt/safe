@@ -26,6 +26,11 @@ final class PolicyDraft {
         }
         if(row.has(key))InstanceTags.validateScope(doc,row.get(key));
         validate(doc,empty);
+        for(var rule:doc.path("Statement")){
+            if("Allow".equals(rule.path("Effect").asText())&&"ecs:*".equals(rule.path("Action").asText())
+                    &&rule.at("/Condition/StringEquals").properties().stream().anyMatch(e->e.getKey().startsWith(InstanceTags.EXISTING)))
+                InstanceTags.protectedFull(doc,rule);
+        }
         var guards=input.path("guards");
         OssGuard.scopes(guards,doc);
         if(approved&&row.has("requestedGuards"))check(guards.isArray());

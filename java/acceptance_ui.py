@@ -580,8 +580,9 @@ def check_group_cards(page):
         picker.locator('.primary').click()
         assert json.loads(draft.input_value())['Statement'][-1]['Condition']['StringEquals']['acs:ResourceTag/Project']==['alpha','beta']
         rows=json.loads(draft.input_value())['Statement']
-        assert {'ecs:DescribeInstances','vpc:DescribeVpcs'}<=set(rows[-2]['Action'])
-        assert rows[-2]['Resource']=='*' and 'Condition' not in rows[-2]
+        assert 'vpc:DescribeVpcs' in rows[-3]['Action'] and 'ecs:DescribeInstances' not in rows[-3]['Action']
+        assert rows[-2]['Action']=='ecs:DescribeInstances'
+        assert rows[-2]['Resource']=='*' and rows[-2]['Condition']['StringEquals']=={'acs:RequestTag/Project':['alpha','beta']}
         assert rows[-1]['Action']==['ecs:StartInstance']
         print('Shared RAM card scope PASS')
         page.keyboard.press("Escape")
@@ -867,6 +868,8 @@ def check_ecs(page):
             form.locator('[data-ecs-add]').click()
             picker.locator('[data-ecs-kind]').select_option('instance' if kind=='create' else kind)
             picker.locator('[data-ecs-region]').select_option('cn-hangzhou')
+            if kind in ('instance','create') and mode!='tag':
+                picker.locator('[data-view-all]').check()
             if mode and mode!='tag':
                 picker.locator('[data-ecs-mode]').select_option(mode)
             picker.locator('[data-create-instance]' if kind=='create' else '[data-ecs-op]').first.check()
@@ -887,6 +890,7 @@ def check_ecs(page):
             form.locator('[data-ecs-add]').click()
             picker.locator('[data-ecs-kind]').select_option('instance' if kind=='create' else kind)
             assert picker.locator('[data-ecs-region]').input_value()==''
+            picker.locator('[data-view-all]').check()
             picker.locator('[data-create-instance]' if kind=='create' else '[data-ecs-op]').first.check()
             picker.locator('.primary').click()
             rows=json.loads(area.input_value())['Statement']
@@ -904,9 +908,21 @@ def check_ecs(page):
             form.locator('.grant-tile.added [data-toggle]').first.click()
             assert not json.loads(area.input_value())['Statement']
         form.locator('[data-ecs-add]').click()
-        assert '查看所有实例' in picker.inner_text()
+        assert not picker.locator('[data-view-all]').is_checked()
+        picker.locator('.primary').click()
+        assert '必须填写' in picker.locator('.form-result').inner_text()
+        picker.locator('[data-view-all]').check()
         picker.locator('.primary').click()
         assert json.loads(area.input_value())['Statement'][-1]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*')
+        form.locator('.grant-tile.added [data-toggle]').first.click()
+        form.locator('[data-ecs-add]').click()
+        picker.locator('[data-add-tag]').click()
+        picker.locator('[data-tag-key]').fill('Project')
+        picker.locator('[data-tag-value]').fill('alpha')
+        picker.locator('.primary').click()
+        scoped=json.loads(area.input_value())['Statement']
+        assert scoped[-1]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*',Condition={'StringEquals':{'acs:RequestTag/Project':'alpha'}})
+        assert 'ecs:DescribeInstances' not in scoped[0]['Action']
         form.locator('.grant-tile.added [data-toggle]').first.click()
         unrestricted('instance')
         unrestricted('create')
@@ -924,7 +940,7 @@ def check_ecs(page):
         assert 'ecs:ListTagResources' in rows[0]['Action']
         assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
-        assert rows[2]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*')
+        assert rows[2]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*',Condition=rows[1]['Condition'])
         assert rows[3]['Action']=='ecs:*' and rows[3]['Condition']['StringEquals']=={'acs:ResourceTag/test':'cash'}
         assert rows[4]['Effect']=='Deny' and len(rows[4]['Action'])==4
         assert rows[5]['Effect']=='Deny' and rows[5]['Condition']==rows[3]['Condition']
@@ -943,9 +959,13 @@ def check_ecs(page):
         form.locator('[data-ecs-add]').click()
         picker.locator('[data-create-instance]').check()
         picker.locator('[value="ecs:StartInstance"]').check()
+        picker.locator('[data-add-tag]').click()
+        picker.locator('[data-tag-key]').fill('test')
+        picker.locator('[data-tag-value]').fill('cash')
         picker.locator('.primary').click()
         assert form.locator('.grant-tile').count()==2
-        assert len(json.loads(area.input_value())['Statement'])==4
+        combined=json.loads(area.input_value())['Statement']
+        assert len(combined)==6 and combined[1]==combined[4]==rows[2]
         for _ in range(2):
             form.locator('.grant-tile [data-toggle]').first.click()
         print('ECS tagged full mode and combined create PASS',flush=True)

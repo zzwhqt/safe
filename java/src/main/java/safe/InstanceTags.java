@@ -53,6 +53,11 @@ final class InstanceTags {
         validate(team,row,approved,approved(l,team));
     }
     static final String CREATE="acs:RequestTag/", EXISTING="acs:ResourceTag/";
+    static final List<String> CREATION_READS=List.of(
+        "ecs:DescribeRegions","ecs:DescribeZones","ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource",
+        "ecs:DescribeInstanceTypeFamilies","ecs:DescribePrice","ecs:DescribeImages","ecs:DescribeSecurityGroups",
+        "ecs:DescribeKeyPairs","ecs:DescribeLaunchTemplates","vpc:DescribeVpcs","vpc:DescribeVSwitches",
+        "vpc:DescribeVpcAttribute","vpc:DescribeVSwitchAttributes","vpc:DescribeZones");
     static String delivery(String batch){return "delivery-"+batch.toLowerCase(Locale.ROOT);}
     static String resourceValue(JsonNode instance){
         for(var pair:instance.at("/Tags/Tag"))
@@ -88,7 +93,7 @@ final class InstanceTags {
                     "请使用具体 ECS 操作，不能通过通配符或改标签权限绕过项目范围");
                 String p=prefix(action);
                 if(p.isEmpty()){
-                    require(!action.startsWith("ecs:")||Set.of("ecs:describeregions","ecs:describezones","ecs:describeinstancetypes","ecs:describeavailableresource").contains(action)
+                    require(!action.startsWith("ecs:")||CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)
                         ||action.equals("ecs:createimage")&&within(rule.at("/Condition/StringEquals").path(CREATE+"SafeProject"),allowed)
                         &&within(rule.at("/Condition/StringEquals").path(EXISTING+"SafeProject"),allowed),
                         "此 ECS 操作尚未核实实例标签范围，不能下发："+action);
@@ -126,6 +131,13 @@ final class InstanceTags {
             list.add(copy);
         }
         require(list.valueStream().anyMatch(r->"Allow".equals(r.path("Effect").asText())),"没有匹配该标签的实例授权");
+        if(list.valueStream().anyMatch(r->r.path("Effect").asText().equals("Allow")&&
+            TestRam.matchesAll(r.path("Action"),"ecs:(RunInstances|CreateInstance)"))){
+            for(var r:grant.at("/approvedDocument/Statement"))
+                if("Allow".equals(r.path("Effect").asText())&&r.path("Action").isArray()&&
+                    r.path("Action").size()==CREATION_READS.size()&&r.path("Action").valueStream().allMatch(a->CREATION_READS.contains(a.asText())))
+                    list.add(r);
+        }
         grant.set("sessionDocument",doc);
     }
 }

@@ -45,7 +45,7 @@ final class ProjectRoles {
             if(option.equals("create")||option.equals("image"))eq.set("acs:RequestTag/SafeProject",scope);
             if(!option.equals("create"))eq.set("acs:ResourceTag/SafeProject",scope);
         }
-        if(options.contains("create"))statement(doc,List.of("ecs:DescribeRegions","ecs:DescribeZones",
+        if(options.contains("create"))statement(doc,r.path("consoleReads").asBoolean()?InstanceTags.CREATION_READS:List.of("ecs:DescribeRegions","ecs:DescribeZones",
             "ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource"),"*",until);
         if(r.hasNonNull("readSource")){
             // Older approvals retain their read-only scope on retry and renewal.
@@ -187,7 +187,7 @@ final class ProjectRoles {
     static boolean live(ObjectNode r){return !Set.of("已驳回","已撤销","已撤回").contains(r.path("status").asText());}
     ObjectNode fresh(String title,String target,String tag,String applicant){
         int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
-        var r=l.mapper.createObjectNode().put("id",id).put("project",title).put("target",target).put("tag",tag)
+        var r=l.mapper.createObjectNode().put("id",id).put("project",title).put("target",target).put("tag",tag).put("consoleReads",true)
             .put("role","safe-"+tag+"-"+UUID.randomUUID().toString().substring(0,8))
             .put("applicant",applicant).put("created",time()).put("status","待审批");
         if(l.test.enabled){

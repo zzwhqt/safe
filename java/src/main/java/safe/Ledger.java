@@ -191,6 +191,7 @@ public class Ledger {
         result.put("prefs",Delivery.prefs(this,id));
         if(test.enabled){
             result.put("sandbox",true);
+            result.put("creationReads",InstanceTags.CREATION_READS);
             if(cto)result.put("companyAvailable",company!=null);
             result.put("tickets",db.queryForList(live()?"""
                 select t.id,t.actor,t.grant_id,t.deadline,e.snapshot->>'$.tagKey' as tagKey,e.snapshot->>'$.tagValue' as tagValue

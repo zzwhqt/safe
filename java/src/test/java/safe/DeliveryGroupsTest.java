@@ -137,6 +137,17 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->DeliveryGroups.checkExpiry(key,change));
     }
     @Test void enforceProjectTags(){
+        var role=json.createObjectNode().put("tag","project-42").put("consoleReads",true);
+        role.putArray("permissions").add("create");
+        var testGroup=json.createObjectNode().put("root",42);
+        var policy=ProjectRoles.policy(role);
+        testGroup.set("approvedDocument",policy);
+        InstanceTags.validate(testGroup,testGroup,true);
+        assertTrue(InstanceTags.CREATION_READS.containsAll(List.of("vpc:DescribeVpcs","vpc:DescribeVSwitches","ecs:DescribeSecurityGroups","ecs:DescribeZones","ecs:DescribeImages")));
+        assertTrue(InstanceTags.CREATION_READS.stream().allMatch(a->a.contains(":Describe")&&!a.equals("ecs:DescribeInstances")));
+        assertEquals(1,policy.at("/Statement/0/Condition/StringEquals").size());
+        InstanceTags.session(testGroup,"SafeProject","project-42");
+        assertEquals(2,testGroup.at("/sessionDocument/Statement").size());
         var team=json.createObjectNode().put("root",42).put("teamOp","create");
         var doc=team.putObject("requestedDocument").put("Version","1");
         var rule=ProjectRoles.statement(doc,List.of("ecs:RunInstances"),"*",0);

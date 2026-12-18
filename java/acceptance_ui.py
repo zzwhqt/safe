@@ -732,6 +732,8 @@ def check_ecs(page):
             if mode:
                 picker.locator('[data-ecs-mode]').select_option(mode)
             picker.locator('[data-ecs-op]').first.check()
+            if kind=='create':
+                picker.locator('details summary').click()
             if mode=='tag':
                 picker.locator('[data-tag-key]').fill('Project')
                 picker.locator('[data-tag-value]').fill('alpha')
@@ -742,6 +744,25 @@ def check_ecs(page):
             picker.locator('.primary').click()
             return json.loads(area.input_value())['Statement'][-1]
         prefix='acs:ecs:cn-hangzhou:123:'
+        def unrestricted(kind):
+            form.locator('[data-ecs-add]').click()
+            picker.locator('[data-ecs-kind]').select_option(kind)
+            assert picker.locator('[data-ecs-region]').input_value()==''
+            picker.locator('[data-ecs-op]').first.check()
+            picker.locator('.primary').click()
+            rows=json.loads(area.input_value())['Statement']
+            if kind=='create':
+                assert rows[-1]['Condition']=={'StringEquals':{'acs:RequestTag/SafeProject':'project-pending'}}
+                assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
+                assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
+                assert all(':Describe' in x for x in rows[-2]['Action'])
+            else:
+                assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
+                assert rows[-1]['Condition']=={'StringEquals':{'acs:ResourceTag/SafeProject':'project-pending'}}
+            form.locator('.grant-tile.added [data-toggle]').first.click()
+            assert not json.loads(area.input_value())['Statement']
+        unrestricted('instance')
+        unrestricted('create')
         assert choose('instance','ids',['instance'])['Resource']==[prefix+'instance/i-test']
         assert choose('instance','tag',[])['Condition']=={'StringEquals':{'acs:ResourceTag/Project':'alpha','acs:ResourceTag/SafeProject':'project-pending'}}
         assert choose('instance','all',[])['Resource']==[prefix+'instance/*']

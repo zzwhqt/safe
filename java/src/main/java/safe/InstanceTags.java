@@ -90,7 +90,8 @@ final class InstanceTags {
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }
     static boolean auxiliary(String action){
-        return "ecs:ListTagResources".equalsIgnoreCase(action)||"tag:ListTagKeys".equalsIgnoreCase(action)||"tag:ListTagValues".equalsIgnoreCase(action)
+        return "ecs:CreateKeyPair".equalsIgnoreCase(action)||"ecs:ImportKeyPair".equalsIgnoreCase(action)
+            ||"ecs:ListTagResources".equalsIgnoreCase(action)||"tag:ListTagKeys".equalsIgnoreCase(action)||"tag:ListTagValues".equalsIgnoreCase(action)
             ||BEHAVIOR.equalsIgnoreCase(action)||CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)||VIEW_READS.stream().anyMatch(action::equalsIgnoreCase);
     }
     static void validateScope(JsonNode doc,JsonNode scope){

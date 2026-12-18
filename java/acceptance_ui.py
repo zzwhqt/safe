@@ -622,7 +622,7 @@ def check_group_cards(page):
         form.locator('[data-tag-reads]').click()
         assert {'tag:ListTagKeys','tag:ListTagValues'}<=set(json.loads(draft.input_value())['Statement'][0]['Action'])
         assert not form.locator('[data-tag-reads]').count()
-        assert form.locator('[data-add-reads]').inner_text()=='补齐协议权限'
+        assert form.locator('[data-add-reads]').inner_text()=='补齐协议与密钥对权限'
         form.locator('[data-add-reads]').click()
         upgraded=json.loads(draft.input_value())['Statement']
         assert 'ecs:ModifyUserBusinessBehavior' in upgraded[0]['Action']
@@ -845,6 +845,22 @@ def check_oss_browser(page):
         form.locator('.grant-tile [data-toggle]').first.click()
     assert not rows()
     page.keyboard.press('Escape')
+    page.evaluate("()=>reviewBridge.teamForm('create')")
+    form.locator('.policy-compose details summary').first.click()
+    form.locator('[data-no-overwrite]').check()
+    assert not form.locator('[data-region]').count()
+    form.locator('[data-bucket]').fill('example-guard')
+    query='**/api/ram/oss-region?bucket=example-guard'
+    page.route(query,lambda r:r.fulfill(status=409,json={'message':'桶地域查询失败'}),times=1)
+    form.locator('[data-append]').click()
+    form.locator('[data-bucket-result]').filter(has_text='桶地域查询失败').wait_for()
+    assert not rows()
+    page.route(query,lambda r:r.fulfill(json={'region':'cn-shanghai'}),times=1)
+    form.locator('[data-append]').click()
+    form.locator('.grant-tile').filter(has_text='cn-shanghai').wait_for()
+    assert form.evaluate("f=>f.ossGuards")==[dict(bucket='example-guard',prefix='',region='cn-shanghai')]
+    assert rows()[0]['Action']==['oss:PutObject']
+    page.keyboard.press('Escape')
     print('OSS Browser four buckets, list, removal, prefix PASS',flush=True)
 
 def check_ecs(page):
@@ -899,8 +915,8 @@ def check_ecs(page):
                 assert 'Condition' not in rows[-1]
                 assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
                 assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
-                assert {'ecs:ModifyUserBusinessBehavior','ecs:DescribeInstances'}<=set(rows[-2]['Action'])
-                assert all(':Describe' in x or x in ['ecs:ModifyUserBusinessBehavior','tag:ListTagKeys','tag:ListTagValues','ecs:ListTagResources'] for x in rows[-2]['Action'])
+                assert {'ecs:ModifyUserBusinessBehavior','ecs:DescribeInstances','ecs:DescribeKeyPairs','ecs:CreateKeyPair','ecs:ImportKeyPair'}<=set(rows[-2]['Action'])
+                assert all(':Describe' in x or x in ['ecs:CreateKeyPair','ecs:ImportKeyPair','ecs:ModifyUserBusinessBehavior','tag:ListTagKeys','tag:ListTagValues','ecs:ListTagResources'] for x in rows[-2]['Action'])
             else:
                 assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
                 assert 'Condition' not in rows[-1]
@@ -942,7 +958,9 @@ def check_ecs(page):
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
         assert rows[2]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*',Condition=rows[1]['Condition'])
         assert rows[3]['Action']=='ecs:*' and rows[3]['Condition']['StringEquals']=={'acs:ResourceTag/test':'cash'}
-        assert rows[4]['Effect']=='Deny' and len(rows[4]['Action'])==4
+        assert rows[4]['Effect']=='Deny' and len(rows[4]['Action'])==7
+        assert {'ecs:DeleteKeyPairs','ecs:AttachKeyPair','ecs:DetachKeyPair'}<=set(rows[4]['Action'])
+        assert {'ecs:CreateKeyPair','ecs:ImportKeyPair'}<=set(rows[0]['Action'])
         assert rows[5]['Effect']=='Deny' and rows[5]['Condition']==rows[3]['Condition']
         assert set(rows[5]['Action'])=={'ecs:DeleteInstance','ecs:DeleteInstances','ecs:ModifyInstanceAutoReleaseTime'}
         assert not form.locator('[data-release]').is_checked()

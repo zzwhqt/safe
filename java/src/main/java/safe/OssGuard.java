@@ -50,6 +50,27 @@ final class OssGuard {
         }
         return scopes;
     }
+    static String region(Document doc,String bucket){
+        var buckets=doc.getElementsByTagName("Bucket");
+        for(int i=0;i<buckets.getLength();i++){
+            var item=(Element)buckets.item(i);
+            if(bucket.equals(field(item,"Name"))){
+                String location=field(item,"Location");
+                require(location.matches("oss-[a-z]{2}-[a-z0-9-]{2,36}"),"桶地域查询失败，OSS 未返回有效地域");
+                return location.substring(4);
+            }
+        }
+        throw blocked("桶地域查询失败，当前云账号下未找到该桶，请检查桶名和访问权限");
+    }
+    static String lookup(TestRam ram,String bucket){
+        Ledger.check(bucket.matches("[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"));
+        ram.verifyOperator();
+        try{
+            // The service endpoint lists all regions. Never use its signing region as the bucket location.
+            return region(new Cloud(ram).get(new Scope("","","cn-hangzhou"),"max-keys=1&prefix="+bucket),bucket);
+        }catch(Ledger.Problem ex){throw ex;}
+        catch(Exception ex){throw blocked("桶地域查询失败，请检查 OSS 服务连接后重试");}
+    }
     interface Store {Document get(Scope s,String query)throws Exception;void put(Scope s,Document d)throws Exception;}
     static Document parse(byte[] bytes)throws Exception{
         var f=DocumentBuilderFactory.newInstance();
@@ -117,7 +138,8 @@ final class OssGuard {
             String now=DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now());
             String day=now.substring(0,8),scope=day+"/"+s.region()+"/oss/aliyun_v4_request";
             String method=body==null?"GET":"PUT";
-            var req=HttpRequest.newBuilder(URI.create("https://"+s.bucket()+".oss-"+s.region()+".aliyuncs.com/?"+query)).timeout(Duration.ofSeconds(10));
+            String base=s.bucket().isEmpty()?"":s.bucket()+".";
+            var req=HttpRequest.newBuilder(URI.create("https://"+base+"oss-"+s.region()+".aliyuncs.com/?"+query)).timeout(Duration.ofSeconds(10));
             String headers="";
             if(body!=null){
                 String md5=Base64.getEncoder().encodeToString(MessageDigest.getInstance("MD5").digest(body));
@@ -125,7 +147,7 @@ final class OssGuard {
                 headers="content-md5:"+md5+"\ncontent-type:application/xml\n";
             }
             headers+="x-oss-content-sha256:UNSIGNED-PAYLOAD\nx-oss-date:"+now+"\n";
-            String canonical=method+"\n/"+s.bucket()+"/\n"+query+"\n"+headers+"\n\nUNSIGNED-PAYLOAD";
+            String canonical=method+"\n/"+(s.bucket().isEmpty()?"":s.bucket()+"/")+"\n"+query+"\n"+headers+"\n\nUNSIGNED-PAYLOAD";
             var hex=HexFormat.of();
             String sign="OSS4-HMAC-SHA256\n"+now+"\n"+scope+"\n"+hex.formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(UTF_8)));
             byte[] k=("aliyun_v4"+new String(ram.secret)).getBytes(UTF_8);
@@ -139,6 +161,7 @@ final class OssGuard {
             if(res.statusCode()==404&&body==null&&query.equals("overwriteConfig")
                 &&field(parse(res.body()).getDocumentElement(),"Code").equals("NoSuchOverwriteConfiguration"))
                 return parse("<OverwriteConfiguration/>".getBytes(UTF_8));
+            if(s.bucket().isEmpty())require(res.statusCode()==200,"桶地域查询失败，请检查控制账号的 oss:ListBuckets 权限或稍后重试");
             require(res.statusCode()==200,"OSS "+query+" 失败 "+res.statusCode()+"，请核对地域、权限与配置");
             ram.receipts.add(method+" "+query+" "+receipt);
             return body==null?parse(res.body()):null;

@@ -141,7 +141,9 @@ class DeliveryGroupsTest {
         var doc=input.putObject("document").put("Version","1");
         doc.putObject("applicationTags").putArray("test").add("cash");
         var view=ProjectRoles.statement(doc,List.of("ecs:DescribeInstances","vpc:DescribeVpcs","tag:ListTagKeys","tag:ListTagValues","ecs:ListTagResources"),"*",0);
-        assertFalse(InstanceTags.auxiliary("tag:TagResources"));
+        for(String action:List.of("ecs:DeleteKeyPairs","ecs:AttachKeyPair","ecs:DetachKeyPair","tag:TagResources"))
+            assertFalse(InstanceTags.auxiliary(action));
+        view.withArray("Action").add("ecs:CreateKeyPair").add("ecs:ImportKeyPair");
         assertFalse(InstanceTags.auxiliary("tag:UntagResources"));
         var change=ProjectRoles.statement(doc,List.of("ecs:StopInstance"),"*",0);
         var row=json.createObjectNode();

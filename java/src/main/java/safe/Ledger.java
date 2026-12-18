@@ -333,6 +333,11 @@ public class Ledger {
         return Teams.directory(this).stream().filter(c->c.id().equals(id)).findFirst()
             .orElseThrow(()->new Problem(404,"该人员已停用或不在系统中"));
     }
+    @GetMapping("/api/ram/oss-region")
+    Map<String,String> ossRegion(Principal p,@RequestParam String bucket){
+        allow(live()&&(PEOPLE.contains(p.getName())||"cto".equals(p.getName())));
+        return Map.of("region",OssGuard.lookup(test,bucket));
+    }
     @GetMapping("/api/ram/ecs-resources")
     Map<String,Object> ecsResources(Principal p,@RequestParam String kind,@RequestParam(defaultValue="") String region){
         allow(live()&&NAMES.containsKey(p.getName()));

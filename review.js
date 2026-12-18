@@ -763,17 +763,19 @@ const reviewBridge=(()=>{
  const releaseRule=(full,enabled)=>({...structuredClone(full),Effect:enabled?'Allow':'Deny',Action:releaseOps});
  const isRelease=(s,full)=>s&&['Deny','Allow'].includes(s.Effect)&&statementKey(s.Action)===statementKey(releaseOps)&&statementKey(s.Resource)===statementKey(full.Resource)&&statementKey(s.Condition)===statementKey(full.Condition);
  const tagWrites=['ecs:TagResources','ecs:UntagResources','ecs:CreateTags','ecs:DeleteTags'];
- const creationOps=() =>[...state.creationReads,behavior];
+ const keyPairOps=['ecs:CreateKeyPair','ecs:ImportKeyPair'];
+ const fullDenials=[...tagWrites,'ecs:DeleteKeyPairs','ecs:AttachKeyPair','ecs:DetachKeyPair'];
+ const creationOps=() =>[...state.creationReads,behavior,...keyPairOps];
  const fullOps=()=>[...new Set([...creationOps(),...state.viewReads])];
  const fullRule=s=>s?.Effect==='Allow'&&s.Action==='ecs:*'&&Object.keys(s.Condition?.StringEquals||{}).some(k=>k.startsWith('acs:ResourceTag/'));
  const fullBundle=rows=>(rows.length===5||rows.length===6&&isRelease(rows[5],rows[3]))&&fullRule(rows[3])&&rows[4]?.Effect==='Deny'&&rows[4].Resource==='*'&&
-  statementKey(rows[4].Action)===statementKey(tagWrites)&&statementKey(withoutTags(rows[0].Action))===statementKey(fullOps())&&
+  [tagWrites,fullDenials].some(ops=>statementKey(rows[4].Action)===statementKey(ops))&&statementKey(withoutTags(rows[0].Action).filter(a=>!keyPairOps.includes(a)))===statementKey(fullOps().filter(a=>!keyPairOps.includes(a)))&&
   rows[1].Effect==='Allow'&&statementKey(rows[1].Action)===statementKey(['ecs:RunInstances','ecs:CreateInstance'])&&
   rows[2].Effect==='Allow'&&rows[2].Action==='ecs:DescribeInstances';
  function scopedRule(s,tags,full=false){
   if(!Object.keys(tags).length||s.Effect!=='Allow')return s;
   const actions=values(s.Action);
-  if(actions.every(a=>a===listInstances&&listsAll(s)||a===behavior||tagReads.includes(a)||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
+  if(actions.every(a=>a===listInstances&&listsAll(s)||a===behavior||keyPairOps.includes(a)||tagReads.includes(a)||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
   const create=actions.every(a=>['ecs:RunInstances','ecs:CreateInstance'].includes(a));
   if(!create&&!full&&!fullRule(s)&&statementKey(actions)!==statementKey(releaseOps)&&!actions.every(a=>/^ecs:(DescribeInstances|DescribeInstanceStatus|DescribeInstanceMonitorData|StartInstances?|StopInstances?|RebootInstances?|DeleteInstances?)$/.test(a)))
    throw Error('无法按实例标签限制 '+actions.join('、')+'，请分开申请。管理员和全权策略不能叠加标签。');
@@ -839,7 +841,7 @@ const reviewBridge=(()=>{
    body.innerHTML=(['instance','create'].includes(k)?(scope?tagInfo(scope):'')+'<small>默认仅按授权标签查询，请先在控制台筛选相应标签。勾选后可见所有地域及其他项目的实例和 IP，不扩大管理权限。标签键和值始终可查。</small>':'')+
     (k==='instance'?(mode==='ids'?picker('instance'):'<p>含实例查询和网络、交换机、安全组、标签等只读查询。未设置标签时，所选操作适用于范围内所有实例。</p>'):
     k==='create'?'<p>默认不限网络、可用区、实例规格、付费类型和镜像来源。设置标签后创建时必须携带指定标签。额外标签键未受这条策略限制。</p>'+
-     '<small>包含网络、镜像、价格等查询及用户级默认设置写入（含抢占式协议确认，不受标签限制）。不会授权新建网络。</small>'+
+     '<small>可查询、创建和导入密钥对供新实例选用，不受实例标签限制。包含网络、镜像、价格等查询及用户级默认设置写入（含抢占式协议确认，不受标签限制）。不会授权新建网络。</small>'+
      '<details><summary>可选限制</summary>'+(reg?picker('vpc'):'<p>如需指定 VPC，请先选择地域。可用区在购买页选择。</p>')+picker('type')+
      '<label>镜像来源<select data-image-source><option value="">全部来源</option>'+ecsOptions(Object.entries(imageSources).map(([id,name])=>({id,name})))+'</select></label></details>':
     k==='make'?picker(mode)+'<small>仅选择一种来源，同时包含本地域创建新镜像所需的镜像资源。</small>':
@@ -879,7 +881,7 @@ const reviewBridge=(()=>{
     const checks=q('.ecs-checks'),mode=q('[data-ecs-mode]');
     checks.insertAdjacentHTML('afterbegin','<label><input type="checkbox" data-view-all> 查看所有实例</label>');
     checks.insertAdjacentHTML('beforeend','<label><input type="checkbox" data-create-instance> 创建（含批量）</label>');
-    checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">必须指定标签。包含创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。显式拒绝修改 ECS 标签，对此身份的其他组授权也生效。</p>');
+    checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">必须指定标签。包含创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。显式拒绝修改 ECS 标签、删除密钥对及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');
     const full=q('[data-full-ecs]'),create=q('[data-create-instance]');
     const sync=()=>{
      for(const box of checks.querySelectorAll('input'))box.disabled=full.checked&&!box.matches('[data-view-all]')&&box.value!=='ecs:DeleteInstance';
@@ -957,7 +959,7 @@ const reviewBridge=(()=>{
       if(!fullRule(existing))throw Error('完整管理必须指定已有资源标签。');
       const query=visibility();
       const release=q('[value="ecs:DeleteInstance"]').checked;
-      grants.push({rows:[aux(fullOps()),scopedRule(restrict(row),tags),query,existing,{Effect:'Deny',Action:tagWrites,Resource:'*'},releaseRule(existing,release)]});
+      grants.push({rows:[aux(fullOps()),scopedRule(restrict(row),tags),query,existing,{Effect:'Deny',Action:fullDenials,Resource:'*'},releaseRule(existing,release)]});
      }else{
       const reads=ops=>all?[aux([...ops,listInstances])]:[aux(ops),visibility()];
       if(selectedActions.length){
@@ -1051,6 +1053,11 @@ const reviewBridge=(()=>{
   if(action==='tag:ListTagKeys')return '查看标签键';
   if(action==='tag:ListTagValues')return '查看标签值';
   if(action==='ecs:ModifyInstanceAutoReleaseTime')return '设置或取消定时释放';
+  if(action==='ecs:CreateKeyPair')return '创建密钥对';
+  if(action==='ecs:ImportKeyPair')return '导入密钥对公钥';
+  if(action==='ecs:DeleteKeyPairs')return '删除密钥对';
+  if(action==='ecs:AttachKeyPair')return '绑定已有实例密钥对';
+  if(action==='ecs:DetachKeyPair')return '解绑已有实例密钥对';
   if(action===behavior)return '修改用户默认设置（含抢占式协议）';
   if(Object.hasOwn(operations,action))return operations[action];
   const [service,op]=String(action).split(':');
@@ -1098,6 +1105,7 @@ const reviewBridge=(()=>{
   return '<article class="grant-tile policy-tile '+tone+'" data-key="'+esc(key||c.k||c.path||'custom')+'">'+
    '<div class="between"><small>'+status+'</small>'+control+'</div>'+
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
+   (keyPairOps.every(a=>actions.includes(a))?'<small>允许创建和导入密钥对，不受实例标签限制</small>':'')+
    (tagReads.every(a=>actions.includes(a))?'<small>可查看账号标签键和值</small>':'')+
    (all?'<small>可查看全部实例，包括其他项目的 IP</small>':rows.some(filtered)?'<small>仅按授权标签查询实例</small>':'')+
    (deny||limited||guard?'<small class="rule-flags">'+(deny?'<b>含拒绝规则</b>':'')+(limited?'有条件限制':'')+esc(guard)+'</small>':'')+
@@ -1309,7 +1317,7 @@ const reviewBridge=(()=>{
      status:c.removed?'待删除':c.added?'新增':badges||'已有',
      guard:guarded(c)?'禁止覆盖 '+protections.get(c.path).region:'',
      control:data.readOnly?'':'<button type="button" class="secondary" data-toggle="'+i+'">'+(c.removed?'恢复':'删除')+'</button>'
-    }).replace('</article>',()=>releaseControl+(upgradeTags?'<button type="button" class="secondary" data-tag-reads="'+i+'">补齐标签查看</button>':'')+(upgradeList?'<button type="button" class="secondary" data-upgrade-list="'+i+'">补齐查看所有实例</button>':'')+(upgrade?'<button type="button" class="secondary" data-add-reads="'+i+'">'+(legacyCreate?'补齐协议权限':'补齐辅助查询')+'</button>':'')+(editable?'<button type="button" class="rights-link" data-card-tags="'+i+'">编辑标签</button>':'')+annotations(c,i)+'</article>');
+    }).replace('</article>',()=>releaseControl+(upgradeTags?'<button type="button" class="secondary" data-tag-reads="'+i+'">补齐标签查看</button>':'')+(upgradeList?'<button type="button" class="secondary" data-upgrade-list="'+i+'">补齐查看所有实例</button>':'')+(upgrade?'<button type="button" class="secondary" data-add-reads="'+i+'">'+(legacyCreate?'补齐协议与密钥对权限':'补齐辅助查询')+'</button>':'')+(editable?'<button type="button" class="rights-link" data-card-tags="'+i+'">编辑标签</button>':'')+annotations(c,i)+'</article>');
    }).join('')||(data.readOnly?'<p class="muted">该组尚未授予共享权限。</p>':'<p class="muted">从下方列表添加权限，或指定 OSS 桶和目录。</p>');
   }
   const mapNotice=library.incomplete?'<small class="muted">系统策略库尚未完整加载，部分规则可能未识别。授权内容不变。</small>':'';
@@ -1347,7 +1355,7 @@ const reviewBridge=(()=>{
    '<div class="oss-buttons">'+[['GetBucketInfo','查看桶信息'],['ListObjects','列举文件'],['GetObject','下载'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([v,t])=>'<label><input type="checkbox" data-op value="'+v+'"> '+t+'</label>').join('')+
    '<label><input type="checkbox" data-no-overwrite>仅上传，不允许覆盖</label>'+
    '<button type="button" class="secondary" data-append>添加权限卡片</button></div>'+
-   '<label data-region-row hidden>桶地域 ID<input data-region placeholder="例如 cn-hangzhou"></label>'+
+   '<small data-region-row hidden>只需填写桶名，系统自动查询地域。目录可选。</small>'+
    '<small>禁止覆盖按当前用户和目录生效，不兼容已开启或暂停版本控制的桶。撤销上传授权不会删除桶侧保护。其他来源的授权仍生效。</small><hr><div class="between"><strong>OSS Browser 桶列表</strong><button type="button" class="secondary" data-list-buckets>仅补齐旧授权的桶列表</button></div><small>新申请自动附带，无需重复添加。授权指定目录时建议使用预设路径直达。</small><p role="status" data-bucket-result></p></details>'+
    '<details class="policy-json"><summary>查看或编辑授权 JSON</summary><div class="between"><h3>授权 JSON</h3><div><button type="button" class="secondary" data-edit-json hidden>编辑</button> <button type="button" class="secondary" data-pretty>格式化</button></div></div>'+
    '<small>禁止覆盖通过桶侧规则单独执行，含此规则时请使用卡片调整权限。</small>'+
@@ -1463,7 +1471,9 @@ const reviewBridge=(()=>{
     bucketResult.textContent='已添加全部桶名权限，请在权限卡片中核对。';
    }catch(e){bucketResult.textContent=e.message}
   };
-  panel.querySelector('[data-append]').onclick=()=>{
+  const appendButton=panel.querySelector('[data-append]');
+  appendButton.onclick=async()=>{
+   warning.textContent='';
    try{
     const bucket=panel.querySelector('[data-bucket]').value.trim();
     let path=panel.querySelector('[data-prefix]').value.trim().replace(/^\/+|\/+$/g,'');
@@ -1482,8 +1492,13 @@ const reviewBridge=(()=>{
     const actions=ops.filter(x=>!['oss:ListObjects','oss:GetBucketInfo'].includes(x));
     if(actions.length)d.Statement.push({Effect:'Allow',Action:actions,Resource:arn+'/'+path+'*'});
     if(protect.checked){
-     const region=panel.querySelector('[data-region]').value.trim();
-     if(!/^[a-z]{2}-[a-z0-9-]+$/.test(region))throw Error('请填写桶地域 ID，例如 cn-hangzhou。');
+     appendButton.disabled=true;
+     bucketResult.textContent='正在查询桶地域…';
+     const prefix=panel.querySelector('[data-prefix]').value;
+     const {region}=await api('/api/ram/oss-region?bucket='+encodeURIComponent(bucket));
+     if(!protect.checked||bucket!==panel.querySelector('[data-bucket]').value.trim()||prefix!==panel.querySelector('[data-prefix]').value)
+      throw Error('配置已变化，请重新添加。');
+     if(!/^[a-z]{2}-[a-z0-9-]+$/.test(region))throw Error('桶地域查询失败，请重试。');
      if(busy||cards.some(c=>c.path===scope&&c.rows.some(s=>[s.Action].flat().includes('oss:PutObject'))))throw Error('这个范围已有上传权限，请核对现有卡片。');
      protections.set(scope,{bucket,prefix:path,region});
     }
@@ -1494,7 +1509,8 @@ const reviewBridge=(()=>{
     if(d.Statement.length)append({path:scope,browserScope:true,rows:d.Statement});
     ensureBucketList(true);
     bucketResult.textContent='已包含全部桶名权限，请核对上方卡片。';
-   }catch(e){bucketResult.textContent=warning.textContent=e.message}
+   }catch(e){bucketResult.textContent=warning.textContent=protect.checked?'未添加禁止覆盖权限。'+e.message:e.message}
+   finally{appendButton.disabled=false}
   };
   function render(write=true){
    if(!cards.some(c=>c.browserScope&&!c.removed))cards=cards.filter(c=>!c.autoList);
@@ -1788,7 +1804,7 @@ const reviewBridge=(()=>{
    values(s.Action).every(a=>/^oss:[A-Za-z*]+$/.test(a))&&values(s.Resource).every(x=>/^acs:oss:[^:]*:[^:]*:[a-z0-9][a-z0-9-]{1,61}[a-z0-9](\/.*)?$/.test(x)))};
  }
  function isCreationRead(s){
-  return s?.Effect==='Allow'&&s.Resource==='*'&&[state.creationReads,state.viewReads,creationOps(),[...state.viewReads,listInstances],[...creationOps(),listInstances]].some(list=>list?.length&&statementKey(withoutTags(s.Action))===statementKey(list));
+  return s?.Effect==='Allow'&&s.Resource==='*'&&[state.creationReads,state.viewReads,creationOps(),[...state.creationReads,behavior],[...state.creationReads,behavior,listInstances],[...state.viewReads,listInstances],[...creationOps(),listInstances]].some(list=>list?.length&&statementKey(withoutTags(s.Action))===statementKey(list));
  }
  function ecsSession(g,key='SafeProject',value=groupTag(g)){
   const Statement=[];

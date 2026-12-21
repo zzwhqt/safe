@@ -50,7 +50,20 @@ final class InstanceTags {
         return true;
     }
     static void validate(Ledger l,ObjectNode team,ObjectNode row,boolean approved){
-        if(team.hasNonNull("deliveryBatch"))validate(team,row,approved,List.of(value(team)));
+        if(team.hasNonNull("deliveryBatch")){
+            var prior=DeliveryGroups.previousPolicy(l,row);
+            if(prior==null){validate(team,row,approved,List.of(value(team)));return;}
+            if(row.path("sharedDelivery").asBoolean())DeliveryGroups.checkExpiry(row,row);
+            String field=approved?"approvedDocument":"requestedDocument";
+            var delta=row.deepCopy();
+            var changes=delta.putObject(field).putArray("Statement");
+            var all=row.path(field).path("Statement");
+            for(var s:all)if(prior.path("Statement").valueStream().noneMatch(s::equals))changes.add(s);
+            if(all.valueStream().anyMatch(s->"ecs:*".equals(s.path("Action").asText())))
+                for(var deny:prior.path("Statement"))if("Deny".equals(deny.path("Effect").asText()))
+                    require(all.valueStream().anyMatch(deny::equals),"完整管理须保留禁止改标签和密钥绑定的规则");
+            validate(team,delta,approved,List.of(value(team)));
+        }
         else validateScope(row.path(approved?"approvedDocument":"requestedDocument"),row.path(approved?"approvedScope":"requestedScope"));
     }
     static final String CREATE="acs:RequestTag/", EXISTING="acs:ResourceTag/";

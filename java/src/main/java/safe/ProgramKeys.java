@@ -109,7 +109,7 @@ final class ProgramKeys {
             row.put("fullSelection",true);
             if(root==0&&!direct)PersonalIdentity.baseline(d,row,false);
             else{
-                PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
+                PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
                 if(root>0)InstanceTags.validate(l,l.latest(root),row,false);
             }
             if(base!=null)DeliveryGroups.checkExpiry(base,row);
@@ -144,7 +144,7 @@ final class ProgramKeys {
                             PersonalIdentity.available(l,row.get("applicant").asText());
                             PersonalIdentity.baseline(d,row,true);
                         }else{
-                            PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
+                            PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
                             if(root>0)InstanceTags.validate(l,l.latest(root),row,true);
                         }
                         if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
@@ -190,6 +190,7 @@ final class ProgramKeys {
             current("Active".equals(rec.get("state"))&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
             if(base.path("console").asBoolean())ram.call(GetLoginProfile,"UserName",name);
             else current("Active".equals(status(ram,name,decrypt(l,rec).path("AccessKeyId").asText())));
+            if(base.path("sharedDelivery").asBoolean())ram.protectUploads(row,rec.get("uid").toString());
             ram.replaceDocument(name,new TreeSet<>(strings(row.path("before"))),row,true);
             return;
         }

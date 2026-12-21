@@ -7,7 +7,10 @@ import static safe.Ledger.*;
 
 final class PolicyDraft {
     static void shared(ObjectNode input,ObjectNode row,boolean approved){
-        save(input,row,approved,true);
+        shared(input,row,approved,null);
+    }
+    static void shared(ObjectNode input,ObjectNode row,boolean approved,JsonNode prior){
+        save(input,row,approved,true,prior);
         var notes=input.path("notes");
         var statements=input.at("/document/Statement");
         if(!notes.isArray()||notes.size()!=statements.size())
@@ -17,6 +20,9 @@ final class PolicyDraft {
         row.set(approved?"approvedNotes":"requestedNotes",notes.deepCopy());
     }
     static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty){
+        save(input,row,approved,empty,null);
+    }
+    static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty,JsonNode prior){
         var doc=input.path("document").deepCopy();
         String key=approved?"approvedScope":"requestedScope";
         if(doc instanceof ObjectNode obj&&obj.has("applicationTags")){
@@ -27,6 +33,7 @@ final class PolicyDraft {
         if(row.has(key))InstanceTags.validateScope(doc,row.get(key));
         validate(doc,empty);
         for(var rule:doc.path("Statement")){
+            if(prior!=null&&prior.path("Statement").valueStream().anyMatch(rule::equals))continue;
             var actions=rule.path("Action");
             if("Allow".equals(rule.path("Effect").asText())&&(actions.isArray()?actions.valueStream():java.util.stream.Stream.of(actions))
                 .anyMatch(a->a.asText().matches("(?i)ecs:(Create|Import)KeyPair"))){

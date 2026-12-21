@@ -181,30 +181,27 @@ class WorkflowTest {
         send("ceo",2,"flow",stale,"",key(),409);
         String approve=common+"delivery-approval\",\"hours\":\"4\",\"ossAccess\":\"delivery-packaging-v2\"}";
         send(sender,2,"flow",approve,"",key(),403);
+        send("ceo",2,"flow",approve,"",key(),409);
+        approve=approve.replace("delivery-packaging-v2","delivery-shared-v3");
         send("ceo",2,"flow",approve,"",key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
-             .andExpect(jsonPath("$.projectRoles[0].tag").value("delivery-req-2"))
-             .andExpect(jsonPath("$.projectRoles[0].target").value("ram-lin-xiao"))
-             .andExpect(jsonPath("$.projectRoles[0].ossAccess").value("delivery-packaging-v2"))
-             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[13].Action[1]").value("oss:PutObject"))
-             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[15].Action[0]").value("oss:ListMultipartUploads"))
-             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[3].Condition.StringLike['acs:RequestTag/delivery_transfer_worker']").value("*"))
-             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[9].Condition.StringEquals['acs:ResourceTag/service']").value("delivery-packaging"));
-        send(owner,4,"flow",common+"delete-project\"}","",key(),409);
-        send(sender,4,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
+             .andExpect(jsonPath("$.projectRoles").isEmpty())
+             .andExpect(jsonPath("$.projects[0].deliveries[0].ossAccess").value("delivery-shared-v3"));
+        send(owner,3,"flow",common+"delete-project\"}","",key(),409);
+        send(sender,3,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
         String withdraw=common+"ak-extension-withdraw\",\"reason\":\"取消延期\"}";
-        send(owner,5,"flow",withdraw,"",key(),403);
-        send(sender,5,"flow",withdraw,"",key(),200);
-        send("ceo",6,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),409);
-        send(sender,6,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"重新申请\"}","",key(),200);
-        send("ceo",7,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),200);
-        send(sender,9,"flow",common+"progress\",\"gb\":\"5\",\"sent\":\"12\"}","",key(),200);
-        send(owner,10,"flow",common+"complete-project\"}",password(owner),key(),409);
-        send(sender,10,"flow",common+"completion\"}",password(sender),key(),422);
-        send(sender,10,"flow",common+"completion\",\"reason\":\"客户已验收\"}",password(sender),key(),200);
-        send(owner,12,"flow",common+"complete-project\"}",password(owner),key(),200);
+        send(owner,4,"flow",withdraw,"",key(),403);
+        send(sender,4,"flow",withdraw,"",key(),200);
+        send("ceo",5,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),409);
+        send(sender,5,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"重新申请\"}","",key(),200);
+        send("ceo",6,"flow",common+"ak-extension-review\",\"decision\":\"approve\"}","",key(),200);
+        send(sender,7,"flow",common+"progress\",\"gb\":\"5\",\"sent\":\"12\"}","",key(),200);
+        send(owner,8,"flow",common+"complete-project\"}",password(owner),key(),409);
+        send(sender,8,"flow",common+"completion\"}",password(sender),key(),422);
+        send(sender,8,"flow",common+"completion\",\"reason\":\"客户已验收\"}",password(sender),key(),200);
+        send(owner,9,"flow",common+"complete-project\"}",password(owner),key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
-                .andExpect(jsonPath("$.projectRoles[0].status").value("已撤销"))
+                .andExpect(jsonPath("$.projectRoles").isEmpty())
                 .andExpect(jsonPath("$.projects[0].deliveries[0].completion.metrics.sentBytes").value(5000000000L))
                 .andExpect(jsonPath("$.projects[0].deliveries[0].status").value("已完成"))
                 .andExpect(jsonPath("$.projects[0].completion.label").value("确认项目完成"));

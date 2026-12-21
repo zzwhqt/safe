@@ -87,7 +87,7 @@ final class DeliveryGroups {
                 .put("sourceRequest",r.get("id").asInt()).put("created",time()).put("purpose","项目人员同步 · 申请 #"+r.get("id").asInt());
             for(String k:List.of("personal","membership","teamOp","ids","owners","creator","owner","status","at","by","decisionOrder","deliveryProject"))
                 copy.set(k,r.get(k));
-            for(String k:List.of("root","name","deliveryBatch","final","approvedDocument","approvedNotes","approvedGuards","policies"))
+            for(String k:List.of("root","name","deliveryBatch","sharedDelivery","until","deliveryActive","final","approvedDocument","approvedNotes","approvedGuards","policies"))
                 if(base.has(k))copy.set(k,base.get(k));
             copy.put("instanceTag",InstanceTags.value(base));
             copy.set("rules",base.get("final"));copy.set("priorOwners",base.get("owners"));
@@ -117,6 +117,74 @@ final class DeliveryGroups {
         l.db.update("delete pm from project_members pm join projects p on p.id=pm.project_id where p.public_id=?",pid);
         for(String m:members)l.db.update("insert into project_members select id,? from projects where public_id=?",LiveProjects.member(l,m),pid);
     }
+    static final String SHARED="delivery-shared-v3";
+    static void delivery(Ledger l,ObjectNode b,String op,String actor){
+        boolean start=op.equals("delivery-approval"),stop=op.equals("stop-delivery")||op.equals("completion");
+        long until=b.at("/authorization/expiresAt").asLong();
+        if(!start&&!stop&&!(op.equals("ak-extension-review")&&until!=b.path("sharedUntil").asLong()))return;
+        if(!l.live())return;
+        int root=b.get("groupRoot").asInt();
+        var group=l.latest(root);
+        String batch=b.get("batch").asText();
+        current(batch.equals(group.path("deliveryBatch").asText()));
+        var grant=l.mapper.createObjectNode().put("root",root).put("batch",batch).put("by",LOGIN.get(actor))
+            .put("status","已批准").put("until",until).put("tag",InstanceTags.delivery(batch));
+        if(start){
+            require(group.path("approvedDocument").path("Statement").isEmpty(),"交付组已有其他共享权限，请核对后再批准");
+            grant.put("ossAccess",ProjectRoles.PACKAGING).put("readSource",b.get("readSource").asText())
+                .put("cloudAccount",l.test.operatorArn.split(":")[3]);
+            grant.set("permissions",l.mapper.valueToTree(ProjectRoles.TEMPLATE));
+            grant.set("policy",ProjectRoles.policy(grant));
+            grant.set("viewers",b.get("viewers"));
+            b.remove("roleId");
+        }else{
+            grant.put("programId",b.get("programId").asInt());
+            if(stop)grant.put("revoke",true);
+            else grant.put("renew",true);
+        }
+        l.test.apply(l,SHARED,grant);
+        b.put("programId",grant.get("programId").asInt()).put("sharedUntil",until);
+        l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,start?"交付共享 RAM 与项目 AK 下发":stop?"回收交付授权":"延长交付授权",batch,Instant.now().toString(),grant.toString());
+    }
+    static void syncShared(TestRam ram,Ledger l,ObjectNode grant){
+        int root=grant.get("root").asInt();
+        var base=l.latest(root);
+        boolean first=!base.has("cloudTarget"),stop=grant.path("revoke").asBoolean(),renew=grant.path("renew").asBoolean();
+        if(stop||renew)updateKey(ram,l,grant);
+        var row=base.deepCopy();
+        if(!first){
+            row.put("previous",base.get("id").asInt()).put("id",next(l)).put("teamOp","shared");
+            row.remove(List.of("membership","sourceRequest","approvedGuards","priorOwners","requestedDocument","requestedNotes","requestedGuards","receipts"));
+        }
+        long until=grant.get("until").asLong();
+        row.put("sharedDelivery",true).put("until",until).put("at",time()).put("by",grant.get("by").asText())
+            .put("decisionOrder",l.version()+1).put("deliveryActive",!stop);
+        if(stop){
+            row.putObject("approvedDocument").put("Version","1").putArray("Statement");
+            row.putArray("approvedNotes");row.putArray("policies");
+        }else if(renew){
+            var old=Instant.ofEpochMilli(base.get("until").asLong()).toString();
+            for(var s:row.get("approvedDocument").get("Statement")){
+                var limit=s.at("/Condition/DateLessThan");
+                if(old.equals(limit.path("acs:CurrentTime").asText()))((ObjectNode)limit).put("acs:CurrentTime",Instant.ofEpochMilli(until).toString());
+            }
+        }else{
+            row.set("approvedDocument",grant.get("policy"));
+            var notes=row.putArray("approvedNotes");
+            row.get("approvedDocument").get("Statement").forEach(s->notes.add("交付自动授权 · "+grant.get("batch").asText()));
+        }
+
+        ram.syncOss(l,row);
+        int id=row.get("id").asInt();
+        if(first)l.db.update("update java_requests set data=? where id=?",row.toString(),id);
+        else l.db.update("insert into java_requests values(?,'oss',?)",id,row.toString());
+        Teams.sync(l,row);
+        if(!stop&&!renew){
+            grant.put("programId",next(l));
+            provision(ram,l,grant);
+        }
+    }
     static void provision(TestRam ram,Ledger l,ObjectNode role){
         int root=role.get("root").asInt();
         var group=l.latest(root);
@@ -132,6 +200,7 @@ final class DeliveryGroups {
             .put("until",role.get("until").asLong()).put("created",time()).put("at",time())
             .put("status","已批准").put("operation","approve").put("by",role.get("by").asText()).put("console",false);
         key.putArray("policies");
+        if(group.path("sharedDelivery").asBoolean())key.put("sharedDelivery",true);
         key.set("approvedDocument",role.get("policy"));
         if(ProjectRoles.PACKAGING.equals(role.path("ossAccess").asText())){
             require(ProjectRoles.policy(role).equals(key.get("approvedDocument")),"交付模板不一致");
@@ -179,8 +248,18 @@ final class DeliveryGroups {
         }
         l.db.update("update java_requests set data=? where id=?",key.toString(),id);
     }
+    static ObjectNode previousPolicy(Ledger l,ObjectNode row){
+        if(row.has("targetKey")){
+            var base=l.find("program",row.get("targetKey").asInt());
+            if(!base.path("sharedDelivery").asBoolean())return null;
+            return (ObjectNode)ProgramKeys.latest(l,base).get("approvedDocument");
+        }
+        if(!row.path("sharedDelivery").asBoolean()||!row.has("previous"))return null;
+        require(row.path("deliveryActive").asBoolean()&&!ProjectRoles.expired(row),"本单授权已结束");
+        return (ObjectNode)l.find("oss",row.get("previous").asInt()).get("approvedDocument");
+    }
     static void checkExpiry(ObjectNode key,ObjectNode change){
-        if(!key.has("batch")||key.path("until").asLong()==0)return;
+        if(!(key.has("batch")||key.path("sharedDelivery").asBoolean())||key.path("until").asLong()==0)return;
         String end=Instant.ofEpochMilli(key.get("until").asLong()).toString();
         var document=change.has("approvedDocument")?change.get("approvedDocument"):change.get("requestedDocument");
         for(var s:document.path("Statement"))

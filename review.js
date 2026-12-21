@@ -122,7 +122,7 @@ const reviewBridge=(()=>{
   if(liveRole){
    const notice=deliveryTransfer(data.ossAccess)?
     (data.wholeBuckets.length?'整桶读写（含所有子目录）　'+data.wholeBuckets.join('、')+'\n':'')+
-    (data.ossAccess===deliveryOssMode?'上传禁止覆盖。'+deliveryScopeSummary:'旧版授权允许覆盖。')+'可查看所填桶内所有进行中的分片上传任务。\n':'';
+    (packagingMode(data.ossAccess)?(data.ossAccess===deliveryOssMode?sharedDeliveryNotice:'')+'上传禁止覆盖。'+deliveryScopeSummary:'旧版授权允许覆盖。')+'可查看所填桶内所有进行中的分片上传任务。\n':'';
    if(!confirm(notice+'本次操作会同步变更'+cloudLabel()+'中的交付授权。确认继续？'))return;
   }
   if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
@@ -398,7 +398,7 @@ const reviewBridge=(()=>{
    currentCards().some(c=>c.id===r.target&&c.account===r.username);
  }
  function deliveryTags(row,fallback){
-  return row?.ossAccess===deliveryOssMode?'<p>'+deliveryScopeSummary+'</p><small>OSS 上传禁止覆盖已有文件</small>':tagInfo(fallback);
+  return packagingMode(row?.ossAccess)||row?.sharedDelivery?'<p>'+deliveryScopeSummary+'</p><small>OSS 上传禁止覆盖已有文件</small>':tagInfo(fallback);
  }
  function deliveryRole(b){
   const r=roleBy(b.roleId),group=currentProjects().find(g=>g.root===b.groupRoot);
@@ -515,9 +515,10 @@ const reviewBridge=(()=>{
   form.querySelector('.viewer-picker').classList.add('validate-viewers');
  }
  function approvalRole(b){
+  const shared=b.ossAccess===deliveryOssMode;
   const oss=deliveryTransfer(b.ossAccess)?'<p>OSS 文件权限　'+deliveryOssRights+'</p>'+deliveryOssNotice(b):
    '<p>旧版申请仅开通 OSS 目录列举和下载。</p>';
-  return '<section class="rule"><h3>自动创建交付组、工作台角色和项目 AK</h3><p>'+escapeHtml(b.sender)+'</p><p>'+(b.ossAccess===deliveryOssMode?deliveryScopeSummary+' 包含密钥对、快照、安全组、伸缩组操作及跨标签换绑。':'SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+' · '+Object.values(roleOptions).join('、'))+'</p><p data-approval-viewers>项目 AK 明文可见　'+viewerSummary(getProject(b.projectId),b.viewers)+'</p>'+oss+'<small>项目 AK 与角色使用相同的初始权限和有效期。全体项目人员需已开通个人 RAM 和个人 AK。停传或完成时停用自动下发的 AK。客户目标只做记录，未限制公网出口。</small></section>'+
+  return '<section class="rule"><h3>'+(shared?'交付组共享 RAM 与项目 AK':'自动创建交付组、工作台角色和项目 AK')+'</h3><p>'+(shared?sharedDeliveryNotice+'</p><p>传输负责人　':'')+escapeHtml(b.sender)+'</p><p>'+(packagingMode(b.ossAccess)?deliveryScopeSummary+' 包含密钥对、快照、安全组、伸缩组操作及跨标签换绑。':'SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+' · '+Object.values(roleOptions).join('、'))+'</p><p data-approval-viewers>项目 AK 明文可见　'+viewerSummary(getProject(b.projectId),b.viewers)+'</p>'+oss+'<small>'+(shared?'停传或完成时回收本单共享 RAM 权限。':'项目 AK 与角色使用相同的初始权限和有效期。')+'全体项目人员需已开通个人 RAM 和个人 AK。停传或完成时停用自动下发的 AK。客户目标只做记录，未限制公网出口。</small></section>'+
    (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
  }
 
@@ -1340,6 +1341,7 @@ const reviewBridge=(()=>{
   const readAll=async keys=>(await Promise.all(keys.map(load))).flat();
   box.textContent='正在解析授权范围…';
   const old=data.groupBase?.Statement||await readAll(before);
+  const retained=new Set(f.sharedDelivery?old.map(statementKey):[]);
   if(!data.groupBase)reviewDetails(f,review,old);
   const audit=data.auditPanel,origin=new Map();
   if(audit){
@@ -1532,6 +1534,7 @@ const reviewBridge=(()=>{
     if(bytes>6144)throw Error('超过单份策略长度，请精简 JSON。');
     if(!d.Statement.length&&!allowEmpty)throw Error('请从列表添加权限，或填写授权 JSON。');
     for(const s of d.Statement){
+     if(retained.has(statementKey(s)))continue;
      if(s.Effect==='Allow'&&values(s.Action).some(a=>keyPairOps.includes(a))&&!Object.keys(s.Condition?.StringEquals||{}).some(k=>k.startsWith('acs:RequestTag/')))
       throw Error('密钥对创建或导入缺少请求标签，请移除旧授权并重新添加带标签的实例权限。');
      if(fullRule(s)&&d.Statement.filter(x=>isRelease(x,s)).length!==1)throw Error('请为完整管理单独确认释放权限。旧卡片请先改为默认禁止释放。');
@@ -1645,7 +1648,7 @@ const reviewBridge=(()=>{
      if(c.rows.length>=6&&fullBundle(c.rows))
       effective.set(c.rows[5],releaseRule(effective.get(c.rows[3]),c.rows[5].Effect==='Allow'));
     }
-    const allowed=[...effective.values()].filter(s=>s.Effect==='Allow'&&!bindingTarget(s));
+    const allowed=[...effective.values()].filter(s=>s.Effect==='Allow'&&!bindingTarget(s)&&!retained.has(statementKey(s)));
     const restricted=new Set(),wide=new Set();
     for(const s of allowed){
      const limited=Object.keys(s.Condition?.StringEquals||{}).some(k=>/^acs:(Request|Resource)Tag\//.test(k));
@@ -1840,7 +1843,8 @@ const reviewBridge=(()=>{
   const f=dialog.querySelector('form'),result=f.querySelector('.form-result');
   const finish=loadingPolicies();
   const keyId=target?.id||review?.targetKey;
-  if(item?.batch)f.instanceTag=[groupTag(item)];
+  f.sharedDelivery=!!(item?.sharedDelivery||state.programKeys.find(k=>k.id===keyId)?.sharedDelivery);
+  if(item?.batch&&!f.sharedDelivery)f.instanceTag=[groupTag(item)];
   const audit=keyId?addAudit(f.querySelector('[data-list]'),'program-'+keyId):null;
   let read;
   f.onsubmit=e=>{
@@ -2168,7 +2172,7 @@ const reviewBridge=(()=>{
   const canDelete=(admin||isOwner(r))&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
   const menu=[['shared','共享 RAM 权限'],['sharedAk','共享 AK 权限'],['console','项目账号'],['api','项目 AK'],['service','项目服务角色'],['sts','项目 STS'],['members','项目人员编辑']];
   openDialog(escapeHtml(r.name),'<div class="group-overview"><section><h3>项目负责人</h3><p>'+escapeHtml(memberText(owners(r)))+'</p><h3>项目内容</h3><p>'+escapeHtml(root.purpose)+'</p><small>创建于 '+escapeHtml(root.created)+' · '+r.ids.length+' 位成员</small></section>'+
-   (r.deliveryBatch?deliveryTags(roleList().find(role=>role.batch===r.deliveryBatch&&role.ossAccess===deliveryOssMode)||state.programKeys.find(k=>k.batch===r.deliveryBatch&&k.ossAccess===deliveryOssMode),groupTag(r)):'')+'<div class="tag-request-row">'+
+   (r.deliveryBatch?deliveryTags(r.sharedDelivery?r:roleList().find(role=>role.batch===r.deliveryBatch)||state.programKeys.find(k=>k.batch===r.deliveryBatch),groupTag(r)):'')+'<div class="tag-request-row">'+
    state.tagRequests.filter(x=>x.root===r.root).map(x=>'<button class="rights-link" data-tag-record="'+x.id+'">标签申请 #'+x.id+' · '+escapeHtml(x.status)+'</button>').join('')+'</div><div class="team-menu">'+menu.map(([op,title])=>'<button class="secondary" data-team-menu="'+op+'">'+title+' ›</button>').join('')+'</div>'+
    [...ossRequests,...state.sharedAk].filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':x.teamOp==='sharedAk'?'共享 AK 权限变更':'共享 RAM 权限变更')+'待 CTO 审批</p>').join('')+groupRoles(r)+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
   dialog.querySelectorAll('[data-tag-record]').forEach(b=>b.onclick=()=>tagForm(r,state.tagRequests.find(x=>x.id===Number(b.dataset.tagRecord))));
@@ -2351,7 +2355,8 @@ const reviewBridge=(()=>{
    (member?(join||review?'':roster):'<div data-group-editor>正在读取权限…</div>')+
    (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因').replace('提交给 CTO',ak?'提交共享 AK 权限变更申请':op==='shared'?'提交共享权限变更申请':'提交给 CTO'):'<p class="muted">'+(pending?'第 '+pending.id+' 号'+(pending.membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
   const f=dialog.querySelector('#team-form');
-  if(base?.deliveryBatch||review?.deliveryBatch)f.instanceTag=[groupTag(base||review)];
+  f.sharedDelivery=!ak&&!!(base?.sharedDelivery||review?.sharedDelivery);
+  if(!f.sharedDelivery&&(base?.deliveryBatch||review?.deliveryBatch))f.instanceTag=[groupTag(base||review)];
   const selection=f.querySelector('[data-roster]')?rosterEditor(f.querySelector('[data-roster]'),base,writable):null;
   if(!writable&&member)return;
   const result=f.querySelector('.form-result');
@@ -2374,7 +2379,7 @@ const reviewBridge=(()=>{
   if(member){f.querySelector('.primary').disabled=false;return}
   const editor=f.querySelector('[data-group-editor]');
   const finish=loadingPolicies();
-  const groupData={savedNotes:source?.approvedNotes,groupBase:groupDoc(source),groupKey:source?.cloudPolicy?'Custom/'+source.cloudPolicy:'',
+  const groupData={deliveryExpiry:f.sharedDelivery&&source?.until?new Date(source.until).toISOString().replace('.000Z','Z'):null,savedNotes:source?.approvedNotes,groupBase:groupDoc(source),groupKey:source?.cloudPolicy?'Custom/'+source.cloudPolicy:'',
    auditPanel:base&&!create&&source?.cloudTarget?addAudit(editor,(ak?'sharedAk-':'group-')+base.root):null};
   const snapshot=()=>cardForm(f,editor,
    {catalog:[],available:[],...groupData,readOnly:true},

@@ -97,7 +97,7 @@ final class Delivery {
         b.putObject("sourceManifest").put("id",id).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
             .put("name",sample?"验收样本包":"正式交付包").put("bytes",bytes).put("hours",sample?60:old?960:1000).put("total",total);
         b.put("revision",b.path("revision").asInt()+1).put("target",scope("target",false)).put("readSource",scope("readSource",true))
-            .put("ossAccess",ProjectRoles.PACKAGING)
+            .put("ossAccess",DeliveryGroups.SHARED)
             .put("total",total).put("sent",0).put("gb",0).put("failed",0).put("max",bytes/1e9).put("declared",bytes/1e9).put("status","待审批");
         b.remove(List.of("authorization","receipt","stage","rejectionReason"));
         return exception;
@@ -223,6 +223,10 @@ final class Delivery {
                     note=yes?d.path("note").asText():text(d,"note",500);label=yes?"批准 AK 延期":"拒绝 AK 延期";
                     ext.put("status",yes?"已批准":"已拒绝").put("decisionNote",note).put("reviewer",user);
                     if(yes){
+                        if(l.live()&&DeliveryGroups.SHARED.equals(b.path("ossAccess").asText())){
+                            allow(l.test.confirmation().equals(confirmation));
+                            l.recheck(user,proof);
+                        }
                         long until=Math.max(now,auth.get("expiresAt").asLong())+ext.get("hours").asLong()*3600000;
                         auth.put("expiresAt",until).put("expiryMode","extended");ext.put("expiresAt",until);note+=" 延期 "+ext.get("hours").asInt()+" 小时";
                     }
@@ -258,7 +262,9 @@ final class Delivery {
                 }
                 default -> throw new Problem(422,"不支持的操作");
                 }
-                new ProjectRoles(l).delivery(b,op,user,proof,confirmation);
+                if(DeliveryGroups.SHARED.equals(b.path("ossAccess").asText()))
+                    DeliveryGroups.delivery(l,b,op,user);
+                else new ProjectRoles(l).delivery(b,op,user,proof,confirmation);
                 if(ext!=null&&!"传输中".equals(b.path("status").asText()))ext.put("status","已失效");
             }
             b.withArray("timeline").add(event(b,label,note));

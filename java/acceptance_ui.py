@@ -165,12 +165,13 @@ def check_delivery_scope(page):
         assert 'egoscale-v4' in alert.locator('[data-whole-buckets]').inner_text()
         assert 'source' not in alert.locator('[data-whole-buckets]').inner_text()
         assert '其他项目' in alert.inner_text() and '禁止覆盖' in alert.inner_text()
+        assert '共享 RAM' in page.locator('#dialog').inner_text()
         assert 'delivery_transfer_worker' in page.locator('#dialog').inner_text() and 'service=delivery-packaging' in page.locator('#dialog').inner_text()
         page.locator('#dialog [name=password]').fill('test-only')
         page.once('dialog',lambda d:d.accept())
         page.locator('#dialog .decision-approved-text').click()
         page.get_by_text('已拦截审批',exact=True).wait_for()
-        assert calls[0]['ossAccess']=='delivery-packaging-v2'
+        assert calls[0]['ossAccess']=='delivery-shared-v3'
         assert calls[0]['wholeBuckets']==['egoscale-v4']
         assert calls[0]['viewers']==['zhao']
         page.keyboard.press('Escape')

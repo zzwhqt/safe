@@ -1150,8 +1150,10 @@ function openDeliveryForm(projectId='',previousBatch){
   '<div data-delivery-exceptions></div><p class="form-result" role="status"></p><button class="primary">提交给袁日正</button></form>');
  updateDeliveryAssignees(dialog.querySelector('form'));
 }
-const deliveryOssMode='delivery-packaging-v2';
-const deliveryTransfer=mode=>mode===deliveryOssMode||mode==='directory-transfer-v1';
+const deliveryOssMode='delivery-shared-v3';
+const packagingMode=mode=>mode===deliveryOssMode||mode==='delivery-packaging-v2';
+const sharedDeliveryNotice='交付组全体成员（含负责人）通过个人 RAM 直接获权，后续入组同步授权，无需切换角色。项目 AK 初始权限相同，之后分别申请变更。';
+const deliveryTransfer=mode=>packagingMode(mode)||mode==='directory-transfer-v1';
 const deliveryScopeSummary='查看所有实例。满足任一标签即可完整管理、释放实例及制作镜像：delivery_transfer_worker（任意值）或 service=delivery-packaging。不同交付之间可互相管理和释放匹配的实例。';
 const deliveryOssRights='列举、下载、上传及分片上传管理';
 function deliveryWholeBuckets(text){
@@ -1176,7 +1178,7 @@ document.addEventListener('input',e=>{
 });
 function deliveryScopeFields(batch){
  return '<label>OSS 授权范围（每行一个桶或目录）<textarea name="readSource" rows="3" required placeholder="oss://source-bucket/&#10;oss://another-bucket/project/materials/">'+
-  escapeHtml(batch?deliverySourceAddress(batch):'')+'</textarea></label><small>只填桶名和末尾的 / 将授权整个桶。审批通过后开通'+deliveryOssRights+'。</small><p>'+deliveryScopeSummary+'</p>'+deliveryOssNotice(batch,true)+
+  escapeHtml(batch?deliverySourceAddress(batch):'')+'</textarea></label><small>只填桶名和末尾的 / 将授权整个桶。审批通过后开通'+deliveryOssRights+'。</small><p>'+sharedDeliveryNotice+'</p><p>'+deliveryScopeSummary+'</p>'+deliveryOssNotice(batch,true)+
   '<label>甲方公网接收位置（选填，每行一个）<textarea name="target" rows="3" placeholder="例如 oss://customer-bucket/delivery/ 或 cos://customer-bucket-123456/delivery/">'+
   escapeHtml(batch?.target||'')+'</textarea></label>';
 }
@@ -2164,13 +2166,13 @@ function deliveryCredentials(project){
 }
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
- if(ramTest)return [['授权给',escapeHtml(project.sender)],['交付授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
-  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见角色策略')],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(project.ossAccess===deliveryOssMode?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
+ if(ramTest)return [['授权给',project.ossAccess===deliveryOssMode?'交付组全体成员的个人 RAM 和本单项目 AK':escapeHtml(project.sender)],['交付授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
+  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见交付授权策略')],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
  if(!authorization)return [['临时 AK','尚未生成']];
  const entries=[['临时会话',escapeHtml(authorization.id)],['授权给',escapeHtml(project.sender)],
   ['专用资源组',escapeHtml('delivery-'+project.batch)+' · 用于分组和授权本批 ECS'],['交付镜像','交付打包镜像（模拟）'],
   ['打包机权限','创建、查看、启动、停止和释放本批 ECS，走受控公网出口'],
-  ['OSS 授权范围',deliveryTargetMarkup(authorization.source)],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(project.ossAccess===deliveryOssMode?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],
+  ['OSS 授权范围',deliveryTargetMarkup(authorization.source)],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],
   ['公网权限','仅向已批准的 Bucket 和目录上传'],
   ['凭证有效期',authorization.expiresAt?timelineTimeFormat.format(authorization.expiresAt)+'（北京时间）':
    authorization.expiryMode==='completion'?'确认完成后归还 AK':'未设置到期时间'],
@@ -2190,7 +2192,7 @@ function openDeliveryApproval(project){
  openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['项目截止时间',escapeHtml(formatDeadline(projectDeadline(project)))],['批次交付截止时间',escapeHtml(formatDeadline(project.due))],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['该交付修改次数',(project.manifest.version-1)+' 次'],['清单实际量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['OSS 授权范围',deliveryTargetMarkup(deliverySourceAddress(project))],['甲方公网接收位置',deliveryTargetMarkup(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'">'+
  (javaMode?reviewBridge.approvalRole(project):project.ossAccess===deliveryOssMode?deliveryOssNotice(project):'')+'<label>交付授权有效期<select class="date-range-control" name="hours"><option value="cycle" selected>至 '+escapeHtml(formatDeadline(project.due))+'</option><option value="completion">确认完成归还 AK（不设固定期限）</option><option value="1">1 小时</option><option value="2">2 小时</option><option value="4">4 小时</option><option value="8">8 小时</option><option value="12">12 小时</option></select></label>'+
- (ramTest?'':'<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、打包并上传到客户目标。</p>')+'<p class="form-result" role="status"></p><button class="decision-approved-text">'+(ramTest?'批准并下发角色和项目 AK':'批准并签发交付会话')+'</button></form>');
+ (ramTest?'':'<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、打包并上传到客户目标。</p>')+'<p class="form-result" role="status"></p><button class="decision-approved-text">'+(ramTest?(project.ossAccess===deliveryOssMode?'批准并下发共享 RAM 和项目 AK':'批准并下发角色和项目 AK'):'批准并签发交付会话')+'</button></form>');
 }
 function approveDelivery(form,record){
  const project=projects[state.project],now=serverNow();
@@ -2901,7 +2903,7 @@ function openAkExtensionForm(batch,review){
  openDialog(review?'审批 AK 延期':'申请延长 AK 有效期',context+(review?
   facts([['申请人',escapeHtml(request.actor)],['延长时限',request.hours+' 小时'],['申请理由',escapeHtml(request.reason)]])+
   '<form class="rule" data-form="ak-extension-review">'+batchField+'<label>审批意见<textarea name="note" maxlength="400" rows="3"></textarea></label>'+
-  (ramTest?'<label>批准角色延期时复验 CEO 密码<input name="password" type="password" autocomplete="current-password"></label>':'')+
+  (ramTest?'<label>批准交付授权延期时复验 CEO 密码<input name="password" type="password" autocomplete="current-password"></label>':'')+
   '<p class="form-result" role="status"></p><div class="actions"><button class="decision-approved-text" name="decision" value="approve">通过并延期</button>'+
   '<button class="decision-rejected-text" name="decision" value="reject">拒绝延期</button></div></form>':
   '<form class="rule" data-form="ak-extension-request">'+batchField+'<label>延长时限（小时）<input name="hours" type="number" min="1" step="1" required></label>'+
@@ -3409,7 +3411,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=packaging-v2';
+ bridge.src='/review.js?v=shared-v3';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

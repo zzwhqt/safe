@@ -339,6 +339,10 @@ class TestRam {
         var expected=names(query,kind,target,"Policies","Policy");
         if(!personal)require(expected.equals(previous.isEmpty()?Set.of():Set.of("Custom/"+previous)),"项目策略已变动");
         if(!previous.isEmpty())require(expected.contains("Custom/"+previous),"原策略不存在");
+        if(row.path("sharedDelivery").asBoolean()&&row.path("deliveryActive").asBoolean()
+            &&doc.path("Statement").valueStream().anyMatch(s->s.path("Action").toString().contains("\"oss:PutObject\"")))
+            for(String id:ids)if(!membership||!oldIds.contains(id))
+                protectDelivery(json.createObjectNode().set("policy",doc),call(Op.GetUser,"UserName",users.get(id)).at("/User/UserId").asText());
         if(!personal&&row.has("approvedGuards"))for(String id:ids)
             if(!membership||!oldIds.contains(id))OssGuard.apply(this,users.get(id),row);
         if(!membership){
@@ -361,13 +365,18 @@ class TestRam {
         require(names(query,kind,target,"Policies","Policy").equals(expected),"云端绑定回读不一致");
         row.put("cloudPolicy",next).put("cloudTarget",target);
     }
+    void protectUploads(ObjectNode row,String uid){
+        var doc=row.path("approvedDocument");
+        if(doc.path("Statement").valueStream().anyMatch(s->"Allow".equals(s.path("Effect").asText())&&s.path("Action").toString().contains("\"oss:PutObject\"")))
+            protectDelivery(json.createObjectNode().set("policy",doc),uid);
+    }
     void protectDelivery(ObjectNode row,String principal){
         var regions=new HashMap<String,String>();
         var store=new OssGuard.Cloud(this);
         try{
             for(var s:row.path("policy").path("Statement")){
-                if(!s.path("Action").isArray()||!strings(s.get("Action")).contains("oss:PutObject"))continue;
-                for(String path:strings(s.path("Resource"))){
+                if(!"Allow".equals(s.path("Effect").asText())||!s.path("Action").toString().contains("\"oss:PutObject\""))continue;
+                for(String path:s.path("Resource").isArray()?strings(s.get("Resource")):List.of(s.path("Resource").asText())){
                     require(path.startsWith("acs:oss:*:*:")&&path.endsWith("/*"),"交付 OSS 范围无效");
                     var parts=path.substring("acs:oss:*:*:".length(),path.length()-1).split("/",2);
                     String region=regions.computeIfAbsent(parts[0],bucket->OssGuard.lookup(this,bucket));
@@ -594,6 +603,7 @@ class TestRam {
             else if(family.equals(EcsGroups.FAMILY))EcsGroups.sync(this,ledger,row);
             else if(family.equals(SharedKeys.FAMILY))SharedKeys.reconcile(ledger,this,row,strings(row.get("ids")),true);
             else if(family.equals(Workloads.FAMILY))Workloads.sync(this,ledger,row);
+            else if(family.equals(DeliveryGroups.SHARED))DeliveryGroups.syncShared(this,ledger,row);
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("deleteTeam"))ProjectRemoval.reclaim(ledger,row);
             else if(family.equals("session"))prepare(ledger,row);

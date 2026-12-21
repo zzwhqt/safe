@@ -982,7 +982,7 @@ public class Ledger {
                     check(!d.has("rules"));
                     r.set("final",r.get("rules"));
                 }else if(r.has("teamOp")){
-                    PolicyDraft.shared(d,r,true);
+                    PolicyDraft.shared(d,r,true,DeliveryGroups.previousPolicy(this,r));
                     InstanceTags.validate(this,r,r,true);
                     test.validateConsole(strings(d.path("policies")));
                     r.set("policies",d.get("policies"));r.putArray("final");

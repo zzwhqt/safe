@@ -415,7 +415,7 @@ class DeliveryGroupsTest {
             send("wang","flow",create);
             assertEquals(i,ram.keys.size());
             String approval="""
-                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"delivery-packaging-v2","viewers":%s}
+                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"delivery-shared-v3","viewers":%s}
                 """.formatted(pid,l.version(),viewers);
             if(i==0){
                 assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval));
@@ -427,9 +427,16 @@ class DeliveryGroupsTest {
             }
         }
         assertEquals(2,ram.keys.size());
-        assertEquals(4,ram.protectedIds.size());
-        assertEquals(2,ram.protectedIds.stream().filter(x->x.startsWith("arn:sts::123:assumed-role/safe-delivery-")&&x.endsWith("/*")).count());
-        var roles=l.list(ProjectRoles.FAMILY);
+        assertEquals(6,ram.protectedIds.size());
+        assertEquals(0,ram.protectedIds.stream().filter(x->x.startsWith("arn:sts::123:assumed-role/safe-delivery-")&&x.endsWith("/*")).count());
+        assertTrue(l.list(ProjectRoles.FAMILY).isEmpty());
+        var roles=l.list("program").stream().filter(x->x.has("batch")).map(x->{
+            var group=l.latest(x.get("root").asInt());
+            assertEquals(2,ram.people.get(TestRam.group(group)).size());
+            var info=group.deepCopy().put("programId",x.get("id").asInt()).put("batch",x.get("batch").asText()).put("tag",x.get("instanceTag").asText());
+            info.set("policy",group.get("approvedDocument"));
+            return info;
+        }).toList();
         assertNotEquals(roles.get(0).get("root"),roles.get(1).get("root"));
         assertNotEquals(roles.get(0).get("tag"),roles.get(1).get("tag"));
         for(var r:roles){
@@ -473,7 +480,7 @@ class DeliveryGroupsTest {
         String edit="""
             {"op":"members","purpose":"人员调整","base":%d,"root":%d,"ids":["ram-zhao-yu","ram-lin-xiao","ram-zhou-ming"],"owners":["ram-zhao-yu","ram-zhou-ming"]}
             """.formatted(root,root);
-        assertThrows(Ledger.Problem.class,()->send("wang","team",edit.replace("\"owners\":[","\"owners\":[\"ram-lin-xiao\",")));
+        assertThrows(Ledger.Problem.class,()->send("wang","team",edit.replace("\"ram-lin-xiao\",","")));
         send("wang","team",edit);
         int request=l.list("oss").getFirst().get("id").asInt();
         send("cto","ossReview","{\"id\":"+request+",\"approve\":true,\"note\":\"通过\"}");
@@ -485,15 +492,32 @@ class DeliveryGroupsTest {
         send("zhou","team",edit.replace("\"base\":"+root,"\"base\":"+request).replace("\"ram-zhao-yu\",",""));
         int remove=l.list("oss").getFirst().get("id").asInt();
         send("cto","ossReview","{\"id\":"+remove+",\"approve\":true,\"note\":\"通过\"}");
+        var shared=l.latest(root);
+        var original=shared.get("approvedDocument");
+        var changed=original.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ArrayNode)changed.get("Statement")).remove(7);
+        var editPolicy=json.createObjectNode().put("op","shared").put("purpose","只调整共享 RAM").put("root",root).put("base",shared.get("id").asInt());
+        editPolicy.set("document",changed);
+        editPolicy.putArray("policies");
+        var notes=editPolicy.putArray("notes");
+        changed.get("Statement").forEach(s->notes.add("交付"));
+        send("zhou","team",editPolicy.toString());
+        int editId=l.list("oss").getFirst().get("id").asInt();
+        editPolicy.remove(List.of("op","purpose","root","base"));
+        send("cto","ossReview",editPolicy.put("id",editId).put("approve",true).put("note","通过").toString());
+        assertEquals(changed,l.latest(root).get("approvedDocument"));
+        assertEquals(original,l.find("program",Integer.parseInt(selectedId)).get("approvedDocument"));
         String flow="{\"project\":\""+pid+"\",\"batch\":\"REQ-2\",\"op\":\"";
         send("zhou","flow",flow+"ak-extension-request\",\"hours\":2,\"reason\":\"延期\"}");
         send("ceo","flow",flow+"ak-extension-review\",\"decision\":\"approve\"}");
-        var r=l.find(ProjectRoles.FAMILY,roles.getLast().get("id").asInt());
+        var r=roles.getLast();
         int key=r.get("programId").asInt();
-        assertEquals(r.path("policy"),ProgramKeys.latest(l,l.find("program",key)).get("approvedDocument"));
+        assertEquals(l.latest(r.get("root").asInt()).get("approvedDocument"),ProgramKeys.latest(l,l.find("program",key)).get("approvedDocument"));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"wang",""+key));
         send("zhou","flow",flow+"completion\",\"reason\":\"提前交付\"}");
         assertEquals("Inactive",ram.keys.get("safe-lab-api-"+key));
+        assertTrue(ram.bindings.get(TestRam.group(r)).isEmpty());
+        assertFalse(ram.bindings.get(TestRam.group(roles.getFirst())).isEmpty());
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhou",""+key));
         assertEquals(0,((List<?>)l.workspace(()->"wang").get("projects")).size());
@@ -502,12 +526,12 @@ class DeliveryGroupsTest {
         assertEquals(0,Collections.frequency(ram.keys.values(),"Active"));
         send("zhao","flow",second+"confirm-stop\"}");
         send("cto","flow",second+"revise-delivery\",\"reason\":\"修订\",\"manifest\":\"SHARED-SAMPLE-02@v1\",\"target\":\"oss://target/data/\",\"readSource\":\"oss://source/new/\",\"viewers\":[\"zhao\"]}");
-        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"delivery-packaging-v2\",\"viewers\":[\"zhao\"]}");
-        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",l.list(ProjectRoles.FAMILY).getFirst().path("programId").asText()).path("secret").asText());
+        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"delivery-shared-v3\",\"viewers\":[\"zhao\"]}");
+        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",l.list("program").getFirst().path("id").asText()).path("secret").asText());
         assertEquals(3,ram.keys.size());
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
         assertEquals(2,db.queryForObject("select count(*) from permission_projects",Integer.class));
-        assertEquals(root,l.list(ProjectRoles.FAMILY).getFirst().path("root").asInt());
+        assertEquals(root,l.list("program").getFirst().path("root").asInt());
         assertEquals(0,db.queryForObject("select count(*) from permission_members pm join members m on m.id=pm.member_id where m.login='wang'",Integer.class));
         assertEquals(0,db.queryForObject("select count(*) from java_requests where data like '%fixture-sensitive%'",Integer.class));
         ordinaryProject(ram,db,doc);

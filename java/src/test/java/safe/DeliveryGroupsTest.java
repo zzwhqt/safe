@@ -127,6 +127,24 @@ class DeliveryGroupsTest {
         assertEquals(true,response.get("connected"),action);
         assertEquals("已连接控制账号 ceshi",response.get("cloudState"),action);
     }
+    @Test void securityGroupTags(){
+        var scope=json.createObjectNode();scope.putArray("Project").add("A").add("B");
+        var doc=json.createObjectNode();
+        var rules=doc.putArray("Statement");
+        for(String action:List.of("CreateSecurityGroup","DescribeSecurityGroupAttribute","JoinSecurityGroup","LeaveSecurityGroup",
+                "AuthorizeSecurityGroup","AuthorizeSecurityGroupEgress","RevokeSecurityGroup","RevokeSecurityGroupEgress",
+                "ModifySecurityGroupRule","ModifySecurityGroupEgressRule","DeleteSecurityGroup")){
+            var rule=rules.addObject().put("Action","ecs:"+action).put("Effect","Allow").put("Resource","*");
+            String prefix=action.equals("CreateSecurityGroup")?"acs:RequestTag/":"acs:ResourceTag/";
+            var eq=rule.putObject("Condition").putObject("StringEquals");
+            eq.put(prefix+"Project","C");
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+            eq.put(prefix+"Project",action.equals("JoinSecurityGroup")?"B":"A");
+            InstanceTags.validateScope(doc,scope);
+        }
+        rules.addObject().put("Action","ecs:TagResources").put("Effect","Allow").put("Resource","*");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+    }
     @Test void expiryCannotBeRemoved(){
         var key=json.createObjectNode().put("batch","A").put("until",12345);
         var change=json.createObjectNode();

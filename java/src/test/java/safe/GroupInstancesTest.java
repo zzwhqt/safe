@@ -20,7 +20,11 @@ class GroupInstancesTest {
         assertFalse(set.stream().anyMatch(s->s.matches(instance)));
         tags.addObject().put("TagKey","Env").put("TagValue","prod");
         assertEquals(1,set.stream().filter(s->s.matches(instance)).count());
-        statement.put("Effect","Deny");set.clear();
+        set.clear();
+        statement.putArray("Action").add("ecs:CreateSecurityGroup").add("ecs:AuthorizeSecurityGroup").add("ecs:JoinSecurityGroup");
+        GroupInstances.collect(set,doc);
+        assertTrue(set.isEmpty());
+        statement.put("Effect","Deny").put("Action","ecs:*");
         GroupInstances.collect(set,doc);
         assertTrue(set.isEmpty());
     }

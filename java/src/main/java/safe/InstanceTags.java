@@ -150,7 +150,10 @@ final class InstanceTags {
     static String prefix(String action){
         return switch(action.toLowerCase(Locale.ROOT)){
             case "ecs:*" -> EXISTING;
-            case "ecs:runinstances","ecs:createinstance" -> CREATE;
+            case "ecs:runinstances","ecs:createinstance","ecs:createsecuritygroup" -> CREATE;
+            case "ecs:describesecuritygroupattribute","ecs:authorizesecuritygroup","ecs:authorizesecuritygroupegress",
+                 "ecs:revokesecuritygroup","ecs:revokesecuritygroupegress","ecs:modifysecuritygrouprule",
+                 "ecs:modifysecuritygroupegressrule","ecs:deletesecuritygroup","ecs:joinsecuritygroup","ecs:leavesecuritygroup" -> EXISTING;
             case "ecs:describeinstances","ecs:describeinstancestatus","ecs:describeinstancemonitordata",
                  "ecs:startinstance","ecs:startinstances","ecs:stopinstance","ecs:stopinstances",
                  "ecs:rebootinstance","ecs:rebootinstances","ecs:deleteinstance","ecs:deleteinstances","ecs:modifyinstanceautoreleasetime" -> EXISTING;

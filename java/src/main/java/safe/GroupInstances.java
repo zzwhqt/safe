@@ -36,7 +36,7 @@ final class GroupInstances {
     static List<JsonNode> values(JsonNode n){return n.isArray()?n.valueStream().toList():List.of(n);}
     static void collect(Set<Scope> out,JsonNode doc){
         for(var s:doc.path("Statement")){
-            if(!"Allow".equals(s.path("Effect").asText())||values(s.path("Action")).stream().noneMatch(a->a.asText().startsWith("ecs:")))continue;
+            if(!"Allow".equals(s.path("Effect").asText())||values(s.path("Action")).stream().noneMatch(a->a.asText().startsWith("ecs:")&&!a.asText().contains("SecurityGroup")))continue;
             var combinations=new ArrayList<Map<String,String>>();
             combinations.add(Map.of());
             for(var entry:s.at("/Condition/StringEquals").properties()){

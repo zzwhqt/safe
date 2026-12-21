@@ -63,6 +63,17 @@ def check_ram_archive(page):
         page.locator('[data-bind-index]').click()
         assert page.locator('#ram-archive .archive-keys span').count()==2
         page.locator('#ram-archive [name=owner]').select_option('wang')
+        page.locator('#ram-archive [name=kind]').select_option('new')
+        assert page.locator('#ram-archive [name=owner]').is_disabled()
+        page.locator('#ram-archive [name=login]').fill('newmember')
+        page.locator('#ram-archive [name=displayName]').fill('新增成员')
+        page.locator('#ram-archive [name=initial]').fill('fixture-only')
+        page.locator('#ram-archive [data-proof]').fill('dummy')
+        page.locator('#ram-archive button.primary').click()
+        page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
+        assert requests[-1]['data']['newMember']['login']=='newmember'
+        assert 'member' not in requests[-1]['data'] and 'root' not in requests[-1]['data']
+        page.locator('#ram-archive .form-result').evaluate("x=>x.textContent=''")
         page.locator('#ram-archive [name=kind]').select_option('root')
         page.locator('#ram-archive [name=owner]').select_option('888888')
         assert page.locator('[data-retire]').is_visible()
@@ -812,6 +823,10 @@ def check_permission_history(page):
 def check_oss_browser(page):
     check_permission_history(page)
     page.evaluate("()=>reviewBridge.teamForm('create')")
+    assert page.locator('#team-form input,#team-form textarea').count()==2
+    assert not page.locator('#team-form [data-document]').count()
+    page.keyboard.press('Escape')
+    page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
     form=page.locator('#team-form')
     form.locator('.policy-compose details summary').first.click()
     def rows():
@@ -845,7 +860,7 @@ def check_oss_browser(page):
         form.locator('.grant-tile [data-toggle]').first.click()
     assert not rows()
     page.keyboard.press('Escape')
-    page.evaluate("()=>reviewBridge.teamForm('create')")
+    page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
     form.locator('.policy-compose details summary').first.click()
     form.locator('[data-no-overwrite]').check()
     assert not form.locator('[data-region]').count()
@@ -908,7 +923,7 @@ def check_ecs(page):
     page.route(path,resources)
     page.route(group,lambda r:r.fulfill(json={'versions':[{'id':1,'resourceGroup':'rg-test','permissions':['ecs:StartInstance']}],'policies':[]}))
     try:
-        page.evaluate("()=>reviewBridge.teamForm('create')")
+        page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
         form=page.locator('#team-form')
         area=form.locator('[data-document]')
         picker=page.locator('[data-ecs-builder]')
@@ -1087,7 +1102,7 @@ def check_ecs(page):
 
 def check_manual_rules(page,lib):
     doc=next(x['document'] for x in lib['entries'] if x['key']=='ASRSFullAccess')
-    page.evaluate("()=>reviewBridge.teamForm('create')")
+    page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
     form=page.locator('#team-form')
     form.locator('.policy-json summary').click()
     area=form.locator('[data-document]')

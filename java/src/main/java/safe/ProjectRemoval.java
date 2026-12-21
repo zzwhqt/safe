@@ -8,8 +8,37 @@ import static safe.TestRam.Op.*;
 import static safe.TestRam.require;
 
 final class ProjectRemoval {
+    static boolean empty(Ledger l,ObjectNode team){
+        int root=team.path("root").asInt();
+        if(!team.path("localOnly").asBoolean()||SharedKeys.active(l).containsKey(root))return false;
+        return l.db.queryForObject("""
+            select count(*) from permission_projects p where p.root_request=? and (
+             exists(select 1 from principals q where q.scope_id=p.id and q.disabled_at is null)
+             or exists(select 1 from program_secrets k where k.scope_id=p.id and k.state<>'Deleted')
+             or exists(select 1 from java_events e where e.action='archiveRam' and e.snapshot->>'$.root'=?)
+             or exists(select 1 from java_requests j where j.family in ('projectRole','workload','ecsGroup')
+               and (j.data->>'$.root'=? or j.data->>'$.target' in (?,?)) and j.data->>'$.status'='已批准'))
+            """,Integer.class,root,""+root,""+root,"group-"+root,"sharedAk-"+root)==0;
+    }
+    static void decide(Ledger l,String actor,ObjectNode data,String proof,String confirmation){
+        allow("cto".equals(actor));
+        fields(data,"id approve note");
+        l.recheck(actor,proof);
+        var req=l.find("removeTeam",data.path("id").asInt());
+        current("待审批".equals(req.path("status").asText()));
+        l.decide("removeTeam",req,data);
+        l.db.update("update java_requests set data=? where id=?",req.toString(),req.path("id").asInt());
+        if(data.path("approve").asBoolean()){
+            ProgramKeys.owned(l,req.path("root").asInt(),req.path("applicant").asText());
+            delete(l,actor,req.deepCopy().retain("root","base"),proof,confirmation);
+        }
+        l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"删除组审批",req.path("id").asText(),Instant.now().toString(),req.toString());
+    }
     static void delete(Ledger l,String actor,ObjectNode data,String proof,String confirmation){
-        allow(l.live()&&PEOPLE.contains(actor)&&"test-ram".equals(confirmation));
+        boolean admin="cto".equals(actor);
+        allow(l.live()&&(admin||PEOPLE.contains(actor)));
+        l.recheck(actor,proof);
         fields(data,"root base");
         check(data.path("root").isInt()&&data.path("base").isInt());
         int root=data.path("root").asInt();
@@ -17,7 +46,20 @@ final class ProjectRemoval {
         var team=l.latest(root);
         current(team.get("id").equals(data.path("base")));
         allow(!team.path("personal").asBoolean()&&!team.has("deliveryProject")&&!team.has("deliveryBatch"));
-        long scope=ProgramKeys.owned(l,root,actor);
+        long scope=admin?l.db.queryForObject("select id from permission_projects where root_request=? and archived_at is null",Long.class,root):ProgramKeys.owned(l,root,actor);
+        boolean local=empty(l,team);
+        if(!admin&&!local){
+            for(var pending:l.list("removeTeam"))if(pending.path("root").asInt()==root)
+                require(!"待审批".equals(pending.path("status").asText()),"已有删除申请待审批");
+            int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
+            var request=data.deepCopy().put("id",id).put("applicant",actor).put("name",team.path("name").asText())
+                .put("created",time()).put("status","待审批").put("purpose","删除组并回收关联授权");
+            l.db.update("insert into java_requests values(?,?,?)",id,"removeTeam",request.toString());
+            l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+                actor,"申请删除组",""+id,Instant.now().toString(),request.toString());
+            return;
+        }
+        if(!local)allow(admin&&l.test.confirmation().equals(confirmation));
         for(var role:l.list(Workloads.FAMILY))if(role.path("root").asInt()==root)
             require(!Workloads.active(role),"请先撤销项目服务角色，避免留下实例绑定");
         require(l.db.queryForObject("""
@@ -46,9 +88,10 @@ final class ProjectRemoval {
         require(l.db.queryForObject("""
             select count(*) from java_requests j left join approvals a on a.request_id=j.id
             where j.family in ('oss','sharedAk','program','projectRole','imported') and j.data->>'$.root'=?
+            and not (coalesce(j.data->>'$.localOnly','false')='true' and j.data->>'$.teamOp'='create')
             and (a.scope_id is null or a.scope_id<>?)
             """,Integer.class,""+root,scope)==0,"项目审批归属不完整，请先核对");
-        l.test.apply(l,"deleteTeam",event);
+        if(!local)l.test.apply(l,"deleteTeam",event.put("by",CTO));
         l.db.update("update session_tickets t join approvals a on t.grant_id=a.request_id set t.used=1 where a.scope_id=?",scope);
         l.db.update("update program_secrets set state='Deleted',nonce=null,ciphertext=null where scope_id=?",scope);
         l.db.update("update credentials c join principals p on p.id=c.principal_id set c.revoked_at=utc_timestamp(6) where p.scope_id=? and c.revoked_at is null",scope);
@@ -72,8 +115,8 @@ final class ProjectRemoval {
         var archive=new RamArchive(l);
         for(var item:archive.imported().values())if(item.path("root").asInt()==root)
             archive.planRemoval(item,actions);
-        for(String id:strings(team.get("ids")))users.add(ram.checkUser(l,id));
-        group(l,actions,team,TestRam.group(team),"group-"+root,users);
+        if(!team.path("localOnly").asBoolean())for(String id:strings(team.get("ids")))users.add(ram.checkUser(l,id));
+        if(!team.path("localOnly").asBoolean())group(l,actions,team,TestRam.group(team),"group-"+root,users);
         var shared=SharedKeys.active(l).get(root);
         if(shared!=null){
             var keys=l.db.queryForList("""

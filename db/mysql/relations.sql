@@ -9,7 +9,7 @@ BEGIN
   DECLARE aid BIGINT;
   SELECT account_hash INTO cloud FROM cloud_context WHERE id=1;
   SELECT id INTO who FROM members WHERE login=CASE account_ref
-    WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' END;
+    WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' ELSE IF(account_ref LIKE 'ram-user-%',SUBSTRING(account_ref,10),NULL) END;
   IF cloud_user<>'' AND who IS NOT NULL THEN
     INSERT INTO principals(cloud_uid,external_id,kind,member_id) VALUES(cloud,cloud_user,'PERSON_CONSOLE',who)
       ON DUPLICATE KEY UPDATE disabled_at=NULL;

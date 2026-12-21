@@ -40,6 +40,7 @@ BEGIN
   UPDATE members SET preferences=NEW.data WHERE login=NEW.actor;
 END//
 CREATE PROCEDURE record_request(IN rid INT,IN family_name VARCHAR(32),IN item JSON)
+record_body:
 BEGIN
   DECLARE applicant BIGINT;
   DECLARE reviewer BIGINT;
@@ -69,17 +70,20 @@ BEGIN
     DELETE FROM principal_bindings WHERE scope_id=scope_key AND target_kind='CONSOLE_GROUP';
     DELETE FROM permission_members WHERE scope_id=scope_key AND NOT EXISTS(
       SELECT 1 FROM JSON_TABLE(item,'$.ids[*]' COLUMNS (account_name VARCHAR(64) PATH '$')) a
-      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' END
+      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' ELSE IF(a.account_name LIKE 'ram-user-%',SUBSTRING(a.account_name,10),NULL) END
       WHERE m.id=permission_members.member_id);
     INSERT INTO permission_members(scope_id,member_id,is_owner)
-      SELECT scope_key,m.id,m.login=ELT(1+CAST(j.data->>'$.creator' AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong')
+      SELECT scope_key,m.id,COALESCE(JSON_CONTAINS(item->'$.owners',JSON_QUOTE(a.account_name)),0)=1 OR COALESCE(m.login=ELT(1+CAST(j.data->>'$.creator' AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong'),0)
       FROM JSON_TABLE(item,'$.ids[*]' COLUMNS (account_name VARCHAR(64) PATH '$')) a
-      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' END
+      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' ELSE IF(a.account_name LIKE 'ram-user-%',SUBSTRING(a.account_name,10),NULL) END
       JOIN java_requests j ON j.id=root_id
       ON DUPLICATE KEY UPDATE is_owner=permission_members.is_owner;
   END IF;
   IF root_id IS NOT NULL THEN
     SELECT MAX(id) INTO scope_key FROM permission_projects WHERE root_request=root_id;
+  END IF;
+  IF family_name='oss' AND item->>'$.localOnly'='true' AND item->>'$.teamOp'='create' THEN
+    LEAVE record_body;
   END IF;
   IF NOT EXISTS(SELECT 1 FROM approvals WHERE request_id=rid) THEN
     INSERT INTO approvals(kind,applicant_id,scope_id,requested,request_key,request_id)

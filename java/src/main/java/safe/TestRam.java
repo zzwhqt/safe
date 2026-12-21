@@ -31,7 +31,7 @@ class TestRam {
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
     }
     static final Set<String> SYSTEM=Set.of("AliyunOSSReadOnlyAccess","AliyunECSReadOnlyAccess");
-    static final List<String> IDS=List.of("ram-lin-xiao","ram-zhao-yu","ram-zhou-ming","ram-xiaoyang","ram-lihong");
+    static final List<String> IDS=new java.util.concurrent.CopyOnWriteArrayList<>(List.of("ram-lin-xiao","ram-zhao-yu","ram-zhou-ming","ram-xiaoyang","ram-lihong"));
     final boolean enabled;
     final Path home;
     final boolean corporate;
@@ -318,6 +318,7 @@ class TestRam {
     static String policy(ObjectNode row){return "safe-lab-p-"+row.get("id").asInt();}
     void syncOss(Ledger ledger,ObjectNode row){
         var before=row.has("previous")?ledger.find("oss",row.get("previous").asInt()):null;
+        if(before!=null&&before.path("localOnly").asBoolean())before=null;
         var ids=strings(row.get("ids"));
         var oldIds=before==null?List.<String>of():strings(before.get("ids"));
         var users=new HashMap<String,String>();
@@ -536,6 +537,8 @@ class TestRam {
 
     void apply(Ledger ledger,String family,ObjectNode row){
         if(!enabled||!row.path("status").asText().equals("已批准"))return;
+        if("oss".equals(family)&&row.path("localOnly").asBoolean()&&
+            (!row.path("membership").asBoolean()||!SharedKeys.active(ledger).containsKey(row.path("root").asInt())))return;
         verifyOperator();
         Path journal=home.resolve("pending.json");
         require(!Files.exists(journal),status(true));
@@ -577,7 +580,7 @@ class TestRam {
             else if(family.equals("deleteTeam"))ProjectRemoval.reclaim(ledger,row);
             else if(family.equals("session"))prepare(ledger,row);
             else if(family.equals("oss")){
-                syncOss(ledger,row);
+                if(!row.path("localOnly").asBoolean())syncOss(ledger,row);
                 if(ledger.live()&&row.path("membership").asBoolean()){
                     var grant=SharedKeys.active(ledger).get(row.get("root").asInt());
                     if(grant!=null)SharedKeys.reconcile(ledger,this,grant,strings(row.get("ids")),false);

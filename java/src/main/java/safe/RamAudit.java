@@ -36,7 +36,7 @@ final class RamAudit {
             allow(!group.path("personal").asBoolean()&&(cto||ledger.owns(group,PEOPLE.indexOf(actor))));
             boolean ak=account.startsWith("sharedAk");
             var grant=ak?SharedKeys.active(ledger).get(group.get("root").asInt()):group;
-            if(grant==null)return result.put("at",time()).put("unconfigured",true);
+            if(grant==null||grant.path("localOnly").asBoolean())return result.put("at",time()).put("unconfigured",true);
             addGroup(group,grant,ak);
             ram.verifyOperator();
             String name=expected.keySet().iterator().next();
@@ -87,8 +87,8 @@ final class RamAudit {
             if(!"已批准".equals(team.path("status").asText())||!seen.add(root)||!strings(team.get("ids")).contains(member))continue;
             if(team.path("personal").asBoolean()){
                 if(!program)addPolicy(direct,team);
-            }else if(!program)addGroup(team,team,false);
-            else if(ak.containsKey(root)&&!ak.get(root).path("cloudPolicy").asText().isBlank())addGroup(team,ak.get(root),true);
+            }else if(!program&&!team.path("localOnly").asBoolean())addGroup(team,team,false);
+            else if(program&&ak.containsKey(root)&&!ak.get(root).path("cloudPolicy").asText().isBlank())addGroup(team,ak.get(root),true);
         }
         return inspectUser(name);
     }

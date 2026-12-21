@@ -36,8 +36,11 @@ public class SafeApplication {
     }
 
     // Compatible with the original local Werkzeug password digests.
-    @Bean PasswordEncoder passwords() {
-        return new PasswordEncoder() {
+    static String initialPassword(String pass){
+        return new WorkspaceEncoder().encode(pass,"initial-"+UUID.randomUUID());
+    }
+    @Bean PasswordEncoder passwords() {return new WorkspaceEncoder();}
+        static class WorkspaceEncoder implements PasswordEncoder {
             String hash(CharSequence value,String salt) {
                 try {
                     var key = new PBEKeySpec(value.toString().toCharArray(),salt.getBytes(StandardCharsets.UTF_8),600000,256);
@@ -45,7 +48,9 @@ public class SafeApplication {
                 } catch (GeneralSecurityException e) { throw new IllegalStateException(e); }
             }
             public String encode(CharSequence raw) {
-                String salt=UUID.randomUUID().toString();
+                return encode(raw,UUID.randomUUID().toString());
+            }
+            String encode(CharSequence raw,String salt){
                 return "pbkdf2:sha256:600000$"+salt+"$"+hash(raw,salt);
             }
             public boolean matches(CharSequence raw,String encoded) {
@@ -54,7 +59,7 @@ public class SafeApplication {
                         && MessageDigest.isEqual(hash(raw,parts[1]).getBytes(StandardCharsets.UTF_8),
                             parts[2].getBytes(StandardCharsets.UTF_8));
             }
-        };
+
     }
 
     // The random salt changes on each password update. Retain only that marker after login.

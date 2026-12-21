@@ -156,9 +156,9 @@ final class RamArchive {
         check(data.has("member")!=data.has("root"));
         if(data.has("member")){
             String member=text(data,"member",64);
-            check(PEOPLE.contains(member));
+            check(!Set.of("ceo","cto").contains(member));
             current(l.db.queryForObject("select count(*) from members where login=? and enabled=1",Integer.class,member)==1);
-            item.put("member",member).put("owner",NAMES.get(member));
+            item.put("member",member).put("owner",l.db.queryForObject("select display_name from members where login=?",String.class,member));
         }else{
             check(data.path("root").isInt()&&data.get("root").asInt()>0);
             int root=data.get("root").asInt();
@@ -171,6 +171,7 @@ final class RamArchive {
             actor,"archiveRam",namespace()+"/"+uid,Instant.now().toString(),item.toString());
     }
     boolean canApply(ObjectNode item,String actor){
+        if("cto".equals(actor))return true;
         if(!PEOPLE.contains(actor))return false;
         if(item.has("member"))return actor.equals(item.get("member").asText());
         var group=l.latest(item.get("root").asInt());
@@ -243,7 +244,7 @@ final class RamArchive {
         row.set(approve?"policies":"requestedPolicies",data.get("policies"));
     }
     void request(String actor,ObjectNode data,ObjectNode row){
-        allow(l.live()&&PEOPLE.contains(actor));
+        allow(l.live()&&(PEOPLE.contains(actor)||"cto".equals(actor)));
         fields(data,"uid stamp document policies guards remove reason");
         String uid=text(data,"uid",80),stamp=text(data,"stamp",64);
         for(var x:l.list(FAMILY))if(uid.equals(x.path("uid").asText()))

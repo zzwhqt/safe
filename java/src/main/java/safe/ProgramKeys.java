@@ -69,23 +69,33 @@ final class ProgramKeys {
             row=l.mapper.createObjectNode().put("id",base.get("id").asInt()).put("root",root);
             row.set("viewers",l.mapper.valueToTree(ids));
         }else if(action.equals("request")){
-            allow(PEOPLE.contains(actor));
-            var base=d.has("targetKey")?active(l,d.path("targetKey").asInt(),actor):null;
+            allow(PEOPLE.contains(actor)||actor.equals("cto"));
+            boolean direct=actor.equals("cto");
+            if(direct){
+                l.recheck(actor,proof);
+                allow(l.test.confirmation().equals(confirm));
+            }
+            int selected=d.path("targetKey").asInt();
+            var target=d.has("targetKey")?l.find("program",selected):null;
+            int group=target==null?d.path("root").asInt():target.path("root").asInt();
+            if(direct)check(group>0||target!=null);
+            String owner=!direct?actor:group>0?DeliveryGroups.login(Teams.owners(l,l.latest(group)).getFirst()):target.path("applicant").asText();
+            var base=target==null?null:active(l,selected,owner);
             int root=base==null?d.path("root").asInt():base.path("root").asInt();
             if(root==0){
-                require(base==null,"个人 AK 权限由所属组管理");
-                PersonalIdentity.available(l,actor);
+                require(direct||base==null,"个人 AK 权限由所属组管理");
+                if(!direct)PersonalIdentity.available(l,actor);
             }
-            String purpose=root==0?"个人 AK":text(d,"reason",500);
+            String purpose=root==0&&!direct?"个人 AK":text(d,"reason",500);
             boolean console=(base==null?d:base).path("console").asBoolean();
             check(!console||root>0);
             check(root>=0);
-            if(root>0)owned(l,root,actor);
+            if(root>0)owned(l,root,owner);
             for(var r:visible(l,actor))current(r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText())
                 ||r.path("console").asBoolean()!=console||r.path("targetKey").asInt()!=d.path("targetKey").asInt());
             var requested=strings(d.path("requestedPolicies"));
             int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
-            row=l.mapper.createObjectNode().put("id",id).put("applicant",actor).put("purpose",purpose)
+            row=l.mapper.createObjectNode().put("id",id).put("applicant",owner).put("purpose",purpose)
                 .put("status","待审批").put("created",time()).put("root",root).put("name","safe-lab-api-"+id);
             row.put("console",console);
             if(base!=null){
@@ -96,15 +106,22 @@ final class ProgramKeys {
             }
             l.test.validateSelection(requested,base==null?List.of():strings(row.get("before")));
             row.put("fullSelection",true);
-            if(root==0)PersonalIdentity.baseline(d,row,false);
+            if(root==0&&!direct)PersonalIdentity.baseline(d,row,false);
             else{
                 PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty());
-                InstanceTags.validate(l,l.latest(root),row,false);
+                if(root>0)InstanceTags.validate(l,l.latest(root),row,false);
             }
             if(base!=null)DeliveryGroups.checkExpiry(base,row);
             row.set("requestedPolicies",d.get("requestedPolicies"));
             if(root>0)row.put("project",l.latest(root).path("name").asText());
+            if(direct)row.put("direct",true).put("actor",CTO);
             l.db.update("insert into java_requests values(?,?,?)",id,"program",row.toString());
+            if(direct){
+                var decision=d.deepCopy().put("operation","approve").put("id",id);
+                decision.set("policies",d.get("requestedPolicies"));
+                command(l,actor,decision,proof,confirm);
+                return;
+            }
         }else{
             allow(actor.equals("cto"));
             l.recheck(actor,proof);
@@ -121,13 +138,13 @@ final class ProgramKeys {
                         current(row.path("status").asText().equals("待审批"));
                         if(root>0)owned(l,root,row.get("applicant").asText());
                         var policies=strings(d.path("policies"));
-                        if(root==0){
+                        if(root==0&&!row.path("direct").asBoolean()){
                             require(!row.has("targetKey"),"个人 AK 权限由所属组管理");
                             PersonalIdentity.available(l,row.get("applicant").asText());
                             PersonalIdentity.baseline(d,row,true);
                         }else{
                             PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty());
-                            InstanceTags.validate(l,l.latest(root),row,true);
+                            if(root>0)InstanceTags.validate(l,l.latest(root),row,true);
                         }
                         if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
                         l.test.validateSelection(policies,row.has("targetKey")?strings(row.get("before")):List.of());

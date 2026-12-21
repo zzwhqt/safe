@@ -15,10 +15,10 @@ import java.nio.charset.StandardCharsets;
 
 @RestController
 public class Ledger {
-    static final Map<String,String> NAMES=Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","王熠明","zhao","赵佳俊","zhou","周明","cto","技术负责人","ceo","袁日正");
-    static final Map<String,String> LOGIN=Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","zhao.yu","zhao","lin.xiao","zhou","zhou.ming","cto","cto.chenming","ceo","yuan.rizheng");
-    static final List<String> PEOPLE=List.of("zhao","wang","zhou","xiaoyang","lihong");
-    static final Map<String,Integer> RAM=Map.of("ram-lin-xiao",0,"ram-zhao-yu",1,"ram-zhao-yu-delivery",1,"ram-zhou-ming",2,"ram-xiaoyang",3,"ram-lihong",4);
+    static final Map<String,String> NAMES=new java.util.concurrent.ConcurrentHashMap<>(Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","王熠明","zhao","赵佳俊","zhou","周明","cto","技术负责人","ceo","袁日正"));
+    static final Map<String,String> LOGIN=new java.util.concurrent.ConcurrentHashMap<>(Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","zhao.yu","zhao","lin.xiao","zhou","zhou.ming","cto","cto.chenming","ceo","yuan.rizheng"));
+    static final List<String> PEOPLE=new java.util.concurrent.CopyOnWriteArrayList<>(List.of("zhao","wang","zhou","xiaoyang","lihong"));
+    static final Map<String,Integer> RAM=new java.util.concurrent.ConcurrentHashMap<>(Map.of("ram-lin-xiao",0,"ram-zhao-yu",1,"ram-zhao-yu-delivery",1,"ram-zhou-ming",2,"ram-xiaoyang",3,"ram-lihong",4));
     static final Set<String> POLICIES=Set.of("AdministratorAccess","AliyunOSSFullAccess","AliyunOSSReadOnlyAccess",
             "AliyunECSFullAccess","AliyunECSReadOnlyAccess","TrainingVideoProjectBReadOnly","CustomerDeliveryProjectBWrite");
     static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
@@ -37,6 +37,38 @@ public class Ledger {
         this.db=db;this.mapper=mapper;this.encoder=encoder;this.users=users;
     }
 
+    synchronized void loadMembers(){
+        db.query("select m.login,m.display_name from members m join member_roles r on m.id=r.member_id where role_code='DEVELOPER' order by m.id",
+            (org.springframework.jdbc.core.RowCallbackHandler)rs->{
+                String login=rs.getString(1);
+                if(PEOPLE.contains(login))return;
+                String id="ram-user-"+login;
+                NAMES.put(login,rs.getString(2));
+                LOGIN.put(login,login);
+                RAM.put(id,PEOPLE.size());
+                TestRam.IDS.add(id);
+                PEOPLE.add(login);
+            });
+    }
+    void createMember(ObjectNode input,String proof){
+        allow(live());
+        recheck("cto",proof);
+        fields(input,"login displayName password");
+        String login=text(input,"login",32),name=text(input,"displayName",48),pass=input.path("password").asText("");
+        TestRam.require(login.matches("[a-z][a-z0-9-]{1,31}")&&!Set.of("constructor","prototype","developer","admin").contains(login),
+            "登录名使用 2–32 位小写字母、数字或短横线，以字母开头");
+        check(name.matches("[\\p{L}0-9 ._-]+")&&input.path("password").isTextual()&&pass.equals(pass.strip())&&pass.indexOf(0)<0&&pass.codePointCount(0,pass.length())>=8&&pass.length()<=128);
+        TestRam.require(!Set.of("交付服务","张浩","陈琪").contains(name)&&
+            db.queryForObject("select count(*) from members where login=? or display_name=?",Integer.class,login,name)==0,"登录名或显示名称已使用");
+        db.update("insert into members(login,display_name,password_hash) values(?,?,?)",login,name,SafeApplication.initialPassword(pass));
+        db.update("insert into member_roles select id,'DEVELOPER' from members where login=?",login);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            "cto","创建工作台成员",login,Instant.now().toString(),mapper.createObjectNode().put("login",login).put("name",name).toString());
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization(){
+                public void afterCommit(){loadMembers();}
+            });
+    }
     static class Problem extends RuntimeException {
         final int status;
         Problem(int status,String msg){super(msg);this.status=status;}
@@ -87,6 +119,7 @@ public class Ledger {
         return input;
     }
     void bootstrap(){
+        if(live())loadMembers();
         if(test.enabled){test.initialize(db);ConsoleLogin.start(this);return;}
         if(db.queryForObject("select count(*) from java_requests",Integer.class)==0){
             String seed="""
@@ -103,7 +136,7 @@ public class Ledger {
     List<ObjectNode> list(String family){
         String sql=live()?"""
             select j.data from java_requests j left join approvals a on a.request_id=j.id
-            left join permission_projects p on p.id=a.scope_id and p.delivery_id is null
+            left join permission_projects p on p.delivery_id is null and (p.id=a.scope_id or (a.id is null and j.family='oss' and p.root_request=j.data->>'$.root'))
             where j.family=? and p.archived_at is null order by j.id desc
             """:"select data from java_requests where family=? order by id desc";
         var rows=db.query(sql,(rs,i)->parse(rs.getString(1)),family);
@@ -122,7 +155,7 @@ public class Ledger {
         return switch(family){
             case "grants","personal" -> r.path("person").asInt(-1)==person;
             case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
-            case InstanceTags.FAMILY,Workloads.FAMILY,"program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
+            case "removeTeam",InstanceTags.FAMILY,Workloads.FAMILY,"program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
             default -> false;
         };
     }
@@ -135,8 +168,8 @@ public class Ledger {
         db.query(sql,(org.springframework.jdbc.core.RowCallbackHandler)rs->{
             String family=rs.getString(1);
             ObjectNode r=parse(rs.getString(2));
-            if(!submittedBy(family,r,actor))return;
-            if(rs.getObject(3)!=null)r.put("status","项目已删除");
+            if(!submittedBy(family,r,actor)||r.path("localOnly").asBoolean()&&"create".equals(r.path("teamOp").asText()))return;
+            if(rs.getObject(3)!=null&&!family.equals("removeTeam"))r.put("status","项目已删除");
             r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
                 "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
                 "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
@@ -225,6 +258,14 @@ public class Ledger {
             for(var r:timeline)if(!r.path("personal").asBoolean()&&"已批准".equals(r.path("status").asText())){
                 var ids=r.has("deliveryProject")?linked.get(r.get("deliveryProject").asText()):locks.get(r.get("root").asInt());
                 if(ids!=null&&!ids.isEmpty())r.set("lockedIds",mapper.valueToTree(ids));
+            }
+            if(live()){
+                result.put("removals",db.query("select data from java_requests where family='removeTeam' order by id desc",
+                    (rs,i)->parse(rs.getString(1))).stream().filter(x->cto||visible.contains(x.path("root").asInt())).toList());
+                var marked=new HashSet<Integer>();
+                for(var team:timeline)if(!team.path("personal").asBoolean()&&"已批准".equals(team.path("status").asText())
+                    &&marked.add(team.path("root").asInt())&&(cto||visible.contains(team.path("root").asInt())))
+                    team.put("emptyTeam",ProjectRemoval.empty(this,team));
             }
             result.put("oss",timeline.stream().filter(r->cto||visible.contains(r.path("root").asInt())||
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
@@ -399,7 +440,8 @@ public class Ledger {
         if(account.isEmpty())return result;
         if(account.matches("program-[1-9][0-9]{0,8}")){
             int id=Integer.parseInt(account.substring(8));
-            var base=ProgramKeys.active(this,id,actor);
+            var base="cto".equals(actor)?find("program",id):ProgramKeys.active(this,id,actor);
+            current(!base.has("targetKey")&&"Active".equals(base.path("keyState").asText()));
             var last=ProgramKeys.latest(this,base);
             var local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
             String name="safe-lab-api-"+id;
@@ -600,8 +642,10 @@ public class Ledger {
         ObjectNode data=cmd.data();
         check(action!=null&&data!=null&&data.toString().length()<=32000);
         lockCloud();
+        var fingerprint=data.deepCopy();
+        if(fingerprint.path("newMember").isObject())((ObjectNode)fingerprint.get("newMember")).remove("password");
         String fp=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-             .digest((cmd.version()+":"+action+":"+data).getBytes(StandardCharsets.UTF_8)));
+             .digest((cmd.version()+":"+action+":"+fingerprint).getBytes(StandardCharsets.UTF_8)));
         int inserted=db.update(mysql?"insert ignore into java_keys values(?,?,?)":"insert or ignore into java_keys values(?,?,?)",actor,key.toString(),fp);
         if(inserted==0){
             current(fp.equals(db.queryForObject("select fp from java_keys where actor=? and k=?",String.class,actor,key.toString())));
@@ -617,13 +661,26 @@ public class Ledger {
         }
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("createMember".equals(action)||data.has("newMember")){
+            allow(reviewer);
+            check(Set.of("createMember","archiveRam","archiveCompanyRam").contains(action)&&data.path("newMember").isObject());
+            var member=(ObjectNode)data.remove("newMember");
+            createMember(member,cmd.proof());
+            if(action.equals("createMember"))return workspace(p);
+            check(!data.has("member")&&!data.has("root"));
+            data.put("member",text(member,"login",32));
+        }
         if("archiveRam".equals(action)||"archiveCompanyRam".equals(action)){
             allow(reviewer);
             archive(action.equals("archiveRam")?"test":"company").bind(actor,data,cmd.proof());
             return workspace(p);
         }
+        if("removeTeamReview".equals(action)){
+            ProjectRemoval.decide(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
         if("deleteTeam".equals(action)){
-            TestRam.require(!test.corporate,"公司项目删除涉及云端账号回收，不能由负责人直接执行");
+            // The server decides whether this requires approval.
             ProjectRemoval.delete(this,actor,data,cmd.proof(),confirmation);
             return workspace(p);
         }
@@ -662,7 +719,7 @@ public class Ledger {
             case "project"->"project";
             default->throw new Problem(400,"不支持的请求");
         };
-        if(live()&&family.equals("personal")&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
+        if(live()&&!reviewer&&family.equals("personal")&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
             throw new Problem(422,"个人 RAM 权限由所属组管理");
         ObjectNode row;
         if(action.endsWith("Review")){
@@ -677,6 +734,11 @@ public class Ledger {
             row=addProject(actor,data);
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
+            boolean manage=live()&&reviewer&&Set.of("team","sharedAk","imported","workload").contains(action);
+            if(manage&&Set.of("team","sharedAk").contains(action)){
+                check(Set.of("shared","sharedAk","members").contains(data.path("op").asText()));
+                person=RAM.get(Teams.owners(this,latest(data.path("root").asInt())).getFirst());
+            }
             switch(family){
                 case RamArchive.FAMILY->new RamArchive(this).request(actor,data,row);
                 case InstanceTags.FAMILY->InstanceTags.request(this,actor,data,row);
@@ -721,7 +783,14 @@ public class Ledger {
                        .put("content",content).put("requestedAt",System.currentTimeMillis()).put("status","待 CTO 审批");
                 }
             }
-            if(test.enabled&&family.equals("oss"))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
+            if(manage){
+                row.put("direct",true).put("owner",NAMES.get(actor));
+                var decision=data.deepCopy().retain("document","guards","notes","policies","remove");
+                if(action.equals("workload"))decision.removeAll();
+                decide(family,row,decision.put("approve",true).put("note",row.path("purpose").asText(row.path("reason").asText())));
+            }
+            if(live()&&!reviewer&&person>=0&&!row.has("applicant"))row.put("applicant",actor);
+            if(test.enabled&&family.equals("oss")&&!row.path("localOnly").asBoolean())check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
             if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
             if(live()&&family.equals("personal")&&row.has("approvedDocument")){
@@ -731,6 +800,11 @@ public class Ledger {
                 db.update("update policy_grants g join approvals a on g.approval_id=a.id set g.document=? where a.request_id=? and g.policy_version='DirectCustom'",
                     row.get("approvedDocument").toString(),next);
             }
+        }
+        if(live()&&family.equals("grants")&&TestRam.IDS.get(row.path("person").asInt()).startsWith("ram-user-")&&"已批准".equals(row.path("status").asText())&&"create".equals(row.path("operation").asText())){
+            String account=TestRam.IDS.get(row.path("person").asInt());
+            var target=test.targets(db).get(account);
+            db.update("call sync_console(?,?,?)",account,target.path("uid").asText(),target.get("policies").toString());
         }
         if(live()&&family.equals("oss"))Teams.sync(this,row);
         if(live()&&"已批准".equals(row.path("status").asText())){

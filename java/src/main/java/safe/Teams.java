@@ -21,6 +21,7 @@ final class Teams {
             cursor=l.find("oss",cursor.get("previous").asInt());
         }
         if(members){
+            request.put("localOnly",last.path("localOnly").asBoolean());
             request.set("rules",last.get("final"));
             for(String key:List.of("approvedDocument","approvedGuards","approvedNotes","policies")){
                 if(last.has(key))request.set(key,last.get(key));else request.remove(key);
@@ -111,7 +112,10 @@ final class Teams {
         r.set("ids",l.mapper.valueToTree(ids));r.set("owners",l.mapper.valueToTree(leaders));
         if(base!=null)r.set("priorOwners",l.mapper.valueToTree(owners(l,base)));
         r.putArray("rules");
-        if(op.equals("join")||op.equals("members")){
+        if(op.equals("create")&&!d.has("document")){
+            fields(d,"op name purpose");
+            r.put("localOnly",true).put("status","已批准").put("at",time()).putArray("final");
+        }else if(op.equals("join")||op.equals("members")){
             r.put("membership",true).set("rules",base.get("final"));
             if(base.has("approvedDocument"))r.set("approvedDocument",base.get("approvedDocument"));
             if(base.has("approvedNotes"))r.set("approvedNotes",base.get("approvedNotes"));

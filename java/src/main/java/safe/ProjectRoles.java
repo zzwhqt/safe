@@ -136,6 +136,11 @@ final class ProjectRoles {
         String role=r.get("role").asText(),access=role+"-access",switcher=role+"-switch";
         String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
         String arn=base+":role/"+role;
+        if(r.path("editRole").asBoolean()){
+            ram.write(CreatePolicyVersion,"PolicyName",access,"PolicyDocument",policy(r).toString(),"SetAsDefault","true");
+            require(new ProjectRoles(l).audit(r).path("accessMatches").asBoolean(),"角色权限回读不一致");
+            return;
+        }
         if(r.path("revoke").asBoolean()){
             if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
             ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",access);
@@ -232,7 +237,7 @@ final class ProjectRoles {
             if(l.test.enabled&&!op.equals("reject"))allow(l.test.confirmation().equals(confirmation));
         }
         if(op.equals("request")){
-            require(!cto||!l.test.corporate,"公司项目角色须由负责人申请后审批");
+            // CTO requests are verified above and activated in this transaction.
             int root=d.path("root").asInt();
             var project=l.latest(root);
             int owner=l.find("oss",root).get("creator").asInt();
@@ -256,7 +261,19 @@ final class ProjectRoles {
             allow(cto);
             r=l.find(FAMILY,d.path("id").asInt());
             current(live(r));
-            if(op.equals("revoke"))revoke(r);
+            if(op.equals("edit")){
+                allow(l.live()&&!r.has("batch")&&r.has("root")&&"已生效".equals(r.path("status").asText()));
+                current(strings(l.latest(r.get("root").asInt()).get("ids")).contains(r.get("target").asText()));
+                l.test.verifyOperator();
+                var check=audit(r);
+                for(String key:List.of("accessMatches","roleBinding","userMatches","trustMatches","switchBound","switchMatches"))
+                    require(check.path(key).asBoolean(),"角色绑定或策略已变化，请先核对");
+                check(!strings(d.path("permissions")).isEmpty());
+                r.set("permissions",d.get("permissions"));
+                r.put("by",CTO).put("editRole",true);
+                activate(r);
+                r.remove("editRole");
+            }else if(op.equals("revoke"))revoke(r);
             else if(op.equals("reject")){
                 current("待审批".equals(r.get("status").asText()));
                 r.put("status","已驳回").put("note",text(d,"note",400)).put("by",CTO);
@@ -272,6 +289,7 @@ final class ProjectRoles {
         save(r,actor,switch(op){
             case "request" -> cto?"直接创建":"申请创建";
             case "approve" -> "批准创建";
+            case "edit" -> "修改角色权限";
             case "reject" -> "驳回";
             case "retry" -> "重新下发";
             default -> "撤销角色";

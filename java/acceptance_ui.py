@@ -692,6 +692,13 @@ def check_group_cards(page):
         form.locator('[data-workbench]').click()
         assert json.loads(draft.input_value())['Statement']==changed[:14]
         assert not form.locator('[data-workbench]').count()
+        page.keyboard.press("Escape")
+        old=json.loads(json.dumps(changed[:14]))
+        old[0]['Action'].remove('ecs-workbench:ChatMessages')
+        page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'旧版登录',
+            owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",dict(Version='1',Statement=old))
+        form.locator('[data-workbench]').click()
+        assert json.loads(draft.input_value())['Statement']==changed[:14]
         print('Release opt-in, CTO removal and legacy change PASS')
         print('Legacy behavior, CTO full management and expiry PASS',flush=True)
         page.unroute("**/api/ram/ecs-resources?*")
@@ -809,6 +816,18 @@ def check_library(page,lib):
         page.evaluate("n=>{if(state.programKeys[0]?.id===400000)state.programKeys.splice(0,n)}",len(entries))
 
 def check_permission_history(page):
+    history=page.evaluate("""()=>{
+        const base={root:99760,id:99760,name:'测试组',owner:'模拟成员',ids:['a','b','c'],owners:['a'],
+            teamOp:'create',localOnly:true,purpose:'测试',created:'2026-12-17 10:00'};
+        const row={...base,id:99761,previous:99760,teamOp:'members',membership:true,direct:true,status:'已批准',
+            by:'cto.chenming',ids:['a','b','d'],owners:['b'],at:'2026-12-18 10:00',rosterNames:{a:'甲',b:'乙',c:'丙',d:'丁'}};
+        ossRequests.unshift(row,base);
+        try{return timelineMarkup('操作时间线',projectPermissionEvents(row))}
+        finally{ossRequests.splice(0,2)}
+    }""")
+    for text in ['新增成员　丁','移除成员　丙','甲　负责人 → 成员','乙　成员 → 负责人','cto.chenming']:
+        assert text in history,text
+    print('CTO roster history PASS')
     page.evaluate("""()=>{
         const row=(...Action)=>({Effect:'Allow',Resource:'acs:oss:*:*:example/history/*',Action});
         const doc=(...actions)=>({Version:'1',Statement:[row(...actions)]});
@@ -1010,6 +1029,7 @@ def check_ecs(page):
         picker.locator('.primary').click()
         rows=json.loads(area.input_value())['Statement']
         assert 'ecs:DescribeSnapshotBusinessStatus' in rows[0]['Action']
+        assert 'ecs-workbench:ChatMessages' in rows[0]['Action'] and rows[0]['Resource']=='*' and 'Condition' not in rows[0]
         assert len(rows)==21 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
         assert 'ecs:ListTagResources' in rows[0]['Action']
         assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}

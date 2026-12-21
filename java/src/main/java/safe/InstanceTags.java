@@ -114,7 +114,7 @@ final class InstanceTags {
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }
     static boolean auxiliary(String action){
-        return "ecs:DescribeSnapshotBusinessStatus".equalsIgnoreCase(action)
+        return "ecs-workbench:ChatMessages".equalsIgnoreCase(action)||"ecs:DescribeSnapshotBusinessStatus".equalsIgnoreCase(action)
             ||"ecs:DescribeDisks".equalsIgnoreCase(action)||"ecs:DescribeSnapshots".equalsIgnoreCase(action)
             ||"ecs:DescribeNetworkInterfaces".equalsIgnoreCase(action)
             ||"ecs:ListTagResources".equalsIgnoreCase(action)||"tag:ListTagKeys".equalsIgnoreCase(action)||"tag:ListTagValues".equalsIgnoreCase(action)

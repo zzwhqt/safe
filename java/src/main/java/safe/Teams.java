@@ -117,6 +117,17 @@ final class Teams {
             r.put("localOnly",true).put("status","已批准").put("at",time()).putArray("final");
         }else if(op.equals("join")||op.equals("members")){
             r.put("membership",true).set("rules",base.get("final"));
+            r.set("priorIds",base.get("ids"));
+            var names=r.putObject("rosterNames");
+            var all=new LinkedHashSet<>(strings(base.get("ids")));
+            all.addAll(ids);
+            for(String id:all){
+                var personId=RAM.get(id);
+                if(personId!=null){
+                    var login=PEOPLE.get(personId);
+                    names.put(id,NAMES.get(login)+" ("+login+")");
+                }
+            }
             if(base.has("approvedDocument"))r.set("approvedDocument",base.get("approvedDocument"));
             if(base.has("approvedNotes"))r.set("approvedNotes",base.get("approvedNotes"));
             if(base.has("approvedGuards"))r.set("approvedGuards",base.get("approvedGuards"));

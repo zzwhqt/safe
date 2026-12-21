@@ -1609,7 +1609,7 @@ function projectPermissionEvents(project){
   const prior=ossRequests.find(x=>x.id===r.previous);
   const push=(decision,label,note)=>{
    const time=decision?r.at:r.created;
-   events.push({label,note,permission:javaMode&&!r.membership?{entry:r,stage:decision?'decision':'request'}:null,actorLabel:r.direct?'操作人':decision?'审批人':'申请人',actor:decision?(r.direct?r.by:r.reviewer||r.by):r.owner,title:r.name,subject:r.name,
+   events.push({label,note,permission:javaMode?{entry:r,stage:decision?'decision':'request'}:null,actorLabel:r.direct?'操作人':decision?'审批人':'申请人',actor:decision?(r.direct?r.by:r.reviewer||r.by):r.owner,title:r.name,subject:r.name,
     at:Date.parse(time.replace(' ','T')+'+08:00'),sequence:(decision?r.decisionOrder:r.submitOrder)??events.length,source:javaMode?'申请 #'+r.id:'演示记录'});
   };
   if(r.localOnly&&r.teamOp==='create'){
@@ -1629,7 +1629,7 @@ function projectPermissionEvents(project){
    continue;
   }
   const action=r.membership?'成员变更':prior?'共享权限变更':'项目立项';
-  const details=r.membership?[
+  const details=r.membership&&javaMode?'人员调整见下方':r.membership?[
    ['添加',r.ids.filter(id=>!prior.ids.includes(id))],
    ['移除',prior.ids.filter(id=>!r.ids.includes(id))]
   ].filter(([,ids])=>ids.length).map(([verb,ids])=>verb+'：'+memberText(ids)).join('；'):
@@ -2257,7 +2257,7 @@ function timelineMarkup(title,entries){
    '<li><div class="between timeline-event-top">'+(deliveryDecisionClass(event.label)?chip(escapeHtml(event.label),deliveryDecisionClass(event.label)==='decision-approved-text'?'approve':'reject'):'<strong>'+escapeHtml(event.label)+'</strong>')+'<time datetime="'+new Date(event.at).toISOString()+'">'+timelineTimeFormat.format(event.at)+'</time></div>'+
    '<div class="timeline-event-heading"><strong>'+escapeHtml(event.title)+'</strong><span class="muted">'+escapeHtml(event.actorLabel||'操作人')+' '+escapeHtml(event.actor)+'</span></div>'+
    '<p class="timeline-event-content">'+escapeHtml(event.note)+(event.subject!==event.title?' · 批次 '+escapeHtml(event.subject):'')+
-   '<span class="muted meta timeline-event-source">'+escapeHtml(event.source)+'</span></p>'+bindingLine(event.binding)+(javaMode&&event.permission?.entry?reviewBridge.permissionHistory(event.permission.entry,event.permission.stage):'')+'</li>').join('')+'</ol></div></details>';
+   '<span class="muted meta timeline-event-source">'+escapeHtml(event.source)+'</span></p>'+bindingLine(event.binding)+(javaMode&&event.permission?.entry?reviewBridge.permissionHistory(event.permission.entry,event.permission.stage):javaMode&&event.roster?reviewBridge.permissionHistory(event.roster):'')+'</li>').join('')+'</ol></div></details>';
 }
 function boundBatchName(batch){
  return batch.sourceManifest?.key||batch.batch;
@@ -3411,7 +3411,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=ecs-workbench-2';
+ bridge.src='/review.js?v=roster-agent-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

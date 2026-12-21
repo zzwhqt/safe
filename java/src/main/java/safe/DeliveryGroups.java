@@ -91,6 +91,8 @@ final class DeliveryGroups {
                 if(base.has(k))copy.set(k,base.get(k));
             copy.put("instanceTag",InstanceTags.value(base));
             copy.set("rules",base.get("final"));copy.set("priorOwners",base.get("owners"));
+            copy.set("priorIds",base.get("ids"));
+            for(String key:List.of("direct","rosterNames"))if(r.has(key))copy.set(key,r.get(key));
             ram.syncOss(l,copy);
             var grant=SharedKeys.active(l).get(root);
             if(grant!=null)SharedKeys.reconcile(l,ram,grant,strings(copy.get("ids")),false);
@@ -108,10 +110,11 @@ final class DeliveryGroups {
         spec.set("memberIds",l.mapper.valueToTree(members));
         p.set("ownerIds",l.mapper.valueToTree(owners));
         String title=spec.get("name").asText();
-        p.withArray("rosterEvents").addObject().put("at",System.currentTimeMillis()).put("label","批准项目人员变更")
+        var event=p.withArray("rosterEvents").addObject().put("at",System.currentTimeMillis()).put("label",r.path("direct").asBoolean()?"调整项目人员":"批准项目人员变更")
             .put("actor",CTO).put("source","服务器时间").put("title",title).put("subject",title)
             .put("note","申请 #"+r.get("id").asInt()+" · 负责人 "+String.join("、",owners.stream().map(NAMES::get).toList())
                 +" · 全体人员 "+String.join("、",accounts.stream().map(NAMES::get).toList()));
+        event.set("roster",r.deepCopy().retain("ids","owners","priorIds","priorOwners","rosterNames","membership","status"));
         l.db.update("update projects set owner_id=?,spec=?,version=version+1,last_event_at=utc_timestamp(6) where public_id=?",
             LiveProjects.member(l,primary),p.toString(),pid);
         l.db.update("delete pm from project_members pm join projects p on p.id=pm.project_id where p.public_id=?",pid);
@@ -155,7 +158,7 @@ final class DeliveryGroups {
         var row=base.deepCopy();
         if(!first){
             row.put("previous",base.get("id").asInt()).put("id",next(l)).put("teamOp","shared");
-            row.remove(List.of("membership","sourceRequest","approvedGuards","priorOwners","requestedDocument","requestedNotes","requestedGuards","receipts"));
+            row.remove(List.of("membership","sourceRequest","approvedGuards","priorIds","rosterNames","priorOwners","requestedDocument","requestedNotes","requestedGuards","receipts"));
         }
         long until=grant.get("until").asLong();
         row.put("sharedDelivery",true).put("until",until).put("at",time()).put("by",grant.get("by").asText())

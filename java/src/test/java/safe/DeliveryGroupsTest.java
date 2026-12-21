@@ -170,6 +170,7 @@ class DeliveryGroupsTest {
         var tags=login.putObject("Condition").putObject("StringEquals");
         tags.put("acs:ResourceTag/Project","A");
         InstanceTags.validateScope(doc,scope);
+        rules.addObject().put("Effect","Allow").put("Action","ecs-workbench:ChatMessages").put("Resource","*");
         var classic=login.deepCopy().put("Action","ecs-workbench:LoginInstance").put("Resource","acs:ecs-workbench:cn-shenzhen:123:workbench/*");
         rules.add(classic);
         InstanceTags.validateScope(doc,scope);
@@ -599,6 +600,10 @@ class DeliveryGroupsTest {
         var events=l.ctoEvents(()->"cto",Long.MAX_VALUE);
         assertTrue(events.getFirst().path("membership").asBoolean());
         assertEquals(1,events.getFirst().path("priorIds").size());
+        var snapshot=l.latest(local);
+        assertEquals(List.of("ram-zhao-yu"),Ledger.strings(snapshot.get("priorIds")));
+        assertEquals(snapshot.get("priorOwners"),events.getFirst().get("priorOwners"));
+        assertTrue(events.getFirst().at("/rosterNames/ram-zhou-ming").asText().contains("zhou"));
         assertEquals(2,events.getFirst().path("ids").size());
         assertFalse(events.toString().contains("fixture-temporary"));
         assertTrue(events.stream().allMatch(e->"cto".equals(e.path("actor").asText())&&!e.has("snapshot")));

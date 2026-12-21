@@ -173,7 +173,7 @@ public class Ledger {
             r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
                 "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
                 "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
-                "tags","revoke","region","instances","requestedNotes","approvedNotes","rules","requested","requestedGuards","ids","owners","priorOwners","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
+                "tags","revoke","region","instances","requestedNotes","approvedNotes","rules","requested","requestedGuards","ids","owners","priorIds","priorOwners","rosterNames","previous","direct","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
             out.add(r.put("family",family));
         });
         return out;
@@ -215,9 +215,16 @@ public class Ledger {
                     "status","purpose","reason","note","operation","direct","console","root","targetKey","membership"))
                     if(row.path(field).isValueNode())event.set(field,row.get(field));
                 if(row.path("membership").asBoolean()){
-                    for(String field:List.of("ids","owners","priorOwners"))if(row.path(field).isArray())event.set(field,row.get(field));
+                    for(String field:List.of("ids","owners","priorIds","priorOwners"))if(row.path(field).isArray())event.set(field,row.get(field));
                     String previous=rs.getString("prior_data");
-                    if(previous!=null)event.set("priorIds",parse(previous).path("ids"));
+                    if(row.path("rosterNames").isObject())event.set("rosterNames",row.get("rosterNames"));
+                    if(previous!=null&&!event.has("priorIds")){
+                        var base=parse(previous);
+                        if(base.path("root").equals(row.path("root"))){
+                            event.set("priorIds",base.path("ids"));
+                            if(!event.has("priorOwners")&&base.has("owners"))event.set("priorOwners",base.get("owners"));
+                        }
+                    }
                 }
                 return event;
             },before);

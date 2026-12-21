@@ -54,7 +54,7 @@ final class PolicyDraft {
         if(!"1".equals(doc.path("Version").textValue())||!doc.path("Statement").isArray()
                 ||(!empty&&doc.path("Statement").isEmpty()))
             throw new Problem(422,"请提供 Version 为字符串 1 的策略及有效 Statement 列表");
-        if(doc.toString().getBytes(UTF_8).length>6144)throw new Problem(422,"策略超出 6144 字节，请缩小范围");
+        if(doc.toString().getBytes(UTF_8).length>6144)throw new Problem(422,"策略为 "+doc.toString().getBytes(UTF_8).length+" 字节，超出 6144 字节，请缩小范围");
         for(var s:doc.path("Statement")){
             fields(s,"Effect Action Resource Condition");
             check(java.util.Set.of("Allow","Deny").contains(s.path("Effect").asText()));

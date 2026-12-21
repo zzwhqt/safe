@@ -361,6 +361,24 @@ class TestRam {
         require(names(query,kind,target,"Policies","Policy").equals(expected),"云端绑定回读不一致");
         row.put("cloudPolicy",next).put("cloudTarget",target);
     }
+    void protectDelivery(ObjectNode row,String principal){
+        var regions=new HashMap<String,String>();
+        var store=new OssGuard.Cloud(this);
+        try{
+            for(var s:row.path("policy").path("Statement")){
+                if(!s.path("Action").isArray()||!strings(s.get("Action")).contains("oss:PutObject"))continue;
+                for(String path:strings(s.path("Resource"))){
+                    require(path.startsWith("acs:oss:*:*:")&&path.endsWith("/*"),"交付 OSS 范围无效");
+                    var parts=path.substring("acs:oss:*:*:".length(),path.length()-1).split("/",2);
+                    String region=regions.computeIfAbsent(parts[0],bucket->OssGuard.lookup(this,bucket));
+                    require(parts[1].length()<=1023,"禁止覆盖目录过长");
+                    OssGuard.ensure(store,new OssGuard.Scope(parts[0],parts[1],region),principal);
+                }
+            }
+            require(!regions.isEmpty(),"未找到交付上传范围");
+        }catch(Ledger.Problem e){throw e;}
+        catch(Exception e){throw blocked("交付禁止覆盖配置未核实，已停止下发");}
+    }
     Set<String> replaceDocument(String name,Set<String> before,ObjectNode row,boolean api){
         require(!name.equalsIgnoreCase(operator)&&(api?name.matches("safe-lab-api-[1-9][0-9]*"):
             name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")),"授权目标不匹配");

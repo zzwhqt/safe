@@ -141,6 +141,7 @@ def check_delivery_scope(page):
         assert calls.pop()['viewers']==['zhao']
         page.keyboard.press('Escape')
         page.evaluate("()=>openDialog('交付申请','<form>'+deliveryScopeFields()+'</form>')")
+        assert page.locator('[name=target]').evaluate('e=>!e.required && e.checkValidity()')
         page.locator('[name=readSource]').fill(scope)
         assert page.evaluate("()=>deliveryReadScopes('oss://egoscale-v4/')[0].prefix")==''
         assert page.evaluate("()=>!deliveryWriteScopes('oss://egoscale-v4/').length && !deliveryReadScopes('oss://egoscale-v4//').length")
@@ -154,7 +155,7 @@ def check_delivery_scope(page):
           window.previousBatchIndex=state.project;
           const b={projectId:'test',batch:'demo-001',sender:'王熠明',readSource:source,ossAccess:deliveryOssMode,viewers:['zhao'],
             title:'交付权限验收',plannedAt:'2028-01-01T10:00',due:'2028-01-02T10:00',
-            total:2,max:2,target:'oss://customer/target/',manifest:{id:'demo',version:1,total:2,hours:1,bytes:2000000000}};
+            total:2,max:2,target:'',manifest:{id:'demo',version:1,total:2,hours:1,bytes:2000000000}};
           state.project=projects.push(b)-1;
           openDeliveryApproval(b);
         }""",scope)
@@ -163,12 +164,13 @@ def check_delivery_scope(page):
         assert alert.locator('li').all_text_contents()==['source','egoscale-v4']
         assert 'egoscale-v4' in alert.locator('[data-whole-buckets]').inner_text()
         assert 'source' not in alert.locator('[data-whole-buckets]').inner_text()
-        assert '其他项目' in alert.inner_text() and '覆盖' in alert.inner_text()
+        assert '其他项目' in alert.inner_text() and '禁止覆盖' in alert.inner_text()
+        assert 'delivery_transfer_worker' in page.locator('#dialog').inner_text() and 'service=delivery-packaging' in page.locator('#dialog').inner_text()
         page.locator('#dialog [name=password]').fill('test-only')
         page.once('dialog',lambda d:d.accept())
         page.locator('#dialog .decision-approved-text').click()
         page.get_by_text('已拦截审批',exact=True).wait_for()
-        assert calls[0]['ossAccess']=='directory-transfer-v1'
+        assert calls[0]['ossAccess']=='delivery-packaging-v2'
         assert calls[0]['wholeBuckets']==['egoscale-v4']
         assert calls[0]['viewers']==['zhao']
         page.keyboard.press('Escape')

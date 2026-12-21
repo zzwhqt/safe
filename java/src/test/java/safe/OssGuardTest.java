@@ -31,6 +31,14 @@ class OssGuardTest {
         assertTrue(rules(m.data).containsKey("old"));
         assertTrue(rules(m.data).containsValue(java.util.List.of("forbid","images/","",uid)));
     }
+    @Test void protectsBothDeliveryIdentities()throws Exception{
+        Mock m=new Mock();
+        String role="arn:sts::1234567890123456:assumed-role/safe-delivery-req-99-abcdef12/*";
+        ensure(m,s,role);ensure(m,s,uid);ensure(m,s,role);
+        assertEquals(2,m.writes);
+        assertTrue(rules(m.data).containsValue(java.util.List.of("forbid","images/","",role)));
+        assertThrows(Ledger.Problem.class,()->ensure(m,s,"*"));
+    }
     @Test void requiresMatchingUpload()throws Exception{
         var json=new com.fasterxml.jackson.databind.ObjectMapper();
         var guards=json.readTree("""

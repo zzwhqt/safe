@@ -201,6 +201,8 @@ final class ProgramKeys {
             ram.write(CreateUser,"UserName",name);
             String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
             require(!uid.isBlank(),"未取得云用户编号");
+            if(ProjectRoles.PACKAGING.equals(row.path("ossAccess").asText()))
+                ram.protectDelivery(l.mapper.createObjectNode().set("policy",row.get("approvedDocument")),uid);
             ram.replaceDocument(name,Set.of(),row,true);
             if(row.path("console").asBoolean()){
                 String alias=ram.call(GetAccountAlias).path("AccountAlias").asText();

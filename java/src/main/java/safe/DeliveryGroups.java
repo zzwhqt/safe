@@ -133,7 +133,10 @@ final class DeliveryGroups {
             .put("status","已批准").put("operation","approve").put("by",role.get("by").asText()).put("console",false);
         key.putArray("policies");
         key.set("approvedDocument",role.get("policy"));
-        InstanceTags.validate(group,key,true);
+        if(ProjectRoles.PACKAGING.equals(role.path("ossAccess").asText())){
+            require(ProjectRoles.policy(role).equals(key.get("approvedDocument")),"交付模板不一致");
+            key.put("instanceTag",role.get("tag").asText()).put("ossAccess",ProjectRoles.PACKAGING);
+        }else InstanceTags.validate(group,key,true);
         if(role.has("viewers"))key.set("viewers",role.get("viewers"));
         l.db.update("insert into java_requests values(?,'program',?)",id,key.toString());
         ProgramKeys.execute(ram,l,key);

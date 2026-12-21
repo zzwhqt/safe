@@ -175,20 +175,21 @@ class WorkflowTest {
         send(sender,1,"flow",create.replace("oss://customer/output/","oss://customer/"),"",key(),422);
         for(String bad:java.util.List.of("oss://source","oss://source//","oss://source/*/","oss://source/a//b/","cos://source-12/a/","cos://source-12/"))
             send(sender,1,"flow",create.replace("oss://source/test/",bad),"",key(),422);
-        send(sender,1,"flow",create,"",key(),200);
+        send(sender,1,"flow",create.replace("oss://customer/output/",""),"",key(),200);
         String common="{\"project\":\""+id+"\",\"batch\":\"REQ-2\",\"op\":\"";
         String stale=common+"delivery-approval\",\"hours\":\"4\"}";
         send("ceo",2,"flow",stale,"",key(),409);
-        String approve=common+"delivery-approval\",\"hours\":\"4\",\"ossAccess\":\"directory-transfer-v1\"}";
+        String approve=common+"delivery-approval\",\"hours\":\"4\",\"ossAccess\":\"delivery-packaging-v2\"}";
         send(sender,2,"flow",approve,"",key(),403);
         send("ceo",2,"flow",approve,"",key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
              .andExpect(jsonPath("$.projectRoles[0].tag").value("delivery-req-2"))
              .andExpect(jsonPath("$.projectRoles[0].target").value("ram-lin-xiao"))
-             .andExpect(jsonPath("$.projectRoles[0].ossAccess").value("directory-transfer-v1"))
-             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[7].Action[1]").value("oss:PutObject"))
-             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[9].Action[0]").value("oss:ListMultipartUploads"))
-             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[1].Condition.StringEquals['acs:RequestTag/SafeProject']").value("delivery-req-2"));
+             .andExpect(jsonPath("$.projectRoles[0].ossAccess").value("delivery-packaging-v2"))
+             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[13].Action[1]").value("oss:PutObject"))
+             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[15].Action[0]").value("oss:ListMultipartUploads"))
+             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[3].Condition.StringLike['acs:RequestTag/delivery_transfer_worker']").value("*"))
+             .andExpect(jsonPath("$.projectRoles[0].policy.Statement[9].Condition.StringEquals['acs:ResourceTag/service']").value("delivery-packaging"));
         send(owner,4,"flow",common+"delete-project\"}","",key(),409);
         send(sender,4,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
         String withdraw=common+"ak-extension-withdraw\",\"reason\":\"取消延期\"}";

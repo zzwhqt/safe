@@ -70,6 +70,7 @@ final class Delivery {
             .put("binding",b.at("/sourceManifest/key").asText()).put("subject",b.path("batch").asText()).put("note",note);
     }
     String scope(String key,boolean read){
+        if(!read&&(!d.has(key)||d.path(key).isTextual()&&d.path(key).asText().isBlank()))return "";
         Set<String> addresses=new LinkedHashSet<>();
         for(String address:text(d,key,4096).split("\\R")){
             address=address.strip();
@@ -96,7 +97,7 @@ final class Delivery {
         b.putObject("sourceManifest").put("id",id).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
             .put("name",sample?"验收样本包":"正式交付包").put("bytes",bytes).put("hours",sample?60:old?960:1000).put("total",total);
         b.put("revision",b.path("revision").asInt()+1).put("target",scope("target",false)).put("readSource",scope("readSource",true))
-            .put("ossAccess",ProjectRoles.TRANSFER)
+            .put("ossAccess",ProjectRoles.PACKAGING)
             .put("total",total).put("sent",0).put("gb",0).put("failed",0).put("max",bytes/1e9).put("declared",bytes/1e9).put("status","待审批");
         b.remove(List.of("authorization","receipt","stage","rejectionReason"));
         return exception;
@@ -143,7 +144,7 @@ final class Delivery {
                     .put("requester",NAMES.get(user)).put("requesterAccount",LOGIN.get(user)).put("sender",sender)
                     .put("plannedAt",planned).put("due",due).put("createdOn",LocalDate.now(ZONE).toString());
                 b.put("instanceTag",InstanceTags.delivery(b.get("batch").asText()));
-                label="创建交付申请";note="所属项目 "+spec.get("name").asText()+" · SafeProject="+b.get("instanceTag").asText();
+                label="创建交付申请";note="所属项目 "+spec.get("name").asText()+" · delivery_transfer_worker 任意值 或 service=delivery-packaging";
                 if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
                 if(manifest(b,rows,pid,spec,proof))note+=" · 重复批次或超期安排已验密确认";
                 if(d.hasNonNull("previousBatch")&&!d.path("previousBatch").asText().isBlank()){

@@ -105,7 +105,7 @@ final class OssGuard {
         require("VersioningConfiguration".equals(e.getTagName())&&field(e,"Status").isEmpty(),"桶版本控制已开启或暂停，无法禁止覆盖");
     }
     static synchronized void ensure(Store store,Scope s,String uid)throws Exception{
-        require(uid.matches("[0-9]{10,24}"),"无效 RAM UID");
+        require(uid.matches("[0-9]{10,24}|arn:sts::[0-9]{10,24}:assumed-role/safe-delivery-[a-z0-9-]+/[*]"),"无效的交付身份");
         version(store,s);
         Document d=store.get(s,"overwriteConfig");
         var original=rules(d);

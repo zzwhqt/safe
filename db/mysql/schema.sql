@@ -100,7 +100,7 @@ CREATE TABLE delivery_versions (
   FOREIGN KEY(delivery_id) REFERENCES deliveries(id),
   FOREIGN KEY(editor_id) REFERENCES members(id),
   CHECK(JSON_TYPE(oss_prefixes)='ARRAY' AND JSON_LENGTH(oss_prefixes)>0),
-  CHECK(JSON_TYPE(destinations)='ARRAY' AND JSON_LENGTH(destinations)>0)
+  CONSTRAINT delivery_destinations_array CHECK(JSON_TYPE(destinations)='ARRAY')
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE delivery_batches (

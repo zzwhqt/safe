@@ -1150,21 +1150,24 @@ function openDeliveryForm(projectId='',previousBatch){
   '<div data-delivery-exceptions></div><p class="form-result" role="status"></p><button class="primary">提交给袁日正</button></form>');
  updateDeliveryAssignees(dialog.querySelector('form'));
 }
-const deliveryOssMode='directory-transfer-v1';
+const deliveryOssMode='delivery-packaging-v2';
+const deliveryTransfer=mode=>mode===deliveryOssMode||mode==='directory-transfer-v1';
+const deliveryScopeSummary='查看所有实例。满足任一标签即可完整管理、释放实例及制作镜像：delivery_transfer_worker（任意值）或 service=delivery-packaging。不同交付之间可互相管理和释放匹配的实例。';
 const deliveryOssRights='列举、下载、上传及分片上传管理';
 function deliveryWholeBuckets(text){
  return deliveryReadScopes(text).filter(s=>!s.prefix).map(s=>s.bucket);
 }
-function wholeBucketNotice(text){
+function wholeBucketNotice(text,legacy=false){
  const names=deliveryWholeBuckets(text);
- return names.length?'<p class="decision-rejected-text"><strong>整桶读写</strong>　'+names.map(escapeHtml).join('、')+'<br>包括桶根目录和所有子目录的文件，可下载、上传并覆盖同名文件。</p>':'';
+ return names.length?'<p class="decision-rejected-text"><strong>整桶读写</strong>　'+names.map(escapeHtml).join('、')+'<br>包括桶根目录和所有子目录的文件，可下载、上传，'+(legacy?'可能覆盖同名文件':'禁止覆盖已有文件')+'。</p>':'';
 }
 function deliveryOssNotice(batch,editing=false){
+ const legacy=!editing&&batch?.ossAccess==='directory-transfer-v1';
  const buckets=batch&&!editing?[...new Set(deliveryReadScopes(batch.readSource).map(s=>s.bucket))]:[];
- return '<div class="delivery-oss-notice"><div data-whole-buckets aria-live="polite">'+wholeBucketNotice(batch?.readSource)+'</div><strong>整桶分片任务列表</strong>'+
+ return '<div class="delivery-oss-notice"><div data-whole-buckets aria-live="polite">'+wholeBucketNotice(batch?.readSource,legacy)+'</div><strong>整桶分片任务列表</strong>'+
   (buckets.length?'<ul>'+buckets.map(name=>'<li>'+escapeHtml(name)+'</li>').join('')+'</ul>':'')+
   '<p>传输负责人可查看所填桶内全部进行中的分片上传任务，可能看到其他项目正在上传的文件名。</p>'+
-  '<p>文件操作限于所填桶或目录。上传可能覆盖同名文件，不能删除已完成的文件。</p></div>';
+  '<p>文件操作限于所填桶或目录。'+(legacy?'上传可能覆盖同名文件':'上传禁止覆盖已有文件，保护配置失败将停止下发')+'，不能删除已完成的文件。</p></div>';
 }
 document.addEventListener('input',e=>{
  if(e.target.name!=='readSource')return;
@@ -1173,8 +1176,8 @@ document.addEventListener('input',e=>{
 });
 function deliveryScopeFields(batch){
  return '<label>OSS 授权范围（每行一个桶或目录）<textarea name="readSource" rows="3" required placeholder="oss://source-bucket/&#10;oss://another-bucket/project/materials/">'+
-  escapeHtml(batch?deliverySourceAddress(batch):'')+'</textarea></label><small>只填桶名和末尾的 / 将授权整个桶。审批通过后开通'+deliveryOssRights+'。</small>'+deliveryOssNotice(batch,true)+
-  '<label>甲方公网接收位置（每行一个）<textarea name="target" rows="3" required placeholder="例如 oss://customer-bucket/delivery/ 或 cos://customer-bucket-123456/delivery/">'+
+  escapeHtml(batch?deliverySourceAddress(batch):'')+'</textarea></label><small>只填桶名和末尾的 / 将授权整个桶。审批通过后开通'+deliveryOssRights+'。</small><p>'+deliveryScopeSummary+'</p>'+deliveryOssNotice(batch,true)+
+  '<label>甲方公网接收位置（选填，每行一个）<textarea name="target" rows="3" placeholder="例如 oss://customer-bucket/delivery/ 或 cos://customer-bucket-123456/delivery/">'+
   escapeHtml(batch?.target||'')+'</textarea></label>';
 }
 const invalidDeliverySource='请每行填写一个 OSS 桶或目录，例如 oss://egoscale-v4/ 或 oss://egoscale-v4/raw/。';
@@ -1182,7 +1185,7 @@ function deliveryReadScopes(text,mode){
  const scopes=deliveryWriteScopes(text,true);
  if(!scopes.every(scope=>scope.provider==='oss'&&!scope.prefix.includes('${')))return [];
  const actions=['oss:GetObject','oss:ListObjects'];
- if(mode===deliveryOssMode)actions.push('oss:PutObject','oss:ListParts','oss:AbortMultipartUpload');
+ if(deliveryTransfer(mode))actions.push('oss:PutObject','oss:ListParts','oss:AbortMultipartUpload');
  return scopes.map(({provider,bucket,prefix})=>({provider,bucket,prefix,actions}));
 }
 const invalidDeliveryTarget='请每行填写一个 OSS 或 COS 接收地址和目录，例如 oss://customer-delivery/order-1024/。';
@@ -1209,7 +1212,7 @@ function deliveryWriteScopes(text,allowBucket=false){
  return [...scopes.values()];
 }
 function deliveryTargetMarkup(text){
- return escapeHtml(text).replace(/\r?\n/g,'<br>');
+ return escapeHtml(text||'未填写').replace(/\r?\n/g,'<br>');
 }
 function allowsDeliveryWrite(scope,destination,action){
  return Boolean(scope&&destination&&scope.action===action&&scope.provider===destination.provider&&
@@ -1241,7 +1244,7 @@ function submitDeliveryForm(form,record){
  const result=form.querySelector('.form-result');
  if(!canCreateDelivery(original)||!title){result.textContent='请填写有效的交付标题和项目。';return;}
  if(!readScopes.length){result.textContent=invalidDeliverySource;return;}
- if(!scopes.length){result.textContent=invalidDeliveryTarget;return;}
+ if(record.target?.trim()&&!scopes.length){result.textContent=invalidDeliveryTarget;return;}
  if(!manifest||manifest.projectKey!==boardProjectKey(original)){result.textContent='请先从运维看板获取并绑定当前项目的批次。';return;}
  if(!transferCandidatesFor(original).includes(record.sender)){result.textContent='请选择该项目的传输负责人。';return;}
  if(!Number.isFinite(deadlineAt(record.plannedAt))||!Number.isFinite(deadlineAt(record.due))||deadlineAt(record.plannedAt)>deadlineAt(record.due)){result.textContent='预计开始传输时间不能晚于批次交付截止时间。';return;}
@@ -2162,12 +2165,12 @@ function deliveryCredentials(project){
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
  if(ramTest)return [['授权给',escapeHtml(project.sender)],['交付授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
-  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见角色策略')],['文件权限',project.ossAccess===deliveryOssMode?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
+  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见角色策略')],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(project.ossAccess===deliveryOssMode?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
  if(!authorization)return [['临时 AK','尚未生成']];
  const entries=[['临时会话',escapeHtml(authorization.id)],['授权给',escapeHtml(project.sender)],
   ['专用资源组',escapeHtml('delivery-'+project.batch)+' · 用于分组和授权本批 ECS'],['交付镜像','交付打包镜像（模拟）'],
   ['打包机权限','创建、查看、启动、停止和释放本批 ECS，走受控公网出口'],
-  ['OSS 授权范围',deliveryTargetMarkup(authorization.source)],['文件权限',project.ossAccess===deliveryOssMode?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载'],
+  ['OSS 授权范围',deliveryTargetMarkup(authorization.source)],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(project.ossAccess===deliveryOssMode?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],
   ['公网权限','仅向已批准的 Bucket 和目录上传'],
   ['凭证有效期',authorization.expiresAt?timelineTimeFormat.format(authorization.expiresAt)+'（北京时间）':
    authorization.expiryMode==='completion'?'确认完成后归还 AK':'未设置到期时间'],
@@ -2199,7 +2202,7 @@ function approveDelivery(form,record){
  }
  const scopes=deliveryWriteScopes(project.target),readScopes=deliveryReadScopes(deliverySourceAddress(project),project.ossAccess);
  if(!readScopes.length){form.querySelector('.form-result').textContent=invalidDeliverySource;return;}
- if(!scopes.length){form.querySelector('.form-result').textContent=invalidDeliveryTarget;return;}
+ if(project.target?.trim()&&!scopes.length){form.querySelector('.form-result').textContent=invalidDeliveryTarget;return;}
  const suffix=project.batch.replace(/[^A-Z0-9]/gi,'').slice(-6);
  project.authorization={ramAccountId:demoSessionAccounts[project.sender],id:'DEMO-STS••••'+suffix+'-V'+project.manifest.version,hours:expiresAt===null?null:Math.round((expiresAt-now)/3600000*100)/100,expiryMode:record.hours,expiresAt,simulated:true,manifestId:project.manifest.id,source:deliverySourceAddress(project),readScopes,target:project.target,scopes};
  project.status='传输中';
@@ -2828,7 +2831,7 @@ function activeBatchAuthorization(project){
  const approval=project.authorization;
  const destinations=deliveryWriteScopes(project.target);
  return !project.completion&&approval&&!approval.revoked&&(!approval.expiresAt||approval.expiresAt>serverNow())&&
-  approval.manifestId===project.manifest.id&&approval.source===deliverySourceAddress(project)&&approval.target===project.target&&destinations.length>0&&destinations.length===approval.scopes.length&&
+  approval.manifestId===project.manifest.id&&approval.source===deliverySourceAddress(project)&&approval.target===project.target&&(!project.target||destinations.length>0)&&destinations.length===approval.scopes.length&&
   destinations.every((destination,index)=>allowsDeliveryWrite(approval.scopes[index],destination,destination.action));
 }
 function canUseDeliverySession(batch){
@@ -2965,7 +2968,7 @@ function deliveryActions(project){
 function recordApprovalEvidence(project){
  const approval=project.authorization;
  project.approvalEvidence={manifestId:approval.manifestId,target:approval.target,scopes:approval.scopes,source:approval.source,readScopes:approval.readScopes,
-  multipartListBuckets:project.ossAccess===deliveryOssMode?[...new Set(approval.readScopes.map(s=>s.bucket))]:[]};
+  multipartListBuckets:deliveryTransfer(project.ossAccess)?[...new Set(approval.readScopes.map(s=>s.bucket))]:[]};
 }
 function deliveryEvidence(project){
  return '<section class="row"><h3>清单与客户目标</h3>'+facts([['该交付修改次数',(project.manifest.version-1)+' 次'],['清单总量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['文件数量',project.manifest.total+' 个'],['批准依据',project.approvalEvidence?'<span class="decision-approved-text">'+(project.approvalEvidence.manifestId===project.manifest.id?'已批准':'修改前已批准')+'</span>':'尚未批准']])+bindingLine(boundBatchName(project))+'</section>'+
@@ -3042,7 +3045,7 @@ function submitDeliveryChange(form,record){
   const size=source?source.bytes/1e9:Number(record.size);
   if(!canReviseDelivery(project)||(project.sourceManifest&&!source)||!Number.isFinite(size)||size<=0||size>100000)return;
   if(!readScopes.length){notify(invalidDeliverySource,'bad');return;}
-  if(!scopes.length){notify(invalidDeliveryTarget);return;}
+  if(record.target?.trim()&&!scopes.length){notify(invalidDeliveryTarget);return;}
   const exceptions=deliveryExceptionReasons(origin,source,project.due,project);
   if(!verifyDeliveryExceptions(form,exceptions))return;
   if(project.authorization)trackBatch(project,'原授权失效',project.authorization.id+' · 修改前已发送 '+project.sent+' 个 / '+project.gb+' GB');
@@ -3406,7 +3409,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=sg-compatible';
+ bridge.src='/review.js?v=packaging-v2';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

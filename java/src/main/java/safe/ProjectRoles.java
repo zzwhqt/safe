@@ -10,6 +10,7 @@ import static safe.TestRam.require;
 /** Project console identities are separate from the program user and STS download tickets. */
 final class ProjectRoles {
     static final String FAMILY="projectRole";
+    static final String PACKAGING="delivery-packaging-v2";
     static final String TRANSFER="directory-transfer-v1";
     static final List<String> TEMPLATE=List.of("view","create","operate","release","image","scale");
     static final Map<String,List<String>> RIGHTS=Map.of(
@@ -38,21 +39,25 @@ final class ProjectRoles {
         var options=strings(r.path("permissions"));
         check(!options.isEmpty()&&RIGHTS.keySet().containsAll(options));
         long until=r.path("until").asLong();
-        for(String option:options){
+        boolean packaging=PACKAGING.equals(r.path("ossAccess").asText());
+        if(packaging)packagingPolicy(doc,r.path("cloudAccount").asText(),until);
+        else for(String option:options){
             var s=statement(doc,RIGHTS.get(option),"*",until);
             var eq=s.withObject("/Condition").putObject("StringEquals");
             var scope=r.has("instanceTags")?r.get("instanceTags"):r.get("tag");
             if(option.equals("create")||option.equals("image"))eq.set("acs:RequestTag/SafeProject",scope);
             if(!option.equals("create"))eq.set("acs:ResourceTag/SafeProject",scope);
         }
-        if(options.contains("create"))statement(doc,r.path("consoleReads").asBoolean()?InstanceTags.CREATION_READS:List.of("ecs:DescribeRegions","ecs:DescribeZones",
+        if(!packaging&&options.contains("create"))statement(doc,r.path("consoleReads").asBoolean()?InstanceTags.CREATION_READS:List.of("ecs:DescribeRegions","ecs:DescribeZones",
             "ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource"),"*",until);
         if(r.hasNonNull("readSource")){
             // Older approvals retain their read-only scope on retry and renewal.
-            boolean transfer=TRANSFER.equals(r.path("ossAccess").asText());
+            boolean transfer=packaging||TRANSFER.equals(r.path("ossAccess").asText());
             Set<String> buckets=new LinkedHashSet<>();
             String sources=r.get("readSource").asText();
             var whole=wholeBuckets(sources);
+            var objects=doc.arrayNode();
+            var prefixes=new LinkedHashMap<String,ArrayNode>();
             for(String prefix:sources.split("\\R")){
                 check(prefix.startsWith("oss://"));
                 String[] parts=prefix.substring(6).split("/",2);
@@ -64,16 +69,64 @@ final class ProjectRoles {
                     if(whole.contains(parts[0]))continue;
                 }
                 String arn="acs:oss:*:*:"+parts[0];
+                if(packaging){
+                    objects.add(arn+"/"+parts[1]+"*");
+                    if(root)buckets.add(arn);
+                    else prefixes.computeIfAbsent(arn,k->doc.arrayNode()).add(parts[1]+"*");
+                    continue;
+                }
                 var actions=transfer?List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"):List.of("oss:GetObject");
                 statement(doc,actions,arn+"/"+parts[1]+"*",until);
                 var list=statement(doc,List.of("oss:ListObjects"),arn,until);
                 if(!root)list.withObject("/Condition").putObject("StringLike").put("oss:Prefix",parts[1]+"*");
                 if(transfer)buckets.add(arn);
             }
-            for(String bucket:buckets)statement(doc,List.of("oss:ListMultipartUploads"),bucket,until);
+            if(packaging){
+                statement(doc,List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"),"*",until).set("Resource",objects);
+                prefixes.forEach((arn,paths)->statement(doc,List.of("oss:ListObjects"),arn,until)
+                    .withObject("/Condition").putObject("StringLike").set("oss:Prefix",paths));
+                if(!prefixes.isEmpty())statement(doc,List.of("oss:ListMultipartUploads"),"*",until)
+                    .set("Resource",doc.arrayNode().addAll(prefixes.keySet().stream().map(TextNode::valueOf).toList()));
+                if(!buckets.isEmpty())statement(doc,List.of("oss:ListObjects","oss:ListMultipartUploads"),"*",until)
+                    .set("Resource",doc.arrayNode().addAll(buckets.stream().map(TextNode::valueOf).toList()));
+            }else for(String bucket:buckets)statement(doc,List.of("oss:ListMultipartUploads"),bucket,until);
             PolicyDraft.validate(doc,false);
         }
         return doc;
+    }
+    static void packagingPolicy(ObjectNode doc,String owner,long until){
+        require(owner.matches("[0-9]+"),"缺少交付云账号");
+        String arn="acs:ecs:*:"+owner+":";
+        var reads=new LinkedHashSet<>(InstanceTags.CREATION_READS);
+        reads.addAll(InstanceTags.VIEW_READS);
+        reads.addAll(List.of(InstanceTags.BEHAVIOR,"ecs:DescribeInstances","ecs:DescribeDisks","ecs:DescribeSnapshots",
+            "ecs:DescribeSnapshotBusinessStatus","ecs:DescribeNetworkInterfaces","ecs:ListTagResources","tag:ListTagKeys","tag:ListTagValues"));
+        statement(doc,List.copyOf(reads),"*",until);
+        var deny=new ArrayList<>(InstanceTags.TAG_WRITES);
+        deny.addAll(List.of("ecs:AttachKeyPair","ecs:DetachKeyPair","tag:TagResources","tag:UntagResources"));
+        statement(doc,deny,"*",until).put("Effect","Deny");
+        statement(doc,List.of("ecs:JoinSecurityGroup","ecs:LeaveSecurityGroup","ecs:ModifyInstanceAttribute"),arn+"securitygroup/*",until);
+        for(boolean worker:List.of(true,false)){
+            String key=worker?"delivery_transfer_worker":"service";
+            String value=worker?"*":"delivery-packaging";
+            String match=worker?"StringLike":"StringEquals";
+            var existing=JsonNodeFactory.instance.objectNode().put(InstanceTags.EXISTING+key,value);
+            var request=JsonNodeFactory.instance.objectNode().put(InstanceTags.CREATE+key,value);
+            statement(doc,RIGHTS.get("create"),"*",until).withObject("/Condition").set(match,request);
+            statement(doc,List.of("ecs:*"),arn+"instance/*",until).put("Action","ecs:*").withObject("/Condition").set(match,existing);
+            // ecs:* on the instance includes release, image creation from the instance, and instance-side binding.
+            var assets=statement(doc,List.of("ecs:CreateImage","ecs:CreateSnapshot","ecs:CreateKeyPair","ecs:ImportKeyPair","ecs:CreateSecurityGroup"),"*",until);
+            assets.set("Resource",doc.arrayNode().add(arn+"image/*").add(arn+"snapshot/*").add(arn+"keypair/*").add(arn+"securitygroup/*").add("acs:vpc:*:"+owner+":vpc/*"));
+
+            assets.withObject("/Condition").set(match,request);
+            var managed=statement(doc,List.of("ecs:CreateSnapshot","ecs:DeleteImage","ecs:DeleteKeyPairs",
+                "ecs:DescribeSecurityGroupAttribute","ecs:AuthorizeSecurityGroup","ecs:AuthorizeSecurityGroupEgress",
+                "ecs:RevokeSecurityGroup","ecs:RevokeSecurityGroupEgress","ecs:ModifySecurityGroupRule","ecs:ModifySecurityGroupEgressRule",
+                "ecs:DeleteSecurityGroup"),"*",until);
+            managed.set("Resource",doc.arrayNode().add(arn+"disk/*").add(arn+"image/*").add(arn+"keypair/*").add(arn+"securitygroup/*"));
+            managed.withObject("/Condition").set(match,existing);
+            statement(doc,RIGHTS.get("scale"),"*",until).withObject("/Condition").set(match,existing);
+        }
     }
     static ObjectNode trust(String arn){
         var doc=JsonNodeFactory.instance.objectNode().put("Version","1");
@@ -159,6 +212,8 @@ final class ProjectRoles {
             return;
         }
         var principals=principals(base,name,ram.operatorArn,r.has("batch")&&!r.has("programId"));
+        if(PACKAGING.equals(r.path("ossAccess").asText()))
+            ram.protectDelivery(r,"arn:sts::"+r.get("cloudAccount").asText()+":assumed-role/"+role+"/*");
         ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",principals.toString());
         ram.write(CreatePolicy,"PolicyName",access,"PolicyDocument",policy(r).toString());
         ram.write(CreatePolicy,"PolicyName",switcher,"PolicyDocument",assume.toString());
@@ -313,6 +368,8 @@ final class ProjectRoles {
             r.put("batch",key).put("by",LOGIN.get(actor)).put("until",b.at("/authorization/expiresAt").asLong());
             r.put("readSource",b.path("readSource").asText());
             if(b.has("ossAccess"))r.set("ossAccess",b.get("ossAccess"));
+            if(PACKAGING.equals(r.path("ossAccess").asText()))
+                r.put("cloudAccount",l.test.enabled&&l.test.operatorArn!=null?l.test.operatorArn.split(":")[3]:"0");
             r.set("permissions",l.mapper.valueToTree(TEMPLATE));
             if(l.live()){
                 int root=b.get("groupRoot").asInt();

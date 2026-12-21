@@ -58,7 +58,7 @@ final class LiveProjects {
             if(l.db.queryForObject("select count(*) from delivery_versions where delivery_id=? and revision=?",Integer.class,did,rev)==0){
                 l.db.update("insert into delivery_versions(delivery_id,revision,editor_id,form_snapshot,oss_prefixes,destinations) values(?,?,?,?,?,?)",
                     did,rev,member(l,actor),b.toString(),l.mapper.valueToTree(b.get("readSource").asText().split("\\R")).toString(),
-                    l.mapper.valueToTree(b.get("target").asText().split("\\R")).toString());
+                    l.mapper.valueToTree(b.get("target").asText().lines().toList()).toString());
                 l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,manifest.get("id").asText(),bytes,
                     manifest.get("hours").asLong()*3600,manifest.get("key").asText());
                 l.db.update("insert into approvals(kind,applicant_id,delivery_id,revision,requested,request_key) values('DELIVERY',?,?,?,?,?)",

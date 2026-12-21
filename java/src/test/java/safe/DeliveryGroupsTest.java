@@ -30,6 +30,8 @@ class DeliveryGroupsTest {
             super(DeliveryGroupsTest.this.json,true,path.toString(),18780,false);
             operator="ceshi";operatorArn="acs:ram::123:user/ceshi";
         }
+        final List<String> protectedIds=new ArrayList<>();
+        @Override void protectDelivery(ObjectNode row,String principal){protectedIds.add(principal);}
         @Override void verifyOperator(){}
         @Override Map<String,Policy> catalog(boolean refresh){return Map.of();}
         @Override Set<String> names(Op op,String key,String value,String group,String element){
@@ -144,6 +146,21 @@ class DeliveryGroupsTest {
             assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
             eq.put(key,"A");
         }
+    }
+    @Test void packagingScope(){
+        var role=json.createObjectNode().put("cloudAccount","1234567890123456").put("ossAccess",ProjectRoles.PACKAGING)
+            .put("readSource","oss://egoscale-tasks/raw/\noss://egoscale-tasks/undistort_raw/\noss://egoscale-v4/1/\noss://egoscale-deliver/").put("until",1900000000000L);
+        role.set("permissions",json.valueToTree(ProjectRoles.TEMPLATE));
+        var doc=ProjectRoles.policy(role);
+        var rules=doc.path("Statement");
+        assertEquals(2,rules.valueStream().filter(s->s.path("Action").asText().equals("ecs:*")).count());
+        assertFalse(doc.toString().contains("SafeProject"));
+        for(var s:rules){
+            assertTrue(s.at("/Condition/DateLessThan").has("acs:CurrentTime"));
+            if(s.path("Action").asText().equals("ecs:*"))assertTrue(s.path("Resource").asText().endsWith(":instance/*"));
+        }
+        assertTrue(rules.get(0).get("Action").toString().contains("ecs:DescribeInstances"));
+        assertEquals("Deny",rules.get(1).get("Effect").asText());
     }
     @Test void securityGroupTags(){
         var scope=json.createObjectNode();scope.putArray("Project").add("A").add("B");
@@ -392,13 +409,13 @@ class DeliveryGroupsTest {
             String viewers=i==0?"[\"*\"]":"[]";
             String create="""
                 {"project":"%s","op":"new-delivery","title":"交付","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00",
-                 "manifest":"SHARED-SAMPLE-02@v1","target":"oss://target/data/","readSource":"%s","viewers":%s}
+                 "manifest":"SHARED-SAMPLE-02@v1","target":"","readSource":"%s","viewers":%s}
                 """.formatted(pid,i==0?"oss://egoscale-v4/":"oss://source/data1/",viewers);
             if(i==0)assertThrows(Ledger.Problem.class,()->send("wang","flow",create.replace("[\"*\"]","[\"zhou\"]")));
             send("wang","flow",create);
             assertEquals(i,ram.keys.size());
             String approval="""
-                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"directory-transfer-v1","viewers":%s}
+                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"delivery-packaging-v2","viewers":%s}
                 """.formatted(pid,l.version(),viewers);
             if(i==0){
                 assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval));
@@ -410,6 +427,8 @@ class DeliveryGroupsTest {
             }
         }
         assertEquals(2,ram.keys.size());
+        assertEquals(4,ram.protectedIds.size());
+        assertEquals(2,ram.protectedIds.stream().filter(x->x.startsWith("arn:sts::123:assumed-role/safe-delivery-")&&x.endsWith("/*")).count());
         var roles=l.list(ProjectRoles.FAMILY);
         assertNotEquals(roles.get(0).get("root"),roles.get(1).get("root"));
         assertNotEquals(roles.get(0).get("tag"),roles.get(1).get("tag"));
@@ -483,7 +502,7 @@ class DeliveryGroupsTest {
         assertEquals(0,Collections.frequency(ram.keys.values(),"Active"));
         send("zhao","flow",second+"confirm-stop\"}");
         send("cto","flow",second+"revise-delivery\",\"reason\":\"修订\",\"manifest\":\"SHARED-SAMPLE-02@v1\",\"target\":\"oss://target/data/\",\"readSource\":\"oss://source/new/\",\"viewers\":[\"zhao\"]}");
-        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"directory-transfer-v1\",\"viewers\":[\"zhao\"]}");
+        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"delivery-packaging-v2\",\"viewers\":[\"zhao\"]}");
         assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",l.list(ProjectRoles.FAMILY).getFirst().path("programId").asText()).path("secret").asText());
         assertEquals(3,ram.keys.size());
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));

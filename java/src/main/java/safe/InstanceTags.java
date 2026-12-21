@@ -90,7 +90,8 @@ final class InstanceTags {
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }
     static boolean auxiliary(String action){
-        return "ecs:DescribeNetworkInterfaces".equalsIgnoreCase(action)
+        return "ecs:DescribeDisks".equalsIgnoreCase(action)||"ecs:DescribeSnapshots".equalsIgnoreCase(action)
+            ||"ecs:DescribeNetworkInterfaces".equalsIgnoreCase(action)
             ||"ecs:CreateKeyPair".equalsIgnoreCase(action)||"ecs:ImportKeyPair".equalsIgnoreCase(action)
             ||"ecs:ListTagResources".equalsIgnoreCase(action)||"tag:ListTagKeys".equalsIgnoreCase(action)||"tag:ListTagValues".equalsIgnoreCase(action)
             ||BEHAVIOR.equalsIgnoreCase(action)||CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)||VIEW_READS.stream().anyMatch(action::equalsIgnoreCase);
@@ -116,6 +117,12 @@ final class InstanceTags {
                 String op=a.asText().toLowerCase(Locale.ROOT);
                 if(auxiliary(op)||instanceList(op,rule))continue;
                 String prefix=prefix(op,eq);
+                if((global||eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)||e.getKey().startsWith(EXISTING)))&&(op.equals("ecs:createimage")||op.equals("ecs:createsnapshot"))){
+                    boolean image=op.equals("ecs:createimage");
+                    String type=prefix.equals(CREATE)?(image?"image":"snapshot"):(image?"instance":"disk");
+                    String resource=rule.path("Resource").asText();
+                    require(resource.matches("acs:ecs:[^:]+:[^:]+:"+type+"/[^/]+"),"创建镜像和快照时，请分别限制源资源与新资源标签");
+                }
                 boolean tagged=eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)||e.getKey().startsWith(EXISTING));
                 if(!global&&!tagged){broad.add(op);continue;}
                 if(!global&&!op.startsWith("ecs:")){broad.add(op);continue;}
@@ -145,12 +152,14 @@ final class InstanceTags {
         return team.hasNonNull("deliveryBatch")?delivery(team.get("deliveryBatch").asText()):"project-"+team.path("root").asInt();
     }
     static String prefix(String action,JsonNode eq){
+        if(action.equalsIgnoreCase("ecs:CreateImage")||action.equalsIgnoreCase("ecs:CreateSnapshot"))
+            return eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE))?CREATE:EXISTING;
         if(action.equalsIgnoreCase("ecs:DescribeInstances")&&eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)))return CREATE;
         return prefix(action);
     }
     static String prefix(String action){
         return switch(action.toLowerCase(Locale.ROOT)){
-            case "ecs:*" -> EXISTING;
+            case "ecs:*","ecs:deleteimage","ecs:deletekeypairs" -> EXISTING;
             case "ecs:runinstances","ecs:createinstance","ecs:createsecuritygroup" -> CREATE;
             case "ecs:describesecuritygroupattribute","ecs:authorizesecuritygroup","ecs:authorizesecuritygroupegress",
                  "ecs:revokesecuritygroup","ecs:revokesecuritygroupegress","ecs:modifysecuritygrouprule",

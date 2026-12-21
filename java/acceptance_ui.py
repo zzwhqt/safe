@@ -1004,14 +1004,18 @@ def check_ecs(page):
         picker.locator('[data-tag-value]').fill('cash')
         picker.locator('.primary').click()
         rows=json.loads(area.input_value())['Statement']
-        assert len(rows)==11 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
+        assert len(rows)==17 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
         assert 'ecs:ListTagResources' in rows[0]['Action']
         assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
         assert rows[2]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*',Condition=rows[1]['Condition'])
         assert rows[3]['Action']=='ecs:*' and rows[3]['Condition']['StringEquals']=={'acs:ResourceTag/test':'cash'}
-        assert rows[4]['Effect']=='Deny' and len(rows[4]['Action'])==7
-        assert {'ecs:DeleteKeyPairs','ecs:AttachKeyPair','ecs:DetachKeyPair'}<=set(rows[4]['Action'])
+        assert rows[4]['Effect']=='Deny' and len(rows[4]['Action'])==6
+        assert {'ecs:AttachKeyPair','ecs:DetachKeyPair'}<=set(rows[4]['Action'])
+        assert 'ecs:DeleteKeyPairs' not in rows[4]['Action']
+        for rule,op,kind in zip(rows[6:12],['CreateImage','CreateImage','CreateSnapshot','CreateSnapshot','DeleteImage','DeleteKeyPairs'],['instance','image','disk','snapshot','image','keypair'],strict=True):
+            assert rule['Action']=='ecs:'+op and rule['Resource'].endswith(':'+kind+'/*')
+            assert rule['Condition']==rows[1 if op.startswith('Create') and kind in ('image','snapshot') else 3]['Condition']
         assert {'ecs:CreateKeyPair','ecs:ImportKeyPair'}<=set(rows[0]['Action'])
         assert rows[5]['Effect']=='Deny' and rows[5]['Condition']==rows[3]['Condition']
         assert set(rows[5]['Action'])=={'ecs:DeleteInstance','ecs:DeleteInstances','ecs:ModifyInstanceAutoReleaseTime'}
@@ -1022,14 +1026,14 @@ def check_ecs(page):
         assert json.loads(area.input_value())['Statement']==rows
         assert form.locator('.grant-tile').count()==2
         assert rows[3]['Resource'].endswith(':instance/*')
-        assert rows[6]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
+        assert rows[12]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
         assert '可查询所有项目的网卡' in form.locator('.grant-tile').last.inner_text()
-        assert 'ecs:AuthorizeSecurityGroup' in rows[7]['Action'] and 'ecs:DeleteSecurityGroup' not in rows[7]['Action']
-        assert rows[8]['Condition']==rows[1]['Condition']
+        assert 'ecs:AuthorizeSecurityGroup' in rows[13]['Action'] and 'ecs:DeleteSecurityGroup' in rows[13]['Action'] and rows[13]['Condition']==rows[3]['Condition']
+        assert rows[14]['Condition']==rows[1]['Condition']
         for field in form.locator('[data-note]').all():field.fill('按标签管理')
         for field in form.locator('[data-expire]').all():field.fill('2030-01-01T10:00')
         assert all(s['Condition']['DateLessThan'] for s in json.loads(area.input_value())['Statement'])
-        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*11
+        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*17
         for _ in range(2):form.locator('.grant-tile [data-toggle]').first.click()
         form.locator('[data-ecs-add]').click()
         picker.locator('[data-create-instance]').check()

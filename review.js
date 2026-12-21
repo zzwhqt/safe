@@ -787,20 +787,36 @@ const reviewBridge=(()=>{
  const isRelease=(s,full)=>s&&['Deny','Allow'].includes(s.Effect)&&statementKey(s.Action)===statementKey(releaseOps)&&statementKey(s.Resource)===statementKey(full.Resource)&&statementKey(s.Condition)===statementKey(full.Condition);
  const tagWrites=['ecs:TagResources','ecs:UntagResources','ecs:CreateTags','ecs:DeleteTags'];
  const keyPairOps=['ecs:CreateKeyPair','ecs:ImportKeyPair'];
+ const imageReads=['ecs:DescribeDisks','ecs:DescribeSnapshots'];
+ const assetOps=['ecs:CreateImage','ecs:CreateSnapshot','ecs:DeleteImage','ecs:DeleteKeyPairs'];
+ function assetRules(instance){
+  const rule=(Action,kind,create=false)=>{
+   const copy=structuredClone(instance);
+   copy.Action=Action;
+   copy.Resource=instance.Resource.replace(/:instance\/\*$/,':'+kind+'/*');
+   if(create)copy.Condition.StringEquals=Object.fromEntries(Object.entries(copy.Condition.StringEquals).map(([k,v])=>[k.replace(/^acs:ResourceTag\//,'acs:RequestTag/'),v]));
+   return copy;
+  };
+  return [rule('ecs:CreateImage','instance'),rule('ecs:CreateImage','image',true),
+   rule('ecs:CreateSnapshot','disk'),rule('ecs:CreateSnapshot','snapshot',true),
+   rule('ecs:DeleteImage','image'),rule('ecs:DeleteKeyPairs','keypair')];
+ }
  const fullDenials=[...tagWrites,'ecs:DeleteKeyPairs','ecs:AttachKeyPair','ecs:DetachKeyPair'];
+ const managedDenials=fullDenials.filter(a=>a!=='ecs:DeleteKeyPairs');
  const creationOps=() =>[...state.creationReads,behavior,...keyPairOps];
- const fullOps=()=>[...new Set([...creationOps(),...state.viewReads])];
+ const fullOps=()=>[...new Set([...creationOps(),...state.viewReads,...imageReads])];
  const fullRule=s=>s?.Effect==='Allow'&&s.Action==='ecs:*'&&Object.keys(s.Condition?.StringEquals||{}).some(k=>k.startsWith('acs:ResourceTag/'));
- const fullBundle=rows=>(rows.length===5||rows.length===6&&isRelease(rows[5],rows[3]))&&fullRule(rows[3])&&rows[4]?.Effect==='Deny'&&rows[4].Resource==='*'&&
-  [tagWrites,fullDenials].some(ops=>statementKey(rows[4].Action)===statementKey(ops))&&statementKey(withoutTags(rows[0].Action).filter(a=>!keyPairOps.includes(a)))===statementKey(fullOps().filter(a=>!keyPairOps.includes(a)))&&
+ const fullBundle=rows=>(rows.length===5||(rows.length===6||rows.length===12&&typeof rows[3]?.Resource==='string'&&fullRule(rows[3])&&statementKey(rows.slice(6))===statementKey(assetRules(rows[3])))&&isRelease(rows[5],rows[3]))&&fullRule(rows[3])&&rows[4]?.Effect==='Deny'&&rows[4].Resource==='*'&&
+  [tagWrites,fullDenials,managedDenials].some(ops=>statementKey(rows[4].Action)===statementKey(ops))&&statementKey(withoutTags(rows[0].Action).filter(a=>!keyPairOps.includes(a)&&!imageReads.includes(a)))===statementKey(fullOps().filter(a=>!keyPairOps.includes(a)&&!imageReads.includes(a)))&&
   rows[1].Effect==='Allow'&&statementKey(rows[1].Action)===statementKey(['ecs:RunInstances','ecs:CreateInstance'])&&
   rows[2].Effect==='Allow'&&rows[2].Action==='ecs:DescribeInstances';
  function scopedRule(s,tags,full=false){
   if(!Object.keys(tags).length||s.Effect!=='Allow')return s;
   const actions=values(s.Action);
-  if(actions.every(a=>a===listInstances&&listsAll(s)||a===eniRead||a===behavior||keyPairOps.includes(a)||tagReads.includes(a)||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
-  const create=actions.every(a=>['ecs:RunInstances','ecs:CreateInstance','ecs:CreateSecurityGroup'].includes(a));
-  if(!create&&!full&&!actions.every(a=>sgOps.includes(a.slice(4))&&a.startsWith('ecs:'))&&!fullRule(s)&&statementKey(actions)!==statementKey(releaseOps)&&!actions.every(a=>/^ecs:(DescribeInstances|DescribeInstanceStatus|DescribeInstanceMonitorData|StartInstances?|StopInstances?|RebootInstances?|DeleteInstances?)$/.test(a)))
+  if(actions.every(a=>a===listInstances&&listsAll(s)||a===eniRead||imageReads.includes(a)||a===behavior||keyPairOps.includes(a)||tagReads.includes(a)||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
+  const asset=actions.length===1&&assetOps.includes(actions[0]);
+  const create=asset&&actions[0].startsWith('ecs:Create')&&/:(image|snapshot)\/\*$/.test(s.Resource)||actions.every(a=>['ecs:RunInstances','ecs:CreateInstance','ecs:CreateSecurityGroup'].includes(a));
+  if(!asset&&!create&&!full&&!actions.every(a=>sgOps.includes(a.slice(4))&&a.startsWith('ecs:'))&&!fullRule(s)&&statementKey(actions)!==statementKey(releaseOps)&&!actions.every(a=>/^ecs:(DescribeInstances|DescribeInstanceStatus|DescribeInstanceMonitorData|StartInstances?|StopInstances?|RebootInstances?|DeleteInstances?)$/.test(a)))
    throw Error('无法按实例标签限制 '+actions.join('、')+'，请分开申请。管理员和全权策略不能叠加标签。');
   const row=structuredClone(s),eq=(row.Condition??={}).StringEquals??={};
   for(const [key,list] of Object.entries(tags)){
@@ -911,10 +927,10 @@ const reviewBridge=(()=>{
    if(options.length)q('[data-ecs-mode]').onchange=show;
    if(k==='instance'){
     const checks=q('.ecs-checks'),mode=q('[data-ecs-mode]');
-    checks.insertAdjacentHTML('afterend','<p class="muted">指定标签后，查看实例附带同标签安全组只读权限。创建或管理实例附带安全组创建、绑定和出入方向规则管理，同时'+eniNotice+'。禁止修改标签。删除安全组需在「安全组管理」单独勾选。两张卡片的范围与有效期分别维护。</p>');
-    checks.insertAdjacentHTML('afterbegin','<label><input type="checkbox" data-view-all> 查看所有实例</label>');
+    checks.insertAdjacentHTML('afterend','<p class="muted">指定标签后，查看实例附带同标签安全组只读权限。创建或管理实例附带安全组创建、绑定和出入方向规则管理，同时'+eniNotice+'。禁止修改标签。完整管理默认包含删除同标签安全组，其余模式需单独申请。两张卡片的范围与有效期分别维护。</p>');
+    checks.insertAdjacentHTML('afterbegin','<label><input type="checkbox" data-view-all> 查看所有实例（密钥对管理页需要，含跨项目 IP）</label>');
     checks.insertAdjacentHTML('beforeend','<label><input type="checkbox" data-create-instance> 创建（含批量）</label>');
-    checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">必须指定标签。包含创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。显式拒绝修改 ECS 标签、删除密钥对及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');
+    checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">必须指定标签。包含创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。允许查询全账号云盘和快照列表。允许从同标签实例制作镜像，源云盘也须匹配，创建镜像和快照须带授权标签。可删除同标签镜像、密钥对、安全组。禁止修改 ECS 标签及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');
     const full=q('[data-full-ecs]'),create=q('[data-create-instance]');
     const sync=()=>{
      for(const box of checks.querySelectorAll('input'))box.disabled=full.checked&&!box.matches('[data-view-all]')&&box.value!=='ecs:DeleteInstance';
@@ -962,7 +978,7 @@ const reviewBridge=(()=>{
      const ops=['DescribeSecurityGroupAttribute'];
      if(enabled('rules'))ops.push(...sgRules);
      if(enabled('bind'))ops.push(...sgBind);
-     if(independent&&enabled('delete'))ops.push('DeleteSecurityGroup');
+     if(full||independent&&enabled('delete'))ops.push('DeleteSecurityGroup');
      const details=scoped(ops,arn('securitygroup','*'));
      if(!hasInstanceTags(details)){
       if(independent)throw Error('请先填写安全组标签。');
@@ -1013,7 +1029,7 @@ const reviewBridge=(()=>{
       if(!fullRule(existing))throw Error('完整管理必须指定已有资源标签。');
       const query=visibility();
       const release=q('[value="ecs:DeleteInstance"]').checked;
-      grants.push({rows:[aux(fullOps()),scopedRule(restrict(row),tags),query,existing,{Effect:'Deny',Action:fullDenials,Resource:'*'},releaseRule(existing,release)]});
+      grants.push({rows:[aux(fullOps()),scopedRule(restrict(row),tags),query,existing,{Effect:'Deny',Action:managedDenials,Resource:'*'},releaseRule(existing,release),...assetRules(existing)]});
      }else{
       const reads=ops=>all?[aux([...ops,listInstances])]:[aux(ops),visibility()];
       if(selectedActions.length){
@@ -1109,6 +1125,9 @@ const reviewBridge=(()=>{
   if(action==='ecs:ModifyInstanceAutoReleaseTime')return '设置或取消定时释放';
   if(action==='ecs:CreateKeyPair')return '创建密钥对';
   if(action==='ecs:ImportKeyPair')return '导入密钥对公钥';
+  if(action==='ecs:DescribeDisks')return '查询云盘';
+  if(action==='ecs:DescribeSnapshots')return '查询快照';
+  if(action==='ecs:CreateSnapshot')return '创建快照';
   if(action==='ecs:DeleteKeyPairs')return '删除密钥对';
   if(action==='ecs:AttachKeyPair')return '绑定已有实例密钥对';
   if(action==='ecs:DetachKeyPair')return '解绑已有实例密钥对';
@@ -1162,6 +1181,9 @@ const reviewBridge=(()=>{
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
    (rows.some(s=>s.Effect==='Allow'&&s.Resource==='*'&&values(s.Action).includes(eniRead))?'<small>'+eniNotice+'（只读查询）</small>':'')+
    (sg?'<small>可列出安全组 · 禁止修改标签</small>':'')+
+   (imageReads.every(a=>actions.includes(a))?'<small>可查看全账号云盘和快照列表</small>':'')+
+   (full&&rows.length===12?'<small>按标签创建镜像和快照，可删除同标签镜像、密钥对</small>':'')+
+   (rows.some(s=>s.Effect==='Deny'&&values(s.Action).includes('ecs:DeleteKeyPairs'))?'<small>旧策略禁止删除密钥对，会覆盖其他组的允许规则</small>':'')+
    (keyPairOps.every(a=>actions.includes(a))?'<small>允许创建和导入密钥对，不受实例标签限制</small>':'')+
    (tagReads.every(a=>actions.includes(a))?'<small>可查看账号标签键和值</small>':'')+
    (all?'<small>可查看全部实例，包括其他项目的 IP</small>':rows.some(filtered)?'<small>仅按授权标签查询实例</small>':'')+
@@ -1234,7 +1256,7 @@ const reviewBridge=(()=>{
    const sgSize=securitySize(rows,i);
    if(sgSize){groups.push({rows:rows.slice(i,i+sgSize),index:i});i+=sgSize-1;continue}
    if(fullRule(rows[i+3])&&fullBundle(rows.slice(i,i+5))){
-    const size=isRelease(rows[i+5],rows[i+3])?6:5;
+    const size=fullBundle(rows.slice(i,i+12))&&rows.length-i>=12?12:isRelease(rows[i+5],rows[i+3])?6:5;
     groups.push({rows:rows.slice(i,i+size),index:i});i+=size-1;
    }else pool.push({s:rows[i],i,key:ruleKey(rows[i])});
   }
@@ -1596,7 +1618,7 @@ const reviewBridge=(()=>{
     const tags=f.applicationTags();
     for(const c of active){
      for(const s of c.rows)effective.set(s,scopedRule(s,tags));
-     if(c.rows.length===6&&fullBundle(c.rows))
+     if(c.rows.length>=6&&fullBundle(c.rows))
       effective.set(c.rows[5],releaseRule(effective.get(c.rows[3]),c.rows[5].Effect==='Allow'));
     }
     const allowed=[...effective.values()].filter(s=>s.Effect==='Allow');
@@ -1650,7 +1672,7 @@ const reviewBridge=(()=>{
   function setRelease(i,enabled){
    const c=cards[i];
    c.note=c.note??noteOf(c.rows[3]);
-   c.rows=[...c.rows.slice(0,5),releaseRule(c.rows[3],enabled)];
+   c.rows=[...c.rows.slice(0,5),releaseRule(c.rows[3],enabled),...c.rows.slice(6)];
    render();
   }
   grid.onchange=e=>{

@@ -127,6 +127,24 @@ class DeliveryGroupsTest {
         assertEquals(true,response.get("connected"),action);
         assertEquals("已连接控制账号 ceshi",response.get("cloudState"),action);
     }
+    @Test void taggedImageAndKeyPair(){
+        var scope=json.createObjectNode();scope.putArray("Project").add("A");
+        var doc=json.createObjectNode();
+        var rules=doc.putArray("Statement");
+        rules.addObject().put("Effect","Allow").put("Resource","*").putArray("Action").add("ecs:DescribeSnapshots").add("ecs:DescribeDisks");
+        for(String pair:List.of("DeleteKeyPairs:keypair","DeleteImage:image","CreateImage:instance","CreateImage:image","CreateSnapshot:disk","CreateSnapshot:snapshot")){
+            var parts=pair.split(":");
+            boolean create=parts[0].startsWith("Create")&&Set.of("image","snapshot").contains(parts[1]);
+            var s=rules.addObject().put("Effect","Allow").put("Action","ecs:"+parts[0]).put("Resource","acs:ecs:*:123:"+parts[1]+"/*");
+            var eq=s.putObject("Condition").putObject("StringEquals");
+            String key=(create?InstanceTags.CREATE:InstanceTags.EXISTING)+"Project";
+            eq.put(key,"A");
+            InstanceTags.validateScope(doc,scope);
+            eq.put(key,"B");
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+            eq.put(key,"A");
+        }
+    }
     @Test void securityGroupTags(){
         var scope=json.createObjectNode();scope.putArray("Project").add("A").add("B");
         var doc=json.createObjectNode();

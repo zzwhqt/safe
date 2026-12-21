@@ -684,7 +684,14 @@ def check_group_cards(page):
             owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",
             dict(Version='1',Statement=changed[:12]))
         form.locator('[data-workbench]').click()
-        assert json.loads(draft.input_value())['Statement']==changed[:13]
+        assert json.loads(draft.input_value())['Statement']==changed[:14]
+        page.keyboard.press("Escape")
+        page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'单入口',
+            owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",
+            dict(Version='1',Statement=changed[:13]))
+        form.locator('[data-workbench]').click()
+        assert json.loads(draft.input_value())['Statement']==changed[:14]
+        assert not form.locator('[data-workbench]').count()
         print('Release opt-in, CTO removal and legacy change PASS')
         print('Legacy behavior, CTO full management and expiry PASS',flush=True)
         page.unroute("**/api/ram/ecs-resources?*")
@@ -1003,7 +1010,7 @@ def check_ecs(page):
         picker.locator('.primary').click()
         rows=json.loads(area.input_value())['Statement']
         assert 'ecs:DescribeSnapshotBusinessStatus' in rows[0]['Action']
-        assert len(rows)==20 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
+        assert len(rows)==21 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
         assert 'ecs:ListTagResources' in rows[0]['Action']
         assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
@@ -1027,21 +1034,22 @@ def check_ecs(page):
         assert form.locator('.grant-tile').count()==3
         assert rows[3]['Resource'].endswith(':instance/*')
         assert rows[12]==dict(rows[3],Action='ecs-workbench:LoginECSInstance')
-        assert rows[13]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
+        assert rows[13]==dict(rows[3],Action='ecs-workbench:LoginInstance',Resource='acs:ecs-workbench:*:123:workbench/*')
+        assert rows[14]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
         assert '可查询所有项目的网卡' in form.locator('.grant-tile').nth(1).inner_text()
-        assert 'ecs:AuthorizeSecurityGroup' in rows[14]['Action'] and 'ecs:DeleteSecurityGroup' in rows[14]['Action'] and rows[14]['Condition']==rows[3]['Condition']
-        assert rows[15]['Condition']==rows[1]['Condition']
+        assert 'ecs:AuthorizeSecurityGroup' in rows[15]['Action'] and 'ecs:DeleteSecurityGroup' in rows[15]['Action'] and rows[15]['Condition']==rows[3]['Condition']
+        assert rows[16]['Condition']==rows[1]['Condition']
         binds=['ecs:JoinSecurityGroup','ecs:LeaveSecurityGroup']
-        assert rows[16]['Action']==binds and rows[16]['Condition']==rows[3]['Condition']
-        assert rows[16]['Resource']==['acs:ecs:*:123:instance/*']
-        assert not {'ecs:JoinSecurityGroup','ecs:ModifyInstanceAttribute'}.intersection(rows[14]['Action'])
-        assert rows[14]['Resource']=='acs:ecs:*:123:securitygroup/*'
-        assert rows[17]==dict(Action=binds+['ecs:ModifyInstanceAttribute'],Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
+        assert rows[17]['Action']==binds and rows[17]['Condition']==rows[3]['Condition']
+        assert rows[17]['Resource']==['acs:ecs:*:123:instance/*']
+        assert not {'ecs:JoinSecurityGroup','ecs:ModifyInstanceAttribute'}.intersection(rows[15]['Action'])
+        assert rows[15]['Resource']=='acs:ecs:*:123:securitygroup/*'
+        assert rows[18]==dict(Action=binds+['ecs:ModifyInstanceAttribute'],Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
         assert '支持控制台换绑' in form.locator('.grant-tile').nth(1).inner_text()
         for field in form.locator('[data-note]').all():field.fill('按标签管理')
         for field in form.locator('[data-expire]').all():field.fill('2030-01-01T10:00')
         assert all(s['Condition']['DateLessThan'] for s in json.loads(area.input_value())['Statement'])
-        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*20
+        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*21
         for _ in range(3):form.locator('.grant-tile [data-toggle]').first.click()
         form.locator('[data-ecs-add]').click()
         picker.locator('[data-create-instance]').check()

@@ -170,6 +170,12 @@ class DeliveryGroupsTest {
         var tags=login.putObject("Condition").putObject("StringEquals");
         tags.put("acs:ResourceTag/Project","A");
         InstanceTags.validateScope(doc,scope);
+        var classic=login.deepCopy().put("Action","ecs-workbench:LoginInstance").put("Resource","acs:ecs-workbench:cn-shenzhen:123:workbench/*");
+        rules.add(classic);
+        InstanceTags.validateScope(doc,scope);
+        classic.remove("Condition");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        classic.set("Condition",login.get("Condition").deepCopy());
         tags.put("acs:ResourceTag/Project","B");
         assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
         rules.addObject().put("Effect","Allow").put("Action","ecs-workbench:LoginECSInstance").put("Resource","*");

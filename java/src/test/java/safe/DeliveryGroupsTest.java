@@ -462,6 +462,10 @@ class DeliveryGroupsTest {
         send("cto","team",fields+"\"op\":\"shared\","+draft+"}");
         assertTrue(l.latest(local).path("direct").asBoolean());
         assertTrue(l.latest(local).has("cloudPolicy"));
+        assertTrue(l.eligibility(()->"cto","ram-zhou-ming").eligible());
+        assertFalse(l.eligibility(()->"cto","ram-user-fixture-new").eligible());
+        assertTrue(l.eligibility(()->"wang","ram-zhou-ming").eligible());
+        assertEquals(403,assertThrows(Ledger.Problem.class,()->l.eligibility(()->"ceo","ram-zhou-ming")).status);
         send("cto","team","{\"op\":\"members\",\"root\":"+local+",\"base\":"+l.latest(local).get("id")+
             ",\"ids\":[\"ram-zhao-yu\",\"ram-zhou-ming\"],\"owners\":[\"ram-zhao-yu\",\"ram-zhou-ming\"],\"purpose\":\"增加负责人\"}");
         assertEquals(2,Teams.owners(l,l.latest(local)).size());

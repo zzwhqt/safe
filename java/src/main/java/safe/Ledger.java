@@ -370,7 +370,7 @@ public class Ledger {
     @GetMapping("/api/team/eligibility")
     @Transactional(readOnly=true)
     Teams.Candidate eligibility(Principal p,@RequestParam String id){
-        allow(live()&&PEOPLE.contains(p.getName()));
+        allow(live()&&("cto".equals(p.getName())||PEOPLE.contains(p.getName())));
         return Teams.directory(this).stream().filter(c->c.id().equals(id)).findFirst()
             .orElseThrow(()->new Problem(404,"该人员已停用或不在系统中"));
     }

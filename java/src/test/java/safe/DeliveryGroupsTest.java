@@ -162,6 +162,19 @@ class DeliveryGroupsTest {
         assertTrue(rules.get(0).get("Action").toString().contains("ecs:DescribeInstances"));
         assertEquals("Deny",rules.get(1).get("Effect").asText());
     }
+    @Test void workbenchScope(){
+        var scope=json.createObjectNode();scope.putArray("Project").add("A");
+        var doc=json.createObjectNode();
+        var rules=doc.putArray("Statement");
+        var login=rules.addObject().put("Effect","Allow").put("Action","ecs-workbench:LoginECSInstance").put("Resource","acs:ecs:*:123:instance/*");
+        var tags=login.putObject("Condition").putObject("StringEquals");
+        tags.put("acs:ResourceTag/Project","A");
+        InstanceTags.validateScope(doc,scope);
+        tags.put("acs:ResourceTag/Project","B");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        rules.addObject().put("Effect","Allow").put("Action","ecs-workbench:LoginECSInstance").put("Resource","*");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,json.createObjectNode()));
+    }
     @Test void securityGroupTags(){
         var scope=json.createObjectNode();scope.putArray("Project").add("A").add("B");
         var doc=json.createObjectNode();

@@ -151,7 +151,7 @@ final class InstanceTags {
                 }
                 boolean tagged=eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)||e.getKey().startsWith(EXISTING));
                 if(!global&&!tagged){broad.add(op);continue;}
-                if(!global&&!op.startsWith("ecs:")){broad.add(op);continue;}
+                if(!global&&!op.startsWith("ecs:")&&!(op.equals("ecs-workbench:loginecsinstance")&&eq.properties().stream().anyMatch(e->e.getKey().startsWith(EXISTING)))){broad.add(op);continue;}
                 if(op.equals("ecs:*"))require(protectedFull(doc,rule),"请单独配置标签管理");
                 require(!prefix.isEmpty(),"此操作不能套用实例标签，请分开申请："+op);
                 var tags=eq.properties().stream().filter(e->e.getKey().startsWith(prefix)).toList();
@@ -165,7 +165,7 @@ final class InstanceTags {
             }
         }
         if(scoped)for(String op:broad)
-            require(!op.equals("*")&&!op.matches(".*[?*].*:.*|(?:ecs|tag):.*[?*].*")&&!op.matches("(ecs|tag):(tagresources|untagresources|createtags|deletetags|addtags|removetags)")&&!narrow.contains(op)&&!(narrow.contains("ecs:*")&&op.startsWith("ecs:")),
+            require(!op.equals("*")&&!op.matches(".*[?*].*:.*|(?:ecs|tag|ecs-workbench):.*[?*].*")&&!op.matches("(ecs|tag):(tagresources|untagresources|createtags|deletetags|addtags|removetags)")&&!narrow.contains(op)&&!(narrow.contains("ecs:*")&&op.startsWith("ecs:")),
                 "标签授权不能混用全权、改标签或同操作的无限制授权："+op);
     }
     static String delivery(String batch){return "delivery-"+batch.toLowerCase(Locale.ROOT);}
@@ -185,7 +185,7 @@ final class InstanceTags {
     }
     static String prefix(String action){
         return switch(action.toLowerCase(Locale.ROOT)){
-            case "ecs:*","ecs:deleteimage","ecs:deletekeypairs" -> EXISTING;
+            case "ecs-workbench:loginecsinstance","ecs:*","ecs:deleteimage","ecs:deletekeypairs" -> EXISTING;
             case "ecs:runinstances","ecs:createinstance","ecs:createsecuritygroup","ecs:createkeypair","ecs:importkeypair" -> CREATE;
             case "ecs:modifyinstanceattribute","ecs:describesecuritygroupattribute","ecs:authorizesecuritygroup","ecs:authorizesecuritygroupegress",
                  "ecs:revokesecuritygroup","ecs:revokesecuritygroupegress","ecs:modifysecuritygrouprule",

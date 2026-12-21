@@ -546,7 +546,7 @@ def check_group_cards(page):
     try:
         page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
             owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],
-            cloudPolicy:'safe-lab-p-98765',approvedDocument:doc})""",approved)
+            cloudTarget:'safe-lab-g-98765',cloudPolicy:'safe-lab-p-98765',approvedDocument:doc})""",approved)
         form=page.locator('#team-form')
         tile=form.locator('.grant-tile')
         tile.locator('.audit-tone.normal').wait_for()
@@ -593,8 +593,8 @@ def check_group_cards(page):
         picker.locator('[data-tag-key]').fill('Project')
         picker.locator('[data-tag-value]').fill('alpha、beta')
         picker.locator('.primary').click()
-        assert json.loads(draft.input_value())['Statement'][-6]['Condition']['StringEquals']['acs:ResourceTag/Project']==['alpha','beta']
-        rows=json.loads(draft.input_value())['Statement'][:-5]
+        assert json.loads(draft.input_value())['Statement'][-7]['Condition']['StringEquals']['acs:ResourceTag/Project']==['alpha','beta']
+        rows=json.loads(draft.input_value())['Statement'][:-6]
         assert 'vpc:DescribeVpcs' in rows[-3]['Action'] and 'ecs:DescribeInstances' not in rows[-3]['Action']
         assert rows[-2]['Action']=='ecs:DescribeInstances'
         assert rows[-2]['Resource']=='*' and rows[-2]['Condition']['StringEquals']=={'acs:RequestTag/Project':['alpha','beta']}
@@ -637,7 +637,7 @@ def check_group_cards(page):
         form.locator('[data-tag-reads]').click()
         assert {'tag:ListTagKeys','tag:ListTagValues'}<=set(json.loads(draft.input_value())['Statement'][0]['Action'])
         assert not form.locator('[data-tag-reads]').count()
-        assert form.locator('[data-add-reads]').inner_text()=='补齐协议与密钥对权限'
+        assert form.locator('[data-add-reads]').inner_text()=='补齐协议与查询权限'
         form.locator('[data-add-reads]').click()
         upgraded=json.loads(draft.input_value())['Statement']
         assert 'ecs:ModifyUserBusinessBehavior' in upgraded[0]['Action']
@@ -663,6 +663,7 @@ def check_group_cards(page):
         }""",final)
         assert '标签范围内完整管理' in form.locator('.grant-tile.added').first.inner_text()
         assert 'test = cash' in form.locator('.grant-tile.added').first.inner_text()
+        assert 'Workbench' in form.locator('.grant-tile.added').first.inner_text()
         assert form.locator('[data-expire]').first.input_value()=='2030-01-01T10:00'
         assert json.loads(draft.input_value())==final
         assert form.locator('[data-release]').is_checked()
@@ -678,6 +679,12 @@ def check_group_cards(page):
         assert form.locator('.primary').is_disabled()
         form.locator('[data-migrate-release]').click()
         assert json.loads(draft.input_value())['Statement']==changed[:6]
+        page.keyboard.press("Escape")
+        page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'旧完整管理',
+            owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",
+            dict(Version='1',Statement=changed[:12]))
+        form.locator('[data-workbench]').click()
+        assert json.loads(draft.input_value())['Statement']==changed[:13]
         print('Release opt-in, CTO removal and legacy change PASS')
         print('Legacy behavior, CTO full management and expiry PASS',flush=True)
         page.unroute("**/api/ram/ecs-resources?*")
@@ -955,32 +962,22 @@ def check_ecs(page):
                 form.locator('.grant-tile').filter(has_text='安全组管理').last.locator('[data-toggle]').click()
             return json.loads(area.input_value())['Statement'][-1] if area.input_value() else None
         prefix='acs:ecs:cn-hangzhou:123:'
-        def unrestricted(kind):
+        def automatic(kind):
             form.locator('[data-ecs-add]').click()
-            picker.locator('[data-ecs-kind]').select_option('instance' if kind=='create' else kind)
-            assert picker.locator('[data-ecs-region]').input_value()==''
-            picker.locator('[data-view-all]').check()
-            picker.locator('[data-create-instance]' if kind=='create' else '[data-ecs-op]').first.check()
+            assert not picker.locator('[data-view-all]').is_checked()
+            if kind:picker.locator(kind).check()
             picker.locator('.primary').click()
             rows=json.loads(area.input_value())['Statement']
-            assert {'tag:ListTagKeys','tag:ListTagValues'}<=set(rows[0]['Action'])
-            if kind=='create':
-                assert 'Condition' not in rows[-1]
-                assert set(rows[-1]['Action'])=={'ecs:RunInstances','ecs:CreateInstance'}
-                assert {'vpc:DescribeVpcs','vpc:DescribeVSwitches','ecs:DescribeZones'}<=set(rows[-2]['Action'])
-                assert {'ecs:ModifyUserBusinessBehavior','ecs:DescribeInstances','ecs:DescribeKeyPairs'}<=set(rows[-2]['Action'])
-                assert 'ecs:CreateKeyPair' not in json.dumps(rows) and 'ecs:ImportKeyPair' not in json.dumps(rows)
-                assert all(':Describe' in x or x in ['ecs:CreateKeyPair','ecs:ImportKeyPair','ecs:ModifyUserBusinessBehavior','tag:ListTagKeys','tag:ListTagValues','ecs:ListTagResources'] for x in rows[-2]['Action'])
-            else:
-                assert rows[-1]['Resource']==['acs:ecs:*:123:instance/*']
-                assert 'Condition' not in rows[-1]
-                assert 'vpc:DescribeVpcs' in rows[-2]['Action']
-            form.locator('.grant-tile.added [data-toggle]').first.click()
-            assert not json.loads(area.input_value())['Statement']
+            tags={v for row in rows for k,v in row.get('Condition',{}).get('StringEquals',{}).items() if k.endswith('/SafeProject')}
+            assert len(tags)==1 and next(iter(tags)).startswith('ecs-')
+            if kind=='[data-full-ecs]':
+                assert rows[12]==dict(rows[3],Action='ecs-workbench:LoginECSInstance')
+            else:assert 'ecs-workbench' not in json.dumps(rows)
+            for _ in range(form.locator('.grant-tile.added').count()):
+                form.locator('.grant-tile.added [data-toggle]').first.click()
+            return next(iter(tags))
+        assert len({automatic(k) for k in ['', '[data-create-instance]', '[data-full-ecs]', '[data-full-ecs]']})==4
         form.locator('[data-ecs-add]').click()
-        assert not picker.locator('[data-view-all]').is_checked()
-        picker.locator('.primary').click()
-        assert '必须填写' in picker.locator('.form-result').inner_text()
         picker.locator('[data-view-all]').check()
         picker.locator('.primary').click()
         assert json.loads(area.input_value())['Statement'][-1]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*')
@@ -997,20 +994,16 @@ def check_ecs(page):
         form.locator('.grant-tile.added [data-toggle]').last.click()
         assert 'ecs:DescribeInstances' not in scoped[0]['Action']
         form.locator('.grant-tile.added [data-toggle]').first.click()
-        unrestricted('instance')
-        unrestricted('create')
         form.locator('[data-ecs-add]').click()
         assert not picker.locator('[data-ecs-kind] option[value=create]').count()
         picker.locator('[data-full-ecs]').check()
-        picker.locator('.primary').click()
-        assert '必须填写' in picker.locator('.form-result').inner_text()
         picker.locator('[data-add-tag]').click()
         picker.locator('[data-tag-key]').fill('test')
         picker.locator('[data-tag-value]').fill('cash')
         picker.locator('.primary').click()
         rows=json.loads(area.input_value())['Statement']
         assert 'ecs:DescribeSnapshotBusinessStatus' in rows[0]['Action']
-        assert len(rows)==19 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
+        assert len(rows)==20 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
         assert 'ecs:ListTagResources' in rows[0]['Action']
         assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
@@ -1033,21 +1026,22 @@ def check_ecs(page):
         assert json.loads(area.input_value())['Statement']==rows
         assert form.locator('.grant-tile').count()==3
         assert rows[3]['Resource'].endswith(':instance/*')
-        assert rows[12]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
+        assert rows[12]==dict(rows[3],Action='ecs-workbench:LoginECSInstance')
+        assert rows[13]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
         assert '可查询所有项目的网卡' in form.locator('.grant-tile').nth(1).inner_text()
-        assert 'ecs:AuthorizeSecurityGroup' in rows[13]['Action'] and 'ecs:DeleteSecurityGroup' in rows[13]['Action'] and rows[13]['Condition']==rows[3]['Condition']
-        assert rows[14]['Condition']==rows[1]['Condition']
+        assert 'ecs:AuthorizeSecurityGroup' in rows[14]['Action'] and 'ecs:DeleteSecurityGroup' in rows[14]['Action'] and rows[14]['Condition']==rows[3]['Condition']
+        assert rows[15]['Condition']==rows[1]['Condition']
         binds=['ecs:JoinSecurityGroup','ecs:LeaveSecurityGroup']
-        assert rows[15]['Action']==binds and rows[15]['Condition']==rows[3]['Condition']
-        assert rows[15]['Resource']==['acs:ecs:*:123:instance/*']
-        assert not {'ecs:JoinSecurityGroup','ecs:ModifyInstanceAttribute'}.intersection(rows[13]['Action'])
-        assert rows[13]['Resource']=='acs:ecs:*:123:securitygroup/*'
-        assert rows[16]==dict(Action=binds+['ecs:ModifyInstanceAttribute'],Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
+        assert rows[16]['Action']==binds and rows[16]['Condition']==rows[3]['Condition']
+        assert rows[16]['Resource']==['acs:ecs:*:123:instance/*']
+        assert not {'ecs:JoinSecurityGroup','ecs:ModifyInstanceAttribute'}.intersection(rows[14]['Action'])
+        assert rows[14]['Resource']=='acs:ecs:*:123:securitygroup/*'
+        assert rows[17]==dict(Action=binds+['ecs:ModifyInstanceAttribute'],Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
         assert '支持控制台换绑' in form.locator('.grant-tile').nth(1).inner_text()
         for field in form.locator('[data-note]').all():field.fill('按标签管理')
         for field in form.locator('[data-expire]').all():field.fill('2030-01-01T10:00')
         assert all(s['Condition']['DateLessThan'] for s in json.loads(area.input_value())['Statement'])
-        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*19
+        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*20
         for _ in range(3):form.locator('.grant-tile [data-toggle]').first.click()
         form.locator('[data-ecs-add]').click()
         picker.locator('[data-create-instance]').check()
@@ -1081,14 +1075,17 @@ def check_ecs(page):
         assert choose('instance','ids',['instance'])['Resource']==[prefix+'instance/i-test']
         form.locator('.grant-tile.added [data-toggle]').first.click()
         assert choose('instance','tag',[])['Condition']=={'StringEquals':{'acs:ResourceTag/Project':'alpha'}}
-        assert choose('instance','all',[]) is None
-        assert form.locator('.primary').is_disabled()
-        form.locator('.grant-tile.added [data-toggle]').last.click()
+        choose('instance','all',[])
+        assert any('acs:ResourceTag/SafeProject' in str(s) for s in json.loads(area.input_value())['Statement'])
+        for _ in range(2):form.locator('.grant-tile.added [data-toggle]').last.click()
         assert choose('disk',None,['instance','disk'])['Resource']==[prefix+'instance/i-test',prefix+'disk/d-test']
         assert choose('make','snapshot',['snapshot'])['Resource']==[prefix+'image/*',prefix+'snapshot/s-test']
         assert choose('image',None,['image'])['Resource']==[prefix+'image/m-test']
         assert choose('securitygroup',None,['securitygroup'])['Resource']==[prefix+'securitygroup/sg-test']
-        create=choose('create',None,['type','vpc'])
+        choose('create',None,['type','vpc'])
+        create=next(s for s in json.loads(area.input_value())['Statement'] if 'ecs:RunInstances' in s['Action'])
+        assert create['Condition']['StringEquals'].pop('acs:RequestTag/SafeProject').startswith('ecs-')
+        for _ in range(2):form.locator('.grant-tile.added [data-toggle]').last.click()
         assert create['Resource']=='*' and create['Condition']['StringEquals']=={
             'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System'}
         form.locator('.policy-json summary').click()

@@ -150,11 +150,28 @@ class DeliveryGroupsTest {
         var doc=json.createObjectNode();
         var rules=doc.putArray("Statement");
         var reads=rules.addObject().put("Effect","Allow").put("Resource","*").putArray("Action");
+        reads.add("ecs:DescribeSnapshotBusinessStatus");
+        InstanceTags.validateScope(doc,scope);
+        reads.removeAll();
         reads.add("ecs:DescribeSecurityGroups").add("ecs:DescribeNetworkInterfaces");
         InstanceTags.validateScope(doc,scope);
         reads.add("ecs:ModifyNetworkInterfaceAttribute");
         assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
         reads.remove(2);
+        var target=rules.addObject().put("Effect","Allow").put("Resource","acs:ecs:*:123:securitygroup/*");
+        var binding=target.putArray("Action").add("ecs:JoinSecurityGroup").add("ecs:LeaveSecurityGroup");
+        target.putObject("Condition").putObject("DateLessThan").put("acs:CurrentTime","2030-01-01T00:00:00Z");
+        InstanceTags.validateScope(doc,scope);
+        for(String type:List.of("*","acs:ecs:*:123:instance/*","acs:ecs:*:123:eni/*")){
+            target.put("Resource",type);
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        }
+        target.put("Resource","acs:ecs:cn-shenzhen:123:securitygroup/*");
+        for(String op:List.of("ecs:AuthorizeSecurityGroup","ecs:DeleteSecurityGroup","ecs:ModifyInstanceAttribute")){
+            binding.add(op);
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+            binding.remove(2);
+        }
         for(String action:List.of("CreateSecurityGroup","DescribeSecurityGroupAttribute","JoinSecurityGroup","LeaveSecurityGroup",
                 "AuthorizeSecurityGroup","AuthorizeSecurityGroupEgress","RevokeSecurityGroup","RevokeSecurityGroupEgress",
                 "ModifySecurityGroupRule","ModifySecurityGroupEgressRule","DeleteSecurityGroup")){

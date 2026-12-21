@@ -89,8 +89,17 @@ final class InstanceTags {
         return action.equalsIgnoreCase("ecs:DescribeInstances")&&"*".equals(rule.path("Resource").asText())
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }
+    // Only the security-group side of a binding may omit resource tags.
+    static boolean bindingTarget(JsonNode rule){
+        var ops=rule.path("Action");
+        return ops.isArray()&&ops.size()==2&&ops.path(0).asText().equals("ecs:JoinSecurityGroup")
+            &&ops.path(1).asText().equals("ecs:LeaveSecurityGroup")
+            &&rule.path("Resource").asText().matches("acs:ecs:(?:[a-z0-9-]+|[*]):[0-9]+:securitygroup/[*]")
+            &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
+    }
     static boolean auxiliary(String action){
-        return "ecs:DescribeDisks".equalsIgnoreCase(action)||"ecs:DescribeSnapshots".equalsIgnoreCase(action)
+        return "ecs:DescribeSnapshotBusinessStatus".equalsIgnoreCase(action)
+            ||"ecs:DescribeDisks".equalsIgnoreCase(action)||"ecs:DescribeSnapshots".equalsIgnoreCase(action)
             ||"ecs:DescribeNetworkInterfaces".equalsIgnoreCase(action)
             ||"ecs:ListTagResources".equalsIgnoreCase(action)||"tag:ListTagKeys".equalsIgnoreCase(action)||"tag:ListTagValues".equalsIgnoreCase(action)
             ||BEHAVIOR.equalsIgnoreCase(action)||CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)||VIEW_READS.stream().anyMatch(action::equalsIgnoreCase);
@@ -114,7 +123,7 @@ final class InstanceTags {
             var actions=rule.path("Action");
             for(var a:actions.isArray()?actions:List.of(actions)){
                 String op=a.asText().toLowerCase(Locale.ROOT);
-                if(auxiliary(op)||instanceList(op,rule))continue;
+                if(auxiliary(op)||instanceList(op,rule)||bindingTarget(rule))continue;
                 String prefix=prefix(op,eq);
                 if((global||eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)||e.getKey().startsWith(EXISTING)))&&(op.equals("ecs:createimage")||op.equals("ecs:createsnapshot"))){
                     boolean image=op.equals("ecs:createimage");
@@ -184,7 +193,7 @@ final class InstanceTags {
                 require(action.equals("ecs:*")&&protectedFull(doc,rule)||!action.equals("*")&&!action.matches(".*[?*].*:.*")&&
                     !action.matches("ecs:.*[?*].*|(?:ecs|tag):(tagresources|untagresources|createtags|deletetags|addtags|removetags)"),
                     "请使用具体 ECS 操作，不能通过通配符或改标签权限绕过项目范围");
-                if(instanceList(action,rule))continue;
+                if(instanceList(action,rule)||bindingTarget(rule))continue;
                 String p=prefix(action,rule.at("/Condition/StringEquals"));
                 if(p.isEmpty()){
                     require(!action.startsWith("ecs:")||auxiliary(action)

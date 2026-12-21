@@ -1006,7 +1006,8 @@ def check_ecs(page):
         picker.locator('[data-tag-value]').fill('cash')
         picker.locator('.primary').click()
         rows=json.loads(area.input_value())['Statement']
-        assert len(rows)==18 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
+        assert 'ecs:DescribeSnapshotBusinessStatus' in rows[0]['Action']
+        assert len(rows)==19 and 'ecs:ModifyUserBusinessBehavior' in rows[0]['Action']
         assert 'ecs:ListTagResources' in rows[0]['Action']
         assert {op for op in rows[0]['Action'] if op.startswith('tag:')}=={'tag:ListTagKeys','tag:ListTagValues'}
         assert rows[1]['Condition']['StringEquals']=={'acs:RequestTag/test':'cash'}
@@ -1033,10 +1034,15 @@ def check_ecs(page):
         assert '可查询所有项目的网卡' in form.locator('.grant-tile').nth(1).inner_text()
         assert 'ecs:AuthorizeSecurityGroup' in rows[13]['Action'] and 'ecs:DeleteSecurityGroup' in rows[13]['Action'] and rows[13]['Condition']==rows[3]['Condition']
         assert rows[14]['Condition']==rows[1]['Condition']
+        binds=['ecs:JoinSecurityGroup','ecs:LeaveSecurityGroup']
+        assert rows[15]['Action']==binds and rows[15]['Condition']==rows[3]['Condition']
+        assert rows[15]['Resource']==['acs:ecs:*:123:instance/*']
+        assert rows[16]==dict(Action=binds,Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
+        assert '可换绑同一 VPC' in form.locator('.grant-tile').nth(1).inner_text()
         for field in form.locator('[data-note]').all():field.fill('按标签管理')
         for field in form.locator('[data-expire]').all():field.fill('2030-01-01T10:00')
         assert all(s['Condition']['DateLessThan'] for s in json.loads(area.input_value())['Statement'])
-        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*18
+        assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*19
         for _ in range(3):form.locator('.grant-tile [data-toggle]').first.click()
         form.locator('[data-ecs-add]').click()
         picker.locator('[data-create-instance]').check()
@@ -1047,7 +1053,7 @@ def check_ecs(page):
         picker.locator('.primary').click()
         assert form.locator('.grant-tile').count()==4
         combined=json.loads(area.input_value())['Statement']
-        assert len(combined)==12 and combined[1]==combined[4]==rows[2] and combined[-1]==rows[-1]
+        assert len(combined)==13 and combined[1]==combined[4]==rows[2] and combined[-1]==rows[-1]
         for _ in range(4):
             form.locator('.grant-tile [data-toggle]').first.click()
         print('ECS tagged full mode and combined create PASS',flush=True)

@@ -89,11 +89,11 @@ final class InstanceTags {
         return action.equalsIgnoreCase("ecs:DescribeInstances")&&"*".equals(rule.path("Resource").asText())
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }
-    // Only the security-group side of a binding may omit resource tags.
+    // An instance can leave an outside group, but cannot join it after creation.
     static boolean bindingTarget(JsonNode rule){
         var ops=rule.path("Action");
-        return ops.isArray()&&ops.size()==2&&ops.path(0).asText().equals("ecs:JoinSecurityGroup")
-            &&ops.path(1).asText().equals("ecs:LeaveSecurityGroup")
+        return ops.isArray()&&ops.size()==1
+            &&ops.path(0).asText().equals("ecs:LeaveSecurityGroup")
             &&rule.path("Resource").asText().matches("acs:ecs:(?:[a-z0-9-]+|[*]):[0-9]+:securitygroup/[*]")
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }
@@ -125,6 +125,8 @@ final class InstanceTags {
                 String op=a.asText().toLowerCase(Locale.ROOT);
                 if(auxiliary(op)||instanceList(op,rule)||bindingTarget(rule))continue;
                 String prefix=prefix(op,eq);
+                if(op.equals("ecs:modifyinstanceattribute")&&(global||eq.properties().stream().anyMatch(e->e.getKey().startsWith(EXISTING))))
+                    require(rule.path("Resource").asText().matches("acs:ecs:(?:[a-z0-9-]+|[*]):[0-9]+:securitygroup/[*]"),"换绑授权只适用于安全组资源");
                 if((global||eq.properties().stream().anyMatch(e->e.getKey().startsWith(CREATE)||e.getKey().startsWith(EXISTING)))&&(op.equals("ecs:createimage")||op.equals("ecs:createsnapshot"))){
                     boolean image=op.equals("ecs:createimage");
                     String type=prefix.equals(CREATE)?(image?"image":"snapshot"):(image?"instance":"disk");
@@ -169,7 +171,7 @@ final class InstanceTags {
         return switch(action.toLowerCase(Locale.ROOT)){
             case "ecs:*","ecs:deleteimage","ecs:deletekeypairs" -> EXISTING;
             case "ecs:runinstances","ecs:createinstance","ecs:createsecuritygroup","ecs:createkeypair","ecs:importkeypair" -> CREATE;
-            case "ecs:describesecuritygroupattribute","ecs:authorizesecuritygroup","ecs:authorizesecuritygroupegress",
+            case "ecs:modifyinstanceattribute","ecs:describesecuritygroupattribute","ecs:authorizesecuritygroup","ecs:authorizesecuritygroupegress",
                  "ecs:revokesecuritygroup","ecs:revokesecuritygroupegress","ecs:modifysecuritygrouprule",
                  "ecs:modifysecuritygroupegressrule","ecs:deletesecuritygroup","ecs:joinsecuritygroup","ecs:leavesecuritygroup" -> EXISTING;
             case "ecs:describeinstances","ecs:describeinstancestatus","ecs:describeinstancemonitordata",

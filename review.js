@@ -676,11 +676,12 @@ const reviewBridge=(()=>{
  const eniNotice='可查询所有项目的网卡、内网 IP 和安全组关联';
  const sgBind=['JoinSecurityGroup','LeaveSecurityGroup'];
  const bindActions=sgBind.map(a=>'ecs:'+a);
- const bindingTarget=s=>s?.Effect==='Allow'&&statementKey(s.Action)===statementKey(bindActions)&&
+ const leaveOnly=['ecs:LeaveSecurityGroup'];
+ const bindingTarget=(s,ops=leaveOnly)=>s?.Effect==='Allow'&&statementKey(s.Action)===statementKey(ops)&&
   typeof s.Resource==='string'&&/^acs:ecs:(?:[a-z0-9-]+|\*):\d+:securitygroup\/\*$/.test(s.Resource)&&
   Object.keys(s.Condition||{}).every(k=>k==='DateLessThan');
- const sgOps=['DescribeSecurityGroupAttribute','CreateSecurityGroup',...sgRules,...sgBind,'DeleteSecurityGroup'];
- const ecsOps={DescribeSecurityGroupAttribute:'查看安全组规则',CreateSecurityGroup:'创建安全组',DeleteSecurityGroup:'删除安全组',JoinSecurityGroup:'加入安全组',LeaveSecurityGroup:'移出安全组',
+ const sgOps=['DescribeSecurityGroupAttribute','CreateSecurityGroup',...sgRules,...sgBind,'ModifyInstanceAttribute','DeleteSecurityGroup'];
+ const ecsOps={DescribeSecurityGroupAttribute:'查看安全组规则',CreateSecurityGroup:'创建安全组',DeleteSecurityGroup:'删除安全组',ModifyInstanceAttribute:'修改实例属性（含安全组换绑）',JoinSecurityGroup:'加入安全组',LeaveSecurityGroup:'移出安全组',
   AuthorizeSecurityGroup:'添加入方向规则',AuthorizeSecurityGroupEgress:'添加出方向规则',RevokeSecurityGroup:'删除入方向规则',RevokeSecurityGroupEgress:'删除出方向规则',ModifySecurityGroupRule:'修改入方向规则',ModifySecurityGroupEgressRule:'修改出方向规则',DescribeInstances:'查看实例',StartInstance:'启动',StopInstance:'停止',RebootInstance:'重启',DeleteInstance:'释放实例',RunInstances:'批量创建实例',CreateInstance:'创建实例',CreateImage:'制作镜像',DeleteImage:'删除镜像',AttachDisk:'挂载云盘',DetachDisk:'卸载云盘',ModifySecurityGroupAttribute:'修改安全组名称和描述'};
  const ecsTypes={
   instance:['实例管理',['DescribeInstances','StartInstance','StopInstance','RebootInstance','DeleteInstance']],
@@ -931,7 +932,7 @@ const reviewBridge=(()=>{
    if(options.length)q('[data-ecs-mode]').onchange=show;
    if(k==='instance'){
     const checks=q('.ecs-checks'),mode=q('[data-ecs-mode]');
-    checks.insertAdjacentHTML('afterend','<p class="muted">指定标签后，查看实例附带同标签安全组只读权限。创建或管理时，授权范围内的实例可换绑同一 VPC 内任意兼容安全组，可能改变网络访问范围。仅可创建和编辑授权标签内的安全组，同时'+eniNotice+'。禁止修改标签。完整管理默认包含删除同标签安全组，其余模式需单独申请。两张卡片的范围与有效期分别维护。</p>');
+    checks.insertAdjacentHTML('afterend','<p class="muted">指定标签后，查看实例附带同标签安全组只读权限。创建实例时可选同一 VPC 内任意兼容的已有安全组。创建后可移出外部组，只能加入授权标签内的组。控制台整组替换需完整管理权限。仅可创建和编辑授权标签内的安全组，同时'+eniNotice+'。禁止修改标签。完整管理默认包含删除同标签安全组，其余模式需单独申请。两张卡片的范围与有效期分别维护。</p>');
     checks.insertAdjacentHTML('afterbegin','<label><input type="checkbox" data-view-all> 查看所有实例（密钥对管理页需要，含跨项目 IP）</label>');
     checks.insertAdjacentHTML('beforeend','<label><input type="checkbox" data-create-instance> 创建（含批量）</label>');
     checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">必须指定标签。包含创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。允许查询全账号云盘、快照列表和快照服务开通状态。允许从同标签实例制作镜像，源云盘也须匹配，创建镜像和快照须带授权标签。可删除同标签镜像、密钥对、安全组。禁止修改 ECS 标签及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');
@@ -982,6 +983,8 @@ const reviewBridge=(()=>{
      const ops=['DescribeSecurityGroupAttribute'];
      if(enabled('rules'))ops.push(...sgRules);
      if(independent&&enabled('bind'))ops.push(...sgBind);
+     if(manage&&instances)ops.push('JoinSecurityGroup');
+     if(full&&instances)ops.push('ModifyInstanceAttribute');
      if(full||independent&&enabled('delete'))ops.push('DeleteSecurityGroup');
      const details=scoped(ops,arn('securitygroup','*'));
      if(!hasInstanceTags(details)){
@@ -990,7 +993,7 @@ const reviewBridge=(()=>{
      }
      const rows=[{Effect:'Allow',Action:manage?[...sgReads]:sgReads[0],Resource:'*'},details];
      if(enabled('create'))rows.push(scoped(['CreateSecurityGroup'],[arn('securitygroup','*'),'acs:vpc:'+(reg||'*')+':'+owner+':vpc/*']));
-     if(manage&&instances)rows.push(scoped(sgBind,instances),{Effect:'Allow',Action:[...bindActions],Resource:details.Resource});
+     if(manage&&instances)rows.push(scoped(sgBind,instances),{Effect:'Allow',Action:[...leaveOnly],Resource:details.Resource});
      rows.push({Effect:'Deny',Action:[...tagWrites,'tag:TagResources','tag:UntagResources'],Resource:'*'});
      return [{rows}];
     };
@@ -1191,7 +1194,8 @@ const reviewBridge=(()=>{
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
    (rows.some(s=>s.Effect==='Allow'&&s.Resource==='*'&&values(s.Action).includes(eniRead))?'<small>'+eniNotice+'（只读查询）</small>':'')+
    (sg?'<small>可列出安全组 · 禁止修改标签</small>':'')+
-   (rows.some(bindingTarget)?'<small>可换绑同一 VPC 内任意兼容安全组。换绑可能改变网络访问范围，不授予跨标签编辑权。</small>':'')+
+   (rows.some(s=>bindingTarget(s,bindActions))?'<small>旧授权允许跨标签加入安全组，请移除旧卡片后重新申请。</small>':
+    rows.some(s=>bindingTarget(s))?'<small>可移出外部组，只能加入授权标签内的安全组。'+(actions.includes('ecs:ModifyInstanceAttribute')?'控制台换绑时，请取消选择外部组。':'控制台整组替换需完整管理权限。')+'</small>':'')+
    (imageReads.slice(0,2).every(a=>actions.includes(a))?'<small>可查看全账号云盘、快照列表'+(actions.includes('ecs:DescribeSnapshotBusinessStatus')?'和快照服务开通状态':'（旧授权缺少快照状态查询）')+'</small>':'')+
    (full&&rows.length===12?'<small>按标签创建镜像和快照，可删除同标签镜像、密钥对</small>':'')+
    (rows.some(s=>s.Effect==='Deny'&&values(s.Action).includes('ecs:DeleteKeyPairs'))?'<small>旧策略禁止删除密钥对，会覆盖其他组的允许规则</small>':'')+
@@ -1259,7 +1263,7 @@ const reviewBridge=(()=>{
   if(rows[j]?.Effect==='Allow'&&statementKey(rows[j].Action)===statementKey(['ecs:CreateSecurityGroup']))j++;
   if(rows[j]?.Effect==='Allow'&&statementKey(rows[j].Action)===statementKey(bindActions)&&hasInstanceTags(rows[j]))j++;
   const taggedEnd=j;
-  if(bindingTarget(rows[j])&&rows[j].Resource===detail.Resource&&statementKey(rows[j-1].Action)===statementKey(bindActions))j++;
+  if((bindingTarget(rows[j])||bindingTarget(rows[j],bindActions))&&rows[j].Resource===detail.Resource&&statementKey(rows[j-1].Action)===statementKey(bindActions))j++;
   const deny=rows[j];
   if(deny?.Effect!=='Deny'||deny.Resource!=='*'||statementKey(deny.Action)!==statementKey([...tagWrites,'tag:TagResources','tag:UntagResources']))return 0;
   const tags=s=>statementKey(Object.fromEntries(Object.entries(s.Condition?.StringEquals||{}).map(([k,v])=>[k.replace('acs:RequestTag/','acs:ResourceTag/'),v])));
@@ -1639,7 +1643,11 @@ const reviewBridge=(()=>{
      if(c.rows.length>=6&&fullBundle(c.rows))
       effective.set(c.rows[5],releaseRule(effective.get(c.rows[3]),c.rows[5].Effect==='Allow'));
     }
-    const allowed=[...effective.values()].filter(s=>s.Effect==='Allow'&&!bindingTarget(s));
+    const allowed=[...effective.values()].filter(s=>s.Effect==='Allow'&&!bindingTarget(s)&&!bindingTarget(s,bindActions));
+    if(active.some(c=>c.rows.some(s=>bindingTarget(s,bindActions)))){
+     notice.textContent='旧授权允许跨标签加入安全组，请移除旧安全组卡片并按新模板重新添加。';
+     button.disabled=true;
+    }
     const restricted=new Set(),wide=new Set();
     for(const s of allowed){
      const limited=Object.keys(s.Condition?.StringEquals||{}).some(k=>/^acs:(Request|Resource)Tag\//.test(k));

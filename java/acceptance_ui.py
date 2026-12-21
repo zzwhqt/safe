@@ -1037,8 +1037,10 @@ def check_ecs(page):
         binds=['ecs:JoinSecurityGroup','ecs:LeaveSecurityGroup']
         assert rows[15]['Action']==binds and rows[15]['Condition']==rows[3]['Condition']
         assert rows[15]['Resource']==['acs:ecs:*:123:instance/*']
-        assert rows[16]==dict(Action=binds,Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
-        assert '可换绑同一 VPC' in form.locator('.grant-tile').nth(1).inner_text()
+        assert {'ecs:JoinSecurityGroup','ecs:ModifyInstanceAttribute'}<=set(rows[13]['Action'])
+        assert rows[13]['Resource']=='acs:ecs:*:123:securitygroup/*'
+        assert rows[16]==dict(Action=['ecs:LeaveSecurityGroup'],Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
+        assert '可移出外部组' in form.locator('.grant-tile').nth(1).inner_text()
         for field in form.locator('[data-note]').all():field.fill('按标签管理')
         for field in form.locator('[data-expire]').all():field.fill('2030-01-01T10:00')
         assert all(s['Condition']['DateLessThan'] for s in json.loads(area.input_value())['Statement'])

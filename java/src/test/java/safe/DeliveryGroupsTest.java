@@ -159,7 +159,7 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
         reads.remove(2);
         var target=rules.addObject().put("Effect","Allow").put("Resource","acs:ecs:*:123:securitygroup/*");
-        var binding=target.putArray("Action").add("ecs:JoinSecurityGroup").add("ecs:LeaveSecurityGroup");
+        var binding=target.putArray("Action").add("ecs:LeaveSecurityGroup");
         target.putObject("Condition").putObject("DateLessThan").put("acs:CurrentTime","2030-01-01T00:00:00Z");
         InstanceTags.validateScope(doc,scope);
         for(String type:List.of("*","acs:ecs:*:123:instance/*","acs:ecs:*:123:eni/*")){
@@ -167,11 +167,21 @@ class DeliveryGroupsTest {
             assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
         }
         target.put("Resource","acs:ecs:cn-shenzhen:123:securitygroup/*");
+        binding.insert(0,"ecs:JoinSecurityGroup");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        binding.remove(0);
         for(String op:List.of("ecs:AuthorizeSecurityGroup","ecs:DeleteSecurityGroup","ecs:ModifyInstanceAttribute")){
             binding.add(op);
             assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
-            binding.remove(2);
+            binding.remove(1);
         }
+        var change=target.deepCopy().put("Action","ecs:ModifyInstanceAttribute");
+        change.withObject("/Condition/StringEquals").put("acs:ResourceTag/Project","A");
+        rules.add(change);
+        InstanceTags.validateScope(doc,scope);
+        change.put("Resource","*");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        rules.remove(rules.size()-1);
         for(String action:List.of("CreateSecurityGroup","DescribeSecurityGroupAttribute","JoinSecurityGroup","LeaveSecurityGroup",
                 "AuthorizeSecurityGroup","AuthorizeSecurityGroupEgress","RevokeSecurityGroup","RevokeSecurityGroupEgress",
                 "ModifySecurityGroupRule","ModifySecurityGroupEgressRule","DeleteSecurityGroup")){

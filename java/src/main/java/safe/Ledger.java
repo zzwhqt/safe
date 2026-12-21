@@ -199,6 +199,29 @@ public class Ledger {
         return list("oss").stream().filter(x->x.path("root").asInt()==root&&"已批准".equals(x.path("status").asText()))
                 .findFirst().orElseThrow(()->new Problem(409,"项目尚未批准"));
     }
+    @GetMapping("/api/cto/events")
+    List<ObjectNode> ctoEvents(Principal p,@RequestParam(defaultValue="9223372036854775807") long before){
+        allow(live()&&"cto".equals(p.getName()));
+        return db.query("""
+            select e.seq,e.actor,e.action,e.target,e.at,e.snapshot,r.data as prior_data
+            from java_events e left join java_requests r on r.family='oss' and r.id=e.snapshot->>'$.previous'
+            where e.actor='cto' and e.seq<? order by e.seq desc limit 51
+            """,
+            (rs,i)->{
+                var event=mapper.createObjectNode().put("seq",rs.getLong("seq")).put("actor",rs.getString("actor"))
+                    .put("action",rs.getString("action")).put("target",rs.getString("target")).put("at",rs.getString("at"));
+                var row=parse(rs.getString("snapshot"));
+                for(String field:List.of("name","displayName","project","teamOp","ramName","account","applicant","member",
+                    "status","purpose","reason","note","operation","direct","console","root","targetKey","membership"))
+                    if(row.path(field).isValueNode())event.set(field,row.get(field));
+                if(row.path("membership").asBoolean()){
+                    for(String field:List.of("ids","owners","priorOwners"))if(row.path(field).isArray())event.set(field,row.get(field));
+                    String previous=rs.getString("prior_data");
+                    if(previous!=null)event.set("priorIds",parse(previous).path("ids"));
+                }
+                return event;
+            },before);
+    }
     @GetMapping("/api/session")
     Map<String,Object> session(Principal p){
         String id=p.getName();

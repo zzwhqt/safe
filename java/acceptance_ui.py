@@ -37,8 +37,8 @@ def check_ram_archive(page):
         assert not page.locator('[data-archive-tab]').count()
         page.evaluate("""()=>{
           window.restoreArchive={role:state.role,page:state.page,archivedRam:state.archivedRam,importedChanges:state.importedChanges,
-            groupDirectory:state.groupDirectory,archiveOpen:state.archiveOpen,connected:state.connected};
-          state.role='cto';state.archiveOpen=false;state.connected=true;
+            groupDirectory:state.groupDirectory,accessTab:state.accessTab,connected:state.connected};
+          state.role='cto';state.accessTab='people';state.connected=true;
           state.groupDirectory=[{root:888888,name:'测试项目'}];setDemoRoute('access');
         }""")
         page.locator('[data-archive-tab=inventory]').click()
@@ -82,7 +82,7 @@ def check_ram_archive(page):
         page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
         assert requests[-1]['action']=='archiveRam' and requests[-1]['data']['root']==888888
         page.evaluate("""u=>{
-            closeDialog();state.role='developer';state.archiveOpen=false;
+            closeDialog();state.role='developer';state.accessTab='people';
             state.archivedRam=[{...u,member:'wang',owner:'王熠明',canApply:true}];setDemoRoute('access');
         }""",user)
         page.locator('[data-import-change="mock-archive"]').click()

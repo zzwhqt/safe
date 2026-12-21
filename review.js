@@ -2514,7 +2514,7 @@ const reviewBridge=(()=>{
    return;
   }
   const tab=e.target.closest('[data-archive-tab]');
-  if(tab){state.archiveOpen=tab.dataset.archiveTab==='inventory';render();return}
+  if(tab){state.accessTab=tab.dataset.archiveTab;render();return}
   importedClick(e);
  });
  dialog.addEventListener('click',importedClick);
@@ -2580,7 +2580,39 @@ const reviewBridge=(()=>{
    }
   }catch(err){area.textContent=err.message}finally{finish()}
  }
+ function ctoLog(box){
+  const button=box.querySelector('button'),status=box.querySelector('[role=status]');
+  const actions={createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
+  const names=ids=>ids.map(id=>state.teamDirectory.find(m=>m.id===id)?.name||id).join('、');
+  function row(e){
+   const label=e.membership?'组人员变更':e.action==='program-approve'?(e.targetKey?'变更':'创建')+(e.root?'项目':'个人')+(e.console?'账号':' AK'):actions[e.action]||e.action;
+   const target=[...new Set([e.project,e.displayName,e.ramName||e.name||e.account,e.member||e.applicant,e.target].filter(Boolean))].join(' · ');
+   const lines=[e.note||e.reason||e.purpose];
+   if(e.membership){
+    for(const [prior,next,add,remove] of [[e.priorIds,e.ids,'添加','移除'],[e.priorOwners,e.owners,'新增负责人','取消负责人']]){
+     if(!prior||!next)continue;
+     const plus=next.filter(id=>!prior.includes(id)),minus=prior.filter(id=>!next.includes(id));
+     if(plus.length)lines.push(add+' '+names(plus));
+     if(minus.length)lines.push(remove+' '+names(minus));
+    }
+   }
+   return '<article class="row"><div class="between"><strong>'+escapeHtml(label)+' · '+escapeHtml(e.status||'已记录')+'</strong><small>'+timelineTimeFormat.format(new Date(e.at))+'</small></div><p>'+escapeHtml(target)+'</p><small>操作人 '+escapeHtml((aliases[e.actor]||e.actor)+' ('+e.actor+')')+' · #'+e.seq+'</small>'+lines.filter(Boolean).map(s=>'<p>'+escapeHtml(s)+'</p>').join('')+'</article>';
+  }
+  let before='';
+  button.onclick=async()=>{
+   button.hidden=true;button.textContent='加载更多';status.textContent='正在读取操作记录…';
+   try{
+    const events=await api('/api/cto/events'+(before?'?before='+before:''));
+    box.querySelector('[data-entries]').insertAdjacentHTML('beforeend',events.slice(0,50).map(row).join(''));
+    status.textContent=!before&&!events.length?'暂无操作记录':'';
+    if(events.length>50){before=events[49].seq;button.hidden=false}
+   }catch(err){status.textContent=err.message;button.hidden=false;button.textContent='重试'}
+  };
+  button.onclick();
+ }
  function livePanel(){
+  const log=app.querySelector('[data-cto-events]');
+  if(log&&state.role==='cto')ctoLog(log);
   const box=app.querySelector('[data-inventory]');
   if(box&&state.role==='cto')inventoryView(box);
   const cto=state.role==='cto';

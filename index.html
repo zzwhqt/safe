@@ -422,7 +422,7 @@ dialog button.policy-loader{display:grid;place-items:center;width:100%;height:10
 .viewer-picker:not(:has(option[value="selected"]:checked)) .viewer-choices,
 .viewer-picker:not(:has(option[value="all"]:checked)) .viewer-all,
 .viewer-picker:not(.validate-viewers:has(option[value="selected"]:checked):not(:has([data-viewer]:checked))) [role=alert]{display:none}
-.archive-tabs{display:inline-flex;gap:3px;background:var(--line);padding:4px;border-radius:14px;margin-bottom:18px}
+.archive-tabs{display:inline-flex;flex-wrap:wrap;gap:3px;background:var(--line);padding:4px;border-radius:14px;margin-bottom:18px}
 .archive-tabs button{font-size:.9rem;min-height:36px;padding:6px 19px;text-align:center}
 .archive-tabs button[aria-pressed=true]{background:var(--panel);font-weight:650}
 .archive-tools,.archive-tally,.archive-tools>div{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -560,9 +560,12 @@ async function loadLiveRam(){
 function access(){
  if(state.role==='developer')return developerAccess();
  const p=people[state.person];
- const archive=ramTest&&state.archiveOpen;
- const tabs=ramTest?'<div class="archive-tabs" role="group" aria-label="权限视图"><button data-archive-tab="people" aria-pressed="'+!archive+'">人员权限</button><button data-archive-tab="inventory" aria-pressed="'+!!archive+'">未归档权限</button><button data-create-member>新建成员账号</button></div>':'';
- const header=intro('权限与密钥',archive?'按 RAM 用户核对归属，名下所有 AK 一并归档。':'按人员追查云身份、授权来源与拉取、上传活动。','<button class="primary" data-page="permission-review">查看权限审批</button>')+tabs;
+ const tab=ramTest&&state.accessTab||'people',archive=tab==='inventory';
+ const views={people:'人员权限',groups:'全部组',inventory:'未归档权限',events:'CTO 操作记录'};
+ const tabs=ramTest?'<div class="archive-tabs" role="group" aria-label="权限视图">'+Object.entries(views).map(([id,label])=>'<button data-archive-tab="'+id+'" aria-pressed="'+(tab===id)+'">'+label+'</button>').join('')+'<button data-create-member>新建成员账号</button></div>':'';
+ const header=intro('权限与密钥',archive?'按 RAM 用户核对归属，名下所有 AK 一并归档。':'查看人员所属组、管理全公司组权限及核对 CTO 操作。','<button class="primary" data-page="permission-review">查看权限审批</button>')+tabs;
+ if(tab==='groups')return header+rightsBoard(true);
+ if(tab==='events')return header+'<section class="panel" data-cto-events><h2>CTO 操作记录</h2><div data-entries></div><p role="status"></p><button class="secondary" hidden>加载更多</button></section>';
  if(archive)return header+'<section class="panel" data-inventory aria-label="阿里云账号归属"></section>';
  return header+
  '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>'+
@@ -1816,13 +1819,14 @@ function currentSessions(){
 function rightsCard(icon,color,title,detail,attr,action,label,extra=''){
  return '<article class="panel rights-card"><button class="access-card" '+attr+' aria-haspopup="dialog"><span class="access-icon '+color+'">'+icon+'</span><span class="access-card-heading"><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(detail)+'</small></span><span class="access-chevron">›</span></button><div class="rights-actions"><button class="rights-link" '+action+'>'+label+'</button>'+extra+'</div></article>';
 }
-function rightsBoard(){
+function rightsBoard(allGroups=false){
  const cto=state.role==='cto',change=cto?'编辑权限':'申请变更';
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
  const users=currentCards().map(c=>{if(ramTest){const attr='data-access-card="'+c.id+'"';return rightsCard('RAM','blue','个人 RAM',c.account,attr,cto?'data-personal-edit="'+c.id+'"':attr,cto?'编辑权限':'查看详情')}const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
  if(ramTest)users.push(...reviewBridge.archivedCards());
- const shared=currentProjects().map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(cto?(r.emptyTeam?'空组':'管理组'):ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"',cto?'管理权限':'查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
+ const shared=currentProjects().filter(r=>allGroups||!cto||!ramTest||r.ids.some(id=>accountById(id)?.person===audience())).map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(cto?(r.emptyTeam?'空组':'管理组'):ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"',cto?'管理权限':'查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
+ if(allGroups)return section('全部组','包含所有成员负责或参与的组。',shared);
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{
   const status=activeBatchAuthorization(b)?'生效中':b.completion?'已完成':b.authorization.revoked?'已撤销':'未生效或已过期';
@@ -1831,7 +1835,7 @@ function rightsBoard(){
   return rightsCard('STS','orange',b.title||b.name,accountById(b.authorization.ramAccountId).name+' · '+status,'data-session-view="'+i+'"',can||reapply?'data-session-extend="'+i+'"':'data-session-view="'+i+'"',can||reapply?'申请变更':pendingAkExtension(b)?'延期待审批':'查看交付');
  });
  return section('个人密钥','个人 RAM 账号与个人 AK 分别管理。',users)+
- section(cto&&ramTest?'全部组':'所属组','共享权限变更影响组内成员。',shared,cto?'':'<div class="oss-buttons">'+(ramTest?'<button class="secondary" data-team-join>加入组</button>':'')+'<button class="primary" data-oss-new="project">创建组</button></div>')+
+ section('所属组','共享权限变更影响组内成员。',shared,cto?'':'<div class="oss-buttons">'+(ramTest?'<button class="secondary" data-team-join>加入组</button>':'')+'<button class="primary" data-oss-new="project">创建组</button></div>')+
  (ramTest?section('临时权限',cto?'从已下发的 OSS 权限中选择会话范围。':'请在发放后 10 分钟内领取。',reviewBridge.sessionCards()):section('临时权限','交付会话单独使用，延期由 CEO 审批。',temp));
 }
 // Summarize the supported demo OSS actions without flattening the source records.
@@ -3401,7 +3405,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=sg-eni-read';
+ bridge.src='/review.js?v=cto-events';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

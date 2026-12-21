@@ -475,6 +475,14 @@ class DeliveryGroupsTest {
         send("cto","team","{\"op\":\"members\",\"root\":"+local+",\"base\":"+l.latest(local).get("id")+
             ",\"ids\":[\"ram-zhao-yu\",\"ram-zhou-ming\"],\"owners\":[\"ram-zhao-yu\",\"ram-zhou-ming\"],\"purpose\":\"增加负责人\"}");
         assertEquals(2,Teams.owners(l,l.latest(local)).size());
+        assertThrows(Ledger.Problem.class,()->l.ctoEvents(()->"wang",Long.MAX_VALUE));
+        var events=l.ctoEvents(()->"cto",Long.MAX_VALUE);
+        assertTrue(events.getFirst().path("membership").asBoolean());
+        assertEquals(1,events.getFirst().path("priorIds").size());
+        assertEquals(2,events.getFirst().path("ids").size());
+        assertFalse(events.toString().contains("fixture-temporary"));
+        assertTrue(events.stream().allMatch(e->"cto".equals(e.path("actor").asText())&&!e.has("snapshot")));
+        assertEquals(events.get(1),l.ctoEvents(()->"cto",events.getFirst().get("seq").asLong()).getFirst());
         send("wang","team","{\"op\":\"create\",\"purpose\":\"测试清理\",\"name\":\"独立项目\","+draft+"}");
         int root=l.list("oss").getFirst().get("id").asInt();
         send("cto","ossReview","{\"id\":"+root+",\"approve\":true,"+draft+"}");

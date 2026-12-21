@@ -987,6 +987,7 @@ def check_ecs(page):
         picker.locator('.primary').click()
         scoped=json.loads(area.input_value())['Statement']
         assert scoped[1]==dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*',Condition={'StringEquals':{'acs:RequestTag/Project':'alpha'}})
+        assert 'ecs:DescribeNetworkInterfaces' not in json.dumps(scoped)
         assert scoped[3]['Action']==['ecs:DescribeSecurityGroupAttribute']
         form.locator('.grant-tile.added [data-toggle]').last.click()
         assert 'ecs:DescribeInstances' not in scoped[0]['Action']
@@ -1021,6 +1022,8 @@ def check_ecs(page):
         assert json.loads(area.input_value())['Statement']==rows
         assert form.locator('.grant-tile').count()==2
         assert rows[3]['Resource'].endswith(':instance/*')
+        assert rows[6]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
+        assert '可查询所有项目的网卡' in form.locator('.grant-tile').last.inner_text()
         assert 'ecs:AuthorizeSecurityGroup' in rows[7]['Action'] and 'ecs:DeleteSecurityGroup' not in rows[7]['Action']
         assert rows[8]['Condition']==rows[1]['Condition']
         for field in form.locator('[data-note]').all():field.fill('按标签管理')

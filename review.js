@@ -664,13 +664,16 @@ const reviewBridge=(()=>{
   'ecs:DescribeInstanceStatus':'查看实例状态','ecs:DescribeInstanceMonitorData':'查看实例监控',
   'ecs:StartInstances':'批量启动','ecs:StopInstances':'批量停止','ecs:RebootInstances':'批量重启','ecs:DeleteInstances':'批量释放',
   'ecs:DescribeRegions':'查询地域','ecs:DescribeZones':'查询可用区','ecs:DescribeInstanceTypes':'查询实例规格','ecs:DescribeAvailableResource':'查询可用资源',
-  'ecs:DescribeInstanceTypeFamilies':'查询规格族','ecs:DescribePrice':'查询价格','ecs:DescribeImages':'查询镜像','ecs:DescribeSecurityGroups':'查询安全组',
+  'ecs:DescribeInstanceTypeFamilies':'查询规格族','ecs:DescribePrice':'查询价格','ecs:DescribeImages':'查询镜像','ecs:DescribeSecurityGroups':'查询安全组','ecs:DescribeNetworkInterfaces':'查询弹性网卡',
   'ecs:DescribeKeyPairs':'查询密钥对','ecs:DescribeLaunchTemplates':'查询启动模板','vpc:DescribeVpcs':'查询专有网络','vpc:DescribeVSwitches':'查询交换机',
   'vpc:DescribeVpcAttribute':'查询专有网络属性','vpc:DescribeVSwitchAttributes':'查询交换机属性','vpc:DescribeZones':'查询网络可用区',
   'ess:DescribeScalingGroups':'查看伸缩组','ess:EnableScalingGroup':'启用伸缩组','ess:DisableScalingGroup':'停用伸缩组','ess:ModifyScalingGroup':'修改伸缩组'
  });
  const values=v=>v==null?[]:[v].flat();
  const sgRules=['AuthorizeSecurityGroup','AuthorizeSecurityGroupEgress','RevokeSecurityGroup','RevokeSecurityGroupEgress','ModifySecurityGroupRule','ModifySecurityGroupEgressRule'];
+ const eniRead='ecs:DescribeNetworkInterfaces';
+ const sgReads=['ecs:DescribeSecurityGroups',eniRead];
+ const eniNotice='可查询所有项目的网卡、内网 IP 和安全组关联';
  const sgBind=['JoinSecurityGroup','LeaveSecurityGroup'];
  const sgOps=['DescribeSecurityGroupAttribute','CreateSecurityGroup',...sgRules,...sgBind,'DeleteSecurityGroup'];
  const ecsOps={DescribeSecurityGroupAttribute:'查看安全组规则',CreateSecurityGroup:'创建安全组',DeleteSecurityGroup:'删除安全组',JoinSecurityGroup:'加入安全组',LeaveSecurityGroup:'移出安全组',
@@ -795,7 +798,7 @@ const reviewBridge=(()=>{
  function scopedRule(s,tags,full=false){
   if(!Object.keys(tags).length||s.Effect!=='Allow')return s;
   const actions=values(s.Action);
-  if(actions.every(a=>a===listInstances&&listsAll(s)||a===behavior||keyPairOps.includes(a)||tagReads.includes(a)||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
+  if(actions.every(a=>a===listInstances&&listsAll(s)||a===eniRead||a===behavior||keyPairOps.includes(a)||tagReads.includes(a)||state.creationReads.includes(a)||state.viewReads.includes(a)))return s;
   const create=actions.every(a=>['ecs:RunInstances','ecs:CreateInstance','ecs:CreateSecurityGroup'].includes(a));
   if(!create&&!full&&!actions.every(a=>sgOps.includes(a.slice(4))&&a.startsWith('ecs:'))&&!fullRule(s)&&statementKey(actions)!==statementKey(releaseOps)&&!actions.every(a=>/^ecs:(DescribeInstances|DescribeInstanceStatus|DescribeInstanceMonitorData|StartInstances?|StopInstances?|RebootInstances?|DeleteInstances?)$/.test(a)))
    throw Error('无法按实例标签限制 '+actions.join('、')+'，请分开申请。管理员和全权策略不能叠加标签。');
@@ -908,7 +911,7 @@ const reviewBridge=(()=>{
    if(options.length)q('[data-ecs-mode]').onchange=show;
    if(k==='instance'){
     const checks=q('.ecs-checks'),mode=q('[data-ecs-mode]');
-    checks.insertAdjacentHTML('afterend','<p class="muted">指定标签后，查看实例附带同标签安全组只读权限。创建或管理实例附带安全组创建、绑定和出入方向规则管理。禁止修改标签。删除安全组需在「安全组管理」单独勾选。两张卡片的范围与有效期分别维护。</p>');
+    checks.insertAdjacentHTML('afterend','<p class="muted">指定标签后，查看实例附带同标签安全组只读权限。创建或管理实例附带安全组创建、绑定和出入方向规则管理，同时'+eniNotice+'。禁止修改标签。删除安全组需在「安全组管理」单独勾选。两张卡片的范围与有效期分别维护。</p>');
     checks.insertAdjacentHTML('afterbegin','<label><input type="checkbox" data-view-all> 查看所有实例</label>');
     checks.insertAdjacentHTML('beforeend','<label><input type="checkbox" data-create-instance> 创建（含批量）</label>');
     checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">必须指定标签。包含创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。显式拒绝修改 ECS 标签、删除密钥对及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');
@@ -965,7 +968,7 @@ const reviewBridge=(()=>{
       if(independent)throw Error('请先填写安全组标签。');
       return [];
      }
-     const rows=[{Effect:'Allow',Action:'ecs:DescribeSecurityGroups',Resource:'*'},details];
+     const rows=[{Effect:'Allow',Action:manage?[...sgReads]:sgReads[0],Resource:'*'},details];
      if(enabled('create'))rows.push(scoped(['CreateSecurityGroup'],[arn('securitygroup','*'),'acs:vpc:'+(reg||'*')+':'+owner+':vpc/*']));
      if(manage&&instances)rows.push(scoped(sgBind,instances));
      rows.push({Effect:'Deny',Action:[...tagWrites,'tag:TagResources','tag:UntagResources'],Resource:'*'});
@@ -1157,6 +1160,7 @@ const reviewBridge=(()=>{
   return '<article class="grant-tile policy-tile '+tone+'" data-key="'+esc(key||c.k||c.path||'custom')+'">'+
    '<div class="between"><small>'+status+'</small>'+control+'</div>'+
    '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
+   (rows.some(s=>s.Effect==='Allow'&&s.Resource==='*'&&values(s.Action).includes(eniRead))?'<small>'+eniNotice+'（只读查询）</small>':'')+
    (sg?'<small>可列出安全组 · 禁止修改标签</small>':'')+
    (keyPairOps.every(a=>actions.includes(a))?'<small>允许创建和导入密钥对，不受实例标签限制</small>':'')+
    (tagReads.every(a=>actions.includes(a))?'<small>可查看账号标签键和值</small>':'')+
@@ -1211,7 +1215,7 @@ const reviewBridge=(()=>{
  }
  function securitySize(rows,i=0){
   const first=rows[i],detail=rows[i+1];
-  if(first?.Action!=='ecs:DescribeSecurityGroups'||first.Effect!=='Allow'||first.Resource!=='*'||
+  if(!first||(first.Action!==sgReads[0]&&statementKey(first.Action)!==statementKey(sgReads))||first.Effect!=='Allow'||first.Resource!=='*'||
      detail?.Effect!=='Allow'||!String(detail.Resource).endsWith(':securitygroup/*')||
      !Array.isArray(detail.Action)||detail.Action[0]!=='ecs:DescribeSecurityGroupAttribute'||!hasInstanceTags(detail)||
      !detail.Action.every(a=>sgOps.some(op=>a==='ecs:'+op)))return 0;
@@ -1601,7 +1605,7 @@ const reviewBridge=(()=>{
      const limited=Object.keys(s.Condition?.StringEquals||{}).some(k=>/^acs:(Request|Resource)Tag\//.test(k));
      for(const op of values(s.Action))if(/^ecs:/i.test(op)&&!(op===listInstances&&listsAll(s)))(limited?restricted:wide).add(op.toLowerCase());
     }
-    if(restricted.has('ecs:*')&&[...wide].some(op=>!tagReads.some(a=>a.toLowerCase()===op)&&![...fullOps()].some(a=>a.toLowerCase()===op)))throw Error('请移除不受标签限制的 ECS 操作。');
+    if(restricted.has('ecs:*')&&[...wide].some(op=>!tagReads.some(a=>a.toLowerCase()===op)&&![...fullOps(),eniRead].some(a=>a.toLowerCase()===op)))throw Error('请移除不受标签限制的 ECS 操作。');
     if(restricted.size&&allowed.some(s=>!fullRule(s)&&values(s.Action).some(a=>a==='*'||/^(ecs|tag):.*[?*]|^(ecs|tag):(TagResources|UntagResources|CreateTags|DeleteTags|AddTags|RemoveTags)$/i.test(a)||restricted.has(a.toLowerCase())&&wide.has(a.toLowerCase()))))
      throw Error('存在全权、改标签或同操作的不限标签授权，请先移除冲突。');
     if([...wide].some(a=>/^ecs:(describeinstances|startinstance|stopinstance|rebootinstance|deleteinstance|runinstances|createinstance)$/.test(a)))notice.textContent='部分实例操作未限制标签，请核对资源范围。';

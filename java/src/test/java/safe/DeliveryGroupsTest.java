@@ -131,6 +131,12 @@ class DeliveryGroupsTest {
         var scope=json.createObjectNode();scope.putArray("Project").add("A").add("B");
         var doc=json.createObjectNode();
         var rules=doc.putArray("Statement");
+        var reads=rules.addObject().put("Effect","Allow").put("Resource","*").putArray("Action");
+        reads.add("ecs:DescribeSecurityGroups").add("ecs:DescribeNetworkInterfaces");
+        InstanceTags.validateScope(doc,scope);
+        reads.add("ecs:ModifyNetworkInterfaceAttribute");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        reads.remove(2);
         for(String action:List.of("CreateSecurityGroup","DescribeSecurityGroupAttribute","JoinSecurityGroup","LeaveSecurityGroup",
                 "AuthorizeSecurityGroup","AuthorizeSecurityGroupEgress","RevokeSecurityGroup","RevokeSecurityGroupEgress",
                 "ModifySecurityGroupRule","ModifySecurityGroupEgressRule","DeleteSecurityGroup")){

@@ -609,6 +609,17 @@ class DeliveryGroupsTest {
         tx.executeWithoutResult(t->l.collect(()->"wang",new Ledger.Collect(token,"proof")));
         assertTrue(ram.issuedPolicy.contains("acs:ResourceTag/Env")&&ram.issuedPolicy.contains("prod"));
         assertFalse(ram.issuedPolicy.contains("oss:"));
+        String direct="{\"member\":\"xiaoyang\",\"reason\":\"个人授权\",\"newName\":\"safe-lab-xiaoyang\",\"policies\":[],\"document\":"+doc+"}";
+        assertThrows(Ledger.Problem.class,()->send("wang","directRam",direct));
+        send("cto","directRam",direct);
+        assertTrue(l.list("grants").getFirst().path("approvedDocument").toString().contains("ram:CreateAccessKey"));
+        assertThrows(Ledger.Problem.class,()->send("cto","directRam",direct));
+        assertEquals(1,db.queryForObject("select count(*) from policy_grants g join approvals a on a.id=g.approval_id where a.request_id=? and a.decision='APPROVED' and g.document->>'$.Statement[0].Action'='oss:GetObject'",Integer.class,l.list("grants").getFirst().path("id").asInt()));
+        String apiGrant="{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[],\"member\":\"xiaoyang\",\"reason\":\"独立程序\",\"document\":"+doc+"}";
+        assertThrows(Ledger.Problem.class,()->send("wang","program",apiGrant));
+        send("cto","program",apiGrant);
+        assertEquals("xiaoyang",l.list("program").getFirst().path("applicant").asText());
+        assertThrows(Ledger.Problem.class,()->send("cto","program",apiGrant));
         otherCheck(ram,db,other,grant);
     }
     void otherCheck(Cloud ram,JdbcTemplate db,int other,int grant){

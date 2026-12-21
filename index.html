@@ -566,7 +566,7 @@ function access(){
  if(archive)return header+'<section class="panel" data-inventory aria-label="阿里云账号归属"></section>';
  return header+
  '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>'+
- '<div><div class="head"><h2>'+p.name+'</h2><button class="secondary" data-activity>查看模拟活动</button></div>'+rightsBoard()+'</div></div>';
+ '<div><div class="head"><h2>'+p.name+'</h2>'+(ramTest?(reviewBridge.directMember()?'<button class="primary" data-direct-grant>直接授权</button>':''):'<button class="secondary" data-activity>查看模拟活动</button>')+'</div>'+rightsBoard()+'</div></div>';
 }
 function openActivity(){
  if(state.role!=='cto')return;
@@ -1822,7 +1822,7 @@ function rightsBoard(){
  const users=currentCards().map(c=>{if(ramTest){const attr='data-access-card="'+c.id+'"';return rightsCard('RAM','blue','个人 RAM',c.account,attr,cto?'data-personal-edit="'+c.id+'"':attr,cto?'编辑权限':'查看详情')}const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
  if(ramTest)users.push(...reviewBridge.archivedCards());
- const shared=currentProjects().map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(cto?(r.emptyTeam?'空组':'管理组'):ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"','查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
+ const shared=currentProjects().map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(cto?(r.emptyTeam?'空组':'管理组'):ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"',cto?'管理权限':'查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{
   const status=activeBatchAuthorization(b)?'生效中':b.completion?'已完成':b.authorization.revoked?'已撤销':'未生效或已过期';
@@ -3401,7 +3401,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js';
+ bridge.src='/review.js?v=direct-grant';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

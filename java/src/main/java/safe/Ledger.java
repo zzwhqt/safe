@@ -715,7 +715,7 @@ public class Ledger {
             case "sharedAk","sharedAkReview"->SharedKeys.FAMILY;
             case "oss","roster","ossReview","team"->"oss";
             case "personal","personalReview"->"personal";
-            case "account","accountReview"->"grants";
+            case "directRam","account","accountReview"->"grants";
             case "project"->"project";
             default->throw new Problem(400,"不支持的请求");
         };
@@ -755,6 +755,22 @@ public class Ledger {
                 }
                 case "personal"->submitPersonal(actor,data,row);
                 case "grants"->{
+                    if(action.equals("directRam")){
+                        allow(live()&&reviewer);
+                        String member=PersonalIdentity.member(this,data);
+                        int index=PEOPLE.indexOf(member);
+                        current(!test.targets(db).containsKey(TestRam.IDS.get(index)));
+                        for(var item:list("grants"))
+                            current(item.path("person").asInt()!=index||!item.path("status").asText().startsWith("待"));
+                        String note=text(data,"reason",500);
+                        row.put("person",index).put("applicant",member).put("operation","create").put("direct",true)
+                            .put("content",note).put("requestedAt",System.currentTimeMillis()).set("requestedPolicies",data.path("policies"));
+                        PersonalIdentity.protect(data);
+                        PolicyDraft.save(data,row,false,false);
+                        var decision=data.deepCopy().retain("document","guards","policies","newName");
+                        decide(family,row,decision.put("approve",true).put("note",note));
+                        break;
+                    }
                     allow(person>=0);fields(data,"operation content requestedPolicies document guards");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
                     if(live()&&"change".equals(data.path("operation").asText()))throw new Problem(422,"请申请组授权");
@@ -793,15 +809,15 @@ public class Ledger {
             if(test.enabled&&family.equals("oss")&&!row.path("localOnly").asBoolean())check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
             if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
-            if(live()&&family.equals("personal")&&row.has("approvedDocument")){
-                String account=row.path("account").asText();
+            if(live()&&(family.equals("personal")||action.equals("directRam"))&&row.has("approvedDocument")){
+                String account=action.equals("directRam")?TestRam.IDS.get(row.path("person").asInt()):row.path("account").asText();
                 var t=test.targets(db).get(account);
                 db.update("call sync_console(?,?,?)",account,t.path("uid").asText(),t.get("policies").toString());
                 db.update("update policy_grants g join approvals a on g.approval_id=a.id set g.document=? where a.request_id=? and g.policy_version='DirectCustom'",
                     row.get("approvedDocument").toString(),next);
             }
         }
-        if(live()&&family.equals("grants")&&TestRam.IDS.get(row.path("person").asInt()).startsWith("ram-user-")&&"已批准".equals(row.path("status").asText())&&"create".equals(row.path("operation").asText())){
+        if(live()&&family.equals("grants")&&!action.equals("directRam")&&TestRam.IDS.get(row.path("person").asInt()).startsWith("ram-user-")&&"已批准".equals(row.path("status").asText())&&"create".equals(row.path("operation").asText())){
             String account=TestRam.IDS.get(row.path("person").asInt());
             var target=test.targets(db).get(account);
             db.update("call sync_console(?,?,?)",account,target.path("uid").asText(),target.get("policies").toString());
@@ -903,6 +919,7 @@ public class Ledger {
             r.put("ramName",name).put("targetUid",t.path("uid").asText());
         }
         if(test.enabled){
+            if(actor.equals("cto"))PersonalIdentity.protect(d);
             PolicyDraft.save(d,r,false,!before.isEmpty());
             if(actor.equals("cto"))PolicyDraft.save(d,r,true,!before.isEmpty());
         }else check(!new HashSet<>(before).equals(new HashSet<>(strings(d.get("policies")))));
@@ -964,7 +981,7 @@ public class Ledger {
                 if(approve){
                     String operation=r.get("operation").asText();
                     if(live()&&operation.equals("change"))throw new Problem(422,"请申请组授权");
-                    if(live()&&operation.equals("create"))PersonalIdentity.baseline(d,r,true);
+                    if(live()&&operation.equals("create")&&!r.path("direct").asBoolean())PersonalIdentity.baseline(d,r,true);
                     else if(test.enabled&&operation.equals("create"))PolicyDraft.save(d,r,true,false);
                     String account=text(d,operation.equals("create")?"newName":"account",64);
                     if(operation.equals("create"))check(account.matches("[A-Za-z0-9_.@-]+"));

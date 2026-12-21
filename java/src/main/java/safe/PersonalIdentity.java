@@ -5,6 +5,19 @@ import static safe.Ledger.*;
 import static safe.TestRam.require;
 
 final class PersonalIdentity {
+    static String member(Ledger l,ObjectNode data){
+        String login=text(data,"member",100);
+        require(Teams.directory(l).stream().anyMatch(m->m.supported()&&m.login().equals(login)),"请选择已启用的工作台成员");
+        return login;
+    }
+    static void protect(ObjectNode data){
+        var statements=data.at("/document/Statement");
+        check(statements.isArray());
+        var deny=data.objectNode().put("Effect","Deny").put("Resource","*");
+        deny.putArray("Action").add("ram:CreateAccessKey").add("ram:CreateLoginProfile").add("ram:UpdateLoginProfile");
+        for(var rule:statements)if(rule.equals(deny))return;
+        ((com.fasterxml.jackson.databind.node.ArrayNode)statements).add(deny);
+    }
     static void available(Ledger l,String actor){
         require(l.db.queryForObject("select count(*) from program_secrets where scope_id is null and owner_login=? and state<>'Deleted'",
             Integer.class,actor)==0,"已有个人 AK，停用的密钥也占用名额，请先处理原密钥");

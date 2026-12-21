@@ -27,6 +27,18 @@ final class PolicyDraft {
         if(row.has(key))InstanceTags.validateScope(doc,row.get(key));
         validate(doc,empty);
         for(var rule:doc.path("Statement")){
+            var actions=rule.path("Action");
+            if("Allow".equals(rule.path("Effect").asText())&&(actions.isArray()?actions.valueStream():java.util.stream.Stream.of(actions))
+                .anyMatch(a->a.asText().matches("(?i)ecs:(Create|Import)KeyPair"))){
+                var eq=rule.at("/Condition/StringEquals");
+                var tags=eq.properties().stream().filter(e->e.getKey().startsWith(InstanceTags.CREATE)).toList();
+                TestRam.require(!tags.isEmpty()&&tags.stream().allMatch(e->{
+                    var v=e.getValue();
+                    return e.getKey().substring(InstanceTags.CREATE.length()).matches("[\\p{L}0-9_.-]{1,128}")&&
+                        (!v.isArray()||!v.isEmpty())&&(v.isArray()?v.valueStream():java.util.stream.Stream.of(v))
+                            .allMatch(x->x.isTextual()&&!x.asText().isBlank()&&!x.asText().matches(".*[?*].*"));
+                }),"创建或导入密钥对必须指定请求标签，请移除旧授权并重新添加带标签的实例权限");
+            }
             if("Allow".equals(rule.path("Effect").asText())&&"ecs:*".equals(rule.path("Action").asText())
                     &&rule.at("/Condition/StringEquals").properties().stream().anyMatch(e->e.getKey().startsWith(InstanceTags.EXISTING)))
                 InstanceTags.protectedFull(doc,rule);

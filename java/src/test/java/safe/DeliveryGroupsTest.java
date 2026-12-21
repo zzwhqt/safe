@@ -185,7 +185,14 @@ class DeliveryGroupsTest {
         var view=ProjectRoles.statement(doc,List.of("ecs:DescribeInstances","vpc:DescribeVpcs","tag:ListTagKeys","tag:ListTagValues","ecs:ListTagResources"),"*",0);
         for(String action:List.of("ecs:DeleteKeyPairs","ecs:AttachKeyPair","ecs:DetachKeyPair","tag:TagResources"))
             assertFalse(InstanceTags.auxiliary(action));
-        view.withArray("Action").add("ecs:CreateKeyPair").add("ecs:ImportKeyPair");
+        for(String op:List.of("ecs:CreateKeyPair","ecs:ImportKeyPair")){
+            assertFalse(InstanceTags.auxiliary(op));
+            var key=ProjectRoles.statement(doc,List.of(op),"acs:ecs:*:123:keypair/*",0);
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,json.createObjectNode(),true,false));
+            var eq=key.putObject("Condition").putObject("StringEquals").put("acs:RequestTag/test","wrong");
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,json.createObjectNode(),true,false));
+            eq.put("acs:RequestTag/test","cash");
+        }
         assertFalse(InstanceTags.auxiliary("tag:UntagResources"));
         var change=ProjectRoles.statement(doc,List.of("ecs:StopInstance"),"*",0);
         var row=json.createObjectNode();

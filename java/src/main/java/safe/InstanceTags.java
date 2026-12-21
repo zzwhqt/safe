@@ -92,7 +92,6 @@ final class InstanceTags {
     static boolean auxiliary(String action){
         return "ecs:DescribeDisks".equalsIgnoreCase(action)||"ecs:DescribeSnapshots".equalsIgnoreCase(action)
             ||"ecs:DescribeNetworkInterfaces".equalsIgnoreCase(action)
-            ||"ecs:CreateKeyPair".equalsIgnoreCase(action)||"ecs:ImportKeyPair".equalsIgnoreCase(action)
             ||"ecs:ListTagResources".equalsIgnoreCase(action)||"tag:ListTagKeys".equalsIgnoreCase(action)||"tag:ListTagValues".equalsIgnoreCase(action)
             ||BEHAVIOR.equalsIgnoreCase(action)||CREATION_READS.stream().anyMatch(action::equalsIgnoreCase)||VIEW_READS.stream().anyMatch(action::equalsIgnoreCase);
     }
@@ -160,7 +159,7 @@ final class InstanceTags {
     static String prefix(String action){
         return switch(action.toLowerCase(Locale.ROOT)){
             case "ecs:*","ecs:deleteimage","ecs:deletekeypairs" -> EXISTING;
-            case "ecs:runinstances","ecs:createinstance","ecs:createsecuritygroup" -> CREATE;
+            case "ecs:runinstances","ecs:createinstance","ecs:createsecuritygroup","ecs:createkeypair","ecs:importkeypair" -> CREATE;
             case "ecs:describesecuritygroupattribute","ecs:authorizesecuritygroup","ecs:authorizesecuritygroupegress",
                  "ecs:revokesecuritygroup","ecs:revokesecuritygroupegress","ecs:modifysecuritygrouprule",
                  "ecs:modifysecuritygroupegressrule","ecs:deletesecuritygroup","ecs:joinsecuritygroup","ecs:leavesecuritygroup" -> EXISTING;

@@ -354,7 +354,8 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .ram-audit .grant-tile:is(.extra,.unknown){background:#fff6df}
 .ram-audit details{min-width:0}
 .ram-audit summary{cursor:pointer}
-.roster-list{max-height:320px;overflow:auto}
+.catalog-picker.roster-list{max-height:min(320px,45dvh);overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable}
+.roster-list .catalog-line>span:first-child{min-width:0;overflow-wrap:anywhere}
 .roster-list .catalog-line{cursor:pointer;text-align:left;width:100%;height:auto;border-radius:0;background:var(--panel);color:var(--label);white-space:normal}
 .roster-list .catalog-line:hover{background:var(--wash)}
 .roster-list .grant-plus{color:var(--accent)}
@@ -3405,7 +3406,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=tagged-assets';
+ bridge.src='/review.js?v=tagged-keys';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

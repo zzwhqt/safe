@@ -89,11 +89,14 @@ final class InstanceTags {
         return action.equalsIgnoreCase("ecs:DescribeInstances")&&"*".equals(rule.path("Resource").asText())
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }
-    // An instance can leave an outside group, but cannot join it after creation.
+    // Only the security group side of binding may omit tags. Never exempt instance ARNs.
     static boolean bindingTarget(JsonNode rule){
         var ops=rule.path("Action");
-        return ops.isArray()&&ops.size()==1
-            &&ops.path(0).asText().equals("ecs:LeaveSecurityGroup")
+        if(!ops.isArray()||ops.size()>3)return false;
+        var actions=ops.valueStream().map(JsonNode::asText).toList();
+        return (actions.equals(List.of("ecs:LeaveSecurityGroup"))
+            ||actions.equals(List.of("ecs:JoinSecurityGroup","ecs:LeaveSecurityGroup"))
+                ||actions.equals(List.of("ecs:JoinSecurityGroup","ecs:LeaveSecurityGroup","ecs:ModifyInstanceAttribute")))
             &&rule.path("Resource").asText().matches("acs:ecs:(?:[a-z0-9-]+|[*]):[0-9]+:securitygroup/[*]")
             &&rule.path("Condition").properties().stream().allMatch(e->e.getKey().equals("DateLessThan"));
     }

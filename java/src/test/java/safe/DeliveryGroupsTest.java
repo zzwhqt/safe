@@ -168,7 +168,13 @@ class DeliveryGroupsTest {
         }
         target.put("Resource","acs:ecs:cn-shenzhen:123:securitygroup/*");
         binding.insert(0,"ecs:JoinSecurityGroup");
+        InstanceTags.validateScope(doc,scope);
+        binding.add("ecs:ModifyInstanceAttribute");
+        InstanceTags.validateScope(doc,scope);
+        target.put("Resource","acs:ecs:cn-shenzhen:123:instance/*");
         assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        target.put("Resource","acs:ecs:cn-shenzhen:123:securitygroup/*");
+        binding.remove(2);
         binding.remove(0);
         for(String op:List.of("ecs:AuthorizeSecurityGroup","ecs:DeleteSecurityGroup","ecs:ModifyInstanceAttribute")){
             binding.add(op);

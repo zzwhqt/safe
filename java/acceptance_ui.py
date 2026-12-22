@@ -134,6 +134,12 @@ def check_delivery_scope(page):
         assert page.locator('[name=deliveryTags]').input_value()=='delivery_transfer_worker\nservice=delivery-packaging'
         page.locator('[name=manifest]').focus()
         page.locator('[name=manifest] option').nth(1).wait_for(state='attached')
+        assert page.evaluate("async()=> (await fetchDemoBoardManifests(getProject('test'))).every(x=>!('bytes' in x || 'hours' in x))")
+        assert not page.evaluate("()=>selectedBoardManifest(document.querySelector('[name=manifest]').form)")
+        page.locator('[name=manifest]').select_option(index=1)
+        assert '1,240' in page.locator('[data-manifest-summary]').inner_text()
+        page.locator('[name=manifest]').select_option(index=2)
+        assert page.evaluate("()=>selectedBoardManifest(document.querySelector('[name=manifest]').form).hours")==960
         page.evaluate("()=>reviewBridge.flow('new-delivery',{project:'test'})")
         assert calls.pop()['viewers']==['*']
         picker.select_option('selected')
@@ -164,14 +170,9 @@ def check_delivery_scope(page):
           openDeliveryApproval(b);
         }""",scope)
         assert page.locator('[name=hours]').input_value()=='8'
-        alert=page.locator('#dialog .delivery-oss-notice')
-        assert '王熠明、赵佳俊' in page.locator('[data-approval-viewers]').inner_text()
-        assert alert.locator('li').all_text_contents()==['source','egoscale-v4']
-        assert 'egoscale-v4' in alert.locator('[data-whole-buckets]').inner_text()
-        assert 'source' not in alert.locator('[data-whole-buckets]').inner_text()
-        assert '其他项目' in alert.inner_text() and '禁止覆盖' in alert.inner_text()
-        assert '共享 RAM' in page.locator('#dialog').inner_text()
-        assert 'delivery_transfer_worker' in page.locator('#dialog').inner_text() and 'service=delivery-packaging' in page.locator('#dialog').inner_text()
+        assert not page.locator('#dialog .delivery-oss-notice,[data-approval-viewers]').count()
+        assert '交付组共享 RAM' not in page.locator('#dialog').inner_text()
+        assert 'oss://egoscale-v4/' in page.locator('#dialog').inner_text()
         page.locator('#dialog [name=password]').fill('test-only')
         page.once('dialog',lambda d:d.accept())
         page.locator('#dialog .decision-approved-text').click()
@@ -210,9 +211,9 @@ def check_delivery_scope(page):
         assert page.locator('[name=manifest]').input_value().endswith('@v2')
         page.keyboard.press('Escape')
         page.evaluate("()=>{const b=projects.pop();state.project=window.previousBatchIndex;delete b.ossAccess;openDeliveryApproval(b)}")
-        assert not alert.count() and '仅开通 OSS 目录列举和下载' in page.locator('#dialog').inner_text()
+        assert not page.locator('#dialog .delivery-oss-notice').count()
         page.keyboard.press('Escape')
-        print('Delivery folders, approval warning and legacy scope PASS',flush=True)
+        print('Batch list/detail, compact approval and legacy scope PASS',flush=True)
     finally:
         page.evaluate("()=>memberProjects.pop()")
         page.unroute('**/api/workspace/commands',block)

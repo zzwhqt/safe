@@ -123,10 +123,7 @@ const reviewBridge=(()=>{
   const liveRole=ramTest&&(op==='delivery-approval'||(b?.programId||roleBy(b?.roleId)?.arn)&&
     (op==='ak-extension-review'&&record.decision==='approve'||['stop-delivery','completion'].includes(op)));
   if(liveRole){
-   const notice=deliveryTransfer(data.ossAccess)?
-    (data.wholeBuckets.length?'整桶读写（含所有子目录）　'+data.wholeBuckets.join('、')+'\n':'')+
-    (packagingMode(data.ossAccess)?(data.ossAccess===deliveryOssMode?sharedDeliveryNotice:'')+'上传禁止覆盖。查看所有实例，按任一标签管理和释放：'+(b.deliveryTags||defaultDeliveryTags)+'。':'旧版授权允许覆盖。')+'可查看所填桶内所有进行中的分片上传任务。\n':'';
-   if(!confirm(notice+'本次操作会同步变更'+cloudLabel()+'中的交付授权。确认继续？'))return;
+   if(!confirm('本次操作会同步变更'+cloudLabel()+'中的交付授权。确认继续？'))return;
   }
   if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
   busy=true;
@@ -563,13 +560,6 @@ const reviewBridge=(()=>{
   const ids=[...form.querySelectorAll('[data-viewer]:checked')].map(el=>el.value);
   if(ids.length)return ids;
   form.querySelector('.viewer-picker').classList.add('validate-viewers');
- }
- function approvalRole(b){
-  const shared=b.ossAccess===deliveryOssMode;
-  const oss=deliveryTransfer(b.ossAccess)?'<p>OSS 文件权限　'+deliveryOssRights+'</p>'+deliveryOssNotice(b):
-   '<p>旧版申请仅开通 OSS 目录列举和下载。</p>';
-  return '<section class="rule"><h3>'+(shared?'交付组共享 RAM 与项目 AK':'自动创建交付组、工作台角色和项目 AK')+'</h3><p>'+(shared?sharedDeliveryNotice+'</p><p>传输负责人　':'')+escapeHtml(b.sender)+'</p><p>'+(packagingMode(b.ossAccess)?'查看所有实例，按任一标签管理和释放：'+tagSummary(b)+' 包含密钥对、快照、安全组、伸缩组操作及跨标签换绑。':'SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+' · '+Object.values(roleOptions).join('、'))+'</p><p data-approval-viewers>项目 AK 明文可见　'+viewerSummary(getProject(b.projectId),b.viewers)+'</p>'+oss+'<small>'+(shared?'停传或完成时回收本单共享 RAM 权限。':'项目 AK 与角色使用相同的初始权限和有效期。')+'全体项目人员需已开通个人 RAM 和个人 AK。停传或完成时停用自动下发的 AK。客户目标只做记录，未限制公网出口。</small></section>'+
-   (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
  }
 
  function personalAk(){
@@ -3079,6 +3069,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {directMember,permissionHistory,myHistory,keyDetails,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,approvalRole,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {directMember,permissionHistory,myHistory,keyDetails,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

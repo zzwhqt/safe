@@ -26,6 +26,7 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
 @SpringBootApplication
+@org.springframework.scheduling.annotation.EnableScheduling
 @RestController
 public class SafeApplication {
     public static void main(String[] args) throws Exception {
@@ -35,8 +36,11 @@ public class SafeApplication {
     }
 
     // Compatible with the original local Werkzeug password digests.
-    @Bean PasswordEncoder passwords() {
-        return new PasswordEncoder() {
+    static String initialPassword(String pass){
+        return new WorkspaceEncoder().encode(pass,"initial-"+UUID.randomUUID());
+    }
+    @Bean PasswordEncoder passwords() {return new WorkspaceEncoder();}
+        static class WorkspaceEncoder implements PasswordEncoder {
             String hash(CharSequence value,String salt) {
                 try {
                     var key = new PBEKeySpec(value.toString().toCharArray(),salt.getBytes(StandardCharsets.UTF_8),600000,256);
@@ -44,7 +48,9 @@ public class SafeApplication {
                 } catch (GeneralSecurityException e) { throw new IllegalStateException(e); }
             }
             public String encode(CharSequence raw) {
-                String salt=UUID.randomUUID().toString();
+                return encode(raw,UUID.randomUUID().toString());
+            }
+            String encode(CharSequence raw,String salt){
                 return "pbkdf2:sha256:600000$"+salt+"$"+hash(raw,salt);
             }
             public boolean matches(CharSequence raw,String encoded) {
@@ -53,28 +59,53 @@ public class SafeApplication {
                         && MessageDigest.isEqual(hash(raw,parts[1]).getBytes(StandardCharsets.UTF_8),
                             parts[2].getBytes(StandardCharsets.UTF_8));
             }
-        };
+
     }
 
+    // The random salt changes on each password update. Retain only that marker after login.
+    static final class WorkspaceUser extends User {
+        final String marker;
+        WorkspaceUser(String login,String digest,String role){
+            super(login,digest,List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_"+role)));
+            marker=digest.split("[$]",3)[1];
+        }
+    }
     @Bean UserDetailsService users(JdbcTemplate db) {
         return id -> db.query("select * from users where id=?", (rs,n) ->
-                User.withUsername(rs.getString("id")).password(rs.getString("password"))
-                    .roles(rs.getString("role")).build(),id).stream().findFirst()
+                new WorkspaceUser(rs.getString("id"),rs.getString("password"),rs.getString("role")),id).stream().findFirst()
                 .orElseThrow(()->new UsernameNotFoundException("unknown user"));
     }
 
     private final AtomicInteger failures=new AtomicInteger();
     private volatile long lockedUntil;
-    @Bean SecurityFilterChain security(HttpSecurity http) throws Exception {
+    @Bean SecurityFilterChain security(HttpSecurity http,UserDetailsService directory,@Value("${safe.public-origin:}") String origin) throws Exception {
         http.addFilterBefore(new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
                     throws ServletException,java.io.IOException {
                 String host="127.0.0.1:"+req.getLocalPort();
                 if(!host.equals(req.getHeader("Host")) ||
-                  (!Set.of("GET","HEAD").contains(req.getMethod()) && !("http://"+host).equals(req.getHeader("Origin")))){
+                  (!Set.of("GET","HEAD").contains(req.getMethod()) && !(origin.isEmpty()?"http://"+host:origin).equals(req.getHeader("Origin")))){
                     res.sendError(403);return;
                 }
                 if(req.getContentLengthLong()>131072){res.sendError(413);return;}
+                var authentication=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+                if(authentication!=null&&authentication.getPrincipal() instanceof WorkspaceUser signed){
+                    boolean valid;
+                    try{
+                        var current=(WorkspaceUser)directory.loadUserByUsername(signed.getUsername());
+                        valid=signed.marker.equals(current.marker);
+                        if(valid&&signed.marker.startsWith("initial-")&&req.getRequestURI().startsWith("/api/")
+                            &&!Set.of("/api/csrf","/api/me/password","/api/workspace","/api/logout","/api/login").contains(req.getRequestURI())){
+                            res.setStatus(403);return;
+                        }
+                    }catch(UsernameNotFoundException missing){valid=false;}
+                    if(!valid){
+                        new org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler().logout(req,res,authentication);
+                        if(req.getRequestURI().startsWith("/api/"))res.setStatus(401);
+                        else res.sendRedirect("/login.html");
+                        return;
+                    }
+                }
                 if(req.getRequestURI().equals("/api/login") && lockedUntil>System.currentTimeMillis()){
                     res.setStatus(429);return;
                 }
@@ -106,11 +137,23 @@ public class SafeApplication {
     @Bean ApplicationRunner initialize(JdbcTemplate db, PasswordEncoder encoder, Ledger ledger, TestRam test,
                                         @Value("${safe.home}") String home){
         return args->{
+            if(ledger.usesMySql()){
+                if(test.corporate){
+                    if(!"safe_company".equals(db.queryForObject("select database()",String.class))||
+                       test.pin!=null&&!test.pin.equals(db.queryForObject("select account_hash from cloud_context where id=1",String.class)))
+                        throw new IllegalStateException("公司环境必须使用独立公司库并核对云账号指纹");
+                }else if(test.enabled && (!test.home.equals(Path.of("/var/lib/safe-live")) ||
+                    !"safe_live".equals(db.queryForObject("select database()",String.class))))
+                    throw new IllegalStateException("真实 RAM 仅允许专用测试库");
+            }else{
+            if(test.corporate)throw new IllegalStateException("公司环境只允许 MySQL");
             db.execute("CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT,role TEXT,password TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,title TEXT UNIQUE,owner TEXT,version INTEGER,spec TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, family TEXT, data TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT,action TEXT,target TEXT,at TEXT, snapshot TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_keys(actor TEXT,k TEXT,fp TEXT,PRIMARY KEY(actor,k))");
+            Delivery.init(db);
+            }
             if(db.queryForObject("SELECT count(*) FROM users",Integer.class)==0){
                 Path file=Path.of(home,"本机登录.txt");
                 Files.createFile(file,PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
@@ -122,7 +165,6 @@ public class SafeApplication {
                     db.update("INSERT INTO users VALUES(?,?,?,?)",id,e.getValue(),role,encoder.encode(pass));
                 }
             }
-            Delivery.init(db);
             if(db.queryForObject("select count(*) from users where id='ceo'",Integer.class)==0){
                 String pass=UUID.randomUUID().toString();
                 Files.writeString(Path.of(home,"本机登录.txt"),"袁日正  ceo  ceo  "+pass+"\n",StandardOpenOption.CREATE,StandardOpenOption.APPEND);

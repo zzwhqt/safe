@@ -1,0 +1,207 @@
+package safe;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.*;
+import java.util.*;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import static safe.Ledger.*;
+import static safe.TestRam.Op.*;
+import static safe.TestRam.require;
+
+/** One read-only snapshot. Never merge grants from different sources. */
+final class RamAudit {
+    final Ledger ledger;
+    final TestRam ram;
+    final CompanyRam company;
+    final ObjectNode result;
+    final ArrayNode sources,warnings;
+    final Map<String,ObjectNode> versions=new HashMap<>();
+    final Map<String,Source> expected=new LinkedHashMap<>();
+    record Source(String label,Map<String,JsonNode> policies){}
+    RamAudit(Ledger l){this(l,null);}
+    RamAudit(Ledger l,CompanyRam company){
+        this.company=company;
+        ledger=l;ram=l.test;
+        result=l.mapper.createObjectNode();
+        sources=result.putArray("sources");warnings=result.putArray("warnings");
+    }
+    JsonNode readCloud(TestRam.Op op,String... args){
+        return company==null?ram.call(op,args):company.call(op,args);
+    }
+    ObjectNode read(String actor,String account){
+        boolean cto=actor.equals("cto");
+        if(account.matches("(group|sharedAk)-[1-9][0-9]{0,8}")){
+            var group=ledger.latest(Integer.parseInt(account.split("-")[1]));
+            allow(!group.path("personal").asBoolean()&&(cto||ledger.owns(group,PEOPLE.indexOf(actor))));
+            boolean ak=account.startsWith("sharedAk");
+            var grant=ak?SharedKeys.active(ledger).get(group.get("root").asInt()):group;
+            if(grant==null||grant.path("localOnly").asBoolean())return result.put("at",time()).put("unconfigured",true);
+            addGroup(group,grant,ak);
+            ram.verifyOperator();
+            String name=expected.keySet().iterator().next();
+            inspect(name,name,true,true);
+            return result.put("at",time());
+        }
+        String name,uid,member;
+        List<String> local;
+        boolean program=account.matches("program-[1-9][0-9]{0,8}");
+        if(program){
+            int id=Integer.parseInt(account.substring(8));
+            var base=ProgramKeys.visible(ledger,actor).stream().filter(x->x.path("id").asInt()==id)
+                .findFirst().orElseThrow(()->new Problem(403,"无权查看此凭证"));
+            current(!base.has("targetKey")&&Set.of("Active","Inactive").contains(base.path("keyState").asText()));
+            var last=ProgramKeys.latest(ledger,base);
+            local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
+            name="safe-lab-api-"+id;
+            uid=ledger.db.queryForObject("select uid from program_secrets where request_id=? and username=? and state=?",String.class,id,name,base.get("keyState").asText());
+            member=base.path("root").asInt()==0&&"Active".equals(base.path("keyState").asText())?
+                TestRam.IDS.get(PEOPLE.indexOf(base.get("applicant").asText())):"";
+        }else{
+            allow(TestRam.IDS.contains(account)&&(cto||PEOPLE.indexOf(actor)==TestRam.IDS.indexOf(account)));
+            var t=ram.targets(ledger.db).get(account);
+            current(t!=null&&t.path("created").asBoolean());
+            name=t.path("name").asText();uid=t.path("uid").asText();member=account;
+            local=strings(t.get("policies"));
+        }
+        current(name.startsWith("safe-lab-")&&uid!=null&&!uid.isBlank());
+        ram.verifyOperator();
+        current(uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
+        var direct=new TreeMap<String,JsonNode>();
+        for(String key:local){
+            JsonNode doc=null;
+            if(key.matches("Custom/safe-lab-json-[0-9]+")){
+                int id=Integer.parseInt(key.substring("Custom/safe-lab-json-".length()));
+                for(String f:program?List.of("program"):List.of("personal","grants"))
+                    for(var r:ledger.list(f))if(r.path("id").asInt()==id&&r.has("approvedDocument")
+                        &&(program?("program-"+r.path("targetKey").asInt(id)).equals(account):
+                        r.path("person").asInt(-1)==RAM.get(account)))doc=r.get("approvedDocument");
+            }
+            direct.put(TestRam.binding(key),doc);
+        }
+        expected.put("",new Source("直接授权",direct));
+        var seen=new HashSet<Integer>();
+        var ak=program?SharedKeys.active(ledger):Map.<Integer,ObjectNode>of();
+        for(var team:ledger.list("oss")){
+            int root=team.path("root").asInt();
+            if(!"已批准".equals(team.path("status").asText())||!seen.add(root)||!strings(team.get("ids")).contains(member))continue;
+            if(team.path("personal").asBoolean()){
+                if(!program)addPolicy(direct,team);
+            }else if(!program&&!team.path("localOnly").asBoolean())addGroup(team,team,false);
+            else if(program&&ak.containsKey(root)&&!ak.get(root).path("cloudPolicy").asText().isBlank())addGroup(team,ak.get(root),true);
+        }
+        return inspectUser(name);
+    }
+    void addPolicy(Map<String,JsonNode> target,ObjectNode grant){
+        String key=grant.path("cloudPolicy").asText();
+        if(!key.isBlank())target.put("Custom/"+key,grant.hasNonNull("approvedDocument")?
+            grant.get("approvedDocument"):ram.document(grant.path("final")));
+    }
+    void addGroup(ObjectNode team,ObjectNode grant,boolean ak){
+        var docs=new TreeMap<String,JsonNode>();
+        addPolicy(docs,grant);
+        expected.put(ak?SharedKeys.group(team.get("root").asInt()):TestRam.group(team),new Source(team.get("name").asText(),docs));
+    }
+    ObjectNode inspectUser(String user){
+        inspect("",user,true,true);
+        var actual=new TreeSet<String>();
+        boolean complete=collect(ListGroupsForUser,"UserName",user,"Group",actual);
+        var groups=new LinkedHashSet<>(expected.keySet());groups.remove("");groups.addAll(actual);
+        for(String group:groups)inspect(group,group,actual.contains(group),complete);
+        return result.put("at",time()).put("name",user);
+    }
+    boolean collect(TestRam.Op op,String key,String name,String item,Set<String> out){
+        String marker="";
+        var seen=new HashSet<String>();
+        try{
+            while(true){
+                require(seen.add(marker),"重复分页");
+                var page=marker.isEmpty()?readCloud(op,key,name):readCloud(op,key,name,"Marker",marker);
+                var rows=page.path(item.equals("Policy")?"Policies":"Groups").path(item);
+                // RAM membership and attachment responses normally omit pagination fields.
+                require(rows.isArray(),"缺少清单");
+                for(var row:rows){
+                    String n=row.path(item+"Name").asText();
+                    require(!n.isBlank(),"名称缺失");
+                    if(item.equals("Policy")){
+                        String type=row.path("PolicyType").asText();
+                        require(Set.of("System","Custom").contains(type),"类型缺失");
+                        n=type+"/"+n;
+                    }
+                    out.add(n);
+                }
+                if(!page.path("IsTruncated").asBoolean()){
+                    require(page.hasNonNull("IsTruncated")||page.path("Marker").asText().isEmpty(),"分页状态缺失");
+                    return true;
+                }
+                marker=page.path("Marker").asText();require(!marker.isBlank(),"缺少分页标记");
+            }
+        }catch(Problem e){warnings.add(name+" · "+(item.equals("Group")?"所属用户组":"策略清单")+"未完整读取");return false;}
+    }
+    void inspect(String group,String name,boolean present,boolean known){
+        var source=expected.getOrDefault(group,new Source(group,Map.of()));
+        var block=sources.addObject().put("group",group).put("label",source.label());
+        block.put("membership",!present?(known?"missing":"unknown"):expected.containsKey(group)?"normal":"extra");
+        var bindings=new TreeSet<String>();
+        boolean complete=present?(group.isEmpty()?collect(ListPoliciesForUser,"UserName",name,"Policy",bindings):
+            collect(ListPoliciesForGroup,"GroupName",name,"Policy",bindings)):known;
+        block.put("complete",complete);
+        var policies=block.putArray("policies");
+        var keys=new LinkedHashSet<>(source.policies().keySet());keys.addAll(bindings);
+        for(String key:keys){
+            var row=policies.addObject().put("key",key);
+            JsonNode approved=source.policies().get(key);
+            if(approved!=null)row.set("approved",approved);
+            if(!bindings.contains(key)){row.put("status",complete?"missing":"unknown");continue;}
+            row.setAll(versions.computeIfAbsent(key,this::version));
+            String status;
+            if(!source.policies().containsKey(key))status="extra";
+            else if(!row.has("document"))status="unknown";
+            else if(approved==null)status=key.startsWith("Custom/safe-lab-")?"unknown":"binding";
+            else status=equivalent(approved,row.get("document"))?"normal":"changed";
+            row.put("status",status);
+        }
+    }
+    ObjectNode version(String key){
+        var row=ledger.mapper.createObjectNode();
+        String[] pair=key.split("/",2);
+        try{
+            String v=readCloud(GetPolicy,"PolicyType",pair[0],"PolicyName",pair[1]).at("/Policy/DefaultVersion").asText();
+            require(!v.isBlank(),"策略版本缺失");row.put("version",v);
+            var doc=readCloud(GetPolicyVersion,"PolicyType",pair[0],"PolicyName",pair[1],"VersionId",v).at("/PolicyVersion/PolicyDocument");
+            if(doc.isTextual()){
+                String body=doc.asText().strip();
+                if(body.startsWith("%"))body=URLDecoder.decode(body,StandardCharsets.UTF_8);
+                row.put("raw",body);doc=ledger.mapper.readTree(body);
+            }
+            require(doc!=null&&doc.isObject()&&doc.hasNonNull("Statement"),"策略正文未核实");
+            row.set("document",doc);row.remove("raw");
+        }catch(Exception e){warnings.add(key+" · 策略正文未核实");}
+        return row;
+    }
+    // Compare structure, ignoring only order in statement/action/resource sets.
+    static boolean equivalent(JsonNode a,JsonNode b){
+        if(a.equals(b))return true;
+        if(!a.isObject()||!b.isObject()||!a.path("Statement").isArray()||!b.path("Statement").isArray())return false;
+        if(!((ObjectNode)a.deepCopy()).without("Statement").equals(((ObjectNode)b.deepCopy()).without("Statement")))return false;
+        return normalized(a).equals(normalized(b));
+    }
+    static Map<JsonNode,Integer> normalized(JsonNode doc){
+        var counts=new HashMap<JsonNode,Integer>();
+        for(var s:doc.get("Statement")){
+            JsonNode item=s.deepCopy();
+            if(item instanceof ObjectNode statement)for(String k:List.of("Action","Resource","NotAction","NotResource")){
+                if(!statement.has(k))continue;
+                var values=statement.get(k);
+                var strings=new ArrayList<String>();
+                if(values.isTextual())strings.add(values.asText());
+                else if(values.isArray())for(var x:values)if(x.isTextual())strings.add(x.asText());
+                if(values.isTextual()||values.isArray()&&strings.size()==values.size()){
+                    var list=statement.putArray(k);strings.stream().sorted().forEach(list::add);
+                }
+            }
+            counts.merge(item,1,Integer::sum);
+        }
+        return counts;
+    }
+}

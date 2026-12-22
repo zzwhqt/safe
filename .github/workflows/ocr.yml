@@ -1,0 +1,56 @@
+name: 代码审查
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Open Code Review
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.event.pull_request.user.type == 'User' && !endsWith(github.actor, '[bot]')
+    environment: 测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - name: 检查环境配置
+        shell: bash
+        env:
+          ENDPOINT: ${{ vars.OCR_LLM_URL }}
+          MODEL: ${{ vars.OCR_LLM_MODEL }}
+          TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
+        run: |
+          set -eu
+          test -n "$TOKEN" || { echo "::error::测试环境缺少 OCR_LLM_TOKEN"; exit 1; }
+          test -n "$MODEL" || { echo "::error::测试环境缺少 OCR_LLM_MODEL"; exit 1; }
+          [[ "$ENDPOINT" == 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' ]] || { echo "::error::审查地址不在已确认的方舟接口范围内"; exit 1; }
+      - name: 审查变更并发布中文意见
+        id: ocr
+        uses: alibaba/open-code-review@67f613e11083bd87d4382a7fecb8d349bb03d592
+        with:
+          llm_url: ${{ vars.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: 'false'
+          llm_protocol: openai
+          language: Chinese
+          ocr_version: '1.14.13'
+          upload_artifacts: 'false'
+          review_concurrency: '3'
+          sticky_summary: 'true'
+          incremental: 'true'
+          background: 重点审查跨项目权限边界、审批幂等、凭证保护、交付数据一致性与数据库约束。
+      - name: 确认报告发布
+        env:
+          REPORT: ${{ steps.ocr.outputs.summary_comment_url }}
+          FAILED: ${{ steps.ocr.outputs.comments_failed }}
+        run: |
+          test -n "$REPORT" && test "${FAILED:-0}" = 0 || { echo "::error::审查报告未发布完整，请检查工作流"; exit 1; }
+          echo "[查看代码审查报告]($REPORT)" >> "$GITHUB_STEP_SUMMARY"

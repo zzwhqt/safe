@@ -10,6 +10,8 @@ import static safe.TestRam.require;
 /** Project console identities are separate from the program user and STS download tickets. */
 final class ProjectRoles {
     static final String FAMILY="projectRole";
+    static final String PACKAGING="delivery-packaging-v2";
+    static final String TRANSFER="directory-transfer-v1";
     static final List<String> TEMPLATE=List.of("view","create","operate","release","image","scale");
     static final Map<String,List<String>> RIGHTS=Map.of(
         "view",List.of("ecs:DescribeInstances","ecs:DescribeInstanceStatus","ecs:DescribeInstanceMonitorData"),
@@ -26,27 +28,171 @@ final class ProjectRoles {
         if(until>0)s.withObject("/Condition").putObject("DateLessThan").put("acs:CurrentTime",Instant.ofEpochMilli(until).toString());
         return s;
     }
+    static Set<String> wholeBuckets(String sources){
+        var buckets=new LinkedHashSet<String>();
+        for(String path:sources.split("\\R"))
+            if(path.matches("oss://[a-z0-9][a-z0-9-]{1,61}[a-z0-9]/"))buckets.add(path.substring(6,path.length()-1));
+        return buckets;
+    }
     static ObjectNode policy(ObjectNode r){
         var doc=JsonNodeFactory.instance.objectNode().put("Version","1");
-        String tag=r.get("tag").asText();
         var options=strings(r.path("permissions"));
         check(!options.isEmpty()&&RIGHTS.keySet().containsAll(options));
         long until=r.path("until").asLong();
-        for(String option:options){
+        boolean packaging=PACKAGING.equals(r.path("ossAccess").asText());
+        if(packaging)packagingPolicy(doc,r.path("cloudAccount").asText(),until,r.path("deliveryTags").asText(DEFAULT_TAGS));
+        else for(String option:options){
             var s=statement(doc,RIGHTS.get(option),"*",until);
             var eq=s.withObject("/Condition").putObject("StringEquals");
-            if(option.equals("create")||option.equals("image"))eq.put("acs:RequestTag/SafeProject",tag);
-            if(!option.equals("create"))eq.put("acs:ResourceTag/SafeProject",tag);
+            var scope=r.has("instanceTags")?r.get("instanceTags"):r.get("tag");
+            if(option.equals("create")||option.equals("image"))eq.set("acs:RequestTag/SafeProject",scope);
+            if(!option.equals("create"))eq.set("acs:ResourceTag/SafeProject",scope);
         }
-        if(options.contains("create"))statement(doc,List.of("ecs:DescribeRegions","ecs:DescribeZones",
+        if(!packaging&&options.contains("create"))statement(doc,r.path("consoleReads").asBoolean()?InstanceTags.CREATION_READS:List.of("ecs:DescribeRegions","ecs:DescribeZones",
             "ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource"),"*",until);
+        if(r.hasNonNull("readSource")){
+            // Older approvals retain their read-only scope on retry and renewal.
+            boolean transfer=packaging||TRANSFER.equals(r.path("ossAccess").asText());
+            Set<String> buckets=new LinkedHashSet<>();
+            String sources=r.get("readSource").asText();
+            var whole=wholeBuckets(sources);
+            var objects=doc.arrayNode();
+            var prefixes=new LinkedHashMap<String,ArrayNode>();
+            for(String prefix:sources.split("\\R")){
+                check(prefix.startsWith("oss://"));
+                String[] parts=prefix.substring(6).split("/",2);
+                check(parts.length==2);
+                boolean root=parts[1].isEmpty();
+                if(root)check(transfer&&whole.contains(parts[0]));
+                else{
+                    check(parts[1].endsWith("/")&&!parts[1].startsWith("/"));
+                    if(whole.contains(parts[0]))continue;
+                }
+                String arn="acs:oss:*:*:"+parts[0];
+                if(packaging){
+                    objects.add(arn+"/"+parts[1]+"*");
+                    if(root)buckets.add(arn);
+                    else prefixes.computeIfAbsent(arn,k->doc.arrayNode()).add(parts[1]+"*");
+                    continue;
+                }
+                var actions=transfer?List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"):List.of("oss:GetObject");
+                statement(doc,actions,arn+"/"+parts[1]+"*",until);
+                var list=statement(doc,List.of("oss:ListObjects"),arn,until);
+                if(!root)list.withObject("/Condition").putObject("StringLike").put("oss:Prefix",parts[1]+"*");
+                if(transfer)buckets.add(arn);
+            }
+            if(packaging){
+                statement(doc,List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"),"*",until).set("Resource",objects);
+                prefixes.forEach((arn,paths)->statement(doc,List.of("oss:ListObjects"),arn,until)
+                    .withObject("/Condition").putObject("StringLike").set("oss:Prefix",paths));
+                if(!prefixes.isEmpty())statement(doc,List.of("oss:ListMultipartUploads"),"*",until)
+                    .set("Resource",doc.arrayNode().addAll(prefixes.keySet().stream().map(TextNode::valueOf).toList()));
+                if(!buckets.isEmpty())statement(doc,List.of("oss:ListObjects","oss:ListMultipartUploads"),"*",until)
+                    .set("Resource",doc.arrayNode().addAll(buckets.stream().map(TextNode::valueOf).toList()));
+            }else for(String bucket:buckets)statement(doc,List.of("oss:ListMultipartUploads"),bucket,until);
+            PolicyDraft.validate(doc,false);
+        }
         return doc;
+    }
+    static final String DEFAULT_TAGS="delivery_transfer_worker\nservice=delivery-packaging";
+    static String deliveryTags(String text){
+        var tags=new LinkedHashSet<String>();
+        for(String line:text.lines().toList()){
+            String tag=line.strip();
+            if(tag.isEmpty())continue;
+            require(tag.matches("[\\p{L}0-9_.-]{1,128}(=[\\p{L}0-9_.-]{1,128})?")&&!tag.toLowerCase(Locale.ROOT).startsWith("aliyun"),"每行填写标签键或键=值，不支持通配符");
+            tags.add(tag);
+        }
+        require(!tags.isEmpty()&&tags.size()<=20,"请填写 1 至 20 个标签");
+        return String.join("\n",tags);
+    }
+    static void packagingPolicy(ObjectNode doc,String owner,long until,String tags){
+        require(owner.matches("[0-9]+"),"缺少交付云账号");
+        String arn="acs:ecs:*:"+owner+":";
+        var reads=new LinkedHashSet<>(InstanceTags.CREATION_READS);
+        reads.addAll(InstanceTags.VIEW_READS);
+        reads.addAll(List.of(InstanceTags.BEHAVIOR,"ecs:DescribeInstances","ecs:DescribeDisks","ecs:DescribeSnapshots",
+            "ecs:DescribeSnapshotBusinessStatus","ecs:DescribeNetworkInterfaces","ecs:ListTagResources","tag:ListTagKeys","tag:ListTagValues"));
+        statement(doc,List.copyOf(reads),"*",until);
+        var deny=new ArrayList<>(InstanceTags.TAG_WRITES);
+        deny.addAll(List.of("ecs:AttachKeyPair","ecs:DetachKeyPair","tag:TagResources","tag:UntagResources"));
+        statement(doc,deny,"*",until).put("Effect","Deny");
+        statement(doc,List.of("ecs:JoinSecurityGroup","ecs:LeaveSecurityGroup","ecs:ModifyInstanceAttribute"),arn+"securitygroup/*",until);
+        for(String tag:deliveryTags(tags).lines().toList()){
+            int pos=tag.indexOf('=');
+            boolean worker=pos<0;
+            String key=worker?tag:tag.substring(0,pos);
+            String value=worker?"*":tag.substring(pos+1);
+            String match=worker?"StringLike":"StringEquals";
+            var existing=JsonNodeFactory.instance.objectNode().put(InstanceTags.EXISTING+key,value);
+            var request=JsonNodeFactory.instance.objectNode().put(InstanceTags.CREATE+key,value);
+            statement(doc,RIGHTS.get("create"),"*",until).withObject("/Condition").set(match,request);
+            statement(doc,List.of("ecs:*"),arn+"instance/*",until).put("Action","ecs:*").withObject("/Condition").set(match,existing);
+            // ecs:* on the instance includes release, image creation from the instance, and instance-side binding.
+            var assets=statement(doc,List.of("ecs:CreateImage","ecs:CreateSnapshot","ecs:CreateKeyPair","ecs:ImportKeyPair","ecs:CreateSecurityGroup"),"*",until);
+            assets.set("Resource",doc.arrayNode().add(arn+"image/*").add(arn+"snapshot/*").add(arn+"keypair/*").add(arn+"securitygroup/*").add("acs:vpc:*:"+owner+":vpc/*"));
+
+            assets.withObject("/Condition").set(match,request);
+            var managed=statement(doc,List.of("ecs:CreateSnapshot","ecs:DeleteImage","ecs:DeleteKeyPairs",
+                "ecs:DescribeSecurityGroupAttribute","ecs:AuthorizeSecurityGroup","ecs:AuthorizeSecurityGroupEgress",
+                "ecs:RevokeSecurityGroup","ecs:RevokeSecurityGroupEgress","ecs:ModifySecurityGroupRule","ecs:ModifySecurityGroupEgressRule",
+                "ecs:DeleteSecurityGroup"),"*",until);
+            managed.set("Resource",doc.arrayNode().add(arn+"disk/*").add(arn+"image/*").add(arn+"keypair/*").add(arn+"securitygroup/*"));
+            managed.withObject("/Condition").set(match,existing);
+            statement(doc,RIGHTS.get("scale"),"*",until).withObject("/Condition").set(match,existing);
+        }
     }
     static ObjectNode trust(String arn){
         var doc=JsonNodeFactory.instance.objectNode().put("Version","1");
         doc.putArray("Statement").addObject().put("Effect","Allow").put("Action","sts:AssumeRole")
             .putObject("Principal").putArray("RAM").add(arn);
         return doc;
+    }
+    static ObjectNode principals(String base,String name,String operatorArn,boolean delivery){
+        var doc=trust(base+":user/"+name);
+        if(delivery)((ArrayNode)doc.at("/Statement/0/Principal/RAM")).add(operatorArn);
+        return doc;
+    }
+    // Read only the recorded role and the switch permission on its assigned RAM user.
+    ObjectNode audit(ObjectNode r){
+        var ram=l.test;
+        String name=r.path("username").asText(),role=r.path("role").asText();
+        String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
+        String arn=base+":role/"+role;
+        require(role.startsWith("safe-")&&name.startsWith("safe-lab-")&&arn.equals(r.path("arn").asText()),"角色与测试账号不符");
+        var report=l.mapper.createObjectNode().put("role",role).put("user",name).put("account",base.split(":")[3]);
+        var bindings=ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy");
+        String access="Custom/"+role+"-access",switcher="Custom/"+role+"-switch";
+        report.put("roleBinding",bindings.equals(Set.of(access))).put("bindingCount",bindings.size());
+        var reader=new RamAudit(l);
+        var live=reader.version(access);
+        require(live.has("document")&&r.hasNonNull("policy"),"角色策略正文未取得");
+        report.put("version",live.path("version").asText()).put("rules",live.at("/document/Statement").size())
+            .put("accessMatches",RamAudit.equivalent(r.get("policy"),live.get("document")));
+        var assume=l.mapper.createObjectNode().put("Version","1");
+        statement(assume,List.of("sts:AssumeRole"),arn,r.path("until").asLong());
+        var sw=reader.version(switcher);
+        if(sw.has("document"))report.put("switchMatches",RamAudit.equivalent(assume,sw.get("document")));
+        try{
+            report.put("switchBound",ram.direct(name).contains(switcher));
+            String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
+            require(!uid.isBlank()&&!r.path("uid").asText().isBlank(),"成员身份编号未取得");
+            report.put("userMatches",uid.equals(r.path("uid").asText()));
+        }catch(Problem e){report.put("userError",e.getMessage());}
+        try{
+            var info=ram.call(GetRole,"RoleName",role).path("Role");
+            require(arn.equals(info.path("Arn").asText()),"角色 ARN 不一致");
+            var trust=info.path("AssumeRolePolicyDocument");
+            if(trust.isTextual()){
+                String body=trust.asText().strip();
+                if(body.startsWith("%"))body=java.net.URLDecoder.decode(body,java.nio.charset.StandardCharsets.UTF_8);
+                trust=l.mapper.readTree(body);
+            }
+            require(trust!=null&&trust.has("Statement"),"信任策略未取得");
+            report.put("trustMatches",RamAudit.equivalent(principals(base,name,ram.operatorArn,r.has("batch")&&!r.has("programId")),trust));
+        }catch(Problem e){report.put("trustError",e.getMessage());}
+        catch(java.io.IOException|IllegalArgumentException e){report.put("trustError","信任策略无法解析");}
+        return report;
     }
     static void sync(TestRam ram,Ledger l,ObjectNode r){
         String target=r.get("target").asText();
@@ -57,7 +203,13 @@ final class ProjectRoles {
         String role=r.get("role").asText(),access=role+"-access",switcher=role+"-switch";
         String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
         String arn=base+":role/"+role;
+        if(r.path("editRole").asBoolean()){
+            ram.write(CreatePolicyVersion,"PolicyName",access,"PolicyDocument",policy(r).toString(),"SetAsDefault","true");
+            require(new ProjectRoles(l).audit(r).path("accessMatches").asBoolean(),"角色权限回读不一致");
+            return;
+        }
         if(r.path("revoke").asBoolean()){
+            if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
             ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",access);
             ram.write(DetachPolicyFromUser,"UserName",name,"PolicyType","Custom","PolicyName",switcher);
             require(!ram.direct(name).contains("Custom/"+switcher)&&
@@ -67,12 +219,16 @@ final class ProjectRoles {
         var assume=l.mapper.createObjectNode().put("Version","1");
         statement(assume,List.of("sts:AssumeRole"),arn,r.path("until").asLong());
         if(r.path("renew").asBoolean()){
+            if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
             ram.write(CreatePolicyVersion,"PolicyName",switcher,"PolicyDocument",assume.toString(),"SetAsDefault","true");
             ram.write(CreatePolicyVersion,"PolicyName",access,"PolicyDocument",policy(r).toString(),"SetAsDefault","true");
             require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access)),"角色权限回读失败");
             return;
         }
-        ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",trust(base+":user/"+name).toString());
+        var principals=principals(base,name,ram.operatorArn,r.has("batch")&&!r.has("programId"));
+        if(PACKAGING.equals(r.path("ossAccess").asText()))
+            ram.protectDelivery(r,"arn:sts::"+r.get("cloudAccount").asText()+":assumed-role/"+role+"/*");
+        ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",principals.toString());
         ram.write(CreatePolicy,"PolicyName",access,"PolicyDocument",policy(r).toString());
         ram.write(CreatePolicy,"PolicyName",switcher,"PolicyDocument",assume.toString());
         ram.write(AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",access);
@@ -80,22 +236,32 @@ final class ProjectRoles {
         require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access))
             &&ram.direct(name).contains("Custom/"+switcher),"角色或切换权限回读失败");
         r.put("arn",arn);
+        if(r.has("programId"))DeliveryGroups.provision(ram,l,r);
     }
     List<ObjectNode> visible(String actor){
         int person=PEOPLE.indexOf(actor);
+        var owned=new HashSet<Integer>();
+        if(person>=0){
+            var seen=new HashSet<Integer>();
+            for(var group:l.list("oss")){
+                int root=group.path("root").asInt();
+                if(!group.path("personal").asBoolean()&&"已批准".equals(group.path("status").asText())&&seen.add(root)
+                    &&Teams.owners(l,group).contains(TestRam.IDS.get(person)))owned.add(root);
+            }
+        }
         return l.list(FAMILY).stream().filter(r->actor.equals("cto")||
             actor.equals("ceo")&&r.has("batch")||person>=0&&(RAM.getOrDefault(r.path("target").asText(),-1)==person||
-            r.path("owner").asText().equals(actor))).map(r->{
+            owned.contains(r.path("root").asInt()))).map(r->{
                 r.remove(List.of("uid","receipts"));
                 if("已生效".equals(r.path("status").asText())&&expired(r))r.put("status","已到期");
                 return r;
             }).toList();
     }
     static boolean expired(ObjectNode r){return r.path("until").asLong()>0&&r.get("until").asLong()<=System.currentTimeMillis();}
-    static boolean live(ObjectNode r){return !Set.of("已驳回","已撤销").contains(r.path("status").asText());}
+    static boolean live(ObjectNode r){return !Set.of("已驳回","已撤销","已撤回").contains(r.path("status").asText());}
     ObjectNode fresh(String title,String target,String tag,String applicant){
         int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
-        var r=l.mapper.createObjectNode().put("id",id).put("project",title).put("target",target).put("tag",tag)
+        var r=l.mapper.createObjectNode().put("id",id).put("project",title).put("target",target).put("tag",tag).put("consoleReads",true)
             .put("role","safe-"+tag+"-"+UUID.randomUUID().toString().substring(0,8))
             .put("applicant",applicant).put("created",time()).put("status","待审批");
         if(l.test.enabled){
@@ -107,7 +273,8 @@ final class ProjectRoles {
     void save(ObjectNode r,String actor,String action){
         r.put("updated",time());
         r.withArray("history").addObject().put("at",time()).put("actor",LOGIN.get(actor)).put("action",action).put("status",r.path("status").asText());
-        l.db.update("insert into java_requests values(?,?,?) on conflict(id) do update set data=excluded.data",
+        l.db.update(l.mysql?"insert into java_requests values(?,?,?) as incoming on duplicate key update data=incoming.data":
+            "insert into java_requests values(?,?,?) on conflict(id) do update set data=excluded.data",
             r.get("id").asInt(),FAMILY,r.toString());
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",actor,action,r.get("role").asText(),Instant.now().toString(),r.toString());
     }
@@ -136,18 +303,21 @@ final class ProjectRoles {
         ObjectNode r;
         if(cto){
             l.recheck(actor,proof);
-            if(l.test.enabled&&!op.equals("reject"))allow("test-ram".equals(confirmation));
+            if(l.test.enabled&&!op.equals("reject"))allow(l.test.confirmation().equals(confirmation));
         }
         if(op.equals("request")){
+            // CTO requests are verified above and activated in this transaction.
             int root=d.path("root").asInt();
             var project=l.latest(root);
             int owner=l.find("oss",root).get("creator").asInt();
-            allow(!project.path("personal").asBoolean()&&(cto||owner==PEOPLE.indexOf(actor)));
+            allow(!project.path("personal").asBoolean()&&(cto||Teams.owners(l,project).contains(TestRam.IDS.get(PEOPLE.indexOf(actor)))));
             String target=text(d,"target",64);
             check(strings(project.get("ids")).contains(target));
             for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&live(a))
                 throw new Problem(409,"该成员已有角色或待审申请，请先撤销原角色");
-            r=fresh(project.get("name").asText(),target,"project-"+root,actor);
+            r=fresh(project.get("name").asText(),target,InstanceTags.value(project),actor);
+            var tags=InstanceTags.approved(l,project);
+            if(tags.size()>1)r.set("instanceTags",l.mapper.valueToTree(tags));
             r.put("root",root).put("owner",PEOPLE.get(owner)).put("purpose",text(d,"purpose",400));
             if(d.hasNonNull("until")&&!d.path("until").asText().isBlank()){
                 long end=Delivery.stamp(text(d,"until",16));
@@ -160,7 +330,19 @@ final class ProjectRoles {
             allow(cto);
             r=l.find(FAMILY,d.path("id").asInt());
             current(live(r));
-            if(op.equals("revoke"))revoke(r);
+            if(op.equals("edit")){
+                allow(l.live()&&!r.has("batch")&&r.has("root")&&"已生效".equals(r.path("status").asText()));
+                current(strings(l.latest(r.get("root").asInt()).get("ids")).contains(r.get("target").asText()));
+                l.test.verifyOperator();
+                var check=audit(r);
+                for(String key:List.of("accessMatches","roleBinding","userMatches","trustMatches","switchBound","switchMatches"))
+                    require(check.path(key).asBoolean(),"角色绑定或策略已变化，请先核对");
+                check(!strings(d.path("permissions")).isEmpty());
+                r.set("permissions",d.get("permissions"));
+                r.put("by",CTO).put("editRole",true);
+                activate(r);
+                r.remove("editRole");
+            }else if(op.equals("revoke"))revoke(r);
             else if(op.equals("reject")){
                 current("待审批".equals(r.get("status").asText()));
                 r.put("status","已驳回").put("note",text(d,"note",400)).put("by",CTO);
@@ -176,6 +358,7 @@ final class ProjectRoles {
         save(r,actor,switch(op){
             case "request" -> cto?"直接创建":"申请创建";
             case "approve" -> "批准创建";
+            case "edit" -> "修改角色权限";
             case "reject" -> "驳回";
             case "retry" -> "重新下发";
             default -> "撤销角色";
@@ -191,24 +374,40 @@ final class ProjectRoles {
     void delivery(ObjectNode b,String op,String actor,String proof,String confirm){
         String key=b.get("batch").asText();
         if(op.equals("delivery-approval")){
-            if(l.test.enabled){allow("test-ram".equals(confirm));l.recheck(actor,proof);}
+            if(l.test.enabled&&!l.live()){allow(l.test.confirmation().equals(confirm));l.recheck(actor,proof);}
             int index=PEOPLE.stream().map(NAMES::get).toList().indexOf(b.get("sender").asText());
             require(index>=0,"请选择拥有个人工作台身份的交付人员");
             String target=TestRam.IDS.get(index);
-            var r=fresh(b.get("title").asText(),target,"delivery-"+key.toLowerCase(Locale.ROOT),actor);
+            var r=fresh(b.get("title").asText(),target,InstanceTags.delivery(key),actor);
             r.put("batch",key).put("by",LOGIN.get(actor)).put("until",b.at("/authorization/expiresAt").asLong());
+            r.put("readSource",b.path("readSource").asText());
+            if(b.has("ossAccess"))r.set("ossAccess",b.get("ossAccess"));
+            if(PACKAGING.equals(r.path("ossAccess").asText()))
+                r.put("cloudAccount",l.test.enabled&&l.test.operatorArn!=null?l.test.operatorArn.split(":")[3]:"0");
             r.set("permissions",l.mapper.valueToTree(TEMPLATE));
+            if(l.live()){
+                int root=b.get("groupRoot").asInt();
+                current(strings(l.latest(root).get("ids")).contains(target));
+                r.put("root",root).put("programId",r.get("id").asInt()+1);
+                if(b.has("viewers"))r.set("viewers",b.get("viewers"));
+                b.put("programId",r.get("programId").asInt());
+            }
             activate(r);save(r,actor,"交付审批自动创建");
+            if(l.live())require("已生效".equals(r.path("status").asText()),"交付项目未完成下发，请核对个人 RAM 和控制用户");
             b.put("roleId",r.get("id").asInt());
         }else if(b.has("roleId")){
             var r=l.find(FAMILY,b.get("roleId").asInt());
-            if(!live(r))return;
+            if(!live(r)){
+                if(op.equals("ak-extension-review")&&b.at("/authorization/expiresAt").asLong()!=r.path("until").asLong())
+                    throw new Problem(409,"交付角色已撤销，不能延期");
+                return;
+            }
             if(op.equals("stop-delivery")||op.equals("completion")){
                 revoke(r);save(r,actor,"交付结束撤销");
             }else if(op.equals("ak-extension-review")&&b.at("/authorization/expiresAt").asLong()!=r.get("until").asLong()){
                 r.put("until",b.at("/authorization/expiresAt").asLong());
                 if(r.has("arn")){
-                    if(l.test.enabled){allow("test-ram".equals(confirm));l.recheck(actor,proof);}
+                    if(l.test.enabled){allow(l.test.confirmation().equals(confirm));l.recheck(actor,proof);}
                     r.put("renew",true).put("status","已批准");
                     r.set("policy",policy(r));l.test.apply(l,FAMILY,r);r.remove("renew");r.put("status","已生效");
                 }

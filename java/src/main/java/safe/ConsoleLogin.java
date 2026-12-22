@@ -54,14 +54,17 @@ final class ConsoleLogin {
         require(alias.matches("[a-zA-Z0-9-]+"),"无法取得账号别名");
         String password=Base64.getUrlEncoder().withoutPadding().encodeToString(random(18)).replace('_','c').replace('-','Z')+"a7!R";
         byte[] nonce=random(12),sealed=crypt(ram.home,Cipher.ENCRYPT_MODE,uid,nonce,password.getBytes(UTF_8));
-        db.update("insert or replace into console_logins values(?,?,?,?,0)",uid,name+"@"+alias+".onaliyun.com",nonce,sealed);
-        ram.call(Op.CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false");
-        ram.call(Op.GetLoginProfile,"UserName",name);
+        db.update("replace into console_logins values(?,?,?,?,0)",uid,name+"@"+alias+".onaliyun.com",nonce,sealed);
+        ram.call(Op.CreateLoginProfile,"UserName",name,"Password",password,"PasswordResetRequired","false","MFABindRequired","true");
+        require(ram.call(Op.GetLoginProfile,"UserName",name).at("/LoginProfile/MFABindRequired").asBoolean(),"MFA 强制绑定未生效");
         db.update("update console_logins set active=1 where uid=?",uid);
         return "控制台登录已开通";
     }
-    static void start(TestRam ram,JdbcTemplate db){
-        db.execute("create table if not exists console_logins(uid text primary key,login text,nonce blob,secret blob,active integer)");
+    static void start(Ledger ledger){
+        var ram=ledger.test;
+        var db=ledger.db;
+        if(!ram.corporate&&!ram.home.equals(Path.of("/var/lib/safe-live")))
+            db.execute("create table if not exists console_logins(uid text primary key,login text,nonce blob,secret blob,active integer)");
         if(!Boolean.getBoolean("safe.operatorSocket"))return;
         Path path=ram.home.resolve("operator.sock");
         Thread.startVirtualThread(()->{
@@ -77,11 +80,51 @@ final class ConsoleLogin {
                             String command=in.readLine();
                             if("connect".equals(command)){
                                 require(ram.operator==null,"控制账号已连接");
+                                require(ram.pin!=null,"请先核验并固定云账号身份");
                                 ram.key=in.readLine();ram.secret=in.readLine().toCharArray();
                                 try{ram.verifyOperator();ram.direct(ram.operator);}
                                 catch(Exception e){ram.key=null;ram.secret=null;ram.operator=null;throw e;}
                                 out.println(ram.status());
+                            }else if("connect-company".equals(command)){
+                                require(!ram.corporate&&ledger.live()&&ledger.company==null,"公司读取凭证已配置或当前环境不支持");
+                                ledger.company=new CompanyRam(ledger.mapper,ram.pin,in.readLine());
+                                out.println("公司读取凭证已载入内存");
+                            }else if("verify".equals(command)){
+                                ram.verifyOperator();
+                                for(var t:ram.targets(db).values()){
+                                    String name=t.path("name").asText();
+                                    require(t.path("uid").asText().equals(ram.call(Op.GetUser,"UserName",name).at("/User/UserId").asText()),"绑定身份不一致");
+                                    ram.direct(name);
+                                }
+                                out.println("测试云身份与已绑定 RAM 用户回读成功");
+                            }else if("verify-inventory".equals(command)){
+                                var users=new RamArchive(ledger).inventory("cto").get("users");
+                                int keys=0,unknown=0,incomplete=0;
+                                for(var u:users){
+                                    keys+=u.path("keys").size();
+                                    if(!u.has("owner"))unknown++;
+                                    if(u.has("warning"))incomplete++;
+                                }
+                                out.println("RAM 用户 "+users.size()+"，AK "+keys+"，未归档用户 "+unknown+"，需核对 "+incomplete);
+                            }else if("verify-roles".equals(command)){
+                                ram.verifyOperator();
+                                var roles=new ProjectRoles(ledger);
+                                // Public role views omit the bound RAM user ID needed for this comparison.
+                                var rows=ledger.list(ProjectRoles.FAMILY);
+                                out.println("项目角色记录 "+rows.size());
+                                for(var r:rows){
+                                    String status=r.path("status").asText();
+                                    if("已生效".equals(status)&&ProjectRoles.expired(r))status="已到期";
+                                    String label="#"+r.path("id").asInt()+" "+status+" ";
+                                    if(!Set.of("已生效","已到期").contains(status)){
+                                        out.println(label+"跳过");
+                                        continue;
+                                    }
+                                    try{out.println(label+roles.audit(r));}
+                                    catch(Ledger.Problem e){out.println(label+"未核实 "+e.getMessage());}
+                                }
                             }else if("enable-login".equals(command)){
+                                require(!ram.corporate,"公司账号须经审批开通");
                                 String id=in.readLine(),name=in.readLine();
                                 ram.verifyOperator();
                                 var t=ram.targets(db).get(id);

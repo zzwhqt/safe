@@ -23,12 +23,22 @@ class TestRamTest {
                 ObjectNode result=json.createObjectNode();
                 switch(op){
                     case GetCallerIdentity -> result.put("Arn","acs:ram::"+identity).put("IdentityType","RAMUser").put("AccountId",identity.split(":")[0]);
+                    case ListPolicies -> {
+                        boolean first=args.length==2;
+                        result.put("IsTruncated",first);
+                        if(first)result.put("Marker","next");
+                        else assertEquals("next",args[3]);
+                        var rows=result.putObject("Policies").putArray("Policy");
+                        rows.addObject().put("PolicyType",first?"System":"Custom").put("PolicyName","AliyunRAMFullAccess");
+                        if(!first)rows.addObject().put("PolicyType","Custom").put("PolicyName","safe-lab-p-123");
+                    }
                     case ListPoliciesForUser -> {
                         var items=result.putObject("Policies").putArray("Policy");
-                        policies.forEach(p->items.addObject().put("PolicyType","System").put("PolicyName",p));
+                        policies.forEach(p->items.addObject().put("PolicyType",p.startsWith("Custom/")?"Custom":"System").put("PolicyName",p.replaceFirst("^Custom/","")));
                     }
-                    case AttachPolicyToUser -> {writes.add(op);policies.add(args[5]);}
-                    case DetachPolicyFromUser -> {writes.add(op);policies.remove(args[5]);}
+                    case AttachPolicyToUser -> {writes.add(op);policies.add((args[3].equals("Custom")?"Custom/":"")+args[5]);}
+                    case CreatePolicy -> {writes.add(op);assertTrue(args[3].contains("ecs:DescribeInstances"));}
+                    case DetachPolicyFromUser -> {writes.add(op);policies.remove((args[3].equals("Custom")?"Custom/":"")+args[5]);}
                     case AssumeRole -> {
                         assertEquals("acs:ram::123:role/safe-lab-sts-a",args[1]);
                         assertEquals("900",args[5]);
@@ -41,6 +51,57 @@ class TestRamTest {
                 return result;
             }
         };
+    }
+    @Test void consoleCatalogHandlesPagesAndSources() throws Exception {
+        var ram=fake("123:user/ceshi");
+        var catalog=ram.catalog(true);
+        assertEquals(3,catalog.size());
+        assertEquals("Custom",catalog.get("Custom/AliyunRAMFullAccess").type());
+        assertThrows(Ledger.Problem.class,()->ram.validateConsole(List.of("FakePolicy")));
+        assertThrows(Ledger.Problem.class,()->ram.validateConsole(List.of("Custom/safe-lab-p-123")));
+        assertThrows(Ledger.Problem.class,()->ram.changeConsole("safe-lab-member",Set.of(),Set.of("AliyunRAMFullAccess")));
+        ram.writing=true;
+        ram.changeConsole("safe-lab-member",Set.of(),Set.of("AliyunRAMFullAccess"));
+        assertTrue(policies.contains("AliyunRAMFullAccess"));
+        ram.changeConsole("safe-lab-member",Set.of("AliyunRAMFullAccess"),Set.of());
+        assertTrue(policies.isEmpty());
+    }
+    @Test void programGrantsUseTheCatalogAndCheckTheTarget() throws Exception {
+        var ram=fake("123:user/ceshi");
+        ram.writing=true;
+        var both=Set.of("AliyunRAMFullAccess","Custom/AliyunRAMFullAccess");
+        String name="safe-lab-api-42";
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies("safe-lab-member",both));
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies(name,Set.of("Custom/safe-lab-p-123")));
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies(name,Set.of("Fake")));
+        assertTrue(writes.isEmpty());
+        ram.attachProgramPolicies(name,both);
+        assertEquals(both,policies);
+        assertThrows(Ledger.Problem.class,()->ram.attachProgramPolicies(name,both));
+    }
+    @Test void mixedDocumentReplacesOnlyOwnedPolicies() throws Exception {
+        var ram=fake("123:user/ceshi");
+        ram.writing=true;
+        var doc=json.readTree("""
+            {"Version":"1","Statement":[
+             {"Effect":"Allow","Action":"ecs:DescribeInstances","Resource":"*"},
+             {"Effect":"Allow","Action":["oss:GetObject"],"Resource":["acs:oss:*:*:sample/input/*"]}]}
+            """);
+        PolicyDraft.validate(doc,false);
+        var row=json.createObjectNode().put("id",91);
+        row.set("approvedDocument",doc);
+        policies.addAll(Set.of("Custom/project","AliyunOSSFullAccess"));
+        ram.replaceDocument("safe-lab-member",Set.of("AliyunOSSFullAccess"),row,false);
+        assertEquals(Set.of("Custom/project","Custom/safe-lab-json-91"),policies);
+        assertThrows(Ledger.Problem.class,()->ram.replaceDocument("safe-lab-api-2",Set.of(),row,true));
+        policies.clear();
+        ram.replaceDocument("safe-lab-api-2",Set.of(),row,true);
+        row.put("id",92);
+        ram.replaceDocument("safe-lab-api-2",Set.of("Custom/safe-lab-json-91"),row,true);
+        assertEquals(Set.of("Custom/safe-lab-json-92"),policies);
+        assertFalse(writes.contains(TestRam.Op.CreateAccessKey));
+        ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
     }
     @Test void identityAndLimits() throws Exception {
         assertThrows(Ledger.Problem.class,()->fake("999:user/admin").verifyOperator());

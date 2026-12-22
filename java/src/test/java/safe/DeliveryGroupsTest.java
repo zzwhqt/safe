@@ -1,0 +1,838 @@
+package safe;
+
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.file.*;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.*;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.junit.jupiter.api.Assertions.*;
+
+class DeliveryGroupsTest {
+    @TempDir Path temp;
+    final ObjectMapper json=new ObjectMapper();
+    Ledger l;
+    TransactionTemplate tx;
+    // This fixture has no network path to RAM. An unexpected API call fails the test.
+    class Cloud extends TestRam {
+        final Map<String,Set<String>> bindings=new HashMap<>(),people=new HashMap<>();
+        final Map<String,String> keys=new HashMap<>();
+        final Set<String> deleted=new HashSet<>();
+        String resourcePolicy;
+        String instanceRole="";
+        String issuedPolicy;
+        boolean failDelete,failKeyList;
+        Cloud(Path path) throws Exception{
+            super(DeliveryGroupsTest.this.json,true,path.toString(),18780,false);
+            operator="ceshi";operatorArn="acs:ram::123:user/ceshi";
+        }
+        final List<String> protectedIds=new ArrayList<>();
+        @Override void preflightDelivery(ObjectNode row){assertTrue(row.has("policy"));}
+        @Override void protectDelivery(ObjectNode row,String principal){protectedIds.add(principal);}
+        @Override void verifyOperator(){}
+        @Override Map<String,Policy> catalog(boolean refresh){return Map.of();}
+        @Override Set<String> names(Op op,String key,String value,String group,String element){
+            if(op==Op.ListGroupsForUser)return new HashSet<>();
+            return new HashSet<>((op==Op.ListUsersForGroup?people:bindings).getOrDefault(value,Set.of()));
+        }
+        @Override JsonNode call(Op op,String... args){
+            var result=json.createObjectNode();
+            String name=args.length>1?args[1]:"";
+            switch(op){
+                case ListUsers -> {
+                    boolean first=args.length==2;
+                    result.put("IsTruncated",first);
+                    if(first)result.put("Marker","more");
+                    var users=result.putObject("Users").putArray("User");
+                    for(String n:first?List.of("ceshi","safe-lab-wang"):List.of("external","outside"))
+                        users.addObject().put("UserName",n).put("UserId","uid-"+n);
+                }
+                case ListPoliciesForUser -> {
+                    var ps=result.putObject("Policies").putArray("Policy");
+                    for(String p:bindings.getOrDefault(name,Set.of()))
+                        ps.addObject().put("PolicyType",p.split("/")[0]).put("PolicyName",p.split("/")[1]);
+                }
+                case GetPolicy -> result.putObject("Policy").put("DefaultVersion","v1");
+                case GetPolicyVersion -> result.putObject("PolicyVersion").putObject("PolicyDocument").put("Version","1")
+                    .putArray("Statement").addObject().put("Action","oss:ListBuckets").put("Effect","Allow").put("Resource","*");
+                case ListGroupsForUser -> result.putObject("Groups").putArray("Group");
+                case GetAccountAlias -> result.put("AccountAlias","fixture");
+                case GetGroup -> result.putObject("Group").put("GroupId","fixture-group");
+                case ListPolicyAttachments -> {
+                    if(!args[3].contains("@group.")){result.put("TotalCount",0);break;}
+                    result.put("TotalCount",resourcePolicy==null?0:1);
+                    if(resourcePolicy!=null)result.putObject("PolicyAttachments").putArray("PolicyAttachment").addObject()
+                        .put("PrincipalName",args[3]).put("PrincipalType","IMSGroup").put("ResourceGroupId","rg-test")
+                        .put("PolicyType","Custom").put("PolicyName",resourcePolicy);
+                }
+                case DetachPolicy -> {
+                    assertEquals("rg-test",name);
+                    assertEquals(resourcePolicy,args[9]);
+                    resourcePolicy=null;
+                }
+                case CreateLoginProfile,GetLoginProfile -> result.putObject("LoginProfile").put("MFABindRequired",true);
+                case CreateRole -> assertEquals(name.startsWith("safe-lab-sts-"),args[3].contains("ceshi"));
+                case AssumeRole -> {
+                    issuedPolicy=args[7];
+                    result.putObject("Credentials").put("AccessKeyId","fixture-id")
+                        .put("AccessKeySecret","fixture-only").put("SecurityToken","fixture-token").put("Expiration","2030-01-01T00:00:00Z");
+                }
+                case DescribeInstances -> result.putObject("Instances").putArray("Instance").addObject().put("InstanceId","i-fixture").putObject("Tags").putArray("Tag").addObject().put("TagKey","SafeProject").put("TagValue","alpha");
+                case DescribeInstanceRamRole -> result.put("TotalCount",1).putObject("InstanceRamRoleSets").putArray("InstanceRamRoleSet")
+                    .addObject().put("InstanceId","i-fixture").put("RamRoleName",instanceRole);
+                case AttachInstanceRamRole -> instanceRole=args[3];
+                case DetachInstanceRamRole -> instanceRole="";
+                case DeletePolicy -> assertTrue(name.startsWith("safe-lab-svc-"));
+                case CreateUser,CreateGroup,CreatePolicy,CreatePolicyVersion -> {}
+                case GetUser -> {
+                    if(deleted.contains(name))throw blocked("GetUser · EntityNotExist.User");
+                    result.putObject("User").put("UserName",name).put("UserId","uid-"+name);
+                }
+                case AttachPolicyToGroup,AttachPolicyToRole,AttachPolicyToUser -> bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
+                case DetachPolicyFromGroup,DetachPolicyFromRole,DetachPolicyFromUser -> assertTrue(bindings.get(name).remove("Custom/"+args[5]));
+                case AddUserToGroup -> people.computeIfAbsent(name,x->new HashSet<>()).add(args[3]);
+                case RemoveUserFromGroup -> assertTrue(people.get(name).remove(args[3]));
+                case CreateAccessKey -> {
+                    assertNull(keys.put(name,"Active"));
+                    result.putObject("AccessKey").put("AccessKeyId","fixture-"+name).put("AccessKeySecret","fixture-sensitive");
+                }
+                case ListAccessKeys -> {
+                    if(failKeyList)throw blocked("模拟密钥列表不可读");
+                    var entries=result.putObject("AccessKeys").putArray("AccessKey");
+                    if(name.equals("external"))entries.addObject().put("AccessKeyId","fixture-second-key").put("Status","Inactive");
+                    if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+name).put("Status",keys.get(name));
+                }
+                case DeleteAccessKey -> assertNotNull(keys.remove(name));
+                case DeleteLoginProfile -> deleted.add("login/"+name);
+                case DeleteGroup,DeleteRole,DeleteUser -> {
+                    if(failDelete)throw blocked("模拟云端回收失败");
+                    assertTrue(bindings.getOrDefault(name,Set.of()).isEmpty());
+                    assertTrue(people.getOrDefault(name,Set.of()).isEmpty());
+                    assertFalse(keys.containsKey(name));
+                    assertTrue(deleted.add(name));
+                }
+                case UpdateAccessKey -> keys.put(name,args[5]);
+                default -> fail(op.name());
+            }
+            return result;
+        }
+    }
+    void send(String actor,String action,String payload){
+        var response=tx.execute(s->{
+            try{return l.change(()->actor,UUID.randomUUID(),new Ledger.Command(l.version(),action,l.parse(payload),"proof"),"test-ram");}
+            catch(RuntimeException e){throw e;}
+            catch(Exception e){throw new AssertionError(e);}
+        });
+        assertEquals(true,response.get("connected"),action);
+        assertEquals("已连接控制账号 ceshi",response.get("cloudState"),action);
+    }
+    @Test void taggedImageAndKeyPair(){
+        var scope=json.createObjectNode();scope.putArray("Project").add("A");
+        var doc=json.createObjectNode();
+        var rules=doc.putArray("Statement");
+        rules.addObject().put("Effect","Allow").put("Resource","*").putArray("Action").add("ecs:DescribeSnapshots").add("ecs:DescribeDisks");
+        for(String pair:List.of("DeleteKeyPairs:keypair","DeleteImage:image","CreateImage:instance","CreateImage:image","CreateSnapshot:disk","CreateSnapshot:snapshot")){
+            var parts=pair.split(":");
+            boolean create=parts[0].startsWith("Create")&&Set.of("image","snapshot").contains(parts[1]);
+            var s=rules.addObject().put("Effect","Allow").put("Action","ecs:"+parts[0]).put("Resource","acs:ecs:*:123:"+parts[1]+"/*");
+            var eq=s.putObject("Condition").putObject("StringEquals");
+            String key=(create?InstanceTags.CREATE:InstanceTags.EXISTING)+"Project";
+            eq.put(key,"A");
+            InstanceTags.validateScope(doc,scope);
+            eq.put(key,"B");
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+            eq.put(key,"A");
+        }
+    }
+    @Test void packagingScope(){
+        var role=json.createObjectNode().put("cloudAccount","1234567890123456").put("ossAccess",ProjectRoles.PACKAGING)
+            .put("readSource","oss://egoscale-tasks/raw/\noss://egoscale-tasks/undistort_raw/\noss://egoscale-v4/1/\noss://egoscale-deliver/").put("until",1900000000000L);
+        role.set("permissions",json.valueToTree(ProjectRoles.TEMPLATE));
+        var doc=ProjectRoles.policy(role);
+        var rules=doc.path("Statement");
+        assertEquals(2,rules.valueStream().filter(s->s.path("Action").asText().equals("ecs:*")).count());
+        assertFalse(doc.toString().contains("SafeProject"));
+        for(var s:rules){
+            assertTrue(s.at("/Condition/DateLessThan").has("acs:CurrentTime"));
+            if(s.path("Action").asText().equals("ecs:*"))assertTrue(s.path("Resource").asText().endsWith(":instance/*"));
+        }
+        assertTrue(rules.get(0).get("Action").toString().contains("ecs:DescribeInstances"));
+        assertEquals("Deny",rules.get(1).get("Effect").asText());
+        role.put("deliveryTags","worker\nteam=blue");
+        String custom=ProjectRoles.policy(role).toString();
+        assertTrue(custom.contains("acs:RequestTag/worker")&&custom.contains("acs:ResourceTag/team")&&custom.contains("blue"));
+        assertFalse(custom.contains("delivery_transfer_worker"));
+        assertThrows(Ledger.Problem.class,()->ProjectRoles.deliveryTags("team=*"));
+    }
+    @Test void workbenchScope(){
+        var scope=json.createObjectNode();scope.putArray("Project").add("A");
+        var doc=json.createObjectNode();
+        var rules=doc.putArray("Statement");
+        var login=rules.addObject().put("Effect","Allow").put("Action","ecs-workbench:LoginECSInstance").put("Resource","acs:ecs:*:123:instance/*");
+        var tags=login.putObject("Condition").putObject("StringEquals");
+        tags.put("acs:ResourceTag/Project","A");
+        InstanceTags.validateScope(doc,scope);
+        rules.addObject().put("Effect","Allow").put("Action","ecs-workbench:ChatMessages").put("Resource","*");
+        var classic=login.deepCopy().put("Action","ecs-workbench:LoginInstance").put("Resource","acs:ecs-workbench:cn-shenzhen:123:workbench/*");
+        rules.add(classic);
+        InstanceTags.validateScope(doc,scope);
+        classic.remove("Condition");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        classic.set("Condition",login.get("Condition").deepCopy());
+        tags.put("acs:ResourceTag/Project","B");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        rules.addObject().put("Effect","Allow").put("Action","ecs-workbench:LoginECSInstance").put("Resource","*");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,json.createObjectNode()));
+    }
+    @Test void securityGroupTags(){
+        var scope=json.createObjectNode();scope.putArray("Project").add("A").add("B");
+        var doc=json.createObjectNode();
+        var rules=doc.putArray("Statement");
+        var reads=rules.addObject().put("Effect","Allow").put("Resource","*").putArray("Action");
+        reads.add("ecs:DescribeSnapshotBusinessStatus");
+        InstanceTags.validateScope(doc,scope);
+        reads.removeAll();
+        reads.add("ecs:DescribeSecurityGroups").add("ecs:DescribeNetworkInterfaces");
+        InstanceTags.validateScope(doc,scope);
+        reads.add("ecs:ModifyNetworkInterfaceAttribute");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        reads.remove(2);
+        var target=rules.addObject().put("Effect","Allow").put("Resource","acs:ecs:*:123:securitygroup/*");
+        var binding=target.putArray("Action").add("ecs:LeaveSecurityGroup");
+        target.putObject("Condition").putObject("DateLessThan").put("acs:CurrentTime","2030-01-01T00:00:00Z");
+        InstanceTags.validateScope(doc,scope);
+        for(String type:List.of("*","acs:ecs:*:123:instance/*","acs:ecs:*:123:eni/*")){
+            target.put("Resource",type);
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        }
+        target.put("Resource","acs:ecs:cn-shenzhen:123:securitygroup/*");
+        binding.insert(0,"ecs:JoinSecurityGroup");
+        InstanceTags.validateScope(doc,scope);
+        binding.add("ecs:ModifyInstanceAttribute");
+        InstanceTags.validateScope(doc,scope);
+        target.put("Resource","acs:ecs:cn-shenzhen:123:instance/*");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        target.put("Resource","acs:ecs:cn-shenzhen:123:securitygroup/*");
+        binding.remove(2);
+        binding.remove(0);
+        for(String op:List.of("ecs:AuthorizeSecurityGroup","ecs:DeleteSecurityGroup","ecs:ModifyInstanceAttribute")){
+            binding.add(op);
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+            binding.remove(1);
+        }
+        var change=target.deepCopy().put("Action","ecs:ModifyInstanceAttribute");
+        change.withObject("/Condition/StringEquals").put("acs:ResourceTag/Project","A");
+        rules.add(change);
+        InstanceTags.validateScope(doc,scope);
+        change.put("Resource","*");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+        rules.remove(rules.size()-1);
+        for(String action:List.of("CreateSecurityGroup","DescribeSecurityGroupAttribute","JoinSecurityGroup","LeaveSecurityGroup",
+                "AuthorizeSecurityGroup","AuthorizeSecurityGroupEgress","RevokeSecurityGroup","RevokeSecurityGroupEgress",
+                "ModifySecurityGroupRule","ModifySecurityGroupEgressRule","DeleteSecurityGroup")){
+            var rule=rules.addObject().put("Action","ecs:"+action).put("Effect","Allow").put("Resource","*");
+            String prefix=action.equals("CreateSecurityGroup")?"acs:RequestTag/":"acs:ResourceTag/";
+            var eq=rule.putObject("Condition").putObject("StringEquals");
+            eq.put(prefix+"Project","C");
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+            eq.put(prefix+"Project",action.equals("JoinSecurityGroup")?"B":"A");
+            InstanceTags.validateScope(doc,scope);
+        }
+        rules.addObject().put("Action","ecs:TagResources").put("Effect","Allow").put("Resource","*");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validateScope(doc,scope));
+    }
+    @Test void expiryCannotBeRemoved(){
+        var key=json.createObjectNode().put("batch","A").put("until",12345);
+        var change=json.createObjectNode();
+        var doc=change.putObject("approvedDocument");
+        var s=ProjectRoles.statement(doc,List.of("oss:GetObject"),"*",12345);
+        DeliveryGroups.checkExpiry(key,change);
+        s.remove("Condition");
+        assertThrows(Ledger.Problem.class,()->DeliveryGroups.checkExpiry(key,change));
+    }
+    @Test void allInstanceListingDoesNotExemptWrites(){
+        var input=json.createObjectNode();
+        var doc=input.putObject("document").put("Version","1");
+        doc.putObject("applicationTags").putArray("test").add("cash");
+        var view=ProjectRoles.statement(doc,List.of("ecs:DescribeInstances","vpc:DescribeVpcs","tag:ListTagKeys","tag:ListTagValues","ecs:ListTagResources"),"*",0);
+        for(String action:List.of("ecs:DeleteKeyPairs","ecs:AttachKeyPair","ecs:DetachKeyPair","tag:TagResources"))
+            assertFalse(InstanceTags.auxiliary(action));
+        for(String op:List.of("ecs:CreateKeyPair","ecs:ImportKeyPair")){
+            assertFalse(InstanceTags.auxiliary(op));
+            var key=ProjectRoles.statement(doc,List.of(op),"acs:ecs:*:123:keypair/*",0);
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,json.createObjectNode(),true,false));
+            var eq=key.putObject("Condition").putObject("StringEquals").put("acs:RequestTag/test","wrong");
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,json.createObjectNode(),true,false));
+            eq.put("acs:RequestTag/test","cash");
+        }
+        assertFalse(InstanceTags.auxiliary("tag:UntagResources"));
+        var change=ProjectRoles.statement(doc,List.of("ecs:StopInstance"),"*",0);
+        var row=json.createObjectNode();
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        change.putObject("Condition").putObject("StringEquals").put("acs:ResourceTag/test","cash");
+        PolicyDraft.save(input,row,true,false);
+        assertFalse(row.at("/approvedDocument/Statement/0").has("Condition"));
+        view.withArray("Action").add("ecs:DeleteInstance");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+    }
+    @Test void fullManagementNeedsTagsAndDeny(){
+        var input=json.createObjectNode();
+        var doc=input.putObject("document").put("Version","1");
+        var row=json.createObjectNode();
+        var full=ProjectRoles.statement(doc,List.of("ecs:*"),"*",0).put("Action","ecs:*");
+        var eq=full.putObject("Condition").putObject("StringEquals").put("acs:ResourceTag/test","cash");
+        doc.putObject("applicationTags").putArray("test").add("cash");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        var deny=ProjectRoles.statement(doc,InstanceTags.TAG_WRITES,"*",0).put("Effect","Deny");
+        ProjectRoles.statement(doc,List.of(InstanceTags.BEHAVIOR),"*",0);
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        var release=ProjectRoles.statement(doc,InstanceTags.RELEASE,"*",0).put("Effect","Deny");
+        release.set("Condition",full.get("Condition").deepCopy());
+        PolicyDraft.save(input,row,false,false);
+        assertEquals("Deny",row.at("/requestedDocument/Statement/3/Effect").asText());
+        release.put("Resource","acs:ecs:cn-shenzhen:*:instance/*");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        release.put("Resource","*").put("Effect","Allow");
+        PolicyDraft.save(input,row,true,false);
+        assertEquals("Allow",row.at("/approvedDocument/Statement/3/Effect").asText());
+        release.putObject("Condition").putObject("StringEquals").put("acs:ResourceTag/test","other");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        release.set("Condition",full.get("Condition").deepCopy());
+        PolicyDraft.save(input,row,false,false);
+        PolicyDraft.save(input,row,true,false);
+        deny.putObject("Condition").putObject("DateLessThan").put("acs:CurrentTime","2027-01-01T00:00:00Z");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        deny.remove("Condition");
+        eq.removeAll().put("acs:RequestTag/test","cash");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        full.remove("Condition");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+    }
+    @Test void independentApplicationTags(){
+        var input=json.createObjectNode();
+        var doc=input.putObject("document").put("Version","1");
+        var rule=ProjectRoles.statement(doc,List.of("ecs:*"),"*",0);
+        var row=json.createObjectNode();
+        PolicyDraft.save(input,row,false,false);
+        var tags=doc.putObject("applicationTags");
+        tags.putArray("Project").add("A").add("B");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        rule.put("Action","*");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        rule.put("Action","ecs:StopInstance");
+        var eq=rule.putObject("Condition").putObject("StringEquals").put("acs:ResourceTag/Project","A");
+        ProjectRoles.statement(doc,InstanceTags.VIEW_READS,"*",0);
+        PolicyDraft.save(input,row,true,false);
+        assertFalse(row.path("approvedDocument").has("applicationTags"));
+        assertEquals(tags,row.path("approvedScope"));
+        eq.put("acs:ResourceTag/Project","C");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+        rule.put("Action","ecs:RunInstances");
+        eq.removeAll().put("acs:RequestTag/Project","B");
+        PolicyDraft.save(input,row,true,false);
+        rule.put("Action","ecs:TagResources");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,true,false));
+    }
+    @Test void enforceProjectTags(){
+        var role=json.createObjectNode().put("tag","project-42").put("consoleReads",true);
+        role.putArray("permissions").add("create");
+        var testGroup=json.createObjectNode().put("root",42);
+        var policy=ProjectRoles.policy(role);
+        testGroup.set("approvedDocument",policy);
+        InstanceTags.validate(testGroup,testGroup,true);
+        assertTrue(InstanceTags.CREATION_READS.containsAll(List.of("vpc:DescribeVpcs","vpc:DescribeVSwitches","ecs:DescribeSecurityGroups","ecs:DescribeZones","ecs:DescribeImages")));
+        assertTrue(InstanceTags.CREATION_READS.stream().allMatch(a->a.contains(":Describe")&&!a.equals("ecs:DescribeInstances")));
+        assertEquals(1,policy.at("/Statement/0/Condition/StringEquals").size());
+        InstanceTags.session(testGroup,"SafeProject","project-42");
+        assertEquals(2,testGroup.at("/sessionDocument/Statement").size());
+        var team=json.createObjectNode().put("root",42).put("teamOp","create");
+        var doc=team.putObject("requestedDocument").put("Version","1");
+        var rule=ProjectRoles.statement(doc,List.of("ecs:RunInstances"),"*",0);
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,false));
+        var eq=rule.putObject("Condition").putObject("StringEquals").put("acs:RequestTag/SafeProject","project-pending");
+        InstanceTags.validate(team,team,false);
+        assertEquals("project-42",eq.path("acs:RequestTag/SafeProject").asText());
+        team.set("approvedDocument",doc);
+        rule.put("Action","ecs:DeleteInstance");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,true));
+        eq.removeAll().put("acs:ResourceTag/SafeProject","project-43");
+        assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,true));
+        eq.put("acs:ResourceTag/SafeProject","project-42").put("acs:ResourceTag/Env","prod");
+        InstanceTags.validate(team,team,true);
+        assertThrows(Ledger.Problem.class,()->InstanceTags.session(team,"Env","dev"));
+        assertThrows(Ledger.Problem.class,()->InstanceTags.session(team,"SafeProject","project-43"));
+        InstanceTags.session(team,"Env","prod");
+        assertEquals(doc,team.get("sessionDocument"));
+        for(String op:List.of("ecs:*","*","ecs:TagResources","ecs:UntagResources","ecs:DeleteTags")){
+            rule.put("Action",op);
+            assertThrows(Ledger.Problem.class,()->InstanceTags.validate(team,team,true));
+        }
+    }
+    @Test void sessionScopeAndPersonalIdentity(){
+        var g=json.createObjectNode();
+        var a=g.putObject("approvedDocument").put("Version","1").putArray("Statement");
+        a.addObject().put("Effect","Allow").put("Action","ecs:*").put("Resource","*");
+        a.addObject().put("Effect","Allow").put("Action","oss:*").put("Resource","acs:oss:*:*:*");
+        a.addObject().put("Effect","Allow").put("Action","oss:GetObject").put("Resource","acs:oss:*:*:demo/a/*")
+            .putObject("Condition").putObject("DateLessThan").put("acs:CurrentTime","2030-01-01T00:00:00Z");
+        a.addObject().put("Effect","Deny").put("Action","*").put("Resource","*");
+        var result=TestRam.sessionScope(g).path("Statement");
+        assertEquals(2,result.size());
+        assertEquals(a.get(2),result.get(0));
+        assertEquals(a.get(3),result.get(1));
+        var request=json.createObjectNode();
+        request.putArray("requestedPolicies");
+        var row=json.createObjectNode();
+        PersonalIdentity.baseline(request,row,false);
+        assertEquals("Deny",row.at("/requestedDocument/Statement/0/Effect").asText());
+        request.putArray("policies").add("AdministratorAccess");
+        assertThrows(Ledger.Problem.class,()->PersonalIdentity.baseline(request,row,true));
+    }
+    @Test @EnabledIfEnvironmentVariable(named="SAFE_DELIVERY_TEST_PASSWORD",matches=".+")
+    void twoDeliveries() throws Exception{
+        var dbSource=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:33987/safe_delivery_test?connectionTimeZone=UTC","fixture",System.getenv("SAFE_DELIVERY_TEST_PASSWORD"));
+        var db=new JdbcTemplate(dbSource);
+        tx=new TransactionTemplate(new DataSourceTransactionManager(dbSource));
+        Path path=Files.createDirectory(temp.resolve("ram-test"));
+        Files.writeString(path.resolve("account.sha256"),"0".repeat(64));
+        var ram=new Cloud(path);
+        l=new Ledger(db,json,null,null,ram){
+            @Override void recheck(String user,String proof){allow("proof".equals(proof));}
+        };
+        l.mysql=true;
+        db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,charges,observed_at) values(?,?,?,?,?,utc_timestamp())",
+            java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",909,"[\"Project = X\",\"Env = prod\"]","{\"计算\":2.34,\"云盘\":0.56}");
+        var summary=json.valueToTree(InstanceBilling.summary(l,909));
+        assertEquals(2.90,summary.path("today").asDouble(),0.000001);
+        assertEquals(2.90,summary.at("/tags/Env = prod").asDouble(),0.000001);
+        db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,observed_at) values(?,?,?,?,utc_timestamp())",
+            java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",910,"[]");
+        assertFalse(json.valueToTree(InstanceBilling.summary(l,909)).has("total"));
+        assertTrue(new SystemPolicies(l,ram,db).matching(Map.of()).isEmpty());
+        db.update("insert into cloud_context values(1,?)",ram.pin);
+        Ledger.NAMES.forEach((login,n)->db.update("insert into members(login,display_name,password_hash) values(?,?,'fixture')",login,n));
+        for(int i=0;i<3;i++){
+            String login=Ledger.PEOPLE.get(i),id=TestRam.IDS.get(i),name="safe-lab-"+login,uid="uid-"+name;
+            db.update("insert into test_targets values(?,?,?,1,'[]')",id,name,uid);
+            db.update("insert into console_logins(uid,active) values(?,1)",uid);
+            db.update("call sync_console(?,?,'[]')",id,uid);
+            db.update("insert into java_requests values(?,'program',?)",i+1,"{\"applicant\":\""+login+"\",\"id\":"+(i+1)+",\"status\":\"已批准\"}");
+            String api="safe-lab-api-"+(i+1);
+            db.update("insert into program_secrets values(?,?,null,?,?,?,null,null,'Active')",i+1,login,api,"uid-"+api,"masked");
+            db.update("insert into principals(cloud_uid,external_id,kind,member_id) select ?,?,'PERSON_API',id from members where login=?",ram.pin,"uid-"+api,login);
+        }
+        assertThrows(Ledger.Problem.class,()->send("wang","program","{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[]}"));
+        assertThrows(Ledger.Problem.class,()->send("wang","account","{\"operation\":\"change\",\"content\":\"直接授权\"}"));
+        send("wang","project","""
+            {"name":"交付验收","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
+            """);
+        String pid=db.queryForObject("select public_id from projects",String.class);
+        for(int i=0;i<2;i++){
+            String viewers=i==0?"[\"*\"]":"[]";
+            String create="""
+                {"project":"%s","op":"new-delivery","title":"交付","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00",
+                 "manifest":"SHARED-SAMPLE-02@v1","target":"","readSource":"%s","viewers":%s}
+                """.formatted(pid,i==0?"oss://egoscale-v4/":"oss://source/data1/",viewers);
+            if(i==0)assertThrows(Ledger.Problem.class,()->send("wang","flow",create.replace("[\"*\"]","[\"zhou\"]")));
+            send("wang","flow",create);
+            assertEquals(i,ram.keys.size());
+            String approval="""
+                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"delivery-shared-v3","viewers":%s}
+                """.formatted(pid,l.version(),viewers);
+            if(i==0){
+                assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval));
+                assertTrue(ram.keys.isEmpty());
+                send("ceo","flow",approval.replace("}",",\"wholeBuckets\":[\"egoscale-v4\"]}"));
+            }else{
+                assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval.replace("[]","[\"*\"]")));
+                send("ceo","flow",approval);
+            }
+        }
+        assertEquals(2,ram.keys.size());
+        assertEquals(6,ram.protectedIds.size());
+        assertEquals(0,ram.protectedIds.stream().filter(x->x.startsWith("arn:sts::123:assumed-role/safe-delivery-")&&x.endsWith("/*")).count());
+        assertTrue(l.list(ProjectRoles.FAMILY).isEmpty());
+        var roles=l.list("program").stream().filter(x->x.has("batch")).map(x->{
+            var group=l.latest(x.get("root").asInt());
+            assertEquals(2,ram.people.get(TestRam.group(group)).size());
+            var info=group.deepCopy().put("programId",x.get("id").asInt()).put("batch",x.get("batch").asText()).put("tag",x.get("instanceTag").asText());
+            info.set("policy",group.get("approvedDocument"));
+            return info;
+        }).toList();
+        assertNotEquals(roles.get(0).get("root"),roles.get(1).get("root"));
+        assertNotEquals(roles.get(0).get("tag"),roles.get(1).get("tag"));
+        for(var r:roles){
+            int id=r.get("programId").asInt();
+            var key=l.find("program",id);
+            assertEquals(r.get("policy"),key.get("approvedDocument"));
+            assertEquals(r.get("tag"),key.get("instanceTag"));
+            assertEquals(r.get("tag"),l.latest(r.get("root").asInt()).get("instanceTag"));
+            assertFalse(key.toString().contains("fixture-sensitive"));
+            if(r==roles.getLast())assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",""+id).path("secret").asText());
+            else assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",""+id));
+            assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhou",""+id));
+            assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"cto",""+id));
+            assertThrows(Ledger.Problem.class,()->ProgramKeys.active(l,id,"zhao"));
+            assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"wang",""+id).path("secret").asText());
+        }
+        int root=roles.getFirst().get("root").asInt();
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam","{\"root\":"+root+",\"base\":"+root+"}"));
+        String selectedId=roles.getFirst().get("programId").asText();
+        String change="{\"operation\":\"visibility\",\"id\":"+selectedId+",\"viewers\":[\"zhao\"]}";
+        assertThrows(Ledger.Problem.class,()->send("zhao","program",change));
+        assertThrows(Ledger.Problem.class,()->send("wang","program",change.replace("zhao","zhou")));
+        send("wang","program",change);
+        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",selectedId).path("secret").asText());
+        send("wang","program",change.replace("\"zhao\"",""));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",selectedId));
+        String doc="{\"Version\":\"1\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"oss:GetObject\",\"Resource\":\"*\"}]}";
+        send("wang","program","{\"operation\":\"request\",\"console\":true,\"root\":"+root+
+            ",\"reason\":\"测试控制台\",\"requestedPolicies\":[],\"document\":"+doc+"}");
+        String console=l.list("program").getFirst().get("id").asText();
+        send("cto","program","{\"operation\":\"approve\",\"id\":"+console+",\"policies\":[],\"document\":"+doc+"}");
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",console));
+        String share=change.replace("\"id\":"+selectedId,"\"id\":"+console);
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.command(l,"wang",l.parse(share),"wrong",null));
+        send("wang","program",share);
+        assertTrue(ProgramKeys.reveal(l,"zhao",console).path("id").asText().endsWith("@fixture.onaliyun.com"));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",selectedId));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.active(l,Integer.parseInt(console),"zhao"));
+        assertFalse(l.find("program",Integer.parseInt(console)).has("viewers"));
+        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",roles.getLast().get("programId").asText()).path("secret").asText());
+        String edit="""
+            {"op":"members","purpose":"人员调整","base":%d,"root":%d,"ids":["ram-zhao-yu","ram-lin-xiao","ram-zhou-ming"],"owners":["ram-zhao-yu","ram-zhou-ming"]}
+            """.formatted(root,root);
+        assertThrows(Ledger.Problem.class,()->send("wang","team",edit.replace("\"ram-lin-xiao\",","")));
+        send("wang","team",edit);
+        int request=l.list("oss").getFirst().get("id").asInt();
+        send("cto","ossReview","{\"id\":"+request+",\"approve\":true,\"note\":\"通过\"}");
+        assertEquals(2,db.queryForObject("select count(*) from project_members",Integer.class));
+        for(var r:roles){
+            assertEquals(3,l.latest(r.get("root").asInt()).path("ids").size());
+            assertTrue(ProgramKeys.active(l,r.get("programId").asInt(),"zhou").has("batch"));
+        }
+        send("zhou","team",edit.replace("\"base\":"+root,"\"base\":"+request).replace("\"ram-zhao-yu\",",""));
+        int remove=l.list("oss").getFirst().get("id").asInt();
+        send("cto","ossReview","{\"id\":"+remove+",\"approve\":true,\"note\":\"通过\"}");
+        var shared=l.latest(root);
+        var original=shared.get("approvedDocument");
+        var changed=original.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ArrayNode)changed.get("Statement")).remove(7);
+        var editPolicy=json.createObjectNode().put("op","shared").put("purpose","只调整共享 RAM").put("root",root).put("base",shared.get("id").asInt());
+        editPolicy.set("document",changed);
+        editPolicy.putArray("policies");
+        var notes=editPolicy.putArray("notes");
+        changed.get("Statement").forEach(s->notes.add("交付"));
+        send("zhou","team",editPolicy.toString());
+        int editId=l.list("oss").getFirst().get("id").asInt();
+        editPolicy.remove(List.of("op","purpose","root","base"));
+        send("cto","ossReview",editPolicy.put("id",editId).put("approve",true).put("note","通过").toString());
+        assertEquals(changed,l.latest(root).get("approvedDocument"));
+        assertEquals(original,l.find("program",Integer.parseInt(selectedId)).get("approvedDocument"));
+        String flow="{\"project\":\""+pid+"\",\"batch\":\"REQ-2\",\"op\":\"";
+        send("zhou","flow",flow+"ak-extension-request\",\"hours\":2,\"reason\":\"延期\"}");
+        send("ceo","flow",flow+"ak-extension-review\",\"decision\":\"approve\"}");
+        var r=roles.getLast();
+        int key=r.get("programId").asInt();
+        assertEquals(l.latest(r.get("root").asInt()).get("approvedDocument"),ProgramKeys.latest(l,l.find("program",key)).get("approvedDocument"));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"wang",""+key));
+        send("zhou","flow",flow+"completion\",\"reason\":\"提前交付\"}");
+        assertEquals("Inactive",ram.keys.get("safe-lab-api-"+key));
+        assertTrue(ram.bindings.get(TestRam.group(r)).isEmpty());
+        assertFalse(ram.bindings.get(TestRam.group(roles.getFirst())).isEmpty());
+        assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhou",""+key));
+        assertEquals(0,((List<?>)l.workspace(()->"wang").get("projects")).size());
+        String second=flow.replace("REQ-2",roles.getFirst().get("batch").asText());
+        send("cto","flow",second+"stop-delivery\",\"reason\":\"停止测试\"}");
+        assertEquals(0,Collections.frequency(ram.keys.values(),"Active"));
+        send("zhao","flow",second+"confirm-stop\"}");
+        send("cto","flow",second+"revise-delivery\",\"reason\":\"修订\",\"manifest\":\"SHARED-SAMPLE-02@v1\",\"target\":\"oss://target/data/\",\"readSource\":\"oss://source/new/\",\"viewers\":[\"zhao\"]}");
+        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"delivery-shared-v3\",\"viewers\":[\"zhao\"]}");
+        assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",l.list("program").getFirst().path("id").asText()).path("secret").asText());
+        assertEquals(3,ram.keys.size());
+        assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
+        assertEquals(2,db.queryForObject("select count(*) from permission_projects",Integer.class));
+        assertEquals(root,l.list("program").getFirst().path("root").asInt());
+        assertEquals(0,db.queryForObject("select count(*) from permission_members pm join members m on m.id=pm.member_id where m.login='wang'",Integer.class));
+        assertEquals(0,db.queryForObject("select count(*) from java_requests where data like '%fixture-sensitive%'",Integer.class));
+        ordinaryProject(ram,db,doc);
+    }
+    void ordinaryProject(Cloud ram,JdbcTemplate db,String doc){
+        send("wang","team","{\"op\":\"create\",\"name\":\"空组\",\"purpose\":\"测试\"}");
+        int empty=l.list("oss").getFirst().path("id").asInt();
+        assertTrue(ProjectRemoval.empty(l,l.latest(empty)));
+        assertEquals(0,db.queryForObject("select count(*) from approvals where request_id=?",Integer.class,empty));
+        assertTrue(new RamAudit(l).read("wang","group-"+empty).path("unconfigured").asBoolean());
+        String drop="{\"root\":"+empty+",\"base\":"+empty+"}";
+        assertThrows(Ledger.Problem.class,()->send("zhou","deleteTeam",drop));
+        send("wang","deleteTeam",drop);
+        assertThrows(Ledger.Problem.class,()->l.latest(empty));
+        var member=json.createObjectNode();
+        member.putObject("newMember").put("login","fixture-new").put("displayName","测试新成员").put("password","fixture-temporary");
+        assertThrows(Ledger.Problem.class,()->send("zhou","createMember",member.toString()));
+        assertThrows(Ledger.Problem.class,()->send("cto","archiveRam",member.toString()));
+        assertEquals(0,db.queryForObject("select count(*) from members where login='fixture-new'",Integer.class));
+        send("cto","createMember",member.toString());
+        assertTrue(Ledger.PEOPLE.contains("fixture-new"));
+        String encoded=db.queryForObject("select password from users where id='fixture-new'",String.class);
+        assertTrue(new SafeApplication().passwords().matches("fixture-temporary",encoded));
+        var archive=json.createObjectNode().put("keySet",RamArchive.hash("")).put("name","fresh").put("uid","uid-fresh");
+        archive.set("newMember",member.path("newMember").deepCopy());
+        ((ObjectNode)archive.path("newMember")).put("login","fixture-link").put("displayName","归属成员");
+        send("cto","archiveRam",archive.toString());
+        assertEquals("fixture-link",new RamArchive(l).imported().get("uid-fresh").path("member").asText());
+        assertEquals(0,db.queryForObject("select count(*) from java_events where snapshot like '%fixture-temporary%'",Integer.class));
+        assertThrows(Ledger.Problem.class,()->send("fixture-new","team","{\"op\":\"create\",\"name\":\"限制\",\"purpose\":\"测试\"}"));
+        String draft="\"notes\":[\"读取对象\"],\"policies\":[],\"document\":"+doc;
+        send("wang","team","{\"op\":\"create\",\"purpose\":\"组管理\",\"name\":\"管理员验证\"}");
+        int local=l.list("oss").getFirst().path("id").asInt();
+        String fields="{\"root\":"+local+",\"base\":"+local+",\"purpose\":\"授权\",";
+        send("cto","team",fields+"\"op\":\"shared\","+draft+"}");
+        assertTrue(l.latest(local).path("direct").asBoolean());
+        assertTrue(l.latest(local).has("cloudPolicy"));
+        assertTrue(l.eligibility(()->"cto","ram-zhou-ming").eligible());
+        assertFalse(l.eligibility(()->"cto","ram-user-fixture-new").eligible());
+        assertTrue(l.eligibility(()->"wang","ram-zhou-ming").eligible());
+        assertEquals(403,assertThrows(Ledger.Problem.class,()->l.eligibility(()->"ceo","ram-zhou-ming")).status);
+        send("cto","team","{\"op\":\"members\",\"root\":"+local+",\"base\":"+l.latest(local).get("id")+
+            ",\"ids\":[\"ram-zhao-yu\",\"ram-zhou-ming\"],\"owners\":[\"ram-zhao-yu\",\"ram-zhou-ming\"],\"purpose\":\"增加负责人\"}");
+        assertEquals(2,Teams.owners(l,l.latest(local)).size());
+        assertThrows(Ledger.Problem.class,()->l.ctoEvents(()->"wang",Long.MAX_VALUE));
+        var events=l.ctoEvents(()->"cto",Long.MAX_VALUE);
+        assertTrue(events.getFirst().path("membership").asBoolean());
+        assertEquals(1,events.getFirst().path("priorIds").size());
+        var snapshot=l.latest(local);
+        assertEquals(List.of("ram-zhao-yu"),Ledger.strings(snapshot.get("priorIds")));
+        assertEquals(snapshot.get("priorOwners"),events.getFirst().get("priorOwners"));
+        assertTrue(events.getFirst().at("/rosterNames/ram-zhou-ming").asText().contains("zhou"));
+        assertEquals(2,events.getFirst().path("ids").size());
+        assertFalse(events.toString().contains("fixture-temporary"));
+        assertTrue(events.stream().allMatch(e->"cto".equals(e.path("actor").asText())&&!e.has("snapshot")));
+        assertEquals(events.get(1),l.ctoEvents(()->"cto",events.getFirst().get("seq").asLong()).getFirst());
+        send("wang","team","{\"op\":\"create\",\"purpose\":\"测试清理\",\"name\":\"独立项目\","+draft+"}");
+        int root=l.list("oss").getFirst().get("id").asInt();
+        send("cto","ossReview","{\"id\":"+root+",\"approve\":true,"+draft+"}");
+        assertEquals("读取对象",l.latest(root).at("/approvedNotes/0").asText());
+        String tagRequest="{\"root\":"+root+",\"tags\":[\"alpha\",\"beta\"],\"reason\":\"接管现有机器\"}";
+        assertThrows(Ledger.Problem.class,()->send("zhou","tag",tagRequest));
+        assertThrows(Ledger.Problem.class,()->send("wang","tag",tagRequest.replace("alpha","*")));
+        send("wang","tag",tagRequest);
+        var team=l.latest(root);
+        assertEquals(List.of("project-"+root),InstanceTags.approved(l,team));
+        int tagId=l.list(InstanceTags.FAMILY).getFirst().path("id").asInt();
+        String approveTags="{\"id\":"+tagId+",\"approve\":true}";
+        assertThrows(Ledger.Problem.class,()->send("wang","tagReview",approveTags));
+        send("cto","tagReview",approveTags);
+        assertEquals(List.of("project-"+root,"alpha","beta"),InstanceTags.approved(l,team));
+        var tagged=json.createObjectNode();
+        var eq=ProjectRoles.statement(tagged.putObject("approvedDocument").put("Version","1"),List.of("ecs:StartInstance"),"*",0)
+            .putObject("Condition").putObject("StringEquals");
+        eq.putArray("acs:ResourceTag/SafeProject").add("alpha").add("beta");
+        InstanceTags.validate(l,team,tagged,true);
+        InstanceTags.session(tagged,"SafeProject","beta",InstanceTags.approved(l,team));
+        assertEquals("beta",tagged.at("/sessionDocument/Statement/0/Condition/StringEquals/acs:ResourceTag~1SafeProject").asText());
+        eq.putArray("acs:ResourceTag/SafeProject").add("alpha").add("other");
+        InstanceTags.validate(l,team,tagged,true); // Ordinary grants no longer inherit a project tag list.
+        assertThrows(Ledger.Problem.class,()->send("wang","tag",tagRequest));
+        String service="{\"root\":"+root+",\"name\":\"autoscaler\",\"region\":\"cn-beijing\",\"instances\":[\"i-fixture\"],\"reason\":\"测试实例\",\"document\":"+doc+"}";
+        assertThrows(Ledger.Problem.class,()->send("zhou","workload",service));
+        send("wang","workload",service);
+        int svc=l.list(Workloads.FAMILY).getFirst().path("id").asInt();
+        assertTrue(ram.instanceRole.isEmpty());
+        ram.instanceRole="existing";
+        assertThrows(Ledger.Problem.class,()->Workloads.verify(ram,l.find(Workloads.FAMILY,svc),false));
+        ram.instanceRole="";
+        send("cto","workloadReview","{\"id\":"+svc+",\"approve\":true}");
+        assertEquals("safe-lab-svc-"+svc,ram.instanceRole);
+        send("wang","workload","{\"root\":"+root+",\"revoke\":"+svc+",\"reason\":\"回收\"}");
+        send("cto","workloadReview","{\"id\":"+l.list(Workloads.FAMILY).getFirst().path("id")+",\"approve\":true}");
+        assertTrue(ram.instanceRole.isEmpty());
+        assertFalse(Workloads.active(l.find(Workloads.FAMILY,svc)));
+        assertTrue(ram.deleted.remove("safe-lab-svc-"+svc));
+        archiveAccounts(ram,root,doc);
+        String args="\"root\":"+root+",\"base\":"+root;
+        String remove="{"+args+"}";
+        assertThrows(Ledger.Problem.class,()->ProjectRemoval.delete(l,"cto",l.parse(remove),"wrong","test-ram"));
+        assertThrows(Ledger.Problem.class,()->send("zhou","deleteTeam",remove));
+        assertThrows(Ledger.Problem.class,()->ProjectRemoval.delete(l,"wang",l.parse(remove),"wrong","test-ram"));
+        String swap="{"+args+",\"op\":\"members\",\"purpose\":\"替换唯一负责人\",\"ids\":[\"ram-zhou-ming\"],\"owners\":[\"ram-zhou-ming\"]}";
+        assertThrows(Ledger.Problem.class,()->send("wang","team",swap));
+        send("wang","sharedAk","{"+args+",\"purpose\":\"共享读取\",\"prior\":0,"+draft+"}");
+        int shared=l.list(SharedKeys.FAMILY).getFirst().get("id").asInt();
+        send("cto","sharedAkReview","{\"id\":"+shared+",\"approve\":true,"+draft+"}");
+        var users=new HashSet<String>();
+        for(boolean console:List.of(true,false)){
+            send(console?"cto":"wang","program","{\"operation\":\"request\",\"console\":"+console+",\"root\":"+root+
+                ",\"reason\":\"项目凭证\",\"requestedPolicies\":[],\"document\":"+doc+"}");
+            String id=l.list("program").getFirst().get("id").asText();
+            if(!console)send("cto","program","{\"operation\":\"approve\",\"id\":"+id+","+draft+"}");
+            users.add("safe-lab-api-"+id);
+        }
+        send("cto","projectRole","{\"operation\":\"request\",\"root\":"+root+",\"target\":\"ram-zhao-yu\",\"purpose\":\"测试角色\",\"permissions\":[\"view\"]}");
+        String role=l.list(ProjectRoles.FAMILY).getFirst().path("role").asText();
+        send("zhou","team","{"+args+",\"op\":\"join\",\"purpose\":\"申请加入\"}");
+        int pending=l.list("oss").getFirst().get("id").asInt();
+        String group="safe-lab-g-"+root;
+        int rg=DeliveryGroups.next(l);
+        ram.resourcePolicy="safe-lab-rg-"+rg;
+        var resource=json.createObjectNode().put("id",rg).put("target","group-"+root).put("resourceGroup","rg-test")
+            .put("principal",group+"@group.fixture.onaliyun.com").put("uid","fixture-group").put("cloudPolicy",ram.resourcePolicy)
+            .put("status","已批准").put("applicant","wang").put("by",Ledger.CTO);
+        db.update("insert into java_requests values(?,'ecsGroup',?)",rg,resource.toString());
+        String sts="safe-lab-sts-fixture",policy=l.latest(root).get("cloudPolicy").asText();
+        db.update("insert into session_roles values(?,?)",policy,sts);
+        db.update("insert into session_tickets values('fixture-ticket','wang',?,'uid-safe-lab-wang',2147483647,0)",root);
+        ram.bindings.put(sts,new HashSet<>(Set.of("Custom/"+policy)));
+        ram.people.get(group).add("unexpected");
+        send("wang","deleteTeam",remove);
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam",remove));
+        String accept="{\"id\":"+l.list("removeTeam").getFirst().path("id").asInt()+",\"approve\":true}";
+        assertThrows(Ledger.Problem.class,()->send("wang","removeTeamReview",accept));
+        assertThrows(Ledger.Problem.class,()->send("cto","removeTeamReview",accept));
+        assertTrue(ram.deleted.isEmpty());
+        ram.people.get(group).remove("unexpected");
+        send("cto","removeTeamReview",accept);
+        assertTrue(ram.deleted.containsAll(users));
+        assertTrue(ram.deleted.contains("outside"));
+        assertFalse(ram.deleted.contains("external"));
+        assertEquals(Set.of("uid-external","uid-fresh"),new RamArchive(l).imported().keySet());
+        assertNull(ram.resourcePolicy);
+        assertTrue(EcsGroups.latest(l,"group-"+root).isEmpty());
+        assertTrue(ram.deleted.contains(sts));
+        assertEquals(1,db.queryForObject("select used from session_tickets where id='fixture-ticket'",Integer.class));
+        assertTrue(l.applications("zhou").stream().anyMatch(x->x.path("id").asInt()==pending&&"项目已删除".equals(x.path("status").asText())));
+        assertTrue(ram.deleted.containsAll(List.of(group,SharedKeys.group(root),role)));
+        assertTrue(ram.deleted.stream().anyMatch(s->s.startsWith("login/")));
+        assertFalse(ram.deleted.contains("safe-lab-wang"));
+        assertFalse(ram.deleted.contains("safe-lab-api-2"));
+        assertEquals(2,Collections.frequency(ram.keys.values(),"Active"));
+        assertThrows(Ledger.Problem.class,()->l.latest(root));
+        assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam",remove));
+        assertThrows(Ledger.Problem.class,()->send("cto","ossReview","{\"id\":"+pending+",\"approve\":true}"));
+        assertEquals("WITHDRAWN",db.queryForObject("select decision from approvals where request_id=?",String.class,pending));
+        assertEquals(0,db.queryForObject("select count(*) from program_secrets k join permission_projects p on k.scope_id=p.id where p.root_request=? and (k.ciphertext is not null or k.state<>'Deleted')",Integer.class,root));
+        assertEquals(1,db.queryForObject("select count(*) from java_events where actor='cto' and action='删除权限项目'",Integer.class));
+        assertFalse(SharedKeys.active(l).containsKey(root));
+        draft=draft.replace("\"Resource\":\"*\"","\"Resource\":\"acs:oss:*:*:demo/a/*\"");
+        send("wang","team","{\"op\":\"create\",\"purpose\":\"部分失败验收\",\"name\":\"回滚测试\","+draft+"}");
+        int other=l.list("oss").getFirst().get("id").asInt();
+        send("cto","ossReview","{\"id\":"+other+",\"approve\":true,"+draft+"}");
+        var issue=new Ledger.Issue(other,"ram-zhao-yu","proof");
+        assertThrows(Ledger.Problem.class,()->l.issue(()->"wang",issue,"test-ram"));
+        var issued=tx.execute(t->{
+            var response=l.issue(()->"cto",issue,"test-ram");
+            assertTrue(Files.exists(ram.home.resolve("pending.json")));
+            assertTrue(ram.status().contains("正在执行"));
+            return response;
+        });
+        assertEquals(true,issued.get("connected"));
+        assertFalse(Files.exists(ram.home.resolve("pending.json")));
+        String ticket=db.queryForObject("select id from session_tickets where grant_id=?",String.class,other);
+        var collect=new Ledger.Collect(ticket,"proof");
+        assertThrows(Ledger.Problem.class,()->l.collect(()->"zhou",collect));
+        var roster=ram.people.get("safe-lab-g-"+other);
+        assertTrue(roster.remove("safe-lab-wang"));
+        assertThrows(Ledger.Problem.class,()->l.collect(()->"wang",collect));
+        roster.add("safe-lab-wang");
+        assertEquals("fixture-token",tx.execute(t->l.collect(()->"wang",collect)).path("SecurityToken").asText());
+        assertThrows(Ledger.Problem.class,()->l.collect(()->"wang",collect));
+        String scoped="""
+            {"root":%d,"base":%d,"op":"shared","purpose":"管理本组","notes":["启动实例"],"policies":[],
+             "document":{"Version":"1","Statement":[{"Effect":"Allow","Action":"ecs:StartInstance","Resource":"*",
+             "Condition":{"StringEquals":{"acs:ResourceTag/SafeProject":"project-%d"}}}]}}
+            """.formatted(other,other,other);
+        send("wang","team",scoped);
+        int grant=l.list("oss").getFirst().path("id").asInt();
+        var approval=l.parse(scoped);
+        approval.remove(List.of("root","base","op","purpose"));
+        approval.put("id",grant).put("approve",true);
+        send("cto","ossReview",approval.toString());
+        var pick=new Ledger.Issue(grant,"ram-zhao-yu","proof","Env","prod");
+        tx.executeWithoutResult(t->l.issue(()->"cto",pick,"test-ram"));
+        String token=db.queryForObject("select id from session_tickets where grant_id=?",String.class,grant);
+        tx.executeWithoutResult(t->l.collect(()->"wang",new Ledger.Collect(token,"proof")));
+        assertTrue(ram.issuedPolicy.contains("acs:ResourceTag/Env")&&ram.issuedPolicy.contains("prod"));
+        assertFalse(ram.issuedPolicy.contains("oss:"));
+        String direct="{\"member\":\"xiaoyang\",\"reason\":\"个人授权\",\"newName\":\"safe-lab-xiaoyang\",\"policies\":[],\"document\":"+doc+"}";
+        assertThrows(Ledger.Problem.class,()->send("wang","directRam",direct));
+        send("cto","directRam",direct);
+        assertTrue(l.list("grants").getFirst().path("approvedDocument").toString().contains("ram:CreateAccessKey"));
+        assertThrows(Ledger.Problem.class,()->send("cto","directRam",direct));
+        assertEquals(1,db.queryForObject("select count(*) from policy_grants g join approvals a on a.id=g.approval_id where a.request_id=? and a.decision='APPROVED' and g.document->>'$.Statement[0].Action'='oss:GetObject'",Integer.class,l.list("grants").getFirst().path("id").asInt()));
+        String apiGrant="{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[],\"member\":\"xiaoyang\",\"reason\":\"独立程序\",\"document\":"+doc+"}";
+        assertThrows(Ledger.Problem.class,()->send("wang","program",apiGrant));
+        send("cto","program",apiGrant);
+        assertEquals("xiaoyang",l.list("program").getFirst().path("applicant").asText());
+        assertThrows(Ledger.Problem.class,()->send("cto","program",apiGrant));
+        otherCheck(ram,db,other,grant);
+    }
+    void otherCheck(Cloud ram,JdbcTemplate db,int other,int grant){
+        ram.failDelete=true;
+        assertThrows(Ledger.Problem.class,()->send("cto","deleteTeam","{\"root\":"+other+",\"base\":"+grant+"}"));
+        assertTrue(Files.exists(ram.home.resolve("pending.json")));
+        var blocked=l.workspace(()->"cto");
+        assertEquals(false,blocked.get("connected"));
+        assertTrue(blocked.get("cloudState").toString().contains("人工核对"));
+        assertEquals(grant,l.latest(other).get("id").asInt());
+        assertEquals(2,db.queryForObject("select count(*) from java_events where action='删除权限项目'",Integer.class));
+    }
+    void archiveAccounts(Cloud ram,int root,String doc){
+        ram.keys.put("external","Active");
+        ram.keys.put("outside","Active");
+        ram.bindings.put("external",new HashSet<>(List.of("Custom/legacy","Custom/keep")));
+        var api=new RamArchive(l);
+        assertThrows(Ledger.Problem.class,()->api.inventory("wang"));
+        var all=api.inventory("cto").get("users");
+        assertEquals(4,all.size());
+        assertTrue(all.get(0).path("protected").asBoolean());
+        assertTrue(all.get(1).path("managed").asBoolean());
+        assertEquals(2,all.get(2).get("keys").size());
+        assertFalse(all.toString().contains("fixture-second-key"));
+        assertThrows(Ledger.Problem.class,()->api.preview("wang","uid-external","external"));
+        assertThrows(Ledger.Problem.class,()->api.preview("cto","uid-other","external"));
+        var preview=api.preview("cto","uid-external","external");
+        assertFalse(preview.has("stamp"));
+        assertEquals(2,preview.at("/account/keys").size());
+        assertEquals(2,preview.at("/sources/0/policies").size());
+        assertFalse(preview.toString().contains("fixture-second-key"));
+        ram.failKeyList=true;
+        var partial=api.preview("cto","uid-external","external");
+        assertTrue(partial.at("/account/keys").isMissingNode());
+        assertTrue(partial.at("/account/keySet").isMissingNode());
+        assertEquals(2,partial.at("/sources/0/policies").size());
+        ram.failKeyList=false;
+        for(var item:all){
+            var b=((ObjectNode)item).deepCopy().retain("uid","name","keySet").put("member","wang");
+            if(item.has("owner")){
+                assertThrows(Ledger.Problem.class,()->send("cto","archiveRam",b.toString()));
+                continue;
+            }
+            if("outside".equals(item.path("name").asText())){b.remove("member");b.put("root",root);}
+            assertThrows(Ledger.Problem.class,()->send("wang","archiveRam",b.toString()));
+            assertThrows(Ledger.Problem.class,()->api.bind("cto",b,"wrong"));
+            assertThrows(Ledger.Problem.class,()->send("cto","archiveRam",b.deepCopy().put("keySet","old").toString()));
+            send("cto","archiveRam",b.toString());
+            assertThrows(Ledger.Problem.class,()->send("cto","archiveRam",b.toString()));
+        }
+        assertTrue(api.canApply(api.imported().get("uid-outside"),"wang"));
+        assertFalse(api.canApply(api.imported().get("uid-outside"),"zhou"));
+        assertThrows(Ledger.Problem.class,()->api.details("zhou","uid-external"));
+        var snapshot=api.details("wang","uid-external");
+        String draft="\"policies\":[],\"remove\":[\"Custom/legacy\"],\"document\":"+doc;
+        String request="{\"uid\":\"uid-external\",\"reason\":\"读取对象\",\"stamp\":"+snapshot.get("stamp")+","+draft+"}";
+        assertThrows(Ledger.Problem.class,()->send("zhou","imported",request));
+        send("wang","imported",request);
+        int id=l.list("imported").getFirst().get("id").asInt();
+        String approve="{\"id\":"+id+",\"approve\":true,"+draft+"}";
+        ram.bindings.get("external").add("Custom/drift");
+        assertThrows(Ledger.Problem.class,()->send("cto","importedReview",approve));
+        ram.bindings.get("external").remove("Custom/drift");
+        send("cto","importedReview",approve);
+        assertEquals(Set.of("Custom/keep","Custom/safe-lab-json-"+id),ram.direct("external"));
+    }
+}

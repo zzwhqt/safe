@@ -1,0 +1,154 @@
+package safe;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.*;
+import static safe.Ledger.*;
+
+final class Teams {
+    static boolean conflicts(ObjectNode other,int root,boolean members){
+        return other.path("root").asInt()==root&&"待审批".equals(other.path("status").asText())
+            &&other.path("membership").asBoolean()==members;
+    }
+    // Retain the approved change on the other track, never reapply its earlier snapshot.
+    static void align(Ledger l,ObjectNode request,ObjectNode last){
+        int root=request.path("root").asInt(),prev=request.path("previous").asInt();
+        boolean members=request.path("membership").asBoolean();
+        var cursor=last;
+        var seen=new HashSet<Integer>();
+        while(cursor.path("id").asInt()!=prev){
+            current(seen.add(cursor.path("id").asInt())&&cursor.path("root").asInt()==root
+                &&cursor.has("previous")&&cursor.path("membership").asBoolean()!=members);
+            cursor=l.find("oss",cursor.get("previous").asInt());
+        }
+        if(members){
+            request.put("localOnly",last.path("localOnly").asBoolean());
+            request.set("rules",last.get("final"));
+            for(String key:List.of("sharedDelivery","deliveryTags","until","deliveryActive","approvedDocument","approvedGuards","approvedNotes","policies")){
+                if(last.has(key))request.set(key,last.get(key));else request.remove(key);
+            }
+            if(!request.has("owners"))request.set("owners",l.mapper.valueToTree(owners(l,last)));
+        }else{
+            current(l.owns(last,request.get("creator").asInt()));
+            request.set("ids",last.get("ids"));
+            request.set("owners",l.mapper.valueToTree(owners(l,last)));
+        }
+        if(prev!=last.get("id").asInt())request.put("submittedAgainst",prev).put("previous",last.get("id").asInt());
+    }
+    record Candidate(String id,String name,String login,boolean console,boolean ak,boolean supported){
+        boolean eligible(){return supported&&console&&ak;}
+    }
+    static List<Candidate> directory(Ledger l){
+        var logins=l.db.queryForList("""
+            select distinct t.id from test_targets t join console_logins c on t.uid=c.uid
+            where t.created=1 and c.active=1
+            """,String.class);
+        var keys=l.db.queryForList("select distinct owner_login from program_secrets where scope_id is null and state='Active'",String.class);
+        return l.db.query("select id,login,display_name from members where enabled=1 order by id",(rs,i)->{
+            String login=rs.getString("login");
+            int index=PEOPLE.indexOf(login);
+            String id=index>=0?TestRam.IDS.get(index):"member-"+rs.getLong("id");
+            return new Candidate(id,rs.getString("display_name"),login,logins.contains(id),keys.contains(login),index>=0);
+        });
+    }
+    static List<String> eligible(Ledger l){
+        return directory(l).stream().filter(Candidate::eligible).map(Candidate::id).toList();
+    }
+    static List<String> owners(Ledger l,ObjectNode r){
+        return r.has("owners")?strings(r.get("owners")):List.of(TestRam.IDS.get(l.find("oss",r.get("root").asInt()).get("creator").asInt()));
+    }
+    static void validate(List<String> ids,List<String> owners,List<String> old,List<String> eligible){
+        check(!owners.isEmpty()&&ids.containsAll(owners)&&TestRam.IDS.containsAll(ids));
+        for(String id:ids)if(!old.contains(id)&&!eligible.contains(id))
+            throw new Problem(422,"成员需先开通个人 RAM 控制台账号及启用个人 AK");
+    }
+    static void checkEntry(Ledger l,ObjectNode r){
+        var old=r.has("previous")?strings(l.find("oss",r.get("previous").asInt()).get("ids")):List.<String>of();
+        validate(strings(r.get("ids")),owners(l,r),old,eligible(l));
+        if(r.path("membership").asBoolean()){
+            var before=owners(l,l.latest(r.get("root").asInt()));
+            if(before.size()==1&&!owners(l,r).contains(before.getFirst()))
+                throw new Problem(422,"唯一项目负责人不能移除或降级，请先增加负责人并等待审批通过");
+            DeliveryGroups.guardRoles(l,r);
+        }
+    }
+    static void submit(Ledger l,int person,ObjectNode d,ObjectNode r){
+        allow(l.live()&&person>=0);
+        String self=TestRam.IDS.get(person);
+        int root=d.path("root").asInt();
+        String op=text(d,"op",20);
+        ObjectNode base=root>0?l.latest(root):null;
+        var ids=new ArrayList<String>();
+        var leaders=new ArrayList<String>();
+        String name;
+        if(base==null){
+            check(op.equals("create"));
+            name=text(d,"name",64);
+            for(var x:l.list("oss"))current(x.path("personal").asBoolean()||Set.of("已撤回","已驳回").contains(x.path("status").asText())||!name.equalsIgnoreCase(x.path("name").asText()));
+            root=r.get("id").asInt();
+            ids.add(self);leaders.add(self);
+        }else{
+            allow(!base.path("personal").asBoolean());
+            current(base.get("id").asInt()==d.path("base").asInt());
+            for(var x:l.list("oss"))if(conflicts(x,root,!op.equals("shared")))
+                throw new Problem(409,op.equals("shared")?"已有共享权限申请待审批":"已有人员变更待审批");
+            name=base.get("name").asText();
+            r.put("previous",base.get("id").asInt());
+            for(String k:List.of("deliveryProject","deliveryBatch","sharedDelivery","deliveryTags","until","deliveryActive"))if(base.has(k))r.set(k,base.get(k));
+            ids.addAll(strings(base.get("ids")));leaders.addAll(owners(l,base));
+            switch(op){
+                case "join"->{check(!ids.contains(self));ids.add(self);}
+                case "members"->{
+                    allow(leaders.contains(self));
+                    var next=strings(d.path("ids"));var owners=strings(d.path("owners"));
+                    check(!new HashSet<>(ids).equals(new HashSet<>(next))||!new HashSet<>(leaders).equals(new HashSet<>(owners)));
+                    ids.clear();ids.addAll(next);leaders.clear();leaders.addAll(owners);
+                }
+                case "shared"->allow(ids.contains(self));
+                default->throw new Problem(422,"未知组操作");
+            }
+        }
+        r.put("teamOp",op).put("root",root).put("name",name).put("personal",false).put("creator",person)
+            .put("owner",NAMES.get(PEOPLE.get(person))).put("purpose",text(d,"purpose",500)).put("submitOrder",l.version()+1);
+        r.set("ids",l.mapper.valueToTree(ids));r.set("owners",l.mapper.valueToTree(leaders));
+        if(base!=null)r.set("priorOwners",l.mapper.valueToTree(owners(l,base)));
+        r.putArray("rules");
+        if(op.equals("create")&&!d.has("document")){
+            fields(d,"op name purpose");
+            r.put("localOnly",true).put("status","已批准").put("at",time()).putArray("final");
+        }else if(op.equals("join")||op.equals("members")){
+            r.put("membership",true).set("rules",base.get("final"));
+            r.set("priorIds",base.get("ids"));
+            var names=r.putObject("rosterNames");
+            var all=new LinkedHashSet<>(strings(base.get("ids")));
+            all.addAll(ids);
+            for(String id:all){
+                var personId=RAM.get(id);
+                if(personId!=null){
+                    var login=PEOPLE.get(personId);
+                    names.put(id,NAMES.get(login)+" ("+login+")");
+                }
+            }
+            if(base.has("approvedDocument"))r.set("approvedDocument",base.get("approvedDocument"));
+            if(base.has("approvedNotes"))r.set("approvedNotes",base.get("approvedNotes"));
+            if(base.has("approvedGuards"))r.set("approvedGuards",base.get("approvedGuards"));
+        }else{
+            PolicyDraft.shared(d,r,false,DeliveryGroups.previousPolicy(l,r));
+            l.test.validateConsole(strings(d.path("policies")));
+            r.set("requestedPolicies",d.get("policies"));
+            InstanceTags.validate(l,r,r,false);
+        }
+    }
+    static void sync(Ledger l,ObjectNode r){
+        if(!r.has("owners")||!"已批准".equals(r.path("status").asText()))return;
+        int root=r.get("root").asInt();
+        for(String id:strings(r.get("ids"))){
+            l.db.update("""
+                update permission_members pm join permission_projects p on pm.scope_id=p.id
+                join members m on pm.member_id=m.id set pm.is_owner=? where p.root_request=? and m.login=?
+                """,owners(l,r).contains(id),root,PEOPLE.get(RAM.get(id)));
+        }
+        if(!r.path("membership").asBoolean()&&r.has("approvedDocument"))
+            l.db.update("update policy_grants g join approvals a on g.approval_id=a.id set g.document=? where a.request_id=?",
+                r.get("approvedDocument").toString(),r.get("id").asInt());
+    }
+}

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.nio.file.*;
 import java.security.*;
 import java.time.*;
@@ -19,14 +21,22 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
+        ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
+        DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
+        CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,SearchResources,DescribeInstanceBill,
+        DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
+        ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
         RemoveUserFromGroup,ListPoliciesForGroup,CreatePolicy,AttachPolicyToGroup,DetachPolicyFromGroup
     }
     static final Set<String> SYSTEM=Set.of("AliyunOSSReadOnlyAccess","AliyunECSReadOnlyAccess");
-    static final List<String> IDS=List.of("ram-lin-xiao","ram-zhao-yu","ram-zhou-ming");
+    static final List<String> IDS=new java.util.concurrent.CopyOnWriteArrayList<>(List.of("ram-lin-xiao","ram-zhao-yu","ram-zhou-ming","ram-xiaoyang","ram-lihong"));
     final boolean enabled;
     final Path home;
+    final boolean corporate;
+    String operatorPin;
+    String confirmation(){return corporate?"company-ram":"test-ram";}
     final ObjectMapper json;
     final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
     String key;
@@ -35,6 +45,7 @@ class TestRam {
     String operatorArn;
     String pin;
     boolean writing;
+    private volatile Thread receiptOwner;
     final List<String> receipts=new ArrayList<>();
     TestRam(ObjectMapper json,@Value("${safe.sandbox:false}") boolean enabled,
             @Value("${safe.home}") String folder,@Value("${server.port}") int port,
@@ -42,12 +53,22 @@ class TestRam {
         this.enabled=enabled;
         this.json=json;
         home=Path.of(folder);
+        corporate=home.equals(Path.of("/var/lib/safe-live/company"));
+        if(corporate&&(!enabled||prompt))throw new IllegalStateException("公司模式必须使用受控连接");
         if(!enabled){
             if(port==18780||home.getFileName().toString().equals("ram-test"))throw new IllegalStateException("测试目录只能用于测试模式");
             return;
         }
-        if(port!=18780||!home.getFileName().toString().equals("ram-test"))throw new IllegalStateException("测试环境必须使用独立端口及目录");
+        if(!(port==18780&&home.getFileName().toString().equals("ram-test")) &&
+           !(port==18783&&(corporate||home.equals(Path.of("/var/lib/safe-live")))&&Boolean.getBoolean("safe.operatorSocket")))
+            throw new IllegalStateException("测试环境必须使用独立端口及目录");
+        if(corporate){
+            if(!Files.exists(home.resolve("account.sha256")))return;
+            operatorPin=Files.readString(home.resolve("operator.sha256")).strip();
+            require(operatorPin.matches("[0-9a-f]{64}"),"未固定公司控制身份");
+        }
         pin=Files.readString(home.resolve("account.sha256")).trim();
+        if(corporate)require(!pin.equals(Files.readString(home.getParent().resolve("account.sha256")).strip()),"公司账号与测试账号不能相同");
         if(!pin.matches("[0-9a-f]{64}"))throw new IllegalStateException("未固定测试账号");
         if(prompt){
             var console=Objects.requireNonNull(System.console(),"请从终端启动");
@@ -62,11 +83,19 @@ class TestRam {
     static Problem blocked(String detail){return new Problem(409,detail);}
     static void require(boolean ok,String reason){if(!ok)throw blocked(reason);}
     JsonNode call(Op op,String... args) {
+        if(corporate&&op!=Op.SearchResources&&op!=Op.LookupEvents&&!op.name().matches("(Get|List|Describe).*|AssumeRole"))
+            require(writing&&receiptOwner==Thread.currentThread(),"公司云写入只能在审批执行中进行");
         require(enabled&&secret!=null,"未连接测试控制用户。请先核对测试环境配置。");
         boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
         var p=new TreeMap<String,String>();
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
-        p.putAll(Map.of("Version",sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
+        String auditRegion=op==Op.LookupEvents?p.remove("AuditRegion"):"";
+        if(op==Op.LookupEvents)require(auditRegion!=null&&auditRegion.matches("[a-z]{2}-[a-z0-9-]{2,28}"),"审计地域无效");
+        boolean search=op==Op.SearchResources,trail=op==Op.LookupEvents,cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
+        boolean bill=op==Op.DescribeInstanceBill;
+        boolean ecs=op.name().startsWith("Describe")&&!bill&&!cms&&!vpc||op==Op.AttachInstanceRamRole||op==Op.DetachInstanceRamRole;
+        boolean rm=Set.of(Op.ListResourceGroups,Op.ListPolicyAttachments,Op.AttachPolicy,Op.DetachPolicy).contains(op);
+        p.putAll(Map.of("Version",bill?"2017-12-14":search?"2022-12-01":trail?"2020-07-06":rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
             "AccessKeyId",key,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
             "SignatureVersion","1.0","SignatureMethod","HMAC-SHA1","SignatureNonce",UUID.randomUUID().toString()));
         var q=new StringJoiner("&");
@@ -75,15 +104,15 @@ class TestRam {
             var mac=Mac.getInstance("HmacSHA1");
             mac.init(new SecretKeySpec((new String(secret)+"&").getBytes(UTF_8),"HmacSHA1"));
             String sig=Base64.getEncoder().encodeToString(mac.doFinal(("POST&%2F&"+RamReader.enc(q.toString())).getBytes(UTF_8)));
-            var req=HttpRequest.newBuilder(URI.create(sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
+            var req=HttpRequest.newBuilder(URI.create(bill?"https://business.aliyuncs.com/":search?"https://resourcecenter.aliyuncs.com/":trail?"https://actiontrail."+auditRegion+".aliyuncs.com/":rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(q+"&Signature="+RamReader.enc(sig))).build();
             var response=http.send(req,HttpResponse.BodyHandlers.ofByteArray());
             var result=json.readTree(response.body());
             String code=result.path("Code").asText("Unknown").replaceAll("[^A-Za-z0-9._-]","");
-            if(response.statusCode()!=200||result.has("Code"))throw blocked(op.name()+" · "+code);
+            if(response.statusCode()!=200||(result.has("Code")&&!((cms&&code.equals("200")||bill&&code.equals("Success"))&&result.path("Success").asBoolean())))throw blocked(op.name()+" · "+code);
             require(result.hasNonNull("RequestId"),"缺少云端回执");
-            if(writing)receipts.add(op.name()+" "+result.get("RequestId").asText());
+            if(receiptOwner==Thread.currentThread()&&!ecs&&!cms)receipts.add(op.name()+" "+result.get("RequestId").asText());
             return result;
         }catch(Problem e){throw e;}catch(Exception e){throw blocked(op.name()+" 未取得有效回执");}
     }
@@ -93,16 +122,34 @@ class TestRam {
             String uid=identity.path("AccountId").asText();
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(uid.getBytes(UTF_8)));
             String arn=identity.path("Arn").asText(),prefix="acs:ram::"+uid+":user/";
-            require(hash.equals(pin)&&arn.startsWith(prefix)&&identity.path("IdentityType").asText().equals("RAMUser"),"控制用户不属于已核实的测试账号");
+            require(hash.equals(pin)&&arn.startsWith(prefix)&&identity.path("IdentityType").asText().equals("RAMUser"),"控制用户不属于已核实的云账号");
             String name=arn.substring(prefix.length());
-            require(name.equals("ceshi"),"仅允许指定的测试控制身份");
+            require(corporate?RamArchive.hash(arn).equals(operatorPin):name.equals("ceshi"),"仅允许指定的控制身份");
             require(operator==null||operator.equals(name),"控制身份已变化");
             operator=name;operatorArn=arn;
         }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
+    private volatile Thread pendingOwner;
     String status(){
-        if(Files.exists(home.resolve("pending.json")))return "上次执行结果需人工核对，已暂停写入";
+        return status(Files.exists(home.resolve("pending.json")));
+    }
+    private String status(boolean pending){
+        if(pending)return pendingOwner!=null?"云端变更正在执行，请稍后刷新":"上次执行结果需人工核对，已暂停写入";
         return operator==null?"未连接控制用户，暂不能下发":"已连接控制账号 "+operator;
+    }
+    private void reportStatus(Map<String,Object> result){
+        boolean pending=Files.exists(home.resolve("pending.json"));
+        result.put("connected",operator!=null&&!pending);
+        result.put("cloudState",status(pending));
+    }
+    void workspaceStatus(Map<String,Object> result){
+        reportStatus(result);
+        // The controller constructs the response inside the same transaction as the cloud write.
+        if(pendingOwner==Thread.currentThread()){
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+                @Override public void afterCompletion(int status){reportStatus(result);}
+            });
+        }
     }
     ObjectNode document(JsonNode rules){
         var doc=json.createObjectNode().put("Version","1");
@@ -142,6 +189,76 @@ class TestRam {
     Set<String> direct(String name){
         return names(Op.ListPoliciesForUser,"UserName",name,"Policies","Policy");
     }
+    record Policy(String key,String name,String type,String description,String version,boolean managed){}
+    private Map<String,Policy> catalog=Map.of();
+    private volatile long catalogUntil;
+    synchronized Map<String,Policy> catalog(boolean refresh){
+        if(!refresh&&System.nanoTime()<catalogUntil&&!catalog.isEmpty())return catalog;
+        verifyOperator();
+        var pages=new HashSet<String>();
+        var entries=new TreeMap<String,Policy>();
+        String marker="";
+        while(true){
+            require(pages.add(marker),"策略目录分页标记重复，请重试");
+            var response=marker.isEmpty()?call(Op.ListPolicies,"MaxItems","1000"):
+                call(Op.ListPolicies,"MaxItems","1000","Marker",marker);
+            var rows=response.at("/Policies/Policy");
+            require(rows.isArray()&&response.has("IsTruncated"),"云端策略目录不完整");
+            for(var row:rows){
+                String type=row.path("PolicyType").asText(),name=row.path("PolicyName").asText();
+                require(Set.of("System","Custom").contains(type)&&!name.isBlank(),"策略信息不完整");
+                boolean custom=type.equals("Custom");
+                String key=custom?"Custom/"+name:name;
+                boolean managed=custom&&(name.startsWith("safe-lab-")||name.startsWith("safe-project-")||name.startsWith("safe-delivery-"));
+                entries.put(key,new Policy(key,name,type,row.path("Description").asText(""),row.path("DefaultVersion").asText(),managed));
+            }
+            if(!response.path("IsTruncated").asBoolean())break;
+            marker=response.path("Marker").asText();
+            require(!marker.isBlank(),"策略目录缺少下一页标记");
+        }
+        require(!entries.isEmpty(),"策略目录为空，请检查控制用户权限");
+        catalog=Collections.unmodifiableMap(entries);
+        catalogUntil=System.nanoTime()+Duration.ofMinutes(3).toNanos();
+        return catalog;
+    }
+    void validateSelection(Collection<String> keys,Collection<String> before){
+        validateConsole(keys.stream().filter(k->!before.contains(k)).toList());
+    }
+    void validateConsole(Collection<String> keys){
+        if(keys.isEmpty())return;
+        var options=catalog(false);
+        for(String key:keys)require(options.containsKey(key)&&!options.get(key).managed(),"策略已失效或属于项目专用授权，请刷新目录");
+    }
+    static String binding(String key){return key.startsWith("Custom/")?key:"System/"+key;}
+    void changeConsole(String name,Set<String> before,Set<String> after){
+        require(name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")&&!name.equalsIgnoreCase(operator),"仅可修改受管控制台账号");
+        changePolicies(name,before,after,false);
+    }
+    void attachProgramPolicies(String name,Set<String> after){
+        require(name.matches("safe-lab-api-[1-9][0-9]*")&&!name.equalsIgnoreCase(operator)&&!after.isEmpty(),"请核对程序身份及授权");
+        changePolicies(name,Set.of(),after,true);
+    }
+    private void changePolicies(String name,Set<String> before,Set<String> after,boolean newProgram){
+        validateConsole(after);
+        var options=catalog(false);
+        var original=direct(name);
+        require(!newProgram||original.isEmpty(),"新程序账号已有授权，请核对");
+        var expected=new HashSet<>(original);
+        for(String key:before)require(original.contains(binding(key)),"个人策略已变化，请重新核对");
+        for(String key:before)if(!after.contains(key)){
+            var policy=options.get(key);
+            require(policy!=null&&!policy.managed(),"策略来源无法核对");
+            write(Op.DetachPolicyFromUser,"UserName",name,"PolicyType",policy.type(),"PolicyName",policy.name());
+            expected.remove(binding(key));
+        }
+        for(String key:after)if(!before.contains(key)){
+            var policy=options.get(key);
+            require(!original.contains(binding(key)),"该权限已通过其他来源直接绑定");
+            write(Op.AttachPolicyToUser,"UserName",name,"PolicyType",policy.type(),"PolicyName",policy.name());
+            expected.add(binding(key));
+        }
+        require(expected.equals(direct(name)),"云端策略回读不一致");
+    }
     void write(Op op,String... args){
         require(writing,"没有执行中的审批");
         mutationAttempted=true;
@@ -161,7 +278,8 @@ class TestRam {
         require(expected.equals(direct(name)),"云端策略回读不一致");
     }
     void initialize(org.springframework.jdbc.core.JdbcTemplate db){
-        db.execute("create table if not exists test_targets(id text primary key,name text unique,uid text,created integer,policies text)");
+        boolean sqlite=!corporate&&!home.equals(Path.of("/var/lib/safe-live"));
+        if(sqlite)db.execute("create table if not exists test_targets(id text primary key,name text unique,uid text,created integer,policies text)");
         // The former demo mapping never represented a managed RAM user.
         if(db.queryForObject("select count(*) from test_targets where name='ceshi'",Integer.class)>0){
             require(db.queryForObject("select count(*) from java_requests",Integer.class)==0,
@@ -170,7 +288,7 @@ class TestRam {
         }
         require(db.queryForObject("select count(*) from test_targets where lower(name)='ceshi'",Integer.class)==0,
                 "控制用户不能用作成员");
-        ConsoleLogin.start(this,db);
+        if(!sqlite)return;
         db.execute("create table if not exists session_roles(policy text primary key,role text unique)");
         db.execute("create table if not exists session_tickets(id text primary key,actor text,grant_id integer,uid text,deadline integer,used integer)");
     }
@@ -200,6 +318,7 @@ class TestRam {
     static String policy(ObjectNode row){return "safe-lab-p-"+row.get("id").asInt();}
     void syncOss(Ledger ledger,ObjectNode row){
         var before=row.has("previous")?ledger.find("oss",row.get("previous").asInt()):null;
+        if(before!=null&&before.path("localOnly").asBoolean())before=null;
         var ids=strings(row.get("ids"));
         var oldIds=before==null?List.<String>of():strings(before.get("ids"));
         var users=new HashMap<String,String>();
@@ -209,8 +328,8 @@ class TestRam {
         String target=personal?users.get(ids.getFirst()):group(row);
         String kind=personal?"UserName":"GroupName";
         String previous=before==null?"":before.path("cloudPolicy").asText();
-        String next=membership?previous:row.get("final").isEmpty()?"":policy(row);
-        ObjectNode doc=document(row.get("final"));
+        var doc=row.has("approvedDocument")?row.get("approvedDocument"):document(row.get("final"));
+        String next=membership?previous:doc.path("Statement").isEmpty()?"":policy(row);
         if(!personal){
             if(before==null)write(Op.CreateGroup,"GroupName",target);
             require(names(Op.ListUsersForGroup,kind,target,"Users","User").equals(new HashSet<>(oldIds.stream().map(users::get).toList())),
@@ -220,6 +339,12 @@ class TestRam {
         var expected=names(query,kind,target,"Policies","Policy");
         if(!personal)require(expected.equals(previous.isEmpty()?Set.of():Set.of("Custom/"+previous)),"项目策略已变动");
         if(!previous.isEmpty())require(expected.contains("Custom/"+previous),"原策略不存在");
+        if(row.path("sharedDelivery").asBoolean()&&row.path("deliveryActive").asBoolean()
+            &&doc.path("Statement").valueStream().anyMatch(s->s.path("Action").toString().contains("\"oss:PutObject\"")))
+            for(String id:ids)if(!membership||!oldIds.contains(id))
+                protectDelivery(json.createObjectNode().set("policy",doc),call(Op.GetUser,"UserName",users.get(id)).at("/User/UserId").asText());
+        if(!personal&&row.has("approvedGuards"))for(String id:ids)
+            if(!membership||!oldIds.contains(id))OssGuard.apply(this,users.get(id),row);
         if(!membership){
             if(!next.isEmpty())write(Op.CreatePolicy,"PolicyName",next,"PolicyDocument",doc.toString());
             if(!previous.isEmpty()){
@@ -240,6 +365,76 @@ class TestRam {
         require(names(query,kind,target,"Policies","Policy").equals(expected),"云端绑定回读不一致");
         row.put("cloudPolicy",next).put("cloudTarget",target);
     }
+    void protectUploads(ObjectNode row,String uid){
+        var doc=row.path("approvedDocument");
+        if(doc.path("Statement").valueStream().anyMatch(s->"Allow".equals(s.path("Effect").asText())&&s.path("Action").toString().contains("\"oss:PutObject\"")))
+            protectDelivery(json.createObjectNode().set("policy",doc),uid);
+    }
+    void preflightDelivery(ObjectNode row){
+        var store=new OssGuard.Cloud(this);
+        var checked=new HashSet<String>();
+        for(var scope:deliveryScopes(row))if(checked.add(scope.bucket())){
+            try{
+                OssGuard.version(store,scope);
+                OssGuard.rules(store.get(scope,"overwriteConfig"));
+            }catch(Ledger.Problem e){throw e;}
+            catch(Exception e){throw blocked("无法核实桶的禁止覆盖配置 "+scope.bucket());}
+        }
+    }
+    void protectDelivery(ObjectNode row,String principal){
+        var store=new OssGuard.Cloud(this);
+        try{
+            for(var scope:deliveryScopes(row))OssGuard.ensure(store,scope,principal);
+        }catch(Ledger.Problem e){throw e;}
+        catch(Exception e){throw blocked("交付禁止覆盖配置未核实，已停止下发");}
+    }
+    List<OssGuard.Scope> deliveryScopes(ObjectNode row){
+        var regions=new HashMap<String,String>();
+        var scopes=new ArrayList<OssGuard.Scope>();
+        for(var s:row.path("policy").path("Statement")){
+            if(!"Allow".equals(s.path("Effect").asText())||!s.path("Action").toString().contains("\"oss:PutObject\""))continue;
+            for(String path:s.path("Resource").isArray()?strings(s.get("Resource")):List.of(s.path("Resource").asText())){
+                require(path.startsWith("acs:oss:*:*:")&&path.endsWith("/*"),"交付 OSS 范围无效");
+                var parts=path.substring("acs:oss:*:*:".length(),path.length()-1).split("/",2);
+                String region=regions.computeIfAbsent(parts[0],bucket->OssGuard.lookup(this,bucket));
+                require(parts[1].length()<=1023,"禁止覆盖目录过长");
+                scopes.add(new OssGuard.Scope(parts[0],parts[1],region));
+            }
+        }
+        require(!scopes.isEmpty(),"未找到交付上传范围");
+        return scopes;
+    }
+    Set<String> replaceDocument(String name,Set<String> before,ObjectNode row,boolean api){
+        require(!name.equalsIgnoreCase(operator)&&(api?name.matches("safe-lab-api-[1-9][0-9]*"):
+            name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")),"授权目标不匹配");
+        var doc=row.path("approvedDocument");
+        PolicyDraft.validate(doc,!before.isEmpty());
+        var expected=new HashSet<>(direct(name));
+        var owned=new HashSet<String>();
+        for(var key:before)owned.add(binding(key));
+        require(expected.containsAll(owned)&&(!api||expected.equals(owned)),"原授权已变化，请刷新核对");
+        OssGuard.apply(this,name,row);
+        String policy="safe-lab-json-"+row.get("id").asInt();
+        boolean clear=doc.path("Statement").isEmpty();
+        if(!clear){
+            require(!expected.contains("Custom/"+policy),"策略名称冲突");
+            write(Op.CreatePolicy,"PolicyName",policy,"PolicyDocument",doc.toString());
+            catalogUntil=0;
+        }
+        for(var key:owned){
+            var pair=key.split("/",2);
+            write(Op.DetachPolicyFromUser,"UserName",name,"PolicyType",pair[0],"PolicyName",pair[1]);
+            expected.remove(key);
+        }
+        if(!clear){
+            write(Op.AttachPolicyToUser,"UserName",name,"PolicyType","Custom","PolicyName",policy);
+            expected.add("Custom/"+policy);
+        }
+        require(expected.equals(direct(name)),"云端授权回读不一致");
+        Set<String> result=clear?Set.of():Set.of("Custom/"+policy);
+        row.set("bindings",json.valueToTree(result));
+        return result;
+    }
     void account(Ledger ledger,String family,ObjectNode row){
         boolean personal=family.equals("personal");
         String action=personal?"personal":row.get("operation").asText();
@@ -252,9 +447,9 @@ class TestRam {
         if(action.equals("create")){
             require(t==null,"此成员已绑定一个测试用户");
             name=review.get("account").asText();
-            require(name.matches("safe-lab-[a-z0-9-]{1,32}"),"测试用户名必须以 safe-lab- 开头");
+            require(name.matches("safe-lab-[a-z0-9-]{1,32}")&&!name.startsWith("safe-lab-api-"),"控制台用户名以 safe-lab- 开头，api- 前缀为程序保留");
             after.addAll(strings(review.get("policies")));
-            require(SYSTEM.containsAll(after),"策略不在测试白名单");
+            validateConsole(after);
             write(Op.CreateUser,"UserName",name);
             db.update("insert into test_targets values(?,?,'',1,'[]')",id,name);
             checkUser(ledger,id);
@@ -263,8 +458,18 @@ class TestRam {
             name=checkUser(ledger,id);
             before.addAll(strings(t.get("policies")));
             if(action.equals("close")){
-                require(t.get("created").asBoolean()&&direct(name).isEmpty()&&
+                var attached=direct(name);
+                boolean basic=attached.size()==1&&attached.equals(before)&&ledger.list("grants").stream().anyMatch(g->
+                    g.path("basic").asBoolean()&&name.equals(g.path("cloudTarget").asText())&&
+                    attached.contains("Custom/safe-lab-json-"+g.path("id").asInt()));
+                require(t.get("created").asBoolean()&&(attached.isEmpty()||basic)&&
                     names(Op.ListGroupsForUser,"UserName",name,"Groups","Group").isEmpty(),"只能注销本系统创建且无策略、无组的测试用户");
+                if(basic){
+                    var keys=call(Op.ListAccessKeys,"UserName",name);
+                    require(keys.at("/AccessKeys/AccessKey").isArray()&&keys.at("/AccessKeys/AccessKey").isEmpty(),"请先处理账号下的 AK");
+                    write(Op.DeleteLoginProfile,"UserName",name);
+                    write(Op.DetachPolicyFromUser,"UserName",name,"PolicyType","Custom","PolicyName",attached.iterator().next().substring(7));
+                }
                 write(Op.DeleteUser,"UserName",name);
                 try{
                     call(Op.GetUser,"UserName",name);
@@ -284,7 +489,10 @@ class TestRam {
                 if(review.get("direction").asText().equals("attach"))after.addAll(selected);else after.removeAll(selected);
             }
         }
-        changeSystem(name,before,after);
+        if(row.has("approvedDocument")){
+            after=replaceDocument(name,before,row,false);
+            if(personal)row.set("final",row.get("bindings"));
+        }else changeConsole(name,before,after);
         if(action.equals("create"))ConsoleLogin.create(this,db,id);
         db.update("update test_targets set policies=? where id=?",json.valueToTree(after).toString(),id);
         row.put("cloudTarget",name);
@@ -292,10 +500,27 @@ class TestRam {
     String sessionPolicy(ObjectNode grant){
         String policy=grant.path("cloudPolicy").asText();
         require(policy.matches("safe-lab-p-[0-9]+"),"没有已下发的 OSS 策略");
-        String doc=document(grant.path("final")).toString();
+        String doc=grant.has("sessionDocument")?grant.get("sessionDocument").toString():
+            grant.has("approvedDocument")?sessionScope(grant).toString():document(grant.path("final")).toString();
         require(doc.getBytes(UTF_8).length<2048,"会话策略过长，请缩小范围");
         require(doc.contains("\"Effect\":\"Allow\""),"策略没有允许的操作");
         return doc;
+    }
+    static ObjectNode sessionScope(ObjectNode grant){
+        var scope=((ObjectNode)grant.get("approvedDocument")).deepCopy();
+        var statements=scope.putArray("Statement");
+        for(var s:grant.at("/approvedDocument/Statement")){
+            if("Deny".equals(s.path("Effect").asText())){statements.add(s);continue;}
+            if(matchesAll(s.path("Action"),"oss:[A-Za-z*]+")&&
+               matchesAll(s.path("Resource"),"acs:oss:[^:]*:[^:]*:[a-z0-9][a-z0-9-]{1,61}[a-z0-9](/.*)?"))statements.add(s);
+        }
+        return scope;
+    }
+    static boolean matchesAll(JsonNode n,String pattern){
+        if(n.isTextual())return n.asText().matches(pattern);
+        if(!n.isArray()||n.isEmpty())return false;
+        for(var v:n)if(!v.isTextual()||!v.asText().matches(pattern))return false;
+        return true;
     }
     void checkBinding(Ledger ledger,ObjectNode grant,String id){
         sessionPolicy(grant);
@@ -319,6 +544,7 @@ class TestRam {
     }
     void prepare(Ledger ledger,ObjectNode ticket){
         var g=ledger.find("oss",ticket.get("grant").asInt());
+        if(ticket.has("tagKey"))InstanceTags.session(g,ticket.get("tagKey").asText(),ticket.get("tagValue").asText(),InstanceTags.approved(ledger,g));
         String id=ticket.get("target").asText();
         checkBinding(ledger,g,id);
         String policy=g.get("cloudPolicy").asText();
@@ -354,25 +580,60 @@ class TestRam {
 
     void apply(Ledger ledger,String family,ObjectNode row){
         if(!enabled||!row.path("status").asText().equals("已批准"))return;
+        if("oss".equals(family)&&row.path("localOnly").asBoolean()&&
+            (!row.path("membership").asBoolean()||!SharedKeys.active(ledger).containsKey(row.path("root").asInt())))return;
         verifyOperator();
         Path journal=home.resolve("pending.json");
-        require(!Files.exists(journal),status());
+        require(!Files.exists(journal),status(true));
+        require(TransactionSynchronizationManager.isSynchronizationActive(),"云端变更需要数据库事务");
         var intent=json.createObjectNode().put("operator",operator).put("family",family).put("time",Instant.now().toString());
         intent.set("approval",row.deepCopy());
         try{Files.writeString(journal,intent.toString(),StandardOpenOption.CREATE_NEW);}
         catch(Exception e){throw blocked("无法建立测试执行记录");}
+        pendingOwner=Thread.currentThread();
+        var cleanup=new TransactionSynchronization(){
+            boolean verified;
+            @Override public void afterCompletion(int status){
+                if(verified&&status==STATUS_COMMITTED){
+                    try{Files.deleteIfExists(journal);}
+                    catch(java.io.IOException e){
+                        org.slf4j.LoggerFactory.getLogger(TestRam.class).error("审批已提交，执行记录未清除，暂停后续写入",e);
+                    }
+                }
+                if(pendingOwner==Thread.currentThread())pendingOwner=null;
+            }
+        };
+        TransactionSynchronizationManager.registerSynchronization(cleanup);
         receipts.clear();
+        receiptOwner=Thread.currentThread();
         writing=true;
         try{
-            if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
+            if(row.has("approvedGuards")&&(!family.equals("program")||"approve".equals(row.path("operation").asText())))
+                OssGuard.preflight(this,row);
+            if(family.equals("program")){
+                ProgramKeys.execute(this,ledger,row);
+                if(row.path("root").asInt()==0&&!row.has("targetKey")&&!row.path("operation").asText().equals("delete"))
+                    SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
+            }
+            else if(family.equals(RamArchive.FAMILY))new RamArchive(ledger).apply(row);
+            else if(family.equals(EcsGroups.FAMILY))EcsGroups.sync(this,ledger,row);
+            else if(family.equals(SharedKeys.FAMILY))SharedKeys.reconcile(ledger,this,row,strings(row.get("ids")),true);
+            else if(family.equals(Workloads.FAMILY))Workloads.sync(this,ledger,row);
+            else if(family.equals(DeliveryGroups.SHARED))DeliveryGroups.syncShared(this,ledger,row);
+            else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
+            else if(family.equals("deleteTeam"))ProjectRemoval.reclaim(ledger,row);
             else if(family.equals("session"))prepare(ledger,row);
-            else if(family.equals("oss"))syncOss(ledger,row);
+            else if(family.equals("oss")){
+                if(!row.path("localOnly").asBoolean())syncOss(ledger,row);
+                if(ledger.live()&&row.path("membership").asBoolean()){
+                    var grant=SharedKeys.active(ledger).get(row.get("root").asInt());
+                    if(grant!=null)SharedKeys.reconcile(ledger,this,grant,strings(row.get("ids")),false);
+                    if(row.has("deliveryProject"))DeliveryGroups.syncRoster(ledger,this,row);
+                }
+            }
             else account(ledger,family,row);
             row.put("cloudOperator",operator).put("cloudAt",Instant.now().toString()).set("receipts",json.valueToTree(receipts));
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                new org.springframework.transaction.support.TransactionSynchronization(){
-                    public void afterCommit(){try{Files.delete(journal);}catch(Exception ignored){}}
-                });
+            cleanup.verified=true;
         }catch(RuntimeException e){
             String detail=e instanceof Problem?e.getMessage():"执行异常";
             boolean changed=mutationAttempted;
@@ -382,7 +643,7 @@ class TestRam {
                 if(!changed)Files.delete(journal);
             }catch(Exception ignored){}
             throw blocked(detail+(changed?"。可能部分生效，已暂停写入，请核对云端。":"。未执行写入。"));
-        }finally{writing=false;mutationAttempted=false;}
+        }finally{receiptOwner=null;writing=false;mutationAttempted=false;}
     }
     boolean mutationAttempted;
 }

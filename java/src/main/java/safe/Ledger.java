@@ -15,10 +15,10 @@ import java.nio.charset.StandardCharsets;
 
 @RestController
 public class Ledger {
-    static final Map<String,String> NAMES=Map.of("wang","王熠明","zhao","赵佳俊","zhou","周明","cto","技术负责人","ceo","袁日正");
-    static final Map<String,String> LOGIN=Map.of("wang","zhao.yu","zhao","lin.xiao","zhou","zhou.ming","cto","cto.chenming","ceo","yuan.rizheng");
-    static final List<String> PEOPLE=List.of("zhao","wang","zhou");
-    static final Map<String,Integer> RAM=Map.of("ram-lin-xiao",0,"ram-zhao-yu",1,"ram-zhao-yu-delivery",1,"ram-zhou-ming",2);
+    static final Map<String,String> NAMES=new java.util.concurrent.ConcurrentHashMap<>(Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","王熠明","zhao","赵佳俊","zhou","周明","cto","技术负责人","ceo","袁日正"));
+    static final Map<String,String> LOGIN=new java.util.concurrent.ConcurrentHashMap<>(Map.of("xiaoyang","xiaoyang","lihong","lihong","wang","zhao.yu","zhao","lin.xiao","zhou","zhou.ming","cto","cto.chenming","ceo","yuan.rizheng"));
+    static final List<String> PEOPLE=new java.util.concurrent.CopyOnWriteArrayList<>(List.of("zhao","wang","zhou","xiaoyang","lihong"));
+    static final Map<String,Integer> RAM=new java.util.concurrent.ConcurrentHashMap<>(Map.of("ram-lin-xiao",0,"ram-zhao-yu",1,"ram-zhao-yu-delivery",1,"ram-zhou-ming",2,"ram-xiaoyang",3,"ram-lihong",4));
     static final Set<String> POLICIES=Set.of("AdministratorAccess","AliyunOSSFullAccess","AliyunOSSReadOnlyAccess",
             "AliyunECSFullAccess","AliyunECSReadOnlyAccess","TrainingVideoProjectBReadOnly","CustomerDeliveryProjectBWrite");
     static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
@@ -28,11 +28,47 @@ public class Ledger {
     final PasswordEncoder encoder;
     final UserDetailsService users;
     final TestRam test;
+    volatile CompanyRam company;
+    @org.springframework.beans.factory.annotation.Value("${safe.mysql:false}") boolean mysql;
+    boolean usesMySql(){return mysql;}
+    boolean live(){return mysql && test.enabled;}
     Ledger(JdbcTemplate db,ObjectMapper mapper,PasswordEncoder encoder,UserDetailsService users,TestRam test){
         this.test=test;
         this.db=db;this.mapper=mapper;this.encoder=encoder;this.users=users;
     }
 
+    synchronized void loadMembers(){
+        db.query("select m.login,m.display_name from members m join member_roles r on m.id=r.member_id where role_code='DEVELOPER' order by m.id",
+            (org.springframework.jdbc.core.RowCallbackHandler)rs->{
+                String login=rs.getString(1);
+                if(PEOPLE.contains(login))return;
+                String id="ram-user-"+login;
+                NAMES.put(login,rs.getString(2));
+                LOGIN.put(login,login);
+                RAM.put(id,PEOPLE.size());
+                TestRam.IDS.add(id);
+                PEOPLE.add(login);
+            });
+    }
+    void createMember(ObjectNode input,String proof){
+        allow(live());
+        recheck("cto",proof);
+        fields(input,"login displayName password");
+        String login=text(input,"login",32),name=text(input,"displayName",48),pass=input.path("password").asText("");
+        TestRam.require(login.matches("[a-z][a-z0-9-]{1,31}")&&!Set.of("constructor","prototype","developer","admin").contains(login),
+            "登录名使用 2–32 位小写字母、数字或短横线，以字母开头");
+        check(name.matches("[\\p{L}0-9 ._-]+")&&input.path("password").isTextual()&&pass.equals(pass.strip())&&pass.indexOf(0)<0&&pass.codePointCount(0,pass.length())>=8&&pass.length()<=128);
+        TestRam.require(!Set.of("交付服务","张浩","陈琪").contains(name)&&
+            db.queryForObject("select count(*) from members where login=? or display_name=?",Integer.class,login,name)==0,"登录名或显示名称已使用");
+        db.update("insert into members(login,display_name,password_hash) values(?,?,?)",login,name,SafeApplication.initialPassword(pass));
+        db.update("insert into member_roles select id,'DEVELOPER' from members where login=?",login);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            "cto","创建工作台成员",login,Instant.now().toString(),mapper.createObjectNode().put("login",login).put("name",name).toString());
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization(){
+                public void afterCommit(){loadMembers();}
+            });
+    }
     static class Problem extends RuntimeException {
         final int status;
         Problem(int status,String msg){super(msg);this.status=status;}
@@ -83,7 +119,8 @@ public class Ledger {
         return input;
     }
     void bootstrap(){
-        if(test.enabled){test.initialize(db);return;}
+        if(live())loadMembers();
+        if(test.enabled){test.initialize(db);ConsoleLogin.start(this);return;}
         if(db.queryForObject("select count(*) from java_requests",Integer.class)==0){
             String seed="""
              {"id":1,"root":1,"personal":false,"name":"训练视频处理","purpose":"示例项目 · 共享训练视频读取",
@@ -97,13 +134,64 @@ public class Ledger {
         }
     }
     List<ObjectNode> list(String family){
-        return db.query("select data from java_requests where family=? order by id desc",(rs,i)->parse(rs.getString(1)),family);
+        String sql=live()?"""
+            select j.data from java_requests j left join approvals a on a.request_id=j.id
+            left join permission_projects p on p.delivery_id is null and (p.id=a.scope_id or (a.id is null and j.family='oss' and p.root_request=j.data->>'$.root'))
+            where j.family=? and p.archived_at is null order by j.id desc
+            """:"select data from java_requests where family=? order by id desc";
+        var rows=db.query(sql,(rs,i)->parse(rs.getString(1)),family);
+        if(family.equals("oss"))rows.sort(Comparator.comparingLong((ObjectNode r)->
+            r.path("decisionOrder").asLong(r.path("submitOrder").asLong())).reversed());
+        return rows;
     }
     ObjectNode find(String family,int id){
         return list(family).stream().filter(x->x.path("id").asInt()==id).findFirst()
                 .orElseThrow(()->new Problem(404,"申请不存在"));
     }
     int version(){return db.queryForObject("select coalesce(max(seq),0) from java_events",Integer.class);}
+    static boolean submittedBy(String family,ObjectNode r,String actor){
+        int person=PEOPLE.indexOf(actor);
+        if(person<0||r.path("direct").asBoolean()||r.has("sourceRequest")||r.has("deliveryBatch")&&!r.has("previous"))return false;
+        return switch(family){
+            case "grants","personal" -> r.path("person").asInt(-1)==person;
+            case "oss",SharedKeys.FAMILY -> r.path("creator").asInt(-1)==person;
+            case "removeTeam",InstanceTags.FAMILY,Workloads.FAMILY,"program",ProjectRoles.FAMILY,EcsGroups.FAMILY,RamArchive.FAMILY -> !r.has("batch")&&actor.equals(r.path("applicant").asText());
+            default -> false;
+        };
+    }
+    List<ObjectNode> applications(String actor){
+        List<ObjectNode> out=new ArrayList<>();
+        String sql=live()?"""
+            select j.family,j.data,p.archived_at from java_requests j left join approvals a on a.request_id=j.id
+            left join permission_projects p on p.id=a.scope_id and p.delivery_id is null order by j.id desc
+            """:"select family,data,null from java_requests order by id desc";
+        db.query(sql,(org.springframework.jdbc.core.RowCallbackHandler)rs->{
+            String family=rs.getString(1);
+            ObjectNode r=parse(rs.getString(2));
+            if(!submittedBy(family,r,actor)||r.path("localOnly").asBoolean()&&"create".equals(r.path("teamOp").asText()))return;
+            if(rs.getObject(3)!=null&&!family.equals("removeTeam"))r.put("status","项目已删除");
+            r.retain("id","root","name","status","created","at","updated","requestedAt","purpose","content","reason",
+                "note","by","withdrawnAt","operation","teamOp","membership","personal","project","target","targetKey",
+                "console","masked","account","ramName","title","requestedPolicies","requestedDocument","approvedDocument",
+                "tags","revoke","region","instances","requestedNotes","approvedNotes","rules","requested","requestedGuards","ids","owners","priorIds","priorOwners","rosterNames","previous","direct","policy","permissions","before","resourceGroup","principal","requestedRemove","remove");
+            out.add(r.put("family",family));
+        });
+        return out;
+    }
+    void withdraw(String actor,ObjectNode d){
+        fields(d,"family id");
+        String family=text(d,"family",32);
+        int id=d.path("id").asInt();
+        var row=find(family,id);
+        allow(submittedBy(family,row,actor));
+        current(Set.of("待审批","待 CTO 审批").contains(row.path("status").asText()));
+        row.put("status","已撤回").put("withdrawnAt",time()).put("withdrawnBy",LOGIN.get(actor));
+        if(ProjectRoles.FAMILY.equals(family))
+            row.withArray("history").addObject().put("at",time()).put("actor",LOGIN.get(actor)).put("action","撤回申请").put("status","已撤回");
+        db.update("update java_requests set data=? where id=?",row.toString(),id);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"撤回申请",String.valueOf(id),Instant.now().toString(),row.toString());
+    }
     boolean owns(JsonNode row,int person){
         return strings(row.path("ids")).stream().anyMatch(id->Objects.equals(RAM.get(id),person));
     }
@@ -111,11 +199,44 @@ public class Ledger {
         return list("oss").stream().filter(x->x.path("root").asInt()==root&&"已批准".equals(x.path("status").asText()))
                 .findFirst().orElseThrow(()->new Problem(409,"项目尚未批准"));
     }
+    @GetMapping("/api/cto/events")
+    List<ObjectNode> ctoEvents(Principal p,@RequestParam(defaultValue="9223372036854775807") long before){
+        allow(live()&&"cto".equals(p.getName()));
+        return db.query("""
+            select e.seq,e.actor,e.action,e.target,e.at,e.snapshot,r.data as prior_data
+            from java_events e left join java_requests r on r.family='oss' and r.id=e.snapshot->>'$.previous'
+            where e.actor='cto' and e.seq<? order by e.seq desc limit 51
+            """,
+            (rs,i)->{
+                var event=mapper.createObjectNode().put("seq",rs.getLong("seq")).put("actor",rs.getString("actor"))
+                    .put("action",rs.getString("action")).put("target",rs.getString("target")).put("at",rs.getString("at"));
+                var row=parse(rs.getString("snapshot"));
+                for(String field:List.of("name","displayName","project","teamOp","ramName","account","applicant","member",
+                    "status","purpose","reason","note","operation","direct","console","root","targetKey","membership"))
+                    if(row.path(field).isValueNode())event.set(field,row.get(field));
+                if(row.path("membership").asBoolean()){
+                    for(String field:List.of("ids","owners","priorIds","priorOwners"))if(row.path(field).isArray())event.set(field,row.get(field));
+                    String previous=rs.getString("prior_data");
+                    if(row.path("rosterNames").isObject())event.set("rosterNames",row.get("rosterNames"));
+                    if(previous!=null&&!event.has("priorIds")){
+                        var base=parse(previous);
+                        if(base.path("root").equals(row.path("root"))){
+                            event.set("priorIds",base.path("ids"));
+                            if(!event.has("priorOwners")&&base.has("owners"))event.set("priorOwners",base.get("owners"));
+                        }
+                    }
+                }
+                return event;
+            },before);
+    }
     @GetMapping("/api/session")
     Map<String,Object> session(Principal p){
         String id=p.getName();
         return Map.of("id",id,"name",NAMES.get(id),"account",LOGIN.get(id),"role",PEOPLE.contains(id)?"developer":id);
     }
+    @GetMapping("/api/workspace/version")
+    Map<String,Integer> workspaceVersion(){return Map.of("version",version());}
+
     @Transactional(readOnly=true)
     @GetMapping("/api/workspace")
     Map<String,Object> workspace(Principal p){
@@ -123,15 +244,29 @@ public class Ledger {
         int person=PEOPLE.indexOf(id);
         boolean cto=id.equals("cto");
         var result=new HashMap<String,Object>(session(p));
+        if(test.corporate){
+            result.put("corporate",true);
+            if(users.loadUserByUsername(id).getPassword().startsWith("pbkdf2:sha256:600000$initial-")){
+                result.put("initialPassword",true);
+                return result;
+            }
+        }
+        if(person>=0)result.put("myApplications",applications(id));
         result.put("version",version());
         result.put("projectRoles",new ProjectRoles(this).visible(id));
         result.put("prefs",Delivery.prefs(this,id));
         if(test.enabled){
             result.put("sandbox",true);
-            result.put("tickets",db.queryForList("select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
+            result.put("creationReads",InstanceTags.CREATION_READS);
+            result.put("viewReads",InstanceTags.VIEW_READS);
+            if(cto)result.put("companyAvailable",company!=null);
+            result.put("tickets",db.queryForList(live()?"""
+                select t.id,t.actor,t.grant_id,t.deadline,e.snapshot->>'$.tagKey' as tagKey,e.snapshot->>'$.tagValue' as tagValue
+                from session_tickets t left join java_events e on e.action='sessionIssued' and e.snapshot->>'$.id'=t.id
+                where t.used=0 and t.deadline>? and (t.actor=? or ?=1)
+                """:"select id,actor,grant_id,deadline from session_tickets where used=0 and deadline>? and (actor=? or ?=1)",
                     Instant.now().getEpochSecond(),id,cto?1:0));
-            result.put("cloudState",test.status());
-            result.put("connected",test.operator!=null&&!java.nio.file.Files.exists(test.home.resolve("pending.json")));
+            test.workspaceStatus(result);
             if(person>=0||cto)result.put("targets",test.targets(db).values().stream().map(a->{
                 if(!cto&&RAM.get(a.get("id").asText())!=person)a.putArray("policies");
                 a.remove("uid");
@@ -147,20 +282,294 @@ public class Ledger {
                 int root=r.path("root").asInt();
                 if("已批准".equals(r.path("status").asText())&&seen.add(root)&&owns(r,person))visible.add(root);
             }
+            var locks=new HashMap<Integer,Set<String>>();
+            for(var role:list(ProjectRoles.FAMILY))if(role.has("root")&&ProjectRoles.live(role))
+                locks.computeIfAbsent(role.get("root").asInt(),k->new HashSet<>()).add(role.get("target").asText());
+            var linked=new HashMap<String,Set<String>>();
+            for(var r:timeline)if(r.has("deliveryProject"))
+                linked.computeIfAbsent(r.get("deliveryProject").asText(),k->new HashSet<>()).addAll(locks.getOrDefault(r.get("root").asInt(),Set.of()));
+            for(var r:timeline)if(!r.path("personal").asBoolean()&&"已批准".equals(r.path("status").asText())){
+                var ids=r.has("deliveryProject")?linked.get(r.get("deliveryProject").asText()):locks.get(r.get("root").asInt());
+                if(ids!=null&&!ids.isEmpty())r.set("lockedIds",mapper.valueToTree(ids));
+            }
+            if(live()){
+                result.put("removals",db.query("select data from java_requests where family='removeTeam' order by id desc",
+                    (rs,i)->parse(rs.getString(1))).stream().filter(x->cto||visible.contains(x.path("root").asInt())).toList());
+                var marked=new HashSet<Integer>();
+                for(var team:timeline)if(!team.path("personal").asBoolean()&&"已批准".equals(team.path("status").asText())
+                    &&marked.add(team.path("root").asInt())&&(cto||visible.contains(team.path("root").asInt())))
+                    team.put("emptyTeam",ProjectRemoval.empty(this,team));
+            }
             result.put("oss",timeline.stream().filter(r->cto||visible.contains(r.path("root").asInt())||
                    (person==r.path("creator").asInt()&&!seen.contains(r.path("root").asInt()))).toList());
+            if(live())result.put("tagRequests",list(InstanceTags.FAMILY).stream()
+                .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
+            if(live())result.put("workloads",list(Workloads.FAMILY).stream()
+                .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
+            if(live())result.put("sharedAk",list(SharedKeys.FAMILY).stream()
+                .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
+            if(live())new RamArchive(this).workspace(result,id,visible);
             for(String family:List.of("personal","grants"))
-                result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).toList());
+                result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).map(r->{
+                    r.remove("targetUid");return r;
+                }).toList());
         }
-        var projects=db.query("select id,owner,spec from projects order by rowid",(rs,i)->{
+        var projects=db.query(live()?"select p.public_id as id,m.login as owner,p.spec from projects p join members m on m.id=p.owner_id order by p.id":
+            "select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
             ObjectNode record=parse(rs.getString("spec"));
             return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
         });
         result.put("projects",projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
                 strings(x.path("spec").path("memberIds")).contains(id)).toList());
+        if(live()&&(cto||person>=0)){
+            var directory=Teams.directory(this);
+            result.put("teamDirectory",directory);
+            result.put("eligible",directory.stream().filter(Teams.Candidate::eligible).map(Teams.Candidate::id).toList());
+            var groups=new LinkedHashMap<Integer,ObjectNode>();
+            for(var g:list("oss"))if(!g.path("personal").asBoolean()&&"已批准".equals(g.path("status").asText())){
+                int root=g.get("root").asInt();
+                groups.putIfAbsent(root,mapper.createObjectNode().put("root",root).put("base",g.get("id").asInt()).put("name",g.get("name").asText()));
+            }
+            for(var x:list("oss"))if("待审批".equals(x.path("status").asText())){
+                var entry=groups.get(x.path("root").asInt());
+                if(entry!=null&&x.path("membership").asBoolean())entry.put("pending",true);
+            }
+            result.put("groupDirectory",groups.values());
+            result.put("programKeys",ProgramKeys.visible(this,id));
+            result.put("ecsGroups",list(EcsGroups.FAMILY).stream().filter(r->cto||id.equals(r.path("applicant").asText()))
+                .map(r->{r.remove(List.of("uid","receipts"));return r;}).toList());
+            result.put("programMode",true);
+        }
         return result;
     }
     record Reveal(String account,String proof){}
+    @PostMapping("/api/me/password")
+    @Transactional
+    Map<String,Boolean> changePassword(Principal principal,@RequestBody ObjectNode input,
+            jakarta.servlet.http.HttpServletRequest request,jakarta.servlet.http.HttpServletResponse response){
+        fields(input,"currentPassword newPassword confirmation");
+        String actor=principal.getName();
+        String next=input.path("newPassword").textValue();
+        if(next==null||next.length()>128||next.codePointCount(0,next.length())<8||
+            !next.equals(next.strip())||next.indexOf(0)>=0)
+            throw new Problem(422,"新密码需要 8–128 个字符，首尾不能有空白。");
+        if(!next.equals(input.path("confirmation").asText()))throw new Problem(422,"两次输入的新密码不一致。");
+        String old=users.loadUserByUsername(actor).getPassword();
+        String proof=input.path("currentPassword").asText("");
+        recheck(actor,proof);
+        if(next.equals(proof))throw new Problem(422,"新密码不能与当前密码相同。");
+        String sql=live()?"update members set password_hash=? where login=? and password_hash=? and enabled=1":
+            "update users set password=? where id=? and password=?";
+        current(db.update(sql,encoder.encode(next),actor,old)==1);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"修改工作台密码",actor,Instant.now().toString(),"{}");
+        new org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler()
+            .logout(request,response,org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication());
+        return Map.of("changed",true);
+    }
+    @GetMapping("/api/ram/policy-document")
+    @Transactional(readOnly=true)
+    JsonNode policyDocument(Principal p,@RequestParam String key) throws java.io.IOException{
+        allow(test.enabled&&(p.getName().equals("cto")||PEOPLE.contains(p.getName())));
+        if(key.startsWith("Custom/safe-lab-json-")&&!p.getName().equals("cto")){
+            String account=TestRam.IDS.get(PEOPLE.indexOf(p.getName()));
+            var target=test.targets(db).get(account);
+            boolean own=target!=null&&strings(target.path("policies")).contains(key);
+            if(!own)for(var base:ProgramKeys.visible(this,p.getName())){
+                if(!"Active".equals(base.path("keyState").asText()))continue;
+                var last=ProgramKeys.latest(this,base);
+                if(last.has("bindings")&&strings(last.get("bindings")).contains(key)){
+                    ProgramKeys.active(this,base.path("id").asInt(),p.getName());
+                    own=true;break;
+                }
+            }
+            allow(own);
+        }
+        var policy=test.catalog(false).get(key);
+        check(policy!=null&&!policy.version().isBlank());
+        return readVersion(policy);
+    }
+    JsonNode readVersion(TestRam.Policy policy) throws java.io.IOException{
+        var doc=test.call(TestRam.Op.GetPolicyVersion,"PolicyType",policy.type(),"PolicyName",policy.name(),
+            "VersionId",policy.version()).at("/PolicyVersion/PolicyDocument");
+        if(doc.isTextual()){
+            String body=doc.asText().strip();
+            if(body.startsWith("%"))body=java.net.URLDecoder.decode(body,StandardCharsets.UTF_8);
+            doc=mapper.readTree(body);
+        }
+        current(doc!=null&&doc.isObject());
+        return doc;
+    }
+    @GetMapping("/api/team/eligibility")
+    @Transactional(readOnly=true)
+    Teams.Candidate eligibility(Principal p,@RequestParam String id){
+        allow(live()&&("cto".equals(p.getName())||PEOPLE.contains(p.getName())));
+        return Teams.directory(this).stream().filter(c->c.id().equals(id)).findFirst()
+            .orElseThrow(()->new Problem(404,"该人员已停用或不在系统中"));
+    }
+    @GetMapping("/api/ram/oss-region")
+    Map<String,String> ossRegion(Principal p,@RequestParam String bucket){
+        allow(live()&&(PEOPLE.contains(p.getName())||"cto".equals(p.getName())));
+        return Map.of("region",OssGuard.lookup(test,bucket));
+    }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=30000,fixedDelay=3600000)
+    public void syncInstanceBills(){
+        if(live()&&test.operator!=null)InstanceBilling.sync(this);
+    }
+    @GetMapping("/api/ram/group-instances")
+    Object groupInstances(Principal p,@RequestParam int root,@RequestParam(defaultValue="") String region,
+                          @RequestParam(defaultValue="") String instance){
+        allow(live()&&root>0);
+        return GroupInstances.read(this,p.getName(),root,region,instance);
+    }
+    @GetMapping("/api/ram/ecs-resources")
+    Map<String,Object> ecsResources(Principal p,@RequestParam String kind,@RequestParam(defaultValue="") String region){
+        allow(live()&&NAMES.containsKey(p.getName()));
+        return EcsCatalog.read(this,p.getName(),kind,region);
+    }
+    @GetMapping("/api/ram/resource-groups")
+    Map<String,Object> resourceGroups(Principal p,@RequestParam String account){
+        allow(live()&&(PEOPLE.contains(p.getName())||"cto".equals(p.getName())));
+        var policies=EcsGroups.audit(this,p.getName(),account);
+        var versions=EcsGroups.latest(this,account).values().stream().map(r->Map.of(
+            "id",r.path("id"),"resourceGroup",r.path("resourceGroup"),"permissions",r.path("permissions"))).toList();
+        return Map.of("policies",policies,"versions",versions);
+    }
+    RamArchive archive(String source){
+        if("test".equals(source))return new RamArchive(this);
+        check("company".equals(source));
+        var reader=company;
+        TestRam.require(reader!=null,"公司读取凭证未连接");
+        return new RamArchive(this,reader);
+    }
+    @GetMapping("/api/ram/inventory")
+    ObjectNode inventory(Principal p,@RequestParam(defaultValue="test") String source){
+        allow(live()&&p.getName().equals("cto"));
+        return archive(source).inventory(p.getName());
+    }
+    @GetMapping("/api/ram/archived")
+    ObjectNode archived(Principal p,@RequestParam String uid,@RequestParam(defaultValue="") String name,
+                        @RequestParam(defaultValue="test") String source){
+        var archive=archive(source);
+        if(name.isBlank())return archive.details(p.getName(),uid);
+        return archive.preview(p.getName(),uid,name);
+    }
+    @GetMapping("/api/ram/reconciliation")
+    @Transactional(readOnly=true)
+    ObjectNode reconcile(Principal p,@RequestParam String account){
+        allow(live()&&("cto".equals(p.getName())||PEOPLE.contains(p.getName())));
+        return new RamAudit(this).read(p.getName(),account);
+    }
+    @GetMapping("/api/ram/policies")
+    @Transactional(readOnly=true)
+    Map<String,Object> ramPolicies(Principal p,@RequestParam(defaultValue="") String account,@RequestParam(defaultValue="false") boolean refresh){
+        String actor=p.getName();
+        allow(test.enabled&&(actor.equals("cto")||PEOPLE.contains(actor)));
+        var result=new HashMap<String,Object>();
+        var catalog=test.catalog(refresh);
+        result.put("catalog",catalog.values().stream().filter(v->!v.key().startsWith("Custom/safe-lab-json-")).toList());
+        var available=catalog.values().stream().filter(x->!x.managed()).map(TestRam.Policy::key).toList();
+        result.put("available",available);
+        if(account.isEmpty())return result;
+        if(account.matches("program-[1-9][0-9]{0,8}")){
+            int id=Integer.parseInt(account.substring(8));
+            var base="cto".equals(actor)?find("program",id):ProgramKeys.active(this,id,actor);
+            current(!base.has("targetKey")&&"Active".equals(base.path("keyState").asText()));
+            var last=ProgramKeys.latest(this,base);
+            var local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
+            String name="safe-lab-api-"+id;
+            String uid=db.queryForObject("select uid from program_secrets where request_id=? and username=? and state='Active'",String.class,id,name);
+            test.verifyOperator();
+            current(uid!=null&&uid.equals(test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
+            var actual=test.direct(name);
+            var attached=local.stream().filter(k->actual.contains(TestRam.binding(k))).toList();
+            result.put("attached",attached);
+            result.put("other",actual.stream().filter(k->attached.stream().noneMatch(x->TestRam.binding(x).equals(k))).toList());
+            result.put("matched",attached.size()==local.size()&&actual.size()==local.size());
+            result.put("name",name);
+            return result;
+        }
+        allow(TestRam.IDS.contains(account)&&(actor.equals("cto")||PEOPLE.indexOf(actor)==TestRam.IDS.indexOf(account)));
+        var target=test.targets(db).get(account);
+        current(target!=null&&target.path("created").asBoolean()&&!target.path("uid").asText().isBlank());
+        test.verifyOperator();
+        String name=target.path("name").asText();
+        current(name.startsWith("safe-lab-")&&target.path("uid").asText().equals(
+            test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
+        var actual=test.direct(name);
+        var local=strings(target.get("policies"));
+        var attached=local.stream().filter(key->actual.contains(TestRam.binding(key))).sorted().toList();
+        result.put("attached",attached);
+        result.put("other",actual.stream().filter(item->attached.stream().noneMatch(key->item.equals(TestRam.binding(key)))).sorted().toList());
+        result.put("available",available.stream().filter(key->attached.contains(key)||!actual.contains(TestRam.binding(key))).toList());
+        result.put("matched",new HashSet<>(attached).equals(new HashSet<>(local)));
+        result.put("name",name);
+        return result;
+    }
+    @PostMapping("/api/program/reveal")
+    @Transactional
+    ObjectNode programReveal(Principal p,@RequestBody Reveal input){
+        allow(live()&&PEOPLE.contains(p.getName()));
+        lockCloud();
+        recheck(p.getName(),input.proof());
+        return ProgramKeys.reveal(this,p.getName(),input.account());
+    }
+    @PostMapping("/api/cloud/metrics")
+    @Transactional
+    ObjectNode metrics(Principal p,@RequestBody ObjectNode data){
+        allow(live()&&p.getName().equals("cto"));
+        String region=text(data,"region",40);
+        check(region.matches("[a-z]{2}-[a-z0-9-]{2,28}"));
+        test.verifyOperator();
+        ObjectNode out=mapper.createObjectNode().put("region",region);
+        try{
+            var response=test.call(TestRam.Op.DescribeInstances,"RegionId",region,"PageSize","100");
+            out.put("instances",response.path("TotalCount").asInt());
+            int total=response.path("TotalCount").asInt();
+            for(int page=1;page<=Math.min(100,(total+99)/100);page++){
+                if(page>1)response=test.call(TestRam.Op.DescribeInstances,"RegionId",region,"PageSize","100","PageNumber",String.valueOf(page));
+                for(var instance:response.at("/Instances/Instance")){
+                    for(var tag:instance.at("/Tags/Tag")){
+                        if(!"SafeProject".equals(tag.path("TagKey").asText()))continue;
+                        db.update("""
+                            insert into cloud_resources(scope_id,cloud_uid,region_code,resource_type,external_id,created_at)
+                            select a.scope_id,?,?,'ECS',?,? from approvals a
+                            join permission_projects pp on pp.id=a.scope_id and pp.archived_at is null
+                            where a.decision='APPROVED' and
+                            (a.approved_snapshot->>'$.tag'=? or a.approved_snapshot->>'$.instanceTag'=? or
+                             json_contains(a.approved_snapshot->'$.tags',json_quote(?))) order by a.id desc limit 1
+                            on duplicate key update external_id=cloud_resources.external_id
+                            """,test.pin,region,instance.path("InstanceId").asText(),
+                            LiveProjects.utc(Instant.parse(instance.path("CreationTime").asText().replaceFirst("T(\\d\\d:\\d\\d)Z$","T$1:00Z")).toEpochMilli()),
+                            tag.path("TagValue").asText(),tag.path("TagValue").asText(),tag.path("TagValue").asText());
+                    }
+                }
+            }
+            out.put("truncated",total>10000);
+        }catch(Problem e){out.put("ecsError",e.getMessage());}
+        long end=System.currentTimeMillis()/60000*60000;
+        for(String metric:List.of("UserInternetSend","UserIntranetSend")){
+            try{
+                var dataPoints=test.call(TestRam.Op.DescribeMetricList,"Namespace","acs_oss_dashboard","MetricName",metric,
+                    "StartTime",Long.toString(end-3600000),"EndTime",Long.toString(end),"Period","60","Length","1000");
+                var points=mapper.readTree(dataPoints.path("Datapoints").asText("[]"));
+                long bytes=0;int count=0;
+                for(var point:points){
+                    var v=point.hasNonNull("Sum")?point.path("Sum"):point.path("Value");
+                    if(!v.isNumber())continue;
+                    bytes+=v.asLong();count++;
+                    db.update("""
+                      insert into usage_events(source,event_key,operation,network_type,byte_count,occurred_at)
+                      values('NETWORK',?,?,?,?,?) on duplicate key update byte_count=values(byte_count)
+                      """,metric+"-"+point.path("timestamp").asLong(),metric,metric.equals("UserInternetSend")?"PUBLIC":"INTERNAL",
+                      v.asLong(),LiveProjects.utc(point.path("timestamp").asLong()));
+                }
+                if(count>0)out.put(metric,bytes);else out.put(metric,"暂无可计量数据");
+            }catch(Problem e){out.put(metric,e.getMessage());}
+             catch(java.io.IOException e){out.put(metric,"监控响应无法解析");}
+        }
+        return out;
+    }
     @Transactional
     @PostMapping("/api/console-login")
     ObjectNode reveal(Principal p,@RequestBody Reveal input){
@@ -171,12 +580,15 @@ public class Ledger {
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",p.getName(),"查看账号密码",input.account(),Instant.now().toString(),"{}");
         return credentials.put("version",version());
     }
-    record Issue(int grant,String target,String proof){}
+    record Issue(int grant,String target,String proof,String tagKey,String tagValue){
+        Issue(int grant,String target,String proof){this(grant,target,proof,null,null);}
+    }
     record Collect(String ticket,String proof){}
     @Transactional
     @PostMapping("/api/test-sessions")
     Map<String,Object> issue(Principal p,@RequestBody Issue input,@RequestHeader("X-Confirm-Cloud") String confirm){
-        allow(test.enabled&&p.getName().equals("cto")&&"test-ram".equals(confirm));
+        allow(test.enabled&&p.getName().equals("cto")&&test.confirmation().equals(confirm));
+        lockCloud();
         recheck("cto",input.proof());
         ObjectNode g=find("oss",input.grant());
         current(latest(g.get("root").asInt()).equals(g));
@@ -186,6 +598,11 @@ public class Ledger {
                 Integer.class,actor,input.grant(),Instant.now().getEpochSecond())==0);
         var ticket=mapper.createObjectNode().put("id",UUID.randomUUID().toString()).put("status","已批准")
                 .put("target",input.target()).put("grant",input.grant());
+        if(input.tagKey()!=null||input.tagValue()!=null){
+            allow(live());
+            InstanceTags.session(g,input.tagKey(),input.tagValue(),InstanceTags.approved(this,g));
+            ticket.put("tagKey",input.tagKey()).put("tagValue",input.tagValue());
+        }
         test.apply(this,"session",ticket);
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                 "cto","sessionIssued",actor,Instant.now().toString(),ticket.toString());
@@ -196,6 +613,7 @@ public class Ledger {
     ObjectNode collect(Principal p,@RequestBody Collect input){
         String actor=p.getName();
         allow(test.enabled&&PEOPLE.contains(actor));
+        lockCloud();
         recheck(actor,input.proof());
         long now=Instant.now().getEpochSecond();
         var rows=db.queryForList("select * from session_tickets where id=? and actor=? and deadline>? and used=0",
@@ -205,6 +623,11 @@ public class Ledger {
         var g=find("oss",((Number)t.get("grant_id")).intValue());
         current(latest(g.get("root").asInt()).equals(g));
         String id=TestRam.IDS.get(PEOPLE.indexOf(actor));
+        if(live()){
+            var event=parse(db.queryForObject("select snapshot from java_events where action='sessionIssued' and target=? and snapshot->>'$.id'=?",String.class,actor,input.ticket()));
+            current(event.path("grant").asInt()==g.path("id").asInt()&&id.equals(event.path("target").asText()));
+            if(event.has("tagKey"))InstanceTags.session(g,event.path("tagKey").asText(),event.path("tagValue").asText(),InstanceTags.approved(this,g));
+        }
         var target=test.targets(db).get(id);
         allow(target!=null&&target.get("uid").asText().equals(t.get("uid")));
         current(!java.nio.file.Files.exists(test.home.resolve("pending.json")));
@@ -240,6 +663,10 @@ public class Ledger {
         }
         q.clear();
     }
+    // Serialize changes and credential reads with project removal before taking a MySQL snapshot.
+    void lockCloud(){
+        if(live())db.queryForObject("select id from cloud_context where id=1 for update",Integer.class);
+    }
     @Transactional
     @PostMapping("/api/workspace/commands")
     Map<String,Object> change(Principal p,@RequestHeader("Idempotency-Key") UUID key,@RequestBody Command cmd,
@@ -247,16 +674,54 @@ public class Ledger {
         String actor=p.getName(),action=cmd.action();
         ObjectNode data=cmd.data();
         check(action!=null&&data!=null&&data.toString().length()<=32000);
+        lockCloud();
+        var fingerprint=data.deepCopy();
+        if(fingerprint.path("newMember").isObject())((ObjectNode)fingerprint.get("newMember")).remove("password");
         String fp=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-             .digest((cmd.version()+":"+action+":"+data).getBytes(StandardCharsets.UTF_8)));
-        int inserted=db.update("insert or ignore into java_keys values(?,?,?)",actor,key.toString(),fp);
+             .digest((cmd.version()+":"+action+":"+fingerprint).getBytes(StandardCharsets.UTF_8)));
+        int inserted=db.update(mysql?"insert ignore into java_keys values(?,?,?)":"insert or ignore into java_keys values(?,?,?)",actor,key.toString(),fp);
         if(inserted==0){
             current(fp.equals(db.queryForObject("select fp from java_keys where actor=? and k=?",String.class,actor,key.toString())));
             return workspace(p);
         }
+        if(mysql&&data.path("id").canConvertToInt()&&("withdraw".equals(action)||action.endsWith("Review")
+            ||"program".equals(action)||"projectRole".equals(action)))
+            db.queryForList("select id from java_requests where id=? for update",data.get("id").asInt());
         current(cmd.version()==version());
+        if("withdraw".equals(action)){
+            withdraw(actor,data);
+            return workspace(p);
+        }
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("createMember".equals(action)||data.has("newMember")){
+            allow(reviewer);
+            check(Set.of("createMember","archiveRam","archiveCompanyRam").contains(action)&&data.path("newMember").isObject());
+            var member=(ObjectNode)data.remove("newMember");
+            createMember(member,cmd.proof());
+            if(action.equals("createMember"))return workspace(p);
+            check(!data.has("member")&&!data.has("root"));
+            data.put("member",text(member,"login",32));
+        }
+        if("archiveRam".equals(action)||"archiveCompanyRam".equals(action)){
+            allow(reviewer);
+            archive(action.equals("archiveRam")?"test":"company").bind(actor,data,cmd.proof());
+            return workspace(p);
+        }
+        if("removeTeamReview".equals(action)){
+            ProjectRemoval.decide(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
+        if("deleteTeam".equals(action)){
+            // The server decides whether this requires approval.
+            ProjectRemoval.delete(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
+        if("program".equals(action)){
+            allow(live()&&(reviewer||person>=0));
+            ProgramKeys.command(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
         if("projectRole".equals(action)){
             allow(reviewer||person>=0);
             new ProjectRoles(this).command(actor,data,cmd.proof(),confirmation);
@@ -271,48 +736,132 @@ public class Ledger {
         allow(reviewer||person>=0);
         if(reviewer&&!"project".equals(action)){
             recheck(actor,cmd.proof());
-            if(test.enabled&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
-                allow("test-ram".equals(confirmation));
+            if(test.enabled&&!action.equals("tagReview")&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
+                allow(test.confirmation().equals(confirmation));
         }
         int next=db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
         String family=switch(action){
-            case "oss","roster","ossReview"->"oss";
+            case "tag","tagReview"->InstanceTags.FAMILY;
+            case "workload","workloadReview"->Workloads.FAMILY;
+            case "imported","importedReview"->RamArchive.FAMILY;
+            case "ecsGroup","ecsGroupReview"->EcsGroups.FAMILY;
+            case "sharedAk","sharedAkReview"->SharedKeys.FAMILY;
+            case "oss","roster","ossReview","team"->"oss";
             case "personal","personalReview"->"personal";
-            case "account","accountReview"->"grants";
+            case "directRam","account","accountReview"->"grants";
             case "project"->"project";
             default->throw new Problem(400,"不支持的请求");
         };
+        if(live()&&!reviewer&&family.equals("personal")&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
+            throw new Problem(422,"个人 RAM 权限由所属组管理");
         ObjectNode row;
         if(action.endsWith("Review")){
             allow(reviewer);
             row=find(family,data.path("id").asInt());
             current(row.path("status").asText().startsWith("待"));
             decide(family,row,data);
-            test.apply(this,family,row);
+            if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
         }else if("project".equals(action)){
 
             row=addProject(actor,data);
         }else{
             row=mapper.createObjectNode().put("id",next).put("created",time()).put("status","待审批");
+            boolean manage=live()&&reviewer&&Set.of("team","sharedAk","imported","workload").contains(action);
+            if(manage&&Set.of("team","sharedAk").contains(action)){
+                check(Set.of("shared","sharedAk","members").contains(data.path("op").asText()));
+                person=RAM.get(Teams.owners(this,latest(data.path("root").asInt())).getFirst());
+            }
             switch(family){
-                case "oss"->submitOss(actor,data,row,action.equals("roster"));
+                case RamArchive.FAMILY->new RamArchive(this).request(actor,data,row);
+                case InstanceTags.FAMILY->InstanceTags.request(this,actor,data,row);
+                case Workloads.FAMILY->Workloads.request(this,actor,data,row);
+                case EcsGroups.FAMILY->EcsGroups.request(this,actor,data,row);
+                case SharedKeys.FAMILY->SharedKeys.request(this,person,data,row);
+                case "oss"->{
+                    if(action.equals("team"))Teams.submit(this,person,data,row);
+                    else{
+                        allow(!live());
+                        submitOss(actor,data,row,action.equals("roster"));
+                    }
+                    if(live()&&!row.path("personal").asBoolean())Teams.checkEntry(this,row);
+                }
                 case "personal"->submitPersonal(actor,data,row);
                 case "grants"->{
-                    allow(person>=0);fields(data,"operation content");
+                    if(action.equals("directRam")){
+                        allow(live()&&reviewer);
+                        String member=PersonalIdentity.member(this,data);
+                        int index=PEOPLE.indexOf(member);
+                        current(!test.targets(db).containsKey(TestRam.IDS.get(index)));
+                        for(var item:list("grants"))
+                            current(item.path("person").asInt()!=index||!item.path("status").asText().startsWith("待"));
+                        String note=text(data,"reason",500);
+                        row.put("person",index).put("applicant",member).put("operation","create").put("direct",true)
+                            .put("content",note).put("requestedAt",System.currentTimeMillis()).set("requestedPolicies",data.path("policies"));
+                        PersonalIdentity.protect(data);
+                        PolicyDraft.save(data,row,false,false);
+                        var decision=data.deepCopy().retain("document","guards","policies","newName");
+                        decide(family,row,decision.put("approve",true).put("note",note));
+                        break;
+                    }
+                    allow(person>=0);fields(data,"operation content requestedPolicies document guards");
                     check(Set.of("create","change","close").contains(data.path("operation").asText()));
+                    if(live()&&"change".equals(data.path("operation").asText()))throw new Problem(422,"请申请组授权");
+                    if(live()&&"create".equals(data.path("operation").asText()))PersonalIdentity.baseline(data,row,false);
+                    else if(test.enabled&&"create".equals(data.path("operation").asText()))
+                        PolicyDraft.save(data,row,false,false);
+                    if(data.has("requestedPolicies")){
+                        check("create".equals(data.path("operation").asText()));
+                        var requested=strings(data.path("requestedPolicies"));
+                        if(test.enabled)test.validateConsole(requested);
+                        else check(TestRam.SYSTEM.containsAll(requested));
+                        row.set("requestedPolicies",data.get("requestedPolicies"));
+                    }
+                    String content=text(data,"content",1000);
+                    for(var item:list("grants")){
+                        if(item.path("person").asInt()!=person||!item.path("status").asText().startsWith("待"))continue;
+                        if(test.enabled || (item.path("operation").equals(data.get("operation")) &&
+                                content.equals(item.path("content").asText())))
+                            throw new Problem(409,"申请 #"+item.path("id").asInt()+" 正在等待 CTO 审批，请勿重复提交。");
+                    }
                     if(test.enabled){
                         boolean exists=test.targets(db).containsKey(TestRam.IDS.get(person));
                         current(exists!=data.get("operation").asText().equals("create"));
-                        for(var item:list("grants"))current(item.path("person").asInt()!=person||!item.path("status").asText().startsWith("待"));
                     }
                     row.put("person",person).put("operation",data.get("operation").asText())
-                       .put("content",text(data,"content",1000)).put("requestedAt",System.currentTimeMillis()).put("status","待 CTO 审批");
+                       .put("content",content).put("requestedAt",System.currentTimeMillis()).put("status","待 CTO 审批");
                 }
             }
-            if(test.enabled&&family.equals("oss"))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
-            test.apply(this,family,row);
+            if(manage){
+                row.put("direct",true).put("owner",NAMES.get(actor));
+                var decision=data.deepCopy().retain("document","guards","notes","policies","remove");
+                if(action.equals("workload"))decision.removeAll();
+                decide(family,row,decision.put("approve",true).put("note",row.path("purpose").asText(row.path("reason").asText())));
+            }
+            if(live()&&!reviewer&&person>=0&&!row.has("applicant"))row.put("applicant",actor);
+            if(test.enabled&&family.equals("oss")&&!row.path("localOnly").asBoolean())check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
+            if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
+            if(live()&&(family.equals("personal")||action.equals("directRam"))&&row.has("approvedDocument")){
+                String account=action.equals("directRam")?TestRam.IDS.get(row.path("person").asInt()):row.path("account").asText();
+                var t=test.targets(db).get(account);
+                db.update("call sync_console(?,?,?)",account,t.path("uid").asText(),t.get("policies").toString());
+                db.update("update policy_grants g join approvals a on g.approval_id=a.id set g.document=? where a.request_id=? and g.policy_version='DirectCustom'",
+                    row.get("approvedDocument").toString(),next);
+            }
+        }
+        if(live()&&family.equals("grants")&&!action.equals("directRam")&&TestRam.IDS.get(row.path("person").asInt()).startsWith("ram-user-")&&"已批准".equals(row.path("status").asText())&&"create".equals(row.path("operation").asText())){
+            String account=TestRam.IDS.get(row.path("person").asInt());
+            var target=test.targets(db).get(account);
+            db.update("call sync_console(?,?,?)",account,target.path("uid").asText(),target.get("policies").toString());
+        }
+        if(live()&&family.equals("oss"))Teams.sync(this,row);
+        if(live()&&"已批准".equals(row.path("status").asText())){
+            if(family.equals(SharedKeys.FAMILY))SharedKeys.record(this,row,true);
+            if(family.equals("oss")&&row.path("membership").asBoolean()){
+                var grant=SharedKeys.active(this).get(row.get("root").asInt());
+                if(grant!=null)SharedKeys.record(this,grant,false);
+            }
         }
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                 actor,action,row.get("id").asText(),Instant.now().toString(),row.toString());
@@ -363,7 +912,7 @@ public class Ledger {
 
     void checkPolicies(String id,JsonNode policies){
         List<String> names=strings(policies);
-        if(test.enabled)check(TestRam.SYSTEM.containsAll(names));
+        if(test.enabled){test.validateConsole(names);return;}
         check(("autodl-zhao-yu".equals(id)?Set.of("AutoDL研发容器"):POLICIES).containsAll(names));
     }
     List<String> personalPolicies(String account){
@@ -383,13 +932,30 @@ public class Ledger {
         };
     }
     void submitPersonal(String actor,ObjectNode d,ObjectNode r){
-        fields(d,"account policies reason");
+        fields(d,"account policies reason document guards");
         String id=text(d,"account",80);
         int person="autodl-zhao-yu".equals(id)?1:RAM.getOrDefault(id,-1);
         allow(person>=0&&(actor.equals("cto")||person==PEOPLE.indexOf(actor)));
-        checkPolicies(id,d.path("policies"));
+        if(!test.enabled)checkPolicies(id,d.path("policies"));
+        if(test.enabled)allow(TestRam.IDS.contains(id));
         var before=personalPolicies(id);
-        check(!new HashSet<>(before).equals(new HashSet<>(strings(d.get("policies")))));
+        if(test.enabled){
+            test.validateSelection(strings(d.path("policies")),before);
+            r.put("fullSelection",true);
+            var t=test.targets(db).get(id);
+            test.verifyOperator();
+            String name=test.checkUser(this,id);
+            var actual=test.direct(name);
+            for(String policy:before)current(actual.contains(TestRam.binding(policy)));
+            for(String policy:strings(d.path("policies")))
+                current(before.contains(policy)||!actual.contains(TestRam.binding(policy)));
+            r.put("ramName",name).put("targetUid",t.path("uid").asText());
+        }
+        if(test.enabled){
+            if(actor.equals("cto"))PersonalIdentity.protect(d);
+            PolicyDraft.save(d,r,false,!before.isEmpty());
+            if(actor.equals("cto"))PolicyDraft.save(d,r,true,!before.isEmpty());
+        }else check(!new HashSet<>(before).equals(new HashSet<>(strings(d.get("policies")))));
         for(var x:list("personal"))current(!id.equals(x.path("account").asText())||!"待审批".equals(x.path("status").asText()));
         r.put("account",id).put("title",id).put("actor",NAMES.get(actor)).put("person",person)
                 .put("reason",text(d,"reason",500)).set("requested",d.get("policies"));
@@ -398,7 +964,8 @@ public class Ledger {
                 .put("status","已批准").set("final",r.get("requested"));
     }
     void decide(String family,ObjectNode r,ObjectNode d){
-        fields(d,"id approve note rules policies account direction newName");
+        fields(d,family.equals(RamArchive.FAMILY)?"id approve note document guards policies remove":
+            family.equals(EcsGroups.FAMILY)?"id approve note permissions":"id approve note notes rules policies account direction newName document guards");
         check(d.path("approve").isBoolean());
         boolean approve=d.get("approve").asBoolean();
         String note=d.path("note").asText("").strip();
@@ -406,20 +973,39 @@ public class Ledger {
         r.put("status",approve?"已批准":"已驳回").put("at",time()).put("by",CTO).put("reviewer",CTO)
                 .put("note",note).put("decisionOrder",version()+1);
         switch(family){
+            case RamArchive.FAMILY->{allow(live());if(approve)new RamArchive(this).draft(d,r,true);}
+            case InstanceTags.FAMILY->{fields(d,"id approve note");if(approve)InstanceTags.checkRequest(this,r);}
+            case Workloads.FAMILY->{fields(d,"id approve note");if(approve)Workloads.approve(this,r);}
+            case EcsGroups.FAMILY->{if(approve)EcsGroups.approve(this,r,d);}
+            case SharedKeys.FAMILY->{if(approve)SharedKeys.approve(this,r,d);}
             case "oss"->{
                 if(!approve)return;
-                if(r.has("previous"))current(latest(r.get("root").asInt()).get("id").equals(r.get("previous")));
+                if(live())allow(!r.path("personal").asBoolean());
+                if(r.has("previous")){
+                    var last=latest(r.get("root").asInt());
+                    if(live()&&!r.path("personal").asBoolean())Teams.align(this,r,last);
+                    else current(last.get("id").equals(r.get("previous")));
+                }
+                if(live()&&!r.path("personal").asBoolean())Teams.checkEntry(this,r);
                 if(r.path("membership").asBoolean()){
                     new ProjectRoles(this).guard(r.get("root").asInt(),strings(r.get("ids")),null);
                     check(!d.has("rules"));
                     r.set("final",r.get("rules"));
+                }else if(r.has("teamOp")){
+                    PolicyDraft.shared(d,r,true,DeliveryGroups.previousPolicy(this,r));
+                    InstanceTags.validate(this,r,r,true);
+                    test.validateConsole(strings(d.path("policies")));
+                    r.set("policies",d.get("policies"));r.putArray("final");
                 }else r.set("final",rules(d.path("rules"),r.has("previous")));
             }
             case "personal"->{
                 if(!approve)return;
                 String account=r.get("account").asText();
-                checkPolicies(account,d.path("policies"));
+                if(test.enabled&&r.has("targetUid"))current(r.path("targetUid").equals(test.targets(db).getOrDefault(account,mapper.createObjectNode()).path("uid")));
+                if(test.enabled)test.validateSelection(strings(d.path("policies")),strings(r.get("before")));
+                else checkPolicies(account,d.path("policies"));
                 current(personalPolicies(account).equals(strings(r.get("before"))));
+                if(test.enabled)PolicyDraft.save(d,r,true,true);
                 r.set("final",d.get("policies"));
             }
             case "grants"->{
@@ -427,6 +1013,9 @@ public class Ledger {
                 decision.putArray("policies");
                 if(approve){
                     String operation=r.get("operation").asText();
+                    if(live()&&operation.equals("change"))throw new Problem(422,"请申请组授权");
+                    if(live()&&operation.equals("create")&&!r.path("direct").asBoolean())PersonalIdentity.baseline(d,r,true);
+                    else if(test.enabled&&operation.equals("create"))PolicyDraft.save(d,r,true,false);
                     String account=text(d,operation.equals("create")?"newName":"account",64);
                     if(operation.equals("create"))check(account.matches("[A-Za-z0-9_.@-]+"));
                     else allow(RAM.getOrDefault(account,-1)==r.get("person").asInt());
@@ -472,7 +1061,12 @@ public class Ledger {
         String id=UUID.randomUUID().toString();
         ObjectNode project=mapper.createObjectNode().put("createdAt",Instant.now().toString());
         project.set("spec",d);
-        current(db.update("insert or ignore into projects values(?,?,?,1,?)",id,name.toLowerCase(Locale.ROOT),actor,project.toString())==1);
+        try {
+            if(live())LiveProjects.create(this,id,actor,project);
+            else db.update("insert into projects values(?,?,?,1,?)",id,name.toLowerCase(Locale.ROOT),actor,project.toString());
+        } catch(org.springframework.dao.DuplicateKeyException duplicate){
+            throw new Problem(409,"订单名称已经存在");
+        }
         return project.put("id",id);
     }
 }

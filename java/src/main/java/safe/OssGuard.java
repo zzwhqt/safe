@@ -125,6 +125,12 @@ final class OssGuard {
     static byte[] mac(byte[] key,String data)throws Exception{
         Mac m=Mac.getInstance("HmacSHA256");m.init(new SecretKeySpec(key,"HmacSHA256"));return m.doFinal(data.getBytes(UTF_8));
     }
+    static boolean missingRules(int status,String method,String query,byte[] response)throws Exception{
+        if(status!=404||!"GET".equals(method)||!"overwriteConfig".equals(query))return false;
+        var error=parse(response).getDocumentElement();
+        return "Error".equals(error.getTagName())&&Set.of("NoSuchOverwriteConfiguration","NoSuchBucketOverwriteConfig")
+            .contains(field(error,"Code").strip());
+    }
     static final class Cloud implements Store{
         final TestRam ram;
         Cloud(TestRam r){ram=r;}
@@ -158,11 +164,12 @@ final class OssGuard {
             var res=ram.http.send(req.build(),HttpResponse.BodyHandlers.ofByteArray());
             String receipt=res.headers().firstValue("x-oss-request-id").orElse("");
             require(!receipt.isBlank(),"OSS 缺少回执");
-            if(res.statusCode()==404&&body==null&&query.equals("overwriteConfig")
-                &&field(parse(res.body()).getDocumentElement(),"Code").equals("NoSuchOverwriteConfiguration"))
+            if(missingRules(res.statusCode(),method,query,res.body())){
+                ram.receipts.add("GET overwriteConfig absent "+receipt);
                 return parse("<OverwriteConfiguration/>".getBytes(UTF_8));
+            }
             if(s.bucket().isEmpty())require(res.statusCode()==200,"桶地域查询失败，请检查控制账号的 oss:ListBuckets 权限或稍后重试");
-            require(res.statusCode()==200,"OSS "+query+" 失败 "+res.statusCode()+"，请核对地域、权限与配置");
+            require(res.statusCode()==200,"OSS "+method+" "+query+" 失败 "+res.statusCode()+"，桶 "+s.bucket()+"，请求 ID "+receipt);
             ram.receipts.add(method+" "+query+" "+receipt);
             return body==null?parse(res.body()):null;
         }

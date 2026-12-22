@@ -370,23 +370,39 @@ class TestRam {
         if(doc.path("Statement").valueStream().anyMatch(s->"Allow".equals(s.path("Effect").asText())&&s.path("Action").toString().contains("\"oss:PutObject\"")))
             protectDelivery(json.createObjectNode().set("policy",doc),uid);
     }
+    void preflightDelivery(ObjectNode row){
+        var store=new OssGuard.Cloud(this);
+        var checked=new HashSet<String>();
+        for(var scope:deliveryScopes(row))if(checked.add(scope.bucket())){
+            try{
+                OssGuard.version(store,scope);
+                OssGuard.rules(store.get(scope,"overwriteConfig"));
+            }catch(Ledger.Problem e){throw e;}
+            catch(Exception e){throw blocked("无法核实桶的禁止覆盖配置 "+scope.bucket());}
+        }
+    }
     void protectDelivery(ObjectNode row,String principal){
-        var regions=new HashMap<String,String>();
         var store=new OssGuard.Cloud(this);
         try{
-            for(var s:row.path("policy").path("Statement")){
-                if(!"Allow".equals(s.path("Effect").asText())||!s.path("Action").toString().contains("\"oss:PutObject\""))continue;
-                for(String path:s.path("Resource").isArray()?strings(s.get("Resource")):List.of(s.path("Resource").asText())){
-                    require(path.startsWith("acs:oss:*:*:")&&path.endsWith("/*"),"交付 OSS 范围无效");
-                    var parts=path.substring("acs:oss:*:*:".length(),path.length()-1).split("/",2);
-                    String region=regions.computeIfAbsent(parts[0],bucket->OssGuard.lookup(this,bucket));
-                    require(parts[1].length()<=1023,"禁止覆盖目录过长");
-                    OssGuard.ensure(store,new OssGuard.Scope(parts[0],parts[1],region),principal);
-                }
-            }
-            require(!regions.isEmpty(),"未找到交付上传范围");
+            for(var scope:deliveryScopes(row))OssGuard.ensure(store,scope,principal);
         }catch(Ledger.Problem e){throw e;}
         catch(Exception e){throw blocked("交付禁止覆盖配置未核实，已停止下发");}
+    }
+    List<OssGuard.Scope> deliveryScopes(ObjectNode row){
+        var regions=new HashMap<String,String>();
+        var scopes=new ArrayList<OssGuard.Scope>();
+        for(var s:row.path("policy").path("Statement")){
+            if(!"Allow".equals(s.path("Effect").asText())||!s.path("Action").toString().contains("\"oss:PutObject\""))continue;
+            for(String path:s.path("Resource").isArray()?strings(s.get("Resource")):List.of(s.path("Resource").asText())){
+                require(path.startsWith("acs:oss:*:*:")&&path.endsWith("/*"),"交付 OSS 范围无效");
+                var parts=path.substring("acs:oss:*:*:".length(),path.length()-1).split("/",2);
+                String region=regions.computeIfAbsent(parts[0],bucket->OssGuard.lookup(this,bucket));
+                require(parts[1].length()<=1023,"禁止覆盖目录过长");
+                scopes.add(new OssGuard.Scope(parts[0],parts[1],region));
+            }
+        }
+        require(!scopes.isEmpty(),"未找到交付上传范围");
+        return scopes;
     }
     Set<String> replaceDocument(String name,Set<String> before,ObjectNode row,boolean api){
         require(!name.equalsIgnoreCase(operator)&&(api?name.matches("safe-lab-api-[1-9][0-9]*"):

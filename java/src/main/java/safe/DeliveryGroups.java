@@ -173,6 +173,7 @@ final class DeliveryGroups {
                 if(old.equals(limit.path("acs:CurrentTime").asText()))((ObjectNode)limit).put("acs:CurrentTime",Instant.ofEpochMilli(until).toString());
             }
         }else{
+            ram.preflightDelivery(grant);
             row.set("deliveryTags",grant.get("deliveryTags"));
             row.set("approvedDocument",grant.get("policy"));
             var notes=row.putArray("approvedNotes");

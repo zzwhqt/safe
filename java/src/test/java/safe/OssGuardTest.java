@@ -6,6 +6,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class OssGuardTest {
     final Scope s=new Scope("example-bucket","images/","cn-hangzhou");
     final String uid="123456789012345678";
+    @Test void onlyMissingOverwriteRulesAreEmpty()throws Exception{
+        for(String code:java.util.List.of("NoSuchBucketOverwriteConfig","NoSuchOverwriteConfiguration")){
+            byte[] error=("<Error><Code>"+code+"</Code></Error>").getBytes();
+            assertTrue(missingRules(404,"GET","overwriteConfig",error));
+            assertFalse(missingRules(404,"PUT","overwriteConfig",error));
+            assertFalse(missingRules(403,"GET","overwriteConfig",error));
+            assertFalse(missingRules(404,"GET","versioning",error));
+        }
+        assertFalse(missingRules(404,"GET","overwriteConfig","<Error><Code>NoSuchBucket</Code></Error>".getBytes()));
+    }
     @Test void lookupOnlyAcceptsExactBucketAndValidLocation()throws Exception{
         var d=parse("<ListAllMyBucketsResult><Buckets><Bucket><Name>example-video</Name><Location>oss-cn-beijing</Location></Bucket></Buckets></ListAllMyBucketsResult>".getBytes());
         assertEquals("cn-beijing",region(d,"example-video"));

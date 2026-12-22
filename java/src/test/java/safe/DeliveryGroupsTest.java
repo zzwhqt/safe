@@ -31,6 +31,7 @@ class DeliveryGroupsTest {
             operator="ceshi";operatorArn="acs:ram::123:user/ceshi";
         }
         final List<String> protectedIds=new ArrayList<>();
+        @Override void preflightDelivery(ObjectNode row){assertTrue(row.has("policy"));}
         @Override void protectDelivery(ObjectNode row,String principal){protectedIds.add(principal);}
         @Override void verifyOperator(){}
         @Override Map<String,Policy> catalog(boolean refresh){return Map.of();}

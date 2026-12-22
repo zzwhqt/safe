@@ -94,6 +94,11 @@ final class Delivery {
         if(exception)l.recheck(user,proof);
         long bytes=sample?12900000000L:old?238400000000L:245600000000L;
         int total=sample?60:old?1200:1240;
+
+        String hours=d.path("requestedHours").asText(b.path("requestedHours").asText("cycle"));
+        check(Set.of("cycle","completion","1","2","4","8","12").contains(hours));
+        String tags=ProjectRoles.deliveryTags(d.path("deliveryTags").asText(b.path("deliveryTags").asText(ProjectRoles.DEFAULT_TAGS)));
+        b.put("requestedHours",hours).put("deliveryTags",tags);
         b.putObject("sourceManifest").put("id",id).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
             .put("name",sample?"验收样本包":"正式交付包").put("bytes",bytes).put("hours",sample?60:old?960:1000).put("total",total);
         b.put("revision",b.path("revision").asInt()+1).put("target",scope("target",false)).put("readSource",scope("readSource",true))
@@ -144,7 +149,7 @@ final class Delivery {
                     .put("requester",NAMES.get(user)).put("requesterAccount",LOGIN.get(user)).put("sender",sender)
                     .put("plannedAt",planned).put("due",due).put("createdOn",LocalDate.now(ZONE).toString());
                 b.put("instanceTag",InstanceTags.delivery(b.get("batch").asText()));
-                label="创建交付申请";note="所属订单 "+spec.get("name").asText()+" · delivery_transfer_worker 任意值 或 service=delivery-packaging";
+                label="创建交付申请";note="所属订单 "+spec.get("name").asText();
                 if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
                 if(manifest(b,rows,pid,spec,proof))note+=" · 重复批次或超期安排已验密确认";
                 if(d.hasNonNull("previousBatch")&&!d.path("previousBatch").asText().isBlank()){
@@ -192,7 +197,14 @@ final class Delivery {
                     label="批准交付申请";note=until==0?"确认完成时回收授权":"计划授权至 "+Instant.ofEpochMilli(until).atZone(ZONE).toLocalDateTime();
                 }
                 case "revise-delivery" -> {
-                    allow(cto||requester);current(pending||status.equals("已停止")&&stage.isEmpty());
+                    boolean retry=status.equals("已撤回");
+                    allow(cto||requester);current(pending||retry||status.equals("已停止")&&stage.isEmpty());
+                    if(retry){
+                        allow(member||cto);
+                        String newSender=text(d,"sender",50),planned=text(d,"plannedAt",16),due=text(d,"due",16);
+                        check(participants.stream().anyMatch(x->NAMES.get(x).equals(newSender))&&stamp(planned)<=stamp(due));
+                        b.put("title",text(d,"title",80)).put("sender",newSender).put("plannedAt",planned).put("due",due);
+                    }
                     note=text(d,"reason",120);label="修改并重新提交交付";
                     if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
                     if(manifest(b,rows,pid,spec,proof))note+=" · 重复批次或超期安排已验密确认";
@@ -267,6 +279,8 @@ final class Delivery {
                 else new ProjectRoles(l).delivery(b,op,user,proof,confirmation);
                 if(ext!=null&&!"传输中".equals(b.path("status").asText()))ext.put("status","已失效");
             }
+            if(op.equals("new-delivery")||op.equals("revise-delivery"))
+                note+=" · 标签 "+b.get("deliveryTags").asText().replace("\n"," 或 ")+" · 申请有效期 "+switch(b.get("requestedHours").asText()){case "cycle"->"至交付截止";case "completion"->"完成回收";default->b.get("requestedHours").asText()+" 小时";};
             b.withArray("timeline").add(event(b,label,note));
         }
         if(l.live())LiveProjects.save(l,pid,p,user,owner);

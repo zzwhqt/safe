@@ -23,7 +23,7 @@ final class Teams {
         if(members){
             request.put("localOnly",last.path("localOnly").asBoolean());
             request.set("rules",last.get("final"));
-            for(String key:List.of("sharedDelivery","until","deliveryActive","approvedDocument","approvedGuards","approvedNotes","policies")){
+            for(String key:List.of("sharedDelivery","deliveryTags","until","deliveryActive","approvedDocument","approvedGuards","approvedNotes","policies")){
                 if(last.has(key))request.set(key,last.get(key));else request.remove(key);
             }
             if(!request.has("owners"))request.set("owners",l.mapper.valueToTree(owners(l,last)));
@@ -93,7 +93,7 @@ final class Teams {
                 throw new Problem(409,op.equals("shared")?"已有共享权限申请待审批":"已有人员变更待审批");
             name=base.get("name").asText();
             r.put("previous",base.get("id").asInt());
-            for(String k:List.of("deliveryProject","deliveryBatch","sharedDelivery","until","deliveryActive"))if(base.has(k))r.set(k,base.get(k));
+            for(String k:List.of("deliveryProject","deliveryBatch","sharedDelivery","deliveryTags","until","deliveryActive"))if(base.has(k))r.set(k,base.get(k));
             ids.addAll(strings(base.get("ids")));leaders.addAll(owners(l,base));
             switch(op){
                 case "join"->{check(!ids.contains(self));ids.add(self);}

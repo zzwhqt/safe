@@ -125,7 +125,7 @@ const reviewBridge=(()=>{
   if(liveRole){
    const notice=deliveryTransfer(data.ossAccess)?
     (data.wholeBuckets.length?'整桶读写（含所有子目录）　'+data.wholeBuckets.join('、')+'\n':'')+
-    (packagingMode(data.ossAccess)?(data.ossAccess===deliveryOssMode?sharedDeliveryNotice:'')+'上传禁止覆盖。'+deliveryScopeSummary:'旧版授权允许覆盖。')+'可查看所填桶内所有进行中的分片上传任务。\n':'';
+    (packagingMode(data.ossAccess)?(data.ossAccess===deliveryOssMode?sharedDeliveryNotice:'')+'上传禁止覆盖。查看所有实例，按任一标签管理和释放：'+(b.deliveryTags||defaultDeliveryTags)+'。':'旧版授权允许覆盖。')+'可查看所填桶内所有进行中的分片上传任务。\n':'';
    if(!confirm(notice+'本次操作会同步变更'+cloudLabel()+'中的交付授权。确认继续？'))return;
   }
   if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
@@ -447,9 +447,10 @@ const reviewBridge=(()=>{
    currentCards().some(c=>c.id===r.target&&c.account===r.username);
  }
  function deliveryTags(row,fallback){
-  return packagingMode(row?.ossAccess)||row?.sharedDelivery?'<p>'+deliveryScopeSummary+'</p><small>OSS 上传禁止覆盖已有文件</small>':tagInfo(fallback);
+  return packagingMode(row?.ossAccess)||row?.sharedDelivery?'<p>标签范围　'+tagSummary(row)+'</p>':tagInfo(fallback);
  }
  function deliveryRole(b){
+  if(['待审批','已拒绝','已撤回'].includes(b.status))return '';
   const r=roleBy(b.roleId),group=currentProjects().find(g=>g.root===b.groupRoot);
   if(!r&&!group)return b.instanceTag?deliveryTags(b,b.instanceTag):'';
   const link=group?'<button class="secondary" data-delivery-team="'+group.id+'">查看所属组与项目 AK</button>':'';
@@ -550,10 +551,10 @@ const reviewBridge=(()=>{
    '<select data-viewer-mode aria-label="明文可见范围"><option value="owners">仅项目负责人</option>'+
    '<option value="all" '+(all?'selected':'')+'>全体项目成员</option>'+
    (others.length?'<option value="selected" '+(!all&&ids.length?'selected':'')+'>指定成员及负责人</option>':'')+'</select>'+
-   '<small>负责人始终可见　'+escapeHtml(leaders.map(nameOf).join('、'))+'</small>'+
-   '<small class="viewer-all">随项目成员增减自动更新　'+escapeHtml(others.map(nameOf).join('、'))+'</small>'+
+   (project.batches?'':'<small>负责人始终可见　'+escapeHtml(leaders.map(nameOf).join('、'))+'</small>'+
+   '<small class="viewer-all">随项目成员增减自动更新　'+escapeHtml(others.map(nameOf).join('、'))+'</small>')+
    '<div class="permission-actions viewer-choices">'+others.map(id=>'<label class="permission-action"><input type="checkbox" data-viewer value="'+escapeHtml(id)+'" '+(ids.includes(id)?'checked':'')+'>'+escapeHtml(nameOf(id))+'</label>').join('')+'</div>'+
-   '<small>查看明文需验证本人的工作台密码。</small><span role="alert" class="decision-rejected-text">请勾选至少一位成员，或选择仅项目负责人。</span></fieldset>';
+   (project.batches?'':'<small>查看明文需验证本人的工作台密码。</small>')+'<span role="alert" class="decision-rejected-text">请勾选至少一位成员，或选择仅项目负责人。</span></fieldset>';
  }
  function readViewers(form){
   const mode=form.querySelector('[data-viewer-mode]').value;
@@ -567,7 +568,7 @@ const reviewBridge=(()=>{
   const shared=b.ossAccess===deliveryOssMode;
   const oss=deliveryTransfer(b.ossAccess)?'<p>OSS 文件权限　'+deliveryOssRights+'</p>'+deliveryOssNotice(b):
    '<p>旧版申请仅开通 OSS 目录列举和下载。</p>';
-  return '<section class="rule"><h3>'+(shared?'交付组共享 RAM 与项目 AK':'自动创建交付组、工作台角色和项目 AK')+'</h3><p>'+(shared?sharedDeliveryNotice+'</p><p>传输负责人　':'')+escapeHtml(b.sender)+'</p><p>'+(packagingMode(b.ossAccess)?deliveryScopeSummary+' 包含密钥对、快照、安全组、伸缩组操作及跨标签换绑。':'SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+' · '+Object.values(roleOptions).join('、'))+'</p><p data-approval-viewers>项目 AK 明文可见　'+viewerSummary(getProject(b.projectId),b.viewers)+'</p>'+oss+'<small>'+(shared?'停传或完成时回收本单共享 RAM 权限。':'项目 AK 与角色使用相同的初始权限和有效期。')+'全体项目人员需已开通个人 RAM 和个人 AK。停传或完成时停用自动下发的 AK。客户目标只做记录，未限制公网出口。</small></section>'+
+  return '<section class="rule"><h3>'+(shared?'交付组共享 RAM 与项目 AK':'自动创建交付组、工作台角色和项目 AK')+'</h3><p>'+(shared?sharedDeliveryNotice+'</p><p>传输负责人　':'')+escapeHtml(b.sender)+'</p><p>'+(packagingMode(b.ossAccess)?'查看所有实例，按任一标签管理和释放：'+tagSummary(b)+' 包含密钥对、快照、安全组、伸缩组操作及跨标签换绑。':'SafeProject = delivery-'+escapeHtml(b.batch.toLowerCase())+' · '+Object.values(roleOptions).join('、'))+'</p><p data-approval-viewers>项目 AK 明文可见　'+viewerSummary(getProject(b.projectId),b.viewers)+'</p>'+oss+'<small>'+(shared?'停传或完成时回收本单共享 RAM 权限。':'项目 AK 与角色使用相同的初始权限和有效期。')+'全体项目人员需已开通个人 RAM 和个人 AK。停传或完成时停用自动下发的 AK。客户目标只做记录，未限制公网出口。</small></section>'+
    (ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'');
  }
 

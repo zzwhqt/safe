@@ -40,7 +40,7 @@ final class ProjectRoles {
         check(!options.isEmpty()&&RIGHTS.keySet().containsAll(options));
         long until=r.path("until").asLong();
         boolean packaging=PACKAGING.equals(r.path("ossAccess").asText());
-        if(packaging)packagingPolicy(doc,r.path("cloudAccount").asText(),until);
+        if(packaging)packagingPolicy(doc,r.path("cloudAccount").asText(),until,r.path("deliveryTags").asText(DEFAULT_TAGS));
         else for(String option:options){
             var s=statement(doc,RIGHTS.get(option),"*",until);
             var eq=s.withObject("/Condition").putObject("StringEquals");
@@ -94,7 +94,19 @@ final class ProjectRoles {
         }
         return doc;
     }
-    static void packagingPolicy(ObjectNode doc,String owner,long until){
+    static final String DEFAULT_TAGS="delivery_transfer_worker\nservice=delivery-packaging";
+    static String deliveryTags(String text){
+        var tags=new LinkedHashSet<String>();
+        for(String line:text.lines().toList()){
+            String tag=line.strip();
+            if(tag.isEmpty())continue;
+            require(tag.matches("[\\p{L}0-9_.-]{1,128}(=[\\p{L}0-9_.-]{1,128})?")&&!tag.toLowerCase(Locale.ROOT).startsWith("aliyun"),"每行填写标签键或键=值，不支持通配符");
+            tags.add(tag);
+        }
+        require(!tags.isEmpty()&&tags.size()<=20,"请填写 1 至 20 个标签");
+        return String.join("\n",tags);
+    }
+    static void packagingPolicy(ObjectNode doc,String owner,long until,String tags){
         require(owner.matches("[0-9]+"),"缺少交付云账号");
         String arn="acs:ecs:*:"+owner+":";
         var reads=new LinkedHashSet<>(InstanceTags.CREATION_READS);
@@ -106,9 +118,11 @@ final class ProjectRoles {
         deny.addAll(List.of("ecs:AttachKeyPair","ecs:DetachKeyPair","tag:TagResources","tag:UntagResources"));
         statement(doc,deny,"*",until).put("Effect","Deny");
         statement(doc,List.of("ecs:JoinSecurityGroup","ecs:LeaveSecurityGroup","ecs:ModifyInstanceAttribute"),arn+"securitygroup/*",until);
-        for(boolean worker:List.of(true,false)){
-            String key=worker?"delivery_transfer_worker":"service";
-            String value=worker?"*":"delivery-packaging";
+        for(String tag:deliveryTags(tags).lines().toList()){
+            int pos=tag.indexOf('=');
+            boolean worker=pos<0;
+            String key=worker?tag:tag.substring(0,pos);
+            String value=worker?"*":tag.substring(pos+1);
             String match=worker?"StringLike":"StringEquals";
             var existing=JsonNodeFactory.instance.objectNode().put(InstanceTags.EXISTING+key,value);
             var request=JsonNodeFactory.instance.objectNode().put(InstanceTags.CREATE+key,value);

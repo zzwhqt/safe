@@ -161,6 +161,11 @@ class DeliveryGroupsTest {
         }
         assertTrue(rules.get(0).get("Action").toString().contains("ecs:DescribeInstances"));
         assertEquals("Deny",rules.get(1).get("Effect").asText());
+        role.put("deliveryTags","worker\nteam=blue");
+        String custom=ProjectRoles.policy(role).toString();
+        assertTrue(custom.contains("acs:RequestTag/worker")&&custom.contains("acs:ResourceTag/team")&&custom.contains("blue"));
+        assertFalse(custom.contains("delivery_transfer_worker"));
+        assertThrows(Ledger.Problem.class,()->ProjectRoles.deliveryTags("team=*"));
     }
     @Test void workbenchScope(){
         var scope=json.createObjectNode();scope.putArray("Project").add("A");

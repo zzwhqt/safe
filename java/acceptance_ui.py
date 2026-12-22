@@ -129,7 +129,11 @@ def check_delivery_scope(page):
         }""")
         picker=page.locator('[data-viewer-mode]')
         assert picker.input_value()=='all'
-        assert '赵佳俊' in page.locator('.viewer-all').inner_text()
+        assert not page.locator('.viewer-all').count()
+        assert page.locator('[name=title]').input_value()=='明文范围验收第1次交付'
+        assert page.locator('[name=deliveryTags]').input_value()=='delivery_transfer_worker\nservice=delivery-packaging'
+        page.locator('[name=manifest]').focus()
+        page.locator('[name=manifest] option').nth(1).wait_for(state='attached')
         page.evaluate("()=>reviewBridge.flow('new-delivery',{project:'test'})")
         assert calls.pop()['viewers']==['*']
         picker.select_option('selected')
@@ -145,20 +149,21 @@ def check_delivery_scope(page):
         page.locator('[name=readSource]').fill(scope)
         assert page.evaluate("()=>deliveryReadScopes('oss://egoscale-v4/')[0].prefix")==''
         assert page.evaluate("()=>!deliveryWriteScopes('oss://egoscale-v4/').length && !deliveryReadScopes('oss://egoscale-v4//').length")
-        assert '整桶读写' in page.locator('[data-whole-buckets]').inner_text()
+        assert not page.locator('[data-whole-buckets]').count()
         page.locator('[name=readSource]').fill('oss://egoscale-v4/raw/')
-        assert not page.locator('[data-whole-buckets]').inner_text()
+        assert not page.locator('[data-whole-buckets]').count()
         assert not page.locator('#dialog input[type=checkbox]').count()
-        assert '上传及分片上传管理' in page.locator('#dialog').inner_text()
+        assert '上传及分片上传管理' not in page.locator('#dialog').inner_text()
         page.keyboard.press('Escape')
         page.evaluate("""source=>{
           window.previousBatchIndex=state.project;
-          const b={projectId:'test',batch:'demo-001',sender:'王熠明',readSource:source,ossAccess:deliveryOssMode,viewers:['zhao'],
+          const b={projectId:'test',batch:'demo-001',requestedHours:'8',sender:'王熠明',readSource:source,ossAccess:deliveryOssMode,viewers:['zhao'],
             title:'交付权限验收',plannedAt:'2028-01-01T10:00',due:'2028-01-02T10:00',
             total:2,max:2,target:'',manifest:{id:'demo',version:1,total:2,hours:1,bytes:2000000000}};
           state.project=projects.push(b)-1;
           openDeliveryApproval(b);
         }""",scope)
+        assert page.locator('[name=hours]').input_value()=='8'
         alert=page.locator('#dialog .delivery-oss-notice')
         assert '王熠明、赵佳俊' in page.locator('[data-approval-viewers]').inner_text()
         assert alert.locator('li').all_text_contents()==['source','egoscale-v4']
@@ -174,6 +179,35 @@ def check_delivery_scope(page):
         assert calls[0]['ossAccess']=='delivery-shared-v3'
         assert calls[0]['wholeBuckets']==['egoscale-v4']
         assert calls[0]['viewers']==['zhao']
+        assert str(calls[0]['hours'])=='8'
+        page.keyboard.press('Escape')
+        page.evaluate("""()=>{
+          const b=projects[state.project];
+          Object.assign(b,{status:'待审批',deliveryTags:'team=blue',requesterAccount:currentAccountId(),
+              sourceManifest:demoBoardRecords(getProject('test'))[0],timeline:[]});
+          state.role='cto';
+          state.grants.push({status:'待 CTO 审批'});
+          navigationCounts();
+          state.grants.pop();
+        }""")
+        assert int(page.locator('[data-page=permission-review] [data-count]').text_content())>=1
+        page.evaluate("()=>{state.role='ceo';navigationCounts()}")
+        assert int(page.locator('[data-page=ceo-home] [data-count]').text_content())>=1
+        page.evaluate("()=>{state.role='developer';openDeliveryDetail(state.project)}")
+        assert '待审批' in page.locator('#dialog-title').inner_text()
+        assert 'team=blue' in page.locator('#dialog').inner_text()
+        assert '批准后 8 小时' in page.locator('#dialog').inner_text()
+        page.keyboard.press('Escape')
+        page.evaluate("""()=>{
+          state.role='developer';
+          const b=projects[state.project];
+          b.status='已撤回';
+          if(!canReviseDelivery(b))throw Error('撤回后应可编辑');
+          processDeliveryAction('revise-batch',b);
+        }""")
+        assert page.locator('[name=deliveryTags]').input_value()=='team=blue'
+        assert page.locator('[name=requestedHours]').input_value()=='8'
+        assert page.locator('[name=manifest]').input_value().endswith('@v2')
         page.keyboard.press('Escape')
         page.evaluate("()=>{const b=projects.pop();state.project=window.previousBatchIndex;delete b.ossAccess;openDeliveryApproval(b)}")
         assert not alert.count() and '仅开通 OSS 目录列举和下载' in page.locator('#dialog').inner_text()

@@ -167,6 +167,24 @@ class WorkflowTest {
         send("cto",3,"accountReview","{\"id\":3,\"approve\":false,\"note\":\"驳回\"}",password("cto"),key(),200);
         send("wang",4,"withdraw",cancel.replace("2","3"),"",key(),409);
     }
+    @Test void withdrawAndResubmit() throws Exception {
+        send("wang",0,"project","""
+            {"name":"重新申请","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
+            ""","",key(),200);
+        String id=db.queryForObject("select id from projects where title='重新申请'",String.class);
+        String request="""
+            {"op":"new-delivery","project":"%s","title":"首批","manifest":"SHARED-SAMPLE-02@v1","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00","readSource":"oss://source/test/","deliveryTags":"team=blue","requestedHours":"8"}
+            """.formatted(id);
+        send("zhao",1,"flow",request,"",key(),200);
+        send("zhao",2,"flow","{\"project\":\""+id+"\",\"batch\":\"REQ-2\",\"op\":\"withdraw-application\",\"reason\":\"改时间\"}","",key(),200);
+        String retry=request.replace("new-delivery","revise-delivery\",\"batch\":\"REQ-2\",\"reason\":\"重提").replace("首批","修订").replace("blue","red");
+        send("zhao",3,"flow",retry,"",key(),200);
+        mvc.perform(get("/api/workspace").header("Host",HOST).with(user("ceo")))
+            .andExpect(jsonPath("$.projects[0].deliveries[0].deliveryTags").value("team=red"))
+            .andExpect(jsonPath("$.projects[0].deliveries[0].requestedHours").value("8"))
+            .andExpect(jsonPath("$.projects[0].deliveries[0].status").value("待审批"))
+            .andExpect(jsonPath("$.projects[0].deliveries[0].revision").value(2));
+    }
     @Test void deliveryWorkflow() throws Exception {
         String owner="wang",sender="zhao";
         send(owner,0,"project","""

@@ -87,7 +87,7 @@ final class DeliveryGroups {
                 .put("sourceRequest",r.get("id").asInt()).put("created",time()).put("purpose","项目人员同步 · 申请 #"+r.get("id").asInt());
             for(String k:List.of("personal","membership","teamOp","ids","owners","creator","owner","status","at","by","decisionOrder","deliveryProject"))
                 copy.set(k,r.get(k));
-            for(String k:List.of("root","name","deliveryBatch","sharedDelivery","until","deliveryActive","final","approvedDocument","approvedNotes","approvedGuards","policies"))
+            for(String k:List.of("root","name","deliveryBatch","sharedDelivery","deliveryTags","until","deliveryActive","final","approvedDocument","approvedNotes","approvedGuards","policies"))
                 if(base.has(k))copy.set(k,base.get(k));
             copy.put("instanceTag",InstanceTags.value(base));
             copy.set("rules",base.get("final"));copy.set("priorOwners",base.get("owners"));
@@ -134,7 +134,7 @@ final class DeliveryGroups {
             .put("status","已批准").put("until",until).put("tag",InstanceTags.delivery(batch));
         if(start){
             require(group.path("approvedDocument").path("Statement").isEmpty(),"交付组已有其他共享权限，请核对后再批准");
-            grant.put("ossAccess",ProjectRoles.PACKAGING).put("readSource",b.get("readSource").asText())
+            grant.put("deliveryTags",b.path("deliveryTags").asText(ProjectRoles.DEFAULT_TAGS)).put("ossAccess",ProjectRoles.PACKAGING).put("readSource",b.get("readSource").asText())
                 .put("cloudAccount",l.test.operatorArn.split(":")[3]);
             grant.set("permissions",l.mapper.valueToTree(ProjectRoles.TEMPLATE));
             grant.set("policy",ProjectRoles.policy(grant));
@@ -173,6 +173,7 @@ final class DeliveryGroups {
                 if(old.equals(limit.path("acs:CurrentTime").asText()))((ObjectNode)limit).put("acs:CurrentTime",Instant.ofEpochMilli(until).toString());
             }
         }else{
+            row.set("deliveryTags",grant.get("deliveryTags"));
             row.set("approvedDocument",grant.get("policy"));
             var notes=row.putArray("approvedNotes");
             row.get("approvedDocument").get("Statement").forEach(s->notes.add("交付自动授权 · "+grant.get("batch").asText()));
@@ -207,6 +208,7 @@ final class DeliveryGroups {
         key.set("approvedDocument",role.get("policy"));
         if(ProjectRoles.PACKAGING.equals(role.path("ossAccess").asText())){
             require(ProjectRoles.policy(role).equals(key.get("approvedDocument")),"交付模板不一致");
+            if(role.has("deliveryTags"))key.set("deliveryTags",role.get("deliveryTags"));
             key.put("instanceTag",role.get("tag").asText()).put("ossAccess",ProjectRoles.PACKAGING);
         }else InstanceTags.validate(group,key,true);
         if(role.has("viewers"))key.set("viewers",role.get("viewers"));

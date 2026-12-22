@@ -497,6 +497,8 @@ dialog .form-result:not(:empty){display:none}
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
+<script src="workspace-ui.js?v=2"></script>
+<script src="policy-index.js?v=2"></script>
 <script>
 const people = [
  {name:'赵佳俊', team:'算法研发', cloud:'阿里云 OSS', identity:'ram/lin-xiao', key:'LTAI••••72K9', grant:'周明', approval:'陈琪', scope:'training-video/project-a/', read:28, write:1.4},
@@ -633,6 +635,11 @@ const accounts={
  developer:{label:'开发成员 · 王熠明',home:'developer-home',pages:['developer-home','access','projects','delivery','notifications']}
 };
 function demoDeveloper(){
+ if(javaMode&&state.loginId&&state.role==='developer'){
+  const member=members.find(m=>m.account===state.developerAccount);
+  const person=state.personIndex;
+  if(member&&person>=0)return {...member,person};
+ }
  const member=members.find(item=>item.account===state.developerAccount);
  return {...member,person:people.findIndex(person=>person.login?person.login===member.account:person.name===member.name)};
 }
@@ -706,107 +713,6 @@ function dashboardProjectRow(project,totals,today){
   '<span class="dashboard-row-end"><strong>'+percent+'%</strong><small class="'+dateClass+'">'+deadlineTimeMarkup(project.deadline)+' · '+dashboardDeadlineLabel(remaining,project.deadline)+'</small></span>'+
   '<span class="access-chevron" aria-hidden="true">›</span><span class="dashboard-project-progress">'+
   progress(Math.min(totals.sent,totals.total),totals.total)+'<small>已传 '+formatGb(totals.sent)+' / '+formatGb(totals.total)+'</small></span></button>';
-}
-const readDashboardNotices=new Set(),deletedDashboardNotices=new Set();
-const noticeStateKey=id=>currentAccountId()+':'+id;
-const isUnreadDashboardNotice=notice=>!readDashboardNotices.has(noticeStateKey(notice.id));
-function dashboardNotifications(entries,related,grants,today){
- const notices=[];
- const deadlineNotice=(target,id,title,date)=>{
-  const days=dashboardDaysLeft(date,today);
-  if(days<=dashboardFollowupDays)notices.push({
-   id:target+':'+(target==='delivery'?projects[id]?.batch:id)+':'+date+':'+(serverNow()>deadlineAt(date)?'overdue':days<=deadlineWarningDays?'urgent':'upcoming'),
-   key:id,target,title,caption:(target==='project'?'订单':'交付批次')+' · '+dashboardDeadlineLabel(days,date),deadline:date,
-   tone:days<=deadlineWarningDays?'urgent':'pending',rank:days<=deadlineWarningDays?0:2,order:-days
-  });
- };
- for(const {project} of related){
-  if(!project.completion)deadlineNotice('project',project.id,project.name,project.deadline);
- }
- for(const {project:batch,index} of entries){
-  const target='delivery',last=batch.timeline.at(-1);
-  for(const caption of deliverySessionAlerts(batch))notices.push({
-   id:'delivery-session:'+batch.batch+':'+caption,key:index,target,title:batch.title,
-   caption,tone:'urgent',rank:0,order:last.at
-  });
-  if(deliveryNeedsWork(batch))
-   deadlineNotice(target,index,batch.title,batch.due);
-  if(batch.status==='待审批')notices.push({
-   id:'delivery-pending:'+batch.batch+':'+batch.manifest.id,key:index,target,title:batch.title,
-   caption:'交付申请待袁日正审批',tone:'pending',rank:2,order:last.at
-  });
-  if(batch.stage||batch.status==='已停止')notices.push({
-   id:'delivery-followup:'+batch.batch+':'+last.sequence,key:index,target,title:batch.title,
-   caption:batchStatusHint[batch.stage||batch.status],
-   tone:'pending',rank:2,order:last.at
-  });
-  for(const event of batch.timeline){
-   const tone=deliveryDecisionClass(event.label);
-   if(!tone)continue;
-   notices.push({id:'delivery-decision:'+batch.batch+':'+event.sequence,key:index,target,title:batch.title,
-    caption:({'批准交付申请':'交付审批已通过','拒绝交付申请':'交付审批已拒绝','批准 AK 延期':'AK 延期已通过','拒绝 AK 延期':'AK 延期已拒绝'})[event.label],tone,rank:1,order:event.at,at:event.at});
-  }
- }
- if(javaMode)for(const r of state.myApplications||[]){
-  if(r.family==='grants'||r.status==='已撤回'||r.status==='项目已删除')continue;
-  const item=permissionItem(r),refused=['已退回','已驳回','已拒绝'].includes(item.status);
-  const at=permissionTime(r.at)||item.at;
-  notices.push({id:'permission:'+r.id+':'+item.status,key:r.id,target:'permission',title:item.type+' · #'+r.id,
-   caption:item.status,tone:item.pending?'pending':refused?'decision-rejected-text':'decision-approved-text',
-   rank:item.pending?2:1,order:at||0,at});
- }
- grants.forEach(grant=>{
-  if(grant.status==='已撤回')return;
-  const pending=grant.status==='待 CTO 审批';
-  const refused=['已退回','已驳回'].includes(grant.status);
-  const at=pending?grant.requestedAt:grant.reviewedAt;
-  notices.push({id:'permission:'+grant.id+':'+grant.status,key:grant.id,target:'permission',title:accountRequestTypes[grant.operation],
-   caption:pending?'权限申请待 CTO 审批':refused?'权限申请已拒绝':'权限申请已通过',
-   tone:pending?'pending':refused?'decision-rejected-text':'decision-approved-text',
-   rank:pending?2:1,order:at||0,at});
- });
- return notices.filter(notice=>!deletedDashboardNotices.has(noticeStateKey(notice.id)))
-  .sort((a,b)=>a.rank-b.rank||b.order-a.order||a.id.localeCompare(b.id));
-}
-function currentDeveloperNotices(){
- const entries=visibleProjects(),related=developerDashboardProjects();
- return dashboardNotifications(entries,related,state.grants.filter(grant=>grant.person===demoDeveloper().person),beijingDate());
-}
-let notificationVisitOrder;
-let dashboardNoticeLimit=5;
-function notificationPage(){
- return intro('通知','查看审批结果、截止提醒和交付状态。')+dashboardNoticeList(currentDeveloperNotices(),true);
-}
-function dashboardNoticeList(notices,full=false){
- const unread=notices.filter(notice=>!readDashboardNotices.has(noticeStateKey(notice.id)));
- const read=notices.filter(notice=>readDashboardNotices.has(noticeStateKey(notice.id)));
- let shown=unread.slice(0,dashboardNoticeLimit);
- if(full){
-  const ranked=[...unread,...read];
-  notificationVisitOrder??=[];
-  const byId=new Map(ranked.map(notice=>[notice.id,notice]));
-  const previousOrder=new Set(notificationVisitOrder);
-  notificationVisitOrder.push(...ranked.filter(notice=>!previousOrder.has(notice.id)).map(notice=>notice.id));
-  shown=notificationVisitOrder.map(id=>byId.get(id)).filter(Boolean);
- }
- const controls=full?'<button class="secondary" data-notices-read-all '+(unread.length?'':'disabled')+'>全部标为已读</button>'+
-  '<button class="secondary" data-notices-delete-read '+(read.length?'':'disabled')+'>删除全部已读</button>':
-  '<select aria-label="首页通知展示条数" data-notice-limit>'+[3,5,8].map(limit=>
-   '<option value="'+limit+'" '+(limit===dashboardNoticeLimit?'selected':'')+'>显示 '+limit+' 条</option>').join('')+'</select>'+
-  '<button class="secondary" data-page="notifications">查看全部</button>';
- return '<section class="panel dashboard-notifications'+(full?'':' dashboard-list-card')+'"><div class="head"><div><h2>'+(full?'通知':'未读通知')+'</h2><small aria-live="polite" data-dashboard-unread="'+
-  unread.length+'">未读 '+unread.length+' 条</small></div><div class="dashboard-section-actions">'+controls+'</div></div>'+
-  (full?'':'<div class="dashboard-list-body" role="region" aria-label="首页未读通知" tabindex="0">')+
-  (shown.length?shown.map(notice=>{
-   const destination=notice.target==='project'?' data-project-card="'+escapeHtml(notice.key)+'"':
-    notice.target==='delivery'?' data-open-project="'+notice.key+'"':' data-page="access" data-notice-request="'+notice.key+'"';
-   const isUnread=!readDashboardNotices.has(noticeStateKey(notice.id));
-   return '<button class="dashboard-row dashboard-notice" data-dashboard-notice="'+escapeHtml(notice.id)+'"'+(isUnread?' data-unread':' data-read')+destination+
-    (notice.target==='permission'?'':' aria-haspopup="dialog"')+'>'+
-    '<span class="dashboard-row-main"><strong class="'+notice.tone+'">'+escapeHtml(notice.caption)+'</strong><small>'+escapeHtml(notice.title)+'</small></span>'+
-    '<span class="dashboard-row-end">'+'<small class="dashboard-unread-dot">'+(isUnread?'未读':'已读')+'</small>'+
-    (notice.deadline?'<small>'+deadlineTimeMarkup(notice.deadline)+'</small>':notice.at?'<small>'+dashboardDate(beijingDate(notice.at))+'</small>':'')+'</span><span class="access-chevron" aria-hidden="true">›</span></button>';
-  }).join(''):'<p class="muted">'+(full?'暂无通知。':'暂无未读通知。')+'</p>')+(full?'':'</div>')+'</section>';
 }
 function developerDashboardProjects(){
  return deliveryApplicationProjects().map(project=>({project,totals:projectDeliveryTotals(project)}))
@@ -1158,7 +1064,7 @@ function submitProjectForm(form,record){
 function updateDeliveryAssignees(form){
  const selected=deliveryApplicationProjects().find(project=>project.id===form.elements.project.value);
  form.elements.title.value=selected?selected.name+'第'+(projects.filter(p=>p.projectId===selected.id).length+1)+'次交付':'';
- if(javaMode)form.querySelector('[data-delivery-viewers]').innerHTML=reviewBridge.viewerPicker(selected,['*']);
+ if(javaMode&&selected)form.querySelector('[data-delivery-viewers]').innerHTML=reviewBridge.viewerPicker(selected,['*']);
  form.elements.sender.innerHTML='<option value="">请选择传输负责人</option>'+(selected?transferCandidatesFor(selected):[]).map(name=>'<option>'+escapeHtml(name)+'</option>').join('');
  form.elements.target.value='';
  form.querySelector('[data-project-deadline]').textContent=selected?'订单截止时间 '+formatDeadline(selected.deadline):'';
@@ -1190,6 +1096,7 @@ async function showBoardManifestSummary(form){
    bytes:detail.bytes,total:detail.files,hours:detail.seconds/3600,updated:timelineTimeFormat.format(Date.parse(detail.updatedAt))};
   summary.textContent=item.total.toLocaleString('zh-CN')+' 个文件 · '+formatGb(item.bytes)+' · 交付工时 '+formatHours(item.hours)+' · 更新于 '+item.updated;
   snapshot.detail=item;
+  summary.insertAdjacentHTML('beforeend',planExcess(snapshot.project,item,form.dataset.form==='revise-delivery'?projects[state.project]?.batch:null));
  }catch{
   if(boardFormSnapshots.get(form)!==snapshot||snapshot.request!==request)return;
   select.value='';
@@ -1213,6 +1120,7 @@ async function loadBoardManifests(form){
  finally{if(form.dataset.loadingBoard===project.id)delete form.dataset.loadingBoard}
 }
 function openDeliveryForm(projectId='',previousBatch){
+ if(state.corporate){notify('生产运维看板尚未接入，暂不能提交模拟批次','bad');return}
  if(projectId&&!canCreateDelivery(getProject(projectId)))return;
  const options=deliveryApplicationProjects().filter(canCreateDelivery).map(project=>'<option value="'+project.id+'" '+(project.id===projectId?'selected':'')+'>'+escapeHtml(project.name)+'</option>').join('');
  if(!options){if(dialog.open)closeDialog();setDemoRoute('projects');return;}
@@ -1230,6 +1138,7 @@ function openDeliveryForm(projectId='',previousBatch){
  const select=form.elements.manifest;
  for(const event of ['focus','pointerdown','keydown'])select.addEventListener(event,()=>loadBoardManifests(form));
  if(previousBatch)form.elements.target.value=previousBatch.target||'';
+ else restoreDelivery(form);
 }
 const deliveryOssMode='delivery-shared-v3';
 const packagingMode=mode=>mode===deliveryOssMode||mode==='delivery-packaging-v2';
@@ -1261,7 +1170,7 @@ function deliveryReadScopes(text,mode){
  if(!scopes.every(scope=>scope.provider==='oss'&&!scope.prefix.includes('${')))return [];
  const actions=['oss:GetObject','oss:ListObjects'];
  if(deliveryTransfer(mode))actions.push('oss:PutObject','oss:ListParts','oss:AbortMultipartUpload');
- return scopes.map(({provider,bucket,prefix})=>({provider,bucket,prefix,actions}));
+ return scopes.map(({provider,bucket,prefix})=>({provider,bucket,prefix,actions:[...actions]}));
 }
 const invalidDeliveryTarget='请每行填写一个 OSS 或 COS 接收地址和目录，例如 oss://customer-delivery/order-1024/。';
 function deliveryWriteScope(target,allowBucket=false){
@@ -1316,7 +1225,7 @@ function submitDeliveryForm(form,record){
  if(form.dataset.retry)record.project=form.elements.project.value;
  const original=deliveryApplicationProjects().find(project=>project.id===record.project);
  const manifest=selectedBoardManifest(form),title=record.title.trim(),scopes=deliveryWriteScopes(record.target),target=scopes.map(deliveryScopeAddress).join('\n');
- const readScopes=deliveryReadScopes(record.readSource);
+ const readScopes=deliveryReadScopes(record.readSource,record.ossAccess||deliveryOssMode);
  const result=form.querySelector('.form-result');
  if(!canCreateDelivery(original)||!title){result.textContent='请填写有效的交付标题和订单。';return;}
  if(!readScopes.length){result.textContent=invalidDeliverySource;return;}
@@ -1354,6 +1263,9 @@ function submitDeliveryForm(form,record){
 }
 
 
+document.addEventListener('click',e=>{
+ if(javaMode&&state.loginId&&e.target.closest('[data-work-filter]'))sessionStorage.removeItem('safe.newOrder.'+state.loginId);
+});
 function render(){
  if(!allowedPage(state.page))state.page=accounts[state.role].home;
  if(state.role==='developer'){state.person=demoDeveloper().person;if(!visibleProjects().some(({index})=>index===state.project))state.project=visibleProjects()[0]?.index??0;}
@@ -1473,6 +1385,7 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
  dialog.querySelector('#dialog-title').focus({preventScroll:true});
 }
 function closeDialog(){
+ rememberDelivery(dialog.querySelector('form[data-form="new-delivery"]'));
  delete dialog.dataset.sourceLane;
  maskDialogCredentials();
  dialogHistory.length=0;
@@ -1484,6 +1397,7 @@ function invalidateDialogHistory(){
  dialogHistory.forEach(view=>{view.dirty=true;});
 }
 function returnDialog(){
+ rememberDelivery(dialog.querySelector('form[data-form="new-delivery"]'));
  const previous=dialogHistory.pop();
  if(!previous){closeDialog();return;}
  maskDialogCredentials();
@@ -1863,7 +1777,7 @@ function ramCard(account){
 }
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。','<div class="oss-buttons"><button class="secondary" data-action="grant">RAM 申请</button><button class="secondary" data-personal-ak>个人 AK 申请</button></div>')+
+ return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。','<div class="oss-buttons">'+(ramTest&&currentCards().length?'':'<button class="secondary" data-action="grant">RAM 申请</button>')+'<button class="secondary" data-personal-ak>个人 AK 申请</button></div>')+
  rightsBoard()+(javaMode?reviewBridge.myHistory():personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>');
 }
@@ -2094,7 +2008,7 @@ function openAccessDetail(id){
   if(!card)return;
   const fields=state.role==='developer'?ramLoginFields():null;
   openDialog(escapeHtml(card.account)+' · 权限详情','<section data-ram-detail></section>'+
-   (fields?'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small>':''),{wide:true,credentials:fields});
+   (fields?'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small><div class="oss-buttons"><button class="secondary decision-rejected-text" data-ram-close="true" data-action="grant">申请注销个人 RAM</button></div>':''),{wide:true,credentials:fields});
   if(fields)dialogView.account=id;
   return reviewBridge.keyDetails(dialog.querySelector('[data-ram-detail]'),card.identity,null);
  }
@@ -2118,9 +2032,8 @@ function openAccountRequest(){
  if(ramTest)return reviewBridge.ramApply();
  const pending=state.grants.filter(g=>g.person===demoDeveloper().person&&g.status==='待 CTO 审批');
  const notice=pending.map(g=>'<div class="row"><strong>申请 #'+escapeHtml(String(g.id))+' · '+escapeHtml(accountRequestTypes[g.operation])+'</strong><p class="request-note">'+escapeHtml(g.content)+'</p><small>等待 CTO 审批，请勿重复提交。</small></div>').join('');
- if(ramTest&&pending.length)return openDialog('已有待审批申请',notice);
  openDialog('提交账号或权限申请',notice+'<form class="rule" data-form="account-request"><label>申请类型<select name="operation" required><option value="">请选择申请类型</option>'+
-  Object.entries(accountRequestTypes).filter(([k])=>!ramTest||(k==='create')===!currentCards().length).map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></label>'+
+  Object.entries(accountRequestTypes).map(([value,label])=>'<option value="'+value+'">'+label+'</option>').join('')+'</select></label>'+
   '<label>申请内容<textarea name="content" rows="5" maxlength="1000" required placeholder="说明业务用途；已有账号的相关信息可写在这里。"></textarea></label>'+
   '<p class="form-result" role="status"></p><button class="primary">提交给 CTO</button></form>');
 }
@@ -2278,7 +2191,7 @@ function approvalExpiry(project,option,now=serverNow()){
 function openDeliveryApproval(project){
  openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['订单截止时间',escapeHtml(formatDeadline(projectDeadline(project)))],['批次交付截止时间',escapeHtml(formatDeadline(project.due))],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['该交付修改次数',(project.manifest.version-1)+' 次'],['清单实际量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['OSS 授权范围',deliveryTargetMarkup(deliverySourceAddress(project))],['甲方公网接收位置',deliveryTargetMarkup(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'">'+
- akSelect(project,true)+(ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'')+
+ planExcess(getProject(project.projectId),project.sourceManifest,project.batch)+akSelect(project,true)+(ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'')+
  (ramTest?'':'<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、打包并上传到客户目标。</p>')+'<p class="form-result" role="status"></p><button class="decision-approved-text">'+(ramTest?(project.ossAccess===deliveryOssMode?'批准并下发共享 RAM 和项目 AK':'批准并下发角色和项目 AK'):'批准并签发交付会话')+'</button></form>');
 }
 function approveDelivery(form,record){
@@ -2476,154 +2389,16 @@ function batchHourProgress(batch){
  const total=manifestHours(batch),sent=batchDeliveredHours(batch);
  return quantityProgress(total,[{tone:'delivered',label:'已传',value:sent},{tone:'inflight',label:'交付中',value:batch.authorization&&deliveryNeedsWork(batch)?Math.max(0,total-sent):0}],Math.max(0,sent-total),'交付工时',formatHours);
 }
+function expiredDelivery(batch){
+ return batch.status==='传输中'&&!batch.authorization?.revoked&&batch.authorization?.expiresAt>0&&batch.authorization.expiresAt<=serverNow();
+}
 function batchProgress(batch){
- return (batch.status==='待审批'?'':batchQuantityProgress(batch)+batchHourProgress(batch))+deadlineSummary(batch.due,batch.completion);
+ return (batch.status==='待审批'?'':batchQuantityProgress(batch)+batchHourProgress(batch))+deadlineSummary(batch.due,batch.completion)+(expiredDelivery(batch)?'<strong class="decision-rejected-text">授权已过期</strong>':'');
 }
 function workCard({title,subtitle,badge,target,body,binding='',note=''}){
  return '<button class="work-card panel" '+target+' aria-haspopup="dialog"><span class="work-card-top"><span class="access-icon" aria-hidden="true">▤</span>'+
   '<span class="work-card-heading"><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(subtitle)+'</small></span><span class="access-chevron" aria-hidden="true">›</span></span>'+
   '<span class="work-card-badge">'+badge+bindingLine(binding)+(note?'<span class="binding-line"><span class="muted">'+escapeHtml(note)+'</span></span>':'')+'</span>'+body+'</button>';
-}
-const workFilters={
- projects:{buttons:[['all','全部'],['active','交付中'],['pending','待交付'],['stopped','已停止'],['complete','已完成']],placeholder:'搜索订单名称、客户或负责人'},
- delivery:{buttons:[['all','全部'],['active','传输中'],['approval','待审批'],['stopped','已停止'],['complete','已完成'],['rejected','已拒绝'],['withdrawn','已撤回']],placeholder:'搜索交付名称、批次、负责人或审批人'}
-};
-const workFilterState={projects:{status:'active',query:''},delivery:{status:'active',query:''}};
-function matchWorkQuery(query,values){
- const tokens=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
- const searchable=values.filter(Boolean).join(' ').toLowerCase();
- return tokens.every(token=>searchable.includes(token));
-}
-const workSortLabels={status:'按状态',timeline:'按最新事件时间',created:'按创建时间'};
-function workSortOptions(selected,all){
- const keys=all?['status','timeline','created']:['timeline','created'];
- return keys.map(key=>'<option value="'+key+'"'+(key===selected?' selected':'')+'>'+workSortLabels[key]+'</option>').join('');
-}
-function currentWorkSort(filter){
- return filter.sort??(filter.status==='all'?'status':'timeline');
-}
-function projectLastEventAt(project){
- return projects.filter(batch=>batch.projectId===project.id).reduce((latest,batch)=>
-  Math.max(latest,batchLastEvent(batch)?.at??0),Math.max(project.creation?.at??0,project.completion?.at??0));
-}
-function workSortComparator(page,sort){
- const isProject=page==='projects';
- const statusOf=isProject?projectFilterStatus:deliveryFilterStatus;
- const statusOrder=workFilters[page].buttons.map(([key])=>key);
- const rank=item=>{const index=statusOrder.indexOf(statusOf(item));return index<0?statusOrder.length:index;};
- const created=isProject?item=>item.creation?.at??0:batchSubmittedAt;
- const recent=isProject?projectLastEventAt:item=>batchLastEvent(item)?.at??0;
- if(sort==='created')return (a,b)=>created(b)-created(a);
- return (a,b)=>(sort==='status'?rank(a)-rank(b):0)||recent(b)-recent(a)||created(b)-created(a);
-}
-function workFilterBar(page){
- const config=workFilters[page],current=workFilterState[page];
- return '<div class="work-toolbar"><div class="work-filter-buttons" role="group" aria-label="状态筛选">'+config.buttons.map(([key,label])=>
-  '<button class="work-filter" data-work-filter="'+key+'" aria-pressed="'+(key===current.status)+'">'+label+'</button>').join('')+'</div>'+
-  '<label class="meta"><select aria-label="排序" data-work-sort>'+workSortOptions(currentWorkSort(current),current.status==='all')+'</select></label>'+
-  '<label class="work-search"><input type="search" data-work-search aria-label="'+config.placeholder+'" placeholder="'+config.placeholder+'" value="'+escapeHtml(current.query)+'"></label></div>'+
-  '<div data-work-results>'+workFilterResults(page)+'</div>';
-}
-function projectFilterStatus(project){
- if(project.completion)return 'complete';
- const statuses=approvedProjectBatches(project).map(deliveryFilterStatus);
- if(statuses.includes('active'))return 'active';
- if(statuses.includes('stopped'))return 'stopped';
- return statuses.includes('complete')?'active':'pending';
-}
-function deliveryFilterStatus(batch){
- return workFilters.delivery.buttons.find(([,label])=>label===batch.status)?.[0]??'other';
-}
-function workFilterResults(page){
- const filter=workFilterState[page],{status,query}=filter;
- const compare=workSortComparator(page,currentWorkSort(filter));
- const statusMatches=value=>status==='all'||status===value;
- let cards;
- if(page==='projects'){
-  cards=deliveryApplicationProjects().filter(project=>statusMatches(projectFilterStatus(project))&&matchWorkQuery(query,[project.name,project.customer,project.owner]))
-   .sort(compare).map(project=>{
-    const status=projectFilterStatus(project),label=workFilters.projects.buttons.find(([key])=>key===status)[1];
-    return workCard({title:project.name,subtitle:project.customer+' · 负责人 '+project.owner,
-     badge:chip(label),target:'data-project-card="'+project.id+'"',body:projectProgress(project)});
-   });
- }else{
-  cards=visibleProjects().filter(({project:batch})=>statusMatches(deliveryFilterStatus(batch))&&
-   matchWorkQuery(query,[batch.title,batch.name,batch.batch,batch.manifest.source?.id,batch.manifest.source?.key,batch.sender,batch.owner,batch.requester,batch.customer,'袁日正',batch.status]))
-   .sort((a,b)=>compare(a.project,b.project)).map(({project:batch,index})=>batchWorkCard(batch,index));
- }
- return '<div class="work-grid">'+(cards.join('')||'<p class="muted">没有符合当前筛选条件的'+(page==='projects'?'订单。':'交付批次。')+'</p>')+'</div>';
-}
-function refreshWorkFilter(){
- const page=state.page;
- const results=app.querySelector('[data-work-results]');
- if(!results||!workFilters[page])return;
- app.querySelectorAll('[data-work-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.workFilter===workFilterState[page].status)));
- const filter=workFilterState[page];
- app.querySelector('[data-work-sort]').innerHTML=workSortOptions(currentWorkSort(filter),filter.status==='all');
- results.innerHTML=workFilterResults(page);
-}
-const deadlineLaneOptions={days:'最近30天',quarter:'最近三个月',year:'最近一年'};
-const deadlineLaneRanges={projects:'days',delivery:'days','developer-home':'days','ceo-projects':'days','ceo-delivery':'days'};
-const deadlineLaneVisibleRows=3;
-const expandedDeadlineLanes=new Set();
-function deadlineLaneBounds(today,range){
- const center=new Date(today+'T00:00:00Z');
- if(range==='days')return [center.getTime()-30*calendarDay,center.getTime()+30*calendarDay];
- const months=range==='quarter'?3:12;
- return [-months,months].map(offset=>{
-  const year=center.getUTCFullYear(),month=center.getUTCMonth()+offset;
-  const daysInMonth=new Date(Date.UTC(year,month+1,0)).getUTCDate();
-  return Date.UTC(year,month,Math.min(center.getUTCDate(),daysInMonth));
- });
-}
-function deadlineLane(page,isProject=page==='projects'){
- const entries=isProject?deliveryApplicationProjects().map(project=>({
-  date:project.deadline,title:project.name,completed:project.completion,target:'data-project-card="'+escapeHtml(project.id)+'"'
- })):visibleProjects().filter(({project})=>!['待审批','已撤回','已拒绝'].includes(project.status)).map(({project,index})=>({
-  date:project.due,title:project.title,completed:project.completion,progress:laneHourProgress(project),target:'data-open-project="'+index+'"'
- }));
- const dates=new Map();
- for(const entry of entries){
-  const day=entry.date.slice(0,10);
-  if(!dates.has(day))dates.set(day,[]);
-  dates.get(day).push(entry);
- }
- const today=beijingDate(),title=isProject?'订单截止日':'交付截止日',range=deadlineLaneRanges[page];
- const expanded=expandedDeadlineLanes.has(page);
- const [start,end]=deadlineLaneBounds(today,range),columns=[];
- let hiddenCount=0;
- for(let day=start;day<=end;day+=calendarDay){
-  const date=new Date(day).toISOString().slice(0,10);
-  const current=date===today,days=dashboardDaysLeft(date,today);
-  const records=(dates.get(date)||[]).sort((a,b)=>deadlineAt(a.date)-deadlineAt(b.date));
-  const items=records.map(({date:cutoff,title,completed,target,progress=''})=>
-   '<button type="button" class="deadline-lane-entry '+(!completed&&days>deadlineSoonDays?'deadline-distant':deadlineTone(days,completed))+'" '+target+
-   ' title="'+escapeHtml(title)+'" aria-haspopup="dialog"><strong>'+escapeHtml(title)+'</strong><span>'+
-   deadlineTimeMarkup(cutoff,true)+' · '+(completed?completionStatus(cutoff,completed):dashboardDeadlineLabel(days,cutoff))+'</span>'+progress+'</button>');
-  const firstRows=items.slice(0,deadlineLaneVisibleRows).join('');
-  const extraRows=items.slice(deadlineLaneVisibleRows);
-  hiddenCount+=extraRows.length;
-  const disclosure=extraRows.length?'<div class="deadline-lane-extra">'+extraRows.join('')+'</div>':'';
-  columns.push('<div class="deadline-lane-day"'+(current?' data-lane-today':'')+'><h3><time datetime="'+date+'"'+
-   (current?' aria-current="date"':'')+'>'+(current?'今天 ':'')+date.slice(5).replace('-','/')+'</time></h3>'+firstRows+disclosure+'</div>');
- }
- const disclosureToggle=hiddenCount?'<button type="button" class="deadline-lane-expand" data-lane-expand-all aria-expanded="'+
-  expanded+'" aria-label="'+(expanded?'收起':'展开')+'泳道中超过三条的记录"></button>':'';
- return '<section class="panel deadline-lane" data-deadline-lane="'+page+'" data-lane-kind="'+(isProject?'projects':'delivery')+'" aria-label="'+title+'"><div class="head">'+
-  '<h2>'+title+'泳道</h2><div class="deadline-lane-controls"><select class="date-range-control" aria-label="截止日范围" data-lane-range>'+
-  Object.entries(deadlineLaneOptions).map(([key,label])=>'<option value="'+key+'" '+(range===key?'selected':'')+'>'+label+'</option>').join('')+
-  '</select><button type="button" class="secondary" data-lane-reset>回到今天</button>'+
-  '<button type="button" data-lane-direction="-1" aria-label="向左查看截止日">‹</button>'+
-  '<button type="button" data-lane-direction="1" aria-label="向右查看截止日">›</button></div></div>'+
-  '<div class="deadline-lane-track"'+(hiddenCount&&!expanded?' data-collapsed':'')+' role="region" aria-label="'+title+'，可横向和纵向滚动" tabindex="0">'+
-  '<div class="deadline-lane-days">'+columns.join('')+'</div></div>'+disclosureToggle+'</section>';
-}
-function positionDeadlineLane(lane){
- if(!lane)return;
- const track=lane.querySelector('.deadline-lane-track');
- const today=lane.querySelector('[data-lane-today]');
- if(!track||!today)return;
- track.scrollTo(track.scrollLeft+today.getBoundingClientRect().left-track.getBoundingClientRect().left,0);
 }
 function projectManagement(){
  return intro('订单管理',state.role==='developer'?'查看参与的订单、计划数据量和订单截止日期。':'查看订单的计划数据量、已传量和总体期限。',
@@ -2988,7 +2763,7 @@ function openAkExtensionForm(batch,review){
  if(review?(state.role!=='ceo'||!request||!canRenewAk(batch)):!canRequestAkExtension(batch))return;
  const context=facts([['交付',escapeHtml(batch.title)],['当前到期时间（北京时间）',batch.authorization.expiresAt?timelineTimeFormat.format(batch.authorization.expiresAt):'样例未设到期时间']]);
  const batchField='<input type="hidden" name="batch" value="'+escapeHtml(batch.batch)+'">';
- openDialog(review?'审批 AK 延期':'申请延长 AK 有效期',context+(review?
+ openDialog(review?'审批 AK 延期':expiredDelivery(batch)?'重新申请 AK':'申请延长 AK 有效期',context+(review?
   facts([['申请人',escapeHtml(request.actor)],['延长时限',request.hours+' 小时'],['申请理由',escapeHtml(request.reason)]])+
   '<form class="rule" data-form="ak-extension-review">'+batchField+'<label>审批意见<textarea name="note" maxlength="400" rows="3"></textarea></label>'+
   (ramTest?'<label>批准交付授权延期时复验 CEO 密码<input name="password" type="password" autocomplete="current-password"></label>':'')+
@@ -3038,7 +2813,7 @@ function deliveryActions(project){
 
  const actions=['<button class="secondary" data-action="manifest">查看文件清单</button>'];
  if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="decision-approved-text" data-action="approve">审批交付</button>','<button class="decision-rejected-text" data-action="reject-batch">拒绝申请</button>');
- if(canRequestAkExtension(project))actions.push('<button class="secondary" data-action="request-ak-extension">申请 AK 延期</button>');
+ if(canRequestAkExtension(project))actions.push('<button class="secondary" data-action="request-ak-extension">'+(expiredDelivery(project)?'重新申请 AK':'申请 AK 延期')+'</button>');
  if(pendingAkExtension(project))actions.push(state.role==='ceo'?'<button class="primary" data-action="review-ak-extension">审批 AK 延期</button>':
   '<span class="chip warn">AK 延期审批中</span>');
  if(javaMode&&pendingAkExtension(project)?.actor?.endsWith(' · '+currentAccountId()))actions.push('<button class="secondary" data-withdraw-extension>撤回延期申请</button>');
@@ -3062,7 +2837,7 @@ function recordApprovalEvidence(project){
 }
 function deliveryEvidence(project){
  return '<section class="row"><h3>清单与客户目标</h3>'+facts([['该交付修改次数',(project.manifest.version-1)+' 次'],['清单总量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['文件数量',project.manifest.total+' 个'],['批准依据',project.approvalEvidence?'<span class="decision-approved-text">'+(project.approvalEvidence.manifestId===project.manifest.id?'已批准':'修改前已批准')+'</span>':'尚未批准']])+bindingLine(boundBatchName(project))+'</section>'+
- '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+batchStatusHint[project.stage||project.status]+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
+ '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+(expiredDelivery(project)?'<strong class="decision-rejected-text">授权已过期，重新申请 AK 后可继续累计进度。</strong>':batchStatusHint[project.stage||project.status])+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
  (project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'')+'</section>';
 }
 function processDeliveryAction(type,project){
@@ -3149,7 +2924,7 @@ function submitDeliveryChange(form,record){
  if(!reason){notify('请填写原因');return;}
  if(form.dataset.form==='revise-delivery'){
   const scopes=deliveryWriteScopes(record.target),target=scopes.map(deliveryScopeAddress).join('\n');
-  const readScopes=deliveryReadScopes(record.readSource);
+  const readScopes=deliveryReadScopes(record.readSource,record.ossAccess||deliveryOssMode);
   const origin=getProject(project.projectId);
   const source=project.sourceManifest?selectedBoardManifest(form):null;
   const size=source?source.bytes/1e9:Number(record.size);
@@ -3368,7 +3143,7 @@ document.addEventListener('click',event=>{
   if(workFilters[page]?.buttons.some(([key])=>key===status))workFilterState[page]={status,query:''};
   setDemoRoute(page);
   if(page==='access'&&button.dataset.noticeRequest){
-   document.getElementById('permission-request-'+button.dataset.noticeRequest)?.focus();
+   document.getElementById('permission-request-'+button.dataset.noticeRequest)?.click();
   }else if(page==='access'&&button.hasAttribute('data-view-requests')){
    document.querySelector('#permission-requests')?.scrollIntoView();
   }
@@ -3448,7 +3223,7 @@ dialog.addEventListener('change',event=>{
  if(form&&['project','manifest','due','sourceVersion'].includes(event.target.name)){
   form.querySelector('[data-delivery-exceptions]')?.replaceChildren();
  }
- if(form?.dataset.form==='new-delivery'&&event.target.name==='project'){updateDeliveryAssignees(form);return;}
+ if(form?.dataset.form==='new-delivery'&&event.target.name==='project'){updateDeliveryAssignees(form);restoreDelivery(form);return;}
  if(form&&['new-delivery','revise-delivery'].includes(form.dataset.form)&&event.target===boardSelect(form)){showBoardManifestSummary(form);return;}
  if(form?.dataset.form!=='account-review')return;
  if(event.target.name==='decision')updateAccountReview(form);
@@ -3517,7 +3292,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=team-inline-1';
+ bridge.src='/review.js?v=acceptance-2';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

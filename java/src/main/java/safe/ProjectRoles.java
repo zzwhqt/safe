@@ -313,7 +313,7 @@ final class ProjectRoles {
             allow(!project.path("personal").asBoolean()&&(cto||Teams.owners(l,project).contains(TestRam.IDS.get(PEOPLE.indexOf(actor)))));
             String target=text(d,"target",64);
             check(strings(project.get("ids")).contains(target));
-            for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&live(a))
+            for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&blocksChange(a))
                 throw new Problem(409,"该成员已有角色或待审申请，请先撤销原角色");
             r=fresh(project.get("name").asText(),target,InstanceTags.value(project),actor);
             var tags=InstanceTags.approved(l,project);
@@ -364,10 +364,23 @@ final class ProjectRoles {
             default -> "撤销角色";
         });
     }
+    boolean blocksChange(ObjectNode role){
+        if(!live(role))return false;
+        if(!expired(role)||role.has("batch"))return true;
+        if(!role.has("arn"))return false;
+        l.test.verifyOperator();
+        var check=audit(role);
+        for(String field:List.of("accessMatches","roleBinding","userMatches","trustMatches","switchBound","switchMatches"))
+            require(check.path(field).asBoolean(),"已过期角色与云端记录不符，请先由 CTO 核对或撤销");
+        String until=Instant.ofEpochMilli(role.get("until").asLong()).toString();
+        for(var rule:role.at("/policy/Statement"))
+            if("Allow".equals(rule.path("Effect").asText())&&!until.equals(rule.at("/Condition/DateLessThan/acs:CurrentTime").asText()))return true;
+        return false;
+    }
     void guard(int root,List<String> kept,String closing){
         for(var r:l.list(FAMILY)){
             String id=r.get("target").asText();
-            if(live(r)&&(id.equals(closing)||root>0&&root==r.path("root").asInt()&&!kept.contains(id)))
+            if((id.equals(closing)||root>0&&root==r.path("root").asInt()&&!kept.contains(id))&&blocksChange(r))
                 throw new Problem(409,"请先处理该成员的项目角色，再移除成员或注销账号");
         }
     }
@@ -375,7 +388,7 @@ final class ProjectRoles {
         String key=b.get("batch").asText();
         if(op.equals("delivery-approval")){
             if(l.test.enabled&&!l.live()){allow(l.test.confirmation().equals(confirm));l.recheck(actor,proof);}
-            int index=PEOPLE.stream().map(NAMES::get).toList().indexOf(b.get("sender").asText());
+            int index=PEOPLE.indexOf(LiveProjects.identity(b,"senderId",NAMES,"sender"));
             require(index>=0,"请选择拥有个人工作台身份的交付人员");
             String target=TestRam.IDS.get(index);
             var r=fresh(b.get("title").asText(),target,InstanceTags.delivery(key),actor);

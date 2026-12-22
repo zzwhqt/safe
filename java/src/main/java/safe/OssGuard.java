@@ -105,6 +105,7 @@ final class OssGuard {
         require("VersioningConfiguration".equals(e.getTagName())&&field(e,"Status").isEmpty(),"桶版本控制已开启或暂停，无法禁止覆盖");
     }
     static synchronized void ensure(Store store,Scope s,String uid)throws Exception{
+        if(store instanceof Cloud cloud)cloud.ram.ossLock(s.bucket());
         require(uid.matches("[0-9]{10,24}|arn:sts::[0-9]{10,24}:assumed-role/safe-delivery-[a-z0-9-]+/[*]"),"无效的交付身份");
         version(store,s);
         Document d=store.get(s,"overwriteConfig");
@@ -160,9 +161,10 @@ final class OssGuard {
             for(String part:scope.split("/"))k=mac(k,part);
             req.header("x-oss-date",now).header("x-oss-content-sha256","UNSIGNED-PAYLOAD")
                .header("Authorization","OSS4-HMAC-SHA256 Credential="+ram.key+"/"+scope+",Signature="+hex.formatHex(mac(k,sign)));
-            if(body!=null){require(ram.writing,"未进入审批");ram.mutationAttempted=true;}
+            if(body!=null){require(ram.writing,"未进入审批");ram.writeStep("OSS "+method+" "+query,s.bucket(),"");ram.mutationAttempted=true;}
             var res=ram.http.send(req.build(),HttpResponse.BodyHandlers.ofByteArray());
             String receipt=res.headers().firstValue("x-oss-request-id").orElse("");
+            if(body!=null)ram.writeStep("OSS "+method+" "+query,s.bucket(),receipt+" "+res.statusCode());
             require(!receipt.isBlank(),"OSS 缺少回执");
             if(missingRules(res.statusCode(),method,query,res.body())){
                 ram.receipts.add("GET overwriteConfig absent "+receipt);

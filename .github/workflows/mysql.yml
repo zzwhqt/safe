@@ -19,6 +19,8 @@ jobs:
         env:
           MYSQL_DATABASE: safe_ci
           MYSQL_ROOT_PASSWORD: ci-only-local
+        ports:
+          - 33987:3306
         options: >-
           --health-cmd="mysql -h 127.0.0.1 -uroot -pci-only-local safe_ci -e 'SELECT 1'"
           --health-interval=5s --health-timeout=5s --health-retries=20
@@ -35,3 +37,21 @@ jobs:
           done
           docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -e "CREATE DATABASE safe_workspace CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"'
           docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot safe_workspace' < db/mysql/workspace.sql
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: 独立 MySQL 交付、并发与异常恢复回归
+        env:
+          DB_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          export SAFE_DELIVERY_TEST_PASSWORD=$(openssl rand -hex 24)
+          mysql_ci() { docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$@"' sh "$@"; }
+          mysql_ci <<SQL
+          CREATE DATABASE safe_delivery_test;
+          CREATE USER 'fixture'@'%' IDENTIFIED BY '$SAFE_DELIVERY_TEST_PASSWORD';
+          GRANT ALL ON safe_delivery_test.* TO 'fixture'@'%';
+          SQL
+          cat db/mysql/{schema,live,keys,relations,roles,system-policies,instance-billing,optional-destinations}.sql | mysql_ci safe_delivery_test
+          mvn -B -ntp -f java/pom.xml -Dtest=DeliveryGroupsTest test

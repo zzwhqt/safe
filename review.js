@@ -12,7 +12,12 @@ const reviewBridge=(()=>{
   const loader=document.querySelector('#request-progress');
   if(foreground&&++waiting===1)loader.showPopover();
   try{
-   const response=await fetch(path,{cache:'no-store',...options});
+   const request=()=>fetch(path,{cache:'no-store',...options});
+   let response;
+   try{response=await request()}catch(error){
+    if(!(error instanceof TypeError)||path!=='/api/workspace/commands'||!options.headers?.['Idempotency-Key']||options.headers['X-Confirm-Cloud'])throw error;
+    response=await request();
+   }
    if(response.status===401){location.replace('/login.html');throw Error('请重新登录')}
    if(!response.ok){
     const info=await response.json().catch(()=>({}));
@@ -26,6 +31,9 @@ const reviewBridge=(()=>{
  function apply(data){
   if(identity&&identity!==data.id){location.reload();return}
   identity=data.id;version=data.version;
+  savedNotices=data.prefs||{};
+  state.executions=data.executions||[];
+  state.executionVersion=data.executionVersion;
   state.removals=data.removals||[];
   for(const m of data.teamDirectory||[]){
    if(!m.supported||!m.id.startsWith('ram-user-')||teamIds.includes(m.id))continue;
@@ -40,6 +48,8 @@ const reviewBridge=(()=>{
   state.viewReads=data.viewReads||[];
   state.corporate=!!data.corporate;
   state.role=data.role;state.projectRoles=data.projectRoles||[];
+  state.loginId=data.id;
+  state.personIndex=teamIds.indexOf(data.ramAccountId);
   state.developerAccount=data.role==='developer'?data.account:'zhao.yu';
   state.person=state.role==='developer'?demoDeveloper().person:state.person;
   ossRequests.splice(0,ossRequests.length,...(data.oss||[]));
@@ -93,7 +103,7 @@ const reviewBridge=(()=>{
    if(p.completion?.label==='确认项目完成')p.completion.label='确认订单完成';
    for(const e of p.rosterEvents||[])e.label=e.label.replace('项目人员','订单人员');
    const s=p.spec,leaders=p.ownerIds||[p.ownerId],name=leaders.map(nameOf).join("、"),created=Date.parse(p.createdAt);
-   const project={id:p.id,kind:'delivery',name:s.name,owner:name,ownerAccount:aliases[p.ownerId],
+   const project={id:p.id,orderVersion:p.orderVersion,kind:'delivery',name:s.name,owner:name,ownerAccount:aliases[p.ownerId],
     leaders,participants:[p.ownerId,...s.memberIds],
     ownerAccounts:leaders.map(id=>aliases[id]),rosterEvents:p.rosterEvents||[],projectMemberAccounts:s.memberIds.map(id=>aliases[id]),customer:s.customer,deadline:timelineTimeFormat.format(Date.parse(s.deadline)).replace(' ','T').slice(0,16),
     deliveryHours:s.targetSeconds/3600,planBytes:s.targetBytes,createdOn:beijingDate(created),batches:[],stored:true,completion:p.completion,
@@ -117,8 +127,12 @@ const reviewBridge=(()=>{
   if(op==='completion'&&record.kind==='project')op='complete-project';
   let project=op==='delete-project'?record.projectId:op==='complete-project'?record.id:op==='new-delivery'?record.project:b?.projectId;
   const {password,exceptionPassword,...fields}=record;
-  const data={...fields,op,project,batch:op==='new-delivery'?undefined:b?.batch,manifest:record.sourceVersion||record.manifest};
+  const data={...fields,op,project,orderVersion:getProject(project)?.orderVersion,batch:op==='new-delivery'?undefined:b?.batch,manifest:record.sourceVersion||record.manifest};
   if(op==='new-delivery'||op==='revise-delivery'){
+   if(record.sender){
+    const ids=(getProject(project)?.participants||[]).filter(id=>nameOf(id)===record.sender);
+    if(ids.length===1)data.senderId=ids[0];
+   }
    data.viewers=readViewers(form);
    if(!data.viewers)return;
   }
@@ -139,7 +153,7 @@ const reviewBridge=(()=>{
   try{
    const response=await api('/api/workspace/commands',{method:'POST',headers:{'Content-Type':'application/json',
     ...(liveRole?{'X-Confirm-Cloud':cloudConfirm()}:{}),'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action:'flow',data,proof})});
-   if(op==='notices'){version=response.version;return}
+   if(op==='new-delivery'){deliveryDrafts.delete(project);if(form)form.dataset.form='saved'}
    apply(response);
    if(dialogView===source)closeDialog();
    render();
@@ -157,7 +171,28 @@ const reviewBridge=(()=>{
    notify(err.message,'bad');
   }finally{busy=false}
  }
- function notices(){flow('notices',{read:[...readDashboardNotices],deleted:[...deletedDashboardNotices]},null)}
+ let savedNotices={},noticeSaving=false,noticeChanged=false;
+ async function notices(){
+  noticeChanged=true;
+  if(noticeSaving)return;
+  noticeSaving=true;
+  try{
+   while(noticeChanged){
+    noticeChanged=false;
+    const data={op:'notices',read:[...readDashboardNotices],deleted:[...deletedDashboardNotices]};
+    const result=await api('/api/workspace/commands',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action:'flow',data})});
+    savedNotices=result.prefs;
+    if(!noticeChanged)restoreNotices();
+   }
+  }catch(err){restoreNotices();notify('通知状态保存失败，已恢复。'+err.message,'bad')}
+  finally{noticeSaving=false}
+ }
+ function restoreNotices(){
+  readDashboardNotices.clear();deletedDashboardNotices.clear();
+  for(const id of savedNotices.read||[])readDashboardNotices.add(id);
+  for(const id of savedNotices.deleted||[])deletedDashboardNotices.add(id);
+  render();
+ }
  async function reveal(form,owner,proof){
   form.elements.password.value='';
   try{
@@ -194,8 +229,10 @@ const reviewBridge=(()=>{
   if(['archiveRam','archiveCompanyRam'].includes(action))return '已绑定 RAM 用户及名下全部 AK';
   if(action==='team'&&data.op==='create')return '组已创建，尚未授权';
   if(action==='deleteTeam')return state.removals.some(x=>x.root===data.root&&x.status==='待审批')?'删除申请已提交 CTO':'组已删除';
+  if(action==='resolveExecution')return '核对已记录，已解除暂停，原操作未重试';
   if(action==='withdraw')return '申请已撤回';
   if(action==='project')return '订单已创建';
+  if(action==='team'&&data.op==='members'&&state.role==='cto')return '成员已变更';
   if(cloud)return data.op==='members'?'成员已变更':'权限已变更';
   return data.approve?'审批已记录':'申请已提交';
  }
@@ -203,7 +240,7 @@ const reviewBridge=(()=>{
   if(busy)return;
   if(state.role==='cto'&&data.document&&(action==='directRam'||action==='personal'||action==='program'&&data.operation==='request'&&!data.root&&!state.programKeys.find(k=>k.id===data.targetKey)?.root)){
    const actions=['ram:CreateAccessKey','ram:CreateLoginProfile','ram:UpdateLoginProfile'];
-   if(!data.document.Statement.some(s=>s.Effect==='Deny'&&s.Resource==='*'&&!s.Condition&&JSON.stringify(s.Action)===JSON.stringify(actions)))
+   if(!data.document.Statement.some(s=>s.Effect==='Deny'&&s.Resource==='*'&&!s.Condition&&Array.isArray(s.Action)&&statementKey([...new Set(s.Action)].sort())===statementKey([...new Set(actions)].sort())))
     data.document.Statement.push({Effect:'Deny',Action:actions,Resource:'*'});
   }
   if(data.document)data.guards=form.ossGuards||[];
@@ -211,8 +248,9 @@ const reviewBridge=(()=>{
   busy=true;
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
-  const binding=action==='createMember'||action==='tagReview'||action==='archiveRam'||action==='archiveCompanyRam';
+  const binding=form.dataset.localOnly==='true'||action==='createMember'||action==='tagReview'||action==='archiveRam'||action==='archiveCompanyRam';
   const cloud=ramTest&&field&&data.approve!==false&&!binding;
+  const localMembership=form.dataset.localOnly==='true'&&data.approve!==false;
   if(cloud&&!['deleteTeam','removeTeamReview'].includes(action)){
    if(!state.connected&&action!=='projectRole'){
     busy=false;
@@ -238,13 +276,13 @@ const reviewBridge=(()=>{
   const source=dialogView;
   try{
    const result=await api('/api/workspace/commands',{method:'POST',headers:{'Content-Type':'application/json',
-    ...(cloud?{'X-Confirm-Cloud':cloudConfirm()}:{}),'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action,data,proof})});
-   if(data.newMember){location.reload();return}
+    ...(localMembership?{'X-Confirm-Cloud':'local-members'}:cloud?{'X-Confirm-Cloud':cloudConfirm()}:{}),'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action,data,proof})});
    const unchanged=source===dialogView;
    apply(result);
    if(unchanged)closeDialog();
    if(action==='project'){
-    workFilterState.projects={status:'pending',query:''};setDemoRoute('projects');
+    workFilterState.projects={status:'pending',query:''};
+    sessionStorage.setItem('safe.newOrder.'+identity,'pending');setDemoRoute('projects');
     const saved=data.name&&memberProjects.find(x=>x.stored&&x.name===data.name);
     if(saved&&unchanged)openProjectDetail(saved.id);
    }else render();
@@ -292,19 +330,21 @@ const reviewBridge=(()=>{
    checking=true;
    try{
     const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
-    if(current.version===version){status.textContent='自动同步中';return}
+    if(current.version===version&&current.executionVersion===state.executionVersion){status.textContent='自动同步中';return}
     if(blocked()){status.textContent='有更新，结束编辑后同步';return}
     const since=version;
     const data=await api('/api/workspace',{signal:AbortSignal.timeout(20000)});
-    if(busy||blocked()||since!==version||data.version===version)return;
+    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion)return;
     if(data.initialPassword||data.id!==identity){location.reload();return}
     const view=dialog.open?dialogView:null;
     const scroll=dialog.querySelector('.dialog-content')?.scrollTop;
     const expanded=[...document.querySelectorAll('.business-timeline[open] summary strong')].map(d=>d.textContent);
+    const executionsOpen=app.querySelector('[data-executions]')?.open;
     const batch=projects[state.project]?.batch;
     apply(data);
     if(batch)state.project=projects.findIndex(x=>x.batch===batch);
     render();
+    if(executionsOpen)app.querySelector('[data-executions]')?.setAttribute('open','');
 
     if(view){
      view.refresh();
@@ -336,8 +376,9 @@ const reviewBridge=(()=>{
    return;
   }
   apply(data);
+  if(sessionStorage.getItem('safe.newOrder.'+identity)==='pending')workFilterState.projects.status='pending';
   const control=document.querySelector('.account-control');
-  control.innerHTML='<span class="chip">'+escapeHtml(data.name)+'</span><button class="secondary" id="change-password">修改密码</button><button class="secondary" id="reload-ledger">刷新</button><button class="secondary" id="signout">退出</button>';
+  control.innerHTML='<span class="chip">'+escapeHtml(data.name)+'（'+escapeHtml(data.id)+'）</span><button class="secondary" id="change-password">修改密码</button><button class="secondary" id="reload-ledger">刷新</button><button class="secondary" id="signout">退出</button>';
   control.querySelector('#change-password').onclick=()=>changePassword(data.id);
   control.hidden=false;
   control.querySelector('#reload-ledger').onclick=()=>location.reload();
@@ -1283,44 +1324,7 @@ const reviewBridge=(()=>{
   const title=button.closest('.policy-tile').querySelector('strong').textContent;
   openDialog(escapeHtml(title),button.nextElementSibling.innerHTML,{wide:true});
  });
- function ruleKey(s){
-  if(!s||typeof s!=='object')return statementKey(s);
-  const rule={...s};
-  for(const k of ['Action','Resource','NotAction','NotResource'])if(rule[k]!=null)rule[k]=values(rule[k]).sort();
-  return statementKey(rule);
- }
- function indexPolicies(entries,total){
-  const index=new Map(),byName=new Map(),aliases=new Map();
-  for(const p of entries){
-   const keys=p.document.Statement.map(ruleKey).sort();
-   const signature=JSON.stringify(keys);
-   if(!aliases.has(signature)){
-    const match={keys,names:[]};
-    aliases.set(signature,match);
-    if(!index.has(keys[0]))index.set(keys[0],[]);
-    index.get(keys[0]).push(match);
-   }
-   aliases.get(signature).names.push(p.key);
-   byName.set(p.key,p.document.Statement);
-  }
-  return {index,byName,incomplete:entries.length!==total};
- }
- let currentLibrary;
- async function systemLibrary(catalog){
-  const versions=new Map(catalog.filter(p=>p.type==='System').map(p=>[p.key,p.version]));
-  if(!versions.size)return indexPolicies([],0);
-  const stamp=JSON.stringify([...versions]);
-  if(currentLibrary?.stamp!==stamp){
-   const promise=api('/api/ram/system-policy-map').then(({entries})=>
-    indexPolicies(entries.filter(p=>versions.get(p.key)===p.version),versions.size)
-   ).catch(()=>indexPolicies([],versions.size));
-   currentLibrary={stamp,promise};
-  }
-  const snapshot=currentLibrary;
-  const lib=await snapshot.promise;
-  if(lib.incomplete&&currentLibrary===snapshot)currentLibrary=null;
-  return lib;
- }
+ const {ruleKey,indexPolicies,systemLibrary}=policyLibrary(api,statementKey,values);
  function securitySize(rows,i=0){
   const first=rows[i],detail=rows[i+1];
   if(!first||(first.Action!==sgReads[0]&&statementKey(first.Action)!==statementKey(sgReads))||first.Effect!=='Allow'||first.Resource!=='*'||
@@ -1407,7 +1411,7 @@ const reviewBridge=(()=>{
   box.textContent='正在解析授权范围…';
   const old=data.groupBase?.Statement||await readAll(before);
   const retained=new Set(f.sharedDelivery?old.map(statementKey):[]);
-  if(!data.groupBase)reviewDetails(f,review,old);
+  if(!data.groupBase)reviewDetails (f,review,old);
   const audit=data.auditPanel,origin=new Map();
   if(audit){
    if(data.groupBase){
@@ -1432,7 +1436,7 @@ const reviewBridge=(()=>{
   for(let i=0;i<keys.length;i+=4)await Promise.all(keys.slice(i,i+4).map(async k=>{
    try{templates.set(k,await load(k))}catch{/* Raw statements remain selectable. */}
   }));
-  function id(rows){return JSON.stringify(rows.map(statementKey).sort())}
+  function id(rows){return JSON.stringify(rows.map(ruleKey).sort())}
   const split=rows=>permissionGroups(rows,templates,library);
   let cards=[],page=0,busy=false;
   function rebuild(rows){
@@ -1518,7 +1522,9 @@ const reviewBridge=(()=>{
   if(audit){if(!data.groupBase)box.querySelector('h3').textContent='受管直接权限';grid.after(audit)}
   const query=box.querySelector('input'),type=box.querySelector('select'),only=box.querySelector('[data-only]');
   function choices(){
-   const q=fold(query.value),taken=new Set(cards.map(c=>c.k));
+   const q=fold(query.value),taken=new Set(cards.flatMap(c=>[c.k,...(c.aliases||[])]));
+   const rules=new Set(cards.flatMap(c=>c.rows.map(ruleKey)));
+   for(const [name,entries] of library.byName)if(entries.length&&entries.every(r=>rules.has(ruleKey(r))))taken.add(name);
    const rows=catalog.filter(p=>!taken.has(p.key)&&(!type.value||p.type===type.value)&&fold([p.name,p.description,titles[p.key],p.key.includes('RAM')?'AK 账号管理':''].join(' ')).includes(q));
    const pages=Math.max(1,Math.ceil(rows.length/6));
    page=Math.max(0,Math.min(page,pages-1));
@@ -1952,13 +1958,10 @@ const reviewBridge=(()=>{
   const existing=ownedRamAccounts({person})[0];
   const pending=state.grants.find(g=>g.person===person&&g.status==='待 CTO 审批');
   if(!review&&existing){
-   openDialog('RAM 申请','<p>你已开通个人工作台账号。</p><h3>'+escapeHtml(existing.name)+'</h3><div class="oss-buttons"><button class="secondary" id="close-ram">申请注销</button></div>');
-   dialog.querySelector('#close-ram').onclick=()=>{
     if(pending)return openDialog('已有待审批申请','<p>申请 #'+pending.id+' 正在审批。</p>');
     openDialog('注销 RAM 账号','<form class="rule"><p>'+escapeHtml(existing.name)+' · 请先移除项目、角色与直接授权。</p><label>注销原因<textarea required maxlength="1000" name="reason"></textarea></label><p class="form-result"></p><button class="primary">提交给 CTO</button></form>');
     const f=dialog.querySelector('form');
     f.onsubmit=e=>{e.preventDefault();e.stopPropagation();send('account',{operation:'close',content:f.elements.reason.value.trim()},f)};
-   };
    return;
   }
   if(!review&&pending)return openDialog('RAM 申请','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p><p>'+escapeHtml(pending.content)+'</p>'+policySummary(pending.requestedDocument,'申请 JSON'));
@@ -2466,6 +2469,10 @@ const reviewBridge=(()=>{
    (member?(join||review?'':roster):'<div data-group-editor>正在读取权限…</div>')+
    (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因').replace('提交给 CTO',ak?'提交共享 AK 权限变更申请':op==='shared'?'提交共享权限变更申请':'提交给 CTO'):'<p class="muted">'+(pending?'第 '+pending.id+' 号'+(pending.membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
   const f=dialog.querySelector('#team-form');
+  if(admin&&member&&base?.localOnly&&!base.deliveryProject&&!akGrant(base.root)){
+   f.dataset.localOnly='true';
+   f.querySelector('[value=submit]')?.replaceChildren('确认成员变更');
+  }
   f.sharedDelivery=!ak&&!!(base?.sharedDelivery||review?.sharedDelivery);
   if(!f.sharedDelivery&&(base?.deliveryBatch||review?.deliveryBatch))f.instanceTag=[groupTag(base||review)];
   const selection=f.querySelector('[data-roster]')?rosterEditor(f.querySelector('[data-roster]'),base,writable):null;
@@ -2766,9 +2773,37 @@ const reviewBridge=(()=>{
   };
   button.onclick();
  }
+ function resolveExecution(job){
+  openDialog('核对云端执行结果','<form class="rule" data-local-only="true">'+
+   '<p>'+escapeHtml(job.subject)+' · '+escapeHtml(job.task)+'</p>'+
+   '<label>核对依据<textarea required maxlength="1000" name="evidence" placeholder="记录核对的资源、回执及恢复结果。请勿填写密码或密钥。"></textarea></label>'+
+   '<label><input type="checkbox" required name="restored"> 已在云端逐项核对，确认与系统记录一致，必要时已恢复原状</label>'+
+   '<label>本人工作台密码<input required type="password" data-proof autocomplete="current-password"></label>'+
+   '<p>仅解除暂停并记录依据，不会重试原操作。</p><p class="form-result"></p><button class="primary">确认解除暂停</button></form>');
+  const form=dialog.querySelector('form');
+  form.onsubmit=event=>{
+   event.preventDefault();
+   send('resolveExecution',{task:job.task,evidence:form.elements.evidence.value.trim(),restored:form.elements.restored.checked},form);
+  };
+ }
  function livePanel(){
   const log=app.querySelector('[data-cto-events]');
   if(log&&state.role==='cto')ctoLog(log);
+  if(state.role==='cto'&&state.page==='access'&&!app.querySelector('[data-executions]')){
+   const box=document.createElement('details');
+   box.className='panel section-space';box.dataset.executions='';
+   const rows=state.executions||[];
+   const issues=rows.filter(r=>r.state==='需核对'||r.state==='进行中');
+   box.innerHTML='<summary>云端执行记录　最近 '+rows.length+' 条'+(issues.length?'　<span class="decision-rejected-text">需核对 '+issues.length+' 条</span>':'')+'</summary>'+
+    rows.map(job=>'<details class="row"><summary>'+[job.started+' UTC',job.family,job.subject,job.state].map(escapeHtml).join('　')+'</summary>'+
+    '<p>操作人 '+escapeHtml(job.actor)+'　关联业务 '+escapeHtml(job.request_ref)+'　执行编号 '+escapeHtml(job.task)+'</p>'+
+    (job.reason?'<p class="decision-rejected-text">'+escapeHtml(job.reason)+'</p>':'')+
+    '<ol>'+job.steps.map(s=>'<li>'+[s.at,s.op,s.target,s.request?'回执 '+s.request:'发起请求'].map(escapeHtml).join('　')+'</li>').join('')+'</ol>'+
+    (job.resolution?'<p>核对人 '+escapeHtml(job.resolution.actor)+' · '+escapeHtml(job.resolution.at)+' · 原状态 '+escapeHtml(job.resolution.previous)+' · 未重试</p><p>'+escapeHtml(job.resolution.evidence)+'</p>':
+     ['需核对','进行中'].includes(job.state)?'<button data-resolve="'+escapeHtml(job.task)+'">核对并解除暂停</button>':'')+'</details>').join('');
+   box.querySelectorAll('[data-resolve]').forEach(btn=>btn.onclick=()=>resolveExecution(rows.find(r=>r.task===btn.dataset.resolve)));
+   app.append(box);
+  }
   const box=app.querySelector('[data-inventory]');
   if(box&&state.role==='cto')inventoryView(box);
   const cto=state.role==='cto';
@@ -2795,12 +2830,12 @@ const reviewBridge=(()=>{
   const items=[];
   for(const r of state.myApplications||[])items.push(permissionItem(r));
   for(const [idx,b] of projects.entries()){
-   if(b.requesterAccount===aliases[identity]){
+   if(b.requesterId?b.requesterId===identity:b.requesterAccount===aliases[identity]){
     const status=b.everApproved?'已批准':b.status;
     items.push({type:'交付申请',title:b.title,status,at:b.timeline[0]?.at,idx,b});
    }
    for(const [i,x] of (b.akExtensions||[]).entries()){
-    if(!x.actor?.endsWith(' · '+aliases[identity]))continue;
+    if(x.actorId?x.actorId!==identity:!x.actor?.endsWith(' · '+aliases[identity]))continue;
     items.push({type:'交付 AK 延期',title:b.title,status:x.status,idx,b,x,
      at:x.createdAt||b.timeline.filter(e=>e.label==='申请 AK 延期')[i]?.at});
    }

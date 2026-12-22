@@ -107,8 +107,17 @@ class TestRam {
             var req=HttpRequest.newBuilder(URI.create(bill?"https://business.aliyuncs.com/":search?"https://resourcecenter.aliyuncs.com/":trail?"https://actiontrail."+auditRegion+".aliyuncs.com/":rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(q+"&Signature="+RamReader.enc(sig))).build();
+            boolean mutation=!op.name().matches("(Get|List|Describe).*|LookupEvents|SearchResources|AssumeRole");
+            String object=java.util.stream.Stream.of("GroupName","UserName","RoleName","PolicyName","ResourceGroupId","InstanceIds")
+                .map(p::get).filter(Objects::nonNull).findFirst().orElse("");
+            if(mutation){
+                require(writing&&receiptOwner==Thread.currentThread(),"云端写入必须关联审批");
+                writeStep(op.name(),object,"");
+                mutationAttempted=true;
+            }
             var response=http.send(req,HttpResponse.BodyHandlers.ofByteArray());
             var result=json.readTree(response.body());
+            if(mutation)writeStep(op.name(),object,result.path("RequestId").asText("缺少回执")+" "+result.path("Code").asText(String.valueOf(response.statusCode())));
             String code=result.path("Code").asText("Unknown").replaceAll("[^A-Za-z0-9._-]","");
             if(response.statusCode()!=200||(result.has("Code")&&!((cms&&code.equals("200")||bill&&code.equals("Success"))&&result.path("Success").asBoolean())))throw blocked(op.name()+" · "+code);
             require(result.hasNonNull("RequestId"),"缺少云端回执");
@@ -130,6 +139,26 @@ class TestRam {
         }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
     private volatile Thread pendingOwner;
+    private ExecutionLog execution;
+    // Caller holds the cloud_context lock. A rollback leaves the independent execution log blocking further writes.
+    void clearVerifiedJournal(String task){
+        require(pendingOwner==null,"云端操作仍在执行");
+        Path journal=home.resolve("pending.json");
+        if(Files.notExists(journal))return;
+        try{
+            require(task.equals(json.readTree(Files.readString(journal)).path("task").asText()),"执行记录编号不一致");
+            Files.delete(journal);
+        }catch(java.io.IOException e){throw blocked("无法核对或清除本次执行标记");}
+    }
+    void ossLock(String bucket){
+        if(execution!=null){
+            require(receiptOwner==Thread.currentThread(),"OSS 修改未在审批线程内执行");
+            execution.ledger.db.update("insert into oss_write_lock(bucket) values(?) on duplicate key update bucket=bucket",bucket);
+        }
+    }
+    void writeStep(String op,String object,String receipt){
+        if(execution!=null&&receiptOwner==Thread.currentThread())execution.step(op,object,receipt);
+    }
     String status(){
         return status(Files.exists(home.resolve("pending.json")));
     }
@@ -586,21 +615,30 @@ class TestRam {
         Path journal=home.resolve("pending.json");
         require(!Files.exists(journal),status(true));
         require(TransactionSynchronizationManager.isSynchronizationActive(),"云端变更需要数据库事务");
+        final var task=ledger.live()?new ExecutionLog(ledger,family,row):null;
         var intent=json.createObjectNode().put("operator",operator).put("family",family).put("time",Instant.now().toString());
+        if(task!=null)intent.put("task",task.id);
         intent.set("approval",row.deepCopy());
         try{Files.writeString(journal,intent.toString(),StandardOpenOption.CREATE_NEW);}
-        catch(Exception e){throw blocked("无法建立测试执行记录");}
+        catch(Exception e){
+            if(task!=null)task.finish(false,false,"本地执行记录不可用");
+            throw blocked("无法建立执行记录");
+        }
+        execution=task;
         pendingOwner=Thread.currentThread();
         var cleanup=new TransactionSynchronization(){
-            boolean verified;
+            boolean verified,changed;
+            String reason="";
             @Override public void afterCompletion(int status){
-                if(verified&&status==STATUS_COMMITTED){
+                try{
+                    if(task!=null)task.finish(verified&&status==STATUS_COMMITTED,changed,reason);
+                }finally{if(pendingOwner==Thread.currentThread())pendingOwner=null;}
+                if(verified&&status==STATUS_COMMITTED||!changed){
                     try{Files.deleteIfExists(journal);}
                     catch(java.io.IOException e){
                         org.slf4j.LoggerFactory.getLogger(TestRam.class).error("审批已提交，执行记录未清除，暂停后续写入",e);
                     }
                 }
-                if(pendingOwner==Thread.currentThread())pendingOwner=null;
             }
         };
         TransactionSynchronizationManager.registerSynchronization(cleanup);
@@ -636,6 +674,7 @@ class TestRam {
             cleanup.verified=true;
         }catch(RuntimeException e){
             String detail=e instanceof Problem?e.getMessage():"执行异常";
+            cleanup.reason=detail;
             boolean changed=mutationAttempted;
             try{
                 intent.put("failure",detail).set("receipts",json.valueToTree(receipts));
@@ -643,7 +682,7 @@ class TestRam {
                 if(!changed)Files.delete(journal);
             }catch(Exception ignored){}
             throw blocked(detail+(changed?"。可能部分生效，已暂停写入，请核对云端。":"。未执行写入。"));
-        }finally{receiptOwner=null;writing=false;mutationAttempted=false;}
+        }finally{cleanup.changed=mutationAttempted;execution=null;receiptOwner=null;writing=false;mutationAttempted=false;}
     }
     boolean mutationAttempted;
 }

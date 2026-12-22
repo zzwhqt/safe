@@ -122,6 +122,7 @@ def check_delivery_scope(page):
     page.route('**/api/workspace/commands',block)
     try:
         page.evaluate("""()=>{
+          window.deliveryFixture={length:projects.length,memberLength:memberProjects.length,selected:state.project};
           memberProjects.push({id:'test',kind:'delivery',name:'明文范围验收',leaders:['wang'],participants:['wang','zhao','zhou'],
             ownerAccount:'zhao.yu',projectMemberAccounts:['lin.xiao','zhou.ming'],deadline:'2028-01-03T10:00',batches:[]});
           openDeliveryForm('test');
@@ -214,7 +215,12 @@ def check_delivery_scope(page):
         page.keyboard.press('Escape')
         print('Batch list/detail, compact approval and legacy scope PASS',flush=True)
     finally:
-        page.evaluate("()=>memberProjects.pop()")
+        page.evaluate("""()=>{
+          const f=window.deliveryFixture;
+          if(!f)return;
+          closeDialog();projects.length=f.length;memberProjects.length=f.memberLength;state.project=f.selected;
+          deliveryDrafts.delete('test');delete window.deliveryFixture;delete window.previousBatchIndex;delete window.batchTest;
+        }""")
         page.unroute('**/api/workspace/commands',block)
 
 def check_role_cards(page,version):

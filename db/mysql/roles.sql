@@ -10,7 +10,11 @@ BEGIN
   SELECT account_hash INTO cloud FROM cloud_context WHERE id=1;
   IF scope_key IS NOT NULL AND item->>'$.arn' IS NOT NULL THEN
     SELECT p.id,p.member_id INTO account_key,who FROM principals p
-      JOIN test_targets t ON t.uid=p.external_id WHERE t.id=item->>'$.target' AND p.cloud_uid=cloud;
+      JOIN test_targets t ON t.uid=p.external_id WHERE t.id=item->>'$.target' AND p.cloud_uid=cloud AND p.kind='PERSON_CONSOLE' AND p.disabled_at IS NULL;
+    IF item->>'$.status'='已生效' AND (account_key IS NULL OR who IS NULL OR NOT EXISTS(
+      SELECT 1 FROM permission_members WHERE scope_id=scope_key AND member_id=who)) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='SAFE:项目角色缺少有效的组成员或 RAM 绑定';
+    END IF;
     INSERT INTO principals(cloud_uid,external_id,kind,scope_id) VALUES(cloud,item->>'$.arn','ROLE',scope_key)
       ON DUPLICATE KEY UPDATE disabled_at=NULL;
     SELECT id INTO pid FROM principals WHERE cloud_uid=cloud AND external_id=item->>'$.arn';

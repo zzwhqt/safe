@@ -130,6 +130,13 @@ class DeliveryGroupsTest {
         assertEquals(true,response.get("connected"),action);
         assertEquals("已连接控制账号 ceshi",response.get("cloudState"),action);
     }
+    @Test void loginFailureIsolation(){
+        var window=new SafeApplication.LoginWindow();
+        for(int i=0;i<12;i++)window.blocked("joe",1000,true);
+        assertTrue(window.blocked("Joe",1001,false));
+        assertFalse(window.blocked("other",1001,false));
+        assertFalse(window.blocked("joe",61000,false));
+    }
     @Test void taggedImageAndKeyPair(){
         var scope=json.createObjectNode();scope.putArray("Project").add("A");
         var doc=json.createObjectNode();
@@ -534,11 +541,23 @@ class DeliveryGroupsTest {
         assertEquals(changed,l.latest(root).get("approvedDocument"));
         assertEquals(original,l.find("program",Integer.parseInt(selectedId)).get("approvedDocument"));
         String flow="{\"project\":\""+pid+"\",\"batch\":\"REQ-2\",\"op\":\"";
+        send("zhao","flow",flow+"progress\",\"gb\":2.5,\"sent\":1}");
         send("zhou","flow",flow+"ak-extension-request\",\"hours\":2,\"reason\":\"延期\"}");
         send("ceo","flow",flow+"ak-extension-review\",\"decision\":\"approve\"}");
         var r=roles.getLast();
         int key=r.get("programId").asInt();
         assertEquals(l.latest(r.get("root").asInt()).get("approvedDocument"),ProgramKeys.latest(l,l.find("program",key)).get("approvedDocument"));
+        var saved=l.parse(db.queryForObject("select spec from projects where public_id=?",String.class,pid));
+        assertEquals(2.5,saved.at("/deliveries/0/gb").asDouble());
+        var expired=l.find("program",key).deepCopy().put("until",System.currentTimeMillis()-1000);
+        String login=expired.get("name").asText();
+        assertFalse(ProgramKeys.renewCredential(ram,l,expired));
+        ram.keys.put(login,"Inactive");
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.renewCredential(ram,l,expired));
+        ram.keys.remove(login);
+        assertTrue(tx.execute(t->ProgramKeys.renewCredential(ram,l,expired)).booleanValue());
+        assertTrue(expired.has("reissuedAt"));
+        assertEquals("Active",ram.keys.get(login));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"wang",""+key));
         send("zhou","flow",flow+"completion\",\"reason\":\"提前交付\"}");
         assertEquals("Inactive",ram.keys.get("safe-lab-api-"+key));
@@ -769,17 +788,84 @@ class DeliveryGroupsTest {
         send("cto","program",apiGrant);
         assertEquals("xiaoyang",l.list("program").getFirst().path("applicant").asText());
         assertThrows(Ledger.Problem.class,()->send("cto","program",apiGrant));
+        assertDoesNotThrow(()->versionAndConcurrency(db));
         otherCheck(ram,db,other,grant);
+    }
+    void versionAndConcurrency(JdbcTemplate db) throws Exception {
+        var key=UUID.randomUUID();
+        int before=l.version();
+        String spec="""
+            {"name":"版本回归","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
+            """;
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)){
+            var barrier=new java.util.concurrent.CyclicBarrier(2);
+            java.util.concurrent.Callable<Boolean> create=()->{
+                barrier.await();
+                return tx.execute(t->{
+                    try{l.change(()->"wang",key,new Ledger.Command(before,"project",l.parse(spec),"proof"),null);return true;}
+                    catch(Exception e){throw new AssertionError(e);}
+                });
+            };
+            for(var call:pool.invokeAll(List.of(create,create)))assertTrue(call.get());
+            assertEquals(1,db.queryForObject("select count(*) from projects where title='版本回归'",Integer.class));
+            String pid=db.queryForObject("select public_id from projects where title='版本回归'",String.class);
+            var data=l.parse("""
+                {"op":"new-delivery","title":"初稿","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00",
+                 "manifest":"SHARED-SAMPLE-02@v1","target":"","readSource":"oss://source/","viewers":["*"]}
+                """).put("project",pid);
+            send("wang","flow",data.toString());
+            String batch="REQ-"+l.version();
+            data.put("batch",batch).put("op","revise-delivery").put("reason","修改范围");
+            send("wang","flow",data.toString());
+            send("wang","flow",data.put("op","withdraw-application").toString());
+            data.put("op","revise-delivery").put("title","改后").put("sender","王熠明")
+                .put("plannedAt","2029-02-02T10:00").put("due","2029-02-03T11:00");
+            send("wang","flow",data.toString());
+            assertEquals(1,db.queryForObject("""
+                select count(*) from deliveries d join members m on m.id=d.sender_id where batch_code=? and d.title='改后'
+                and d.revision=3 and m.login='wang' and d.planned_at='2029-02-02 02:00' and d.deadline='2029-02-03 03:00'
+                """,Integer.class,batch));
+            String pending="select count(*) from approvals a join deliveries d on d.id=a.delivery_id where d.batch_code=? and a.decision='PENDING'";
+            assertEquals(1,db.queryForObject(pending,Integer.class,batch));
+            int v=l.version();
+            var race=List.of("wang","ceo").stream().map(who->(java.util.concurrent.Callable<Integer>)()->{
+                barrier.await();
+                try{
+                    var cmd=data.deepCopy().put("op",who.equals("wang")?"withdraw-application":"reject-delivery");
+                    tx.executeWithoutResult(t->{
+                        try{l.change(()->who,UUID.randomUUID(),new Ledger.Command(v,"flow",cmd,"proof"),null);}
+                        catch(RuntimeException ex){throw ex;}catch(Exception ex){throw new AssertionError(ex);}
+                    });
+                    return 1;
+                }catch(Ledger.Problem p){assertEquals(409,p.status);return 0;}
+            }).toList();
+            int won=0;
+            for(var result:pool.invokeAll(race))won+=result.get();
+            assertEquals(1,won);
+            assertEquals(0,db.queryForObject(pending,Integer.class,batch));
+        }
     }
     void otherCheck(Cloud ram,JdbcTemplate db,int other,int grant){
         ram.failDelete=true;
         assertThrows(Ledger.Problem.class,()->send("cto","deleteTeam","{\"root\":"+other+",\"base\":"+grant+"}"));
         assertTrue(Files.exists(ram.home.resolve("pending.json")));
+        assertEquals(1,db.queryForObject("select count(*) from execution_log where state='需核对'",Integer.class));
         var blocked=l.workspace(()->"cto");
         assertEquals(false,blocked.get("connected"));
         assertTrue(blocked.get("cloudState").toString().contains("人工核对"));
         assertEquals(grant,l.latest(other).get("id").asInt());
         assertEquals(2,db.queryForObject("select count(*) from java_events where action='删除权限项目'",Integer.class));
+        String task=db.queryForObject("select task from execution_log where state='需核对'",String.class);
+        String payload=json.createObjectNode().put("task",task).put("evidence","已核对回执并恢复").put("restored",true).toString();
+        assertThrows(Ledger.Problem.class,()->send("zhou","resolveExecution",payload));
+        assertThrows(Ledger.Problem.class,()->send("cto","resolveExecution",payload.replace("true","false")));
+        assertThrows(Ledger.Problem.class,()->send("cto","resolveExecution",payload.replace("已核对回执并恢复"," ")));
+        assertTrue(Files.exists(ram.home.resolve("pending.json")));
+        send("cto","resolveExecution",payload);
+        assertFalse(Files.exists(ram.home.resolve("pending.json")));
+        assertEquals("cto",db.queryForObject("select resolution->>'$.actor' from execution_log where task=? and state='已核对'",String.class,task));
+        assertEquals(grant,l.latest(other).get("id").asInt());
+        assertThrows(Ledger.Problem.class,()->send("cto","resolveExecution",payload));
     }
     void archiveAccounts(Cloud ram,int root,String doc){
         ram.keys.put("external","Active");

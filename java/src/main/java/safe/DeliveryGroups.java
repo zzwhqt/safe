@@ -55,12 +55,12 @@ final class DeliveryGroups {
         if(base.has("deliveryProject")){
             String pid=base.get("deliveryProject").asText();
             var p=l.parse(l.db.queryForObject("select spec from projects where public_id=? for update",String.class,pid));
-            var names=ids.stream().map(DeliveryGroups::login).map(NAMES::get).toList();
+            var logins=ids.stream().map(DeliveryGroups::login).toList();
             for(var b:p.path("deliveries")){
                 if(b.has("groupRoot"))roots.add(b.get("groupRoot").asInt());
                 batches.add(b.get("batch").asText());
                 if(("待审批".equals(b.path("status").asText())||"传输中".equals(b.path("status").asText())||
-                    "停止确认中".equals(b.path("stage").asText()))&&!names.contains(b.get("sender").asText()))
+                    "停止确认中".equals(b.path("stage").asText()))&&!logins.contains(LiveProjects.identity(b,"senderId",NAMES,"sender")))
                     throw new Problem(409,"不能移除仍在负责交付的传输人 · "+b.get("title").asText());
             }
             for(var other:l.list("oss"))if(roots.contains(other.path("root").asInt())&&other.path("membership").asBoolean()
@@ -70,7 +70,7 @@ final class DeliveryGroups {
         for(var role:l.list(ProjectRoles.FAMILY)){
             if(!ProjectRoles.live(role)||!(roots.contains(role.path("root").asInt())||batches.contains(role.path("batch").asText())))continue;
             String target=role.path("target").asText();
-            if(!ids.contains(target)||original.contains(target)!=leaders.contains(target))
+            if((!ids.contains(target)||original.contains(target)!=leaders.contains(target))&&new ProjectRoles(l).blocksChange(role))
                 throw new Problem(409,NAMES.get(login(target))+" 已有项目角色或待审角色，不能移除或变更身份");
         }
     }
@@ -146,6 +146,7 @@ final class DeliveryGroups {
             else grant.put("renew",true);
         }
         l.test.apply(l,SHARED,grant);
+        if(grant.has("reissuedAt"))b.set("reissuedAt",grant.get("reissuedAt"));
         b.put("programId",grant.get("programId").asInt()).put("sharedUntil",until);
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,start?"交付共享 RAM 与项目 AK 下发":stop?"回收交付授权":"延长交付授权",batch,Instant.now().toString(),grant.toString());
@@ -231,6 +232,8 @@ final class DeliveryGroups {
             l.db.update("update policy_grants g join principals p on p.id=g.principal_id join program_secrets s on s.uid=p.external_id set g.revoked_at=utc_timestamp(6) where s.request_id=? and g.revoked_at is null",id);
         }else{
             var last=ProgramKeys.latest(l,key);
+            require(last.hasNonNull("approvedDocument")&&!last.path("bindings").isEmpty(),"原权限为空，不能自动重新授权");
+            boolean reissued=ProgramKeys.renewCredential(ram,l,key);
             long until=role.get("until").asLong();
             var doc=last.get("approvedDocument").deepCopy();
             String before=Instant.ofEpochMilli(key.get("until").asLong()).toString();
@@ -251,6 +254,7 @@ final class DeliveryGroups {
             else renewal.putArray("bindings");
             l.db.update("update java_requests set data=? where id=?",renewal.toString(),change);
             key.put("until",until).put("operation","extend");
+            if(reissued)role.set("reissuedAt",key.get("reissuedAt"));
         }
         l.db.update("update java_requests set data=? where id=?",key.toString(),id);
     }

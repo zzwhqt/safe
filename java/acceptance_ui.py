@@ -1179,6 +1179,31 @@ def check_manual_rules(page,lib):
     assert json.loads(area.input_value())==custom
     page.keyboard.press('Escape')
     print('manual JSON and custom scope PASS')
+def check_order_sync(page):
+    page.locator('nav [data-page=projects]').click()
+    assert page.locator('#crumb').inner_text()=='订单管理'
+    page.locator('[data-action=new-project]').click()
+    name=page.locator('#dialog input[name=name]')
+    name.fill('未提交的订单')
+    snapshot=page.request.get(origin+'/api/workspace').json()
+    snapshot['version']+=1
+    spec=dict(name='同步订单一',customer='隔离样例',deadline='2030-01-01T10:00:00+08:00',targetSeconds=3600,targetBytes=1000000000,memberIds=[])
+    snapshot['projects']=[dict(id='test-sync',ownerId='zhou',spec=spec,createdAt='2026-01-01T00:00:00Z',deliveries=[])]
+    page.route('**/api/workspace',lambda r:r.fulfill(json=snapshot))
+    page.route('**/api/workspace/version',lambda r:r.fulfill(json={'version':snapshot['version']}))
+    page.get_by_text('有更新，结束编辑后同步',exact=True).wait_for(state='attached')
+    assert name.input_value()=='未提交的订单'
+    page.keyboard.press('Escape')
+    page.wait_for_function("()=>memberProjects.some(p=>p.name==='同步订单一')")
+    page.evaluate("()=>{workFilterState.projects.status='all';render()}")
+    page.locator('[data-project-card="test-sync"]').click()
+    assert '订单负责人' in page.locator('#dialog').inner_text()
+    spec['name']='同步订单二'
+    snapshot['version']+=1
+    page.wait_for_function("()=>document.querySelector('#dialog-title').textContent.includes('同步订单二')")
+    assert '同步订单二' in page.locator('[data-project-card="test-sync"]').inner_text()
+    print('订单名称、后台同步、编辑保护、详情同步通过')
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=environ.get("SAFE_BROWSER"))
     for username in ["wang", "zhao", "cto", "ceo", "zhou"]:

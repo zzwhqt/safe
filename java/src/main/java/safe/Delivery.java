@@ -107,7 +107,7 @@ final class Delivery {
         String pid=text(d,"project",64);
         var p=l.db.query(l.live()?"select m.login,p.spec from projects p join members m on m.id=p.owner_id where p.public_id=? for update":
             "select owner,spec from projects where id=?",(r,i)->l.parse(r.getString(2)).put("ownerId",r.getString(1)),pid)
-             .stream().findFirst().orElseThrow(()->new Problem(404,"项目不存在"));
+             .stream().findFirst().orElseThrow(()->new Problem(404,"订单不存在"));
         var spec=p.get("spec");
         var participants=new ArrayList<>(strings(spec.get("memberIds")));
         String owner=p.remove("ownerId").asText();participants.add(owner);
@@ -130,7 +130,7 @@ final class Delivery {
             }
             else{
                 l.recheck(user,proof);
-                p.set("completion",event(l.mapper.createObjectNode().put("title",spec.get("name").asText()),"确认项目完成",
+                p.set("completion",event(l.mapper.createObjectNode().put("title",spec.get("name").asText()),"确认订单完成",
                     Instant.parse(spec.get("deadline").asText()).toEpochMilli()<now?"逾期完成":"验密确认"));
             }
         }else{
@@ -144,7 +144,7 @@ final class Delivery {
                     .put("requester",NAMES.get(user)).put("requesterAccount",LOGIN.get(user)).put("sender",sender)
                     .put("plannedAt",planned).put("due",due).put("createdOn",LocalDate.now(ZONE).toString());
                 b.put("instanceTag",InstanceTags.delivery(b.get("batch").asText()));
-                label="创建交付申请";note="所属项目 "+spec.get("name").asText()+" · delivery_transfer_worker 任意值 或 service=delivery-packaging";
+                label="创建交付申请";note="所属订单 "+spec.get("name").asText()+" · delivery_transfer_worker 任意值 或 service=delivery-packaging";
                 if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
                 if(manifest(b,rows,pid,spec,proof))note+=" · 重复批次或超期安排已验密确认";
                 if(d.hasNonNull("previousBatch")&&!d.path("previousBatch").asText().isBlank()){

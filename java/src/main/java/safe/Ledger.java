@@ -234,6 +234,9 @@ public class Ledger {
         String id=p.getName();
         return Map.of("id",id,"name",NAMES.get(id),"account",LOGIN.get(id),"role",PEOPLE.contains(id)?"developer":id);
     }
+    @GetMapping("/api/workspace/version")
+    Map<String,Integer> workspaceVersion(){return Map.of("version",version());}
+
     @Transactional(readOnly=true)
     @GetMapping("/api/workspace")
     Map<String,Object> workspace(Principal p){
@@ -1062,7 +1065,7 @@ public class Ledger {
             if(live())LiveProjects.create(this,id,actor,project);
             else db.update("insert into projects values(?,?,?,1,?)",id,name.toLowerCase(Locale.ROOT),actor,project.toString());
         } catch(org.springframework.dao.DuplicateKeyException duplicate){
-            throw new Problem(409,"项目名称已经存在");
+            throw new Problem(409,"订单名称已经存在");
         }
         return project.put("id",id);
     }

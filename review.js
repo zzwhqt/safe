@@ -82,15 +82,18 @@ const reviewBridge=(()=>{
   for(const id of prefs.deleted||[])deletedDashboardNotices.add(id);
   for(const p of data.projects){
    if(p.deletedAt)continue;
+   if(p.completion?.label==='确认项目完成')p.completion.label='确认订单完成';
+   for(const e of p.rosterEvents||[])e.label=e.label.replace('项目人员','订单人员');
    const s=p.spec,leaders=p.ownerIds||[p.ownerId],name=leaders.map(nameOf).join("、"),created=Date.parse(p.createdAt);
    const project={id:p.id,kind:'delivery',name:s.name,owner:name,ownerAccount:aliases[p.ownerId],
     leaders,participants:[p.ownerId,...s.memberIds],
     ownerAccounts:leaders.map(id=>aliases[id]),rosterEvents:p.rosterEvents||[],projectMemberAccounts:s.memberIds.map(id=>aliases[id]),customer:s.customer,deadline:timelineTimeFormat.format(Date.parse(s.deadline)).replace(' ','T').slice(0,16),
     deliveryHours:s.targetSeconds/3600,planBytes:s.targetBytes,createdOn:beijingDate(created),batches:[],stored:true,completion:p.completion,
-    creation:makeTimelineEvent('创建项目',nameOf(p.createdBy||p.ownerId),'项目计划 '+formatGb(s.targetBytes)+' · 项目成员 '+((p.initialMembers||s.memberIds).map(nameOf).join('、')||'无'),{subject:s.name,at:created,source:'服务器时间'})};
+    creation:makeTimelineEvent('创建订单',nameOf(p.createdBy||p.ownerId),'订单计划 '+formatGb(s.targetBytes)+' · 订单成员 '+((p.initialMembers||s.memberIds).map(nameOf).join('、')||'无'),{subject:s.name,at:created,source:'服务器时间'})};
    memberProjects.push(project);
    for(const b of p.deliveries||[]){
     Object.assign(b,{name:s.name,owner:name,customer:s.customer});
+    for(const e of b.timeline||[])if(e.label==='创建交付申请'&&e.note)e.note=e.note.replace(/^所属项目 /,'所属订单 ');
     b.manifest=makeManifest(b,b.revision);
     if(b.authorization){
      Object.assign(b.authorization,{manifestId:b.manifest.id,source:b.readSource,target:b.target,scopes:deliveryWriteScopes(b.target),readScopes:deliveryReadScopes(b.readSource,b.ossAccess)});
@@ -263,6 +266,51 @@ const reviewBridge=(()=>{
    }
   };
  }
+ function watchWorkspace(){
+  const status=document.createElement('small');
+  status.setAttribute('role','status');
+  document.querySelector('#reload-ledger').before(status);
+  let checking=false;
+  const blocked=()=>dialog.open&&(!dialogView?.refresh||dialogHistory.length||dialogView.revealed||dialog.querySelector('form'))||
+   app.querySelector('input:focus,textarea:focus,select:focus,[contenteditable]:focus');
+  async function sync(){
+   if(checking||busy||document.hidden||!navigator.onLine)return;
+   checking=true;
+   try{
+    const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
+    if(current.version===version){status.textContent='自动同步中';return}
+    if(blocked()){status.textContent='有更新，结束编辑后同步';return}
+    const since=version;
+    const data=await api('/api/workspace',{signal:AbortSignal.timeout(20000)});
+    if(busy||blocked()||since!==version||data.version===version)return;
+    if(data.initialPassword||data.id!==identity){location.reload();return}
+    const view=dialog.open?dialogView:null;
+    const scroll=dialog.querySelector('.dialog-content')?.scrollTop;
+    const expanded=[...document.querySelectorAll('.business-timeline[open] summary strong')].map(d=>d.textContent);
+    const batch=projects[state.project]?.batch;
+    apply(data);
+    if(batch)state.project=projects.findIndex(x=>x.batch===batch);
+    render();
+
+    if(view){
+     view.refresh();
+     if(dialogView===view)closeDialog();
+     else{
+      for(const d of dialog.querySelectorAll('.business-timeline'))if(expanded.includes(d.querySelector('summary strong')?.textContent))d.open=true;
+      dialog.querySelector('.dialog-content').scrollTop=scroll;
+     }
+    }
+    status.textContent='自动同步中';
+   }catch{status.textContent='同步中断，正在重试'}
+   finally{checking=false}
+  }
+  setInterval(sync,2000);
+  document.addEventListener('visibilitychange',sync);
+  dialog.addEventListener('close',sync);
+  window.addEventListener('online',sync);
+  window.addEventListener('offline',()=>{status.textContent='网络已断开'});
+  sync();
+ }
  async function start(){
   const [token,data]=await Promise.all([api('/api/csrf'),api('/api/workspace')]);
   if(location.protocol==='https:')ramTest=data.sandbox===true;
@@ -287,6 +335,7 @@ const reviewBridge=(()=>{
   if(data.role==='developer')accounts.developer.label='开发成员 · '+data.name;
   if(ramTest)document.querySelector('aside .foot').textContent=cloudLabel()+(state.connected?' · 审批后真实下发':' · 暂停下发');
   await synchronizeDemoClock();
+  watchWorkspace();
   setDemoRoute(allowedPage(initialPage)?initialPage:accounts[data.role].home);
  }
  function sessionCards(){
@@ -404,7 +453,7 @@ const reviewBridge=(()=>{
   const r=roleBy(b.roleId),group=currentProjects().find(g=>g.root===b.groupRoot);
   if(!r&&!group)return b.instanceTag?deliveryTags(b,b.instanceTag):'';
   const link=group?'<button class="secondary" data-delivery-team="'+group.id+'">查看所属组与项目 AK</button>':'';
-  return '<section class="row"><h3>交付项目权限</h3>'+deliveryTags(r||b,r?.tag||groupTag(group))+(r?roleRows([r]):'')+link+'</section>';
+  return '<section class="row"><h3>交付组权限</h3>'+deliveryTags(r||b,r?.tag||groupTag(group))+(r?roleRows([r]):'')+link+'</section>';
  }
  document.addEventListener('click',e=>{
   const id=e.target.closest('[data-delivery-team]')?.dataset.deliveryTeam;
@@ -2386,7 +2435,7 @@ const reviewBridge=(()=>{
   const fields=join&&!review?'<label>选择组<select name="root" required>'+dir.map(g=>'<option value="'+g.root+'" '+(g.pending?'disabled':'')+'>'+escapeHtml(g.name)+(g.pending?' · 变更待审批':'')+'</option>').join('')+'</select></label>':create&&!review?'<label>项目名称<input name="title" maxlength="64" required></label><p>负责人　'+escapeHtml(memberText([self]))+'</p>':'<h3>'+escapeHtml(review?.name||base.name)+'</h3>';
   openDialog((review?'审批 · ':'')+title,'<form class="rule" id="team-form">'+fields+info+
    (ak?'<p class="muted">授权给组内成员启用中的个人 AK，不影响个人工作台和项目 AK。后续新增的个人 AK 自动继承。</p>':'')+
-   (member&&base?.deliveryProject?'<p class="muted">CTO 批准后同步到业务项目和它的所有交付组。绑定角色的人员不能移除或变更身份。</p>':'')+
+   (member&&base?.deliveryProject?'<p class="muted">CTO 批准后同步到订单和它的所有交付组。绑定角色的人员不能移除或变更身份。</p>':'')+
    (member?(join||review?'':roster):'<div data-group-editor>正在读取权限…</div>')+
    (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因').replace('提交给 CTO',ak?'提交共享 AK 权限变更申请':op==='shared'?'提交共享权限变更申请':'提交给 CTO'):'<p class="muted">'+(pending?'第 '+pending.id+' 号'+(pending.membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
   const f=dialog.querySelector('#team-form');
@@ -2763,7 +2812,7 @@ const reviewBridge=(()=>{
    add('批准移除',r.remove?.join('、'));
    more=permissionHistory(r)+policySummary(r.requestedDocument||r.policy||r.rules,'申请原文')+policySummary(r.approvedDocument,'批准策略');
   }else{
-   add('所属项目',b.name);add('交付',b.title);add('批次',b.batch);
+   add('所属订单',b.name);add('交付',b.title);add('批次',b.batch);
    if(x){add('延期时长',x.hours+' 小时');add('申请理由',x.reason);add('意见',x.decisionNote)}
    more='<button type="button" class="secondary" data-open-project="'+idx+'">查看交付</button>';
   }

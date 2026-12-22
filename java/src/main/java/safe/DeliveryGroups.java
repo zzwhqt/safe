@@ -9,7 +9,7 @@ import static safe.TestRam.require;
 /** One ordinary permission group per approved delivery. Only the roster spans deliveries. */
 final class DeliveryGroups {
     static String account(String login){
-        if(!PEOPLE.contains(login))throw new Problem(422,"项目人员须绑定可加入组的个人 RAM 与 AK，请核对 "+NAMES.get(login));
+        if(!PEOPLE.contains(login))throw new Problem(422,"订单人员须绑定可加入组的个人 RAM 与 AK，请核对 "+NAMES.get(login));
         return TestRam.IDS.get(PEOPLE.indexOf(login));
     }
     static String login(String account){return PEOPLE.get(RAM.get(account));}
@@ -65,7 +65,7 @@ final class DeliveryGroups {
             }
             for(var other:l.list("oss"))if(roots.contains(other.path("root").asInt())&&other.path("membership").asBoolean()
                 &&other.path("status").asText().equals("待审批")&&!other.get("id").equals(change.get("id")))
-                throw new Problem(409,"同一项目已有人员变更待审批");
+                throw new Problem(409,"同一订单已有人员变更待审批");
         }
         for(var role:l.list(ProjectRoles.FAMILY)){
             if(!ProjectRoles.live(role)||!(roots.contains(role.path("root").asInt())||batches.contains(role.path("batch").asText())))continue;
@@ -110,7 +110,7 @@ final class DeliveryGroups {
         spec.set("memberIds",l.mapper.valueToTree(members));
         p.set("ownerIds",l.mapper.valueToTree(owners));
         String title=spec.get("name").asText();
-        var event=p.withArray("rosterEvents").addObject().put("at",System.currentTimeMillis()).put("label",r.path("direct").asBoolean()?"调整项目人员":"批准项目人员变更")
+        var event=p.withArray("rosterEvents").addObject().put("at",System.currentTimeMillis()).put("label",r.path("direct").asBoolean()?"调整订单人员":"批准订单人员变更")
             .put("actor",CTO).put("source","服务器时间").put("title",title).put("subject",title)
             .put("note","申请 #"+r.get("id").asInt()+" · 负责人 "+String.join("、",owners.stream().map(NAMES::get).toList())
                 +" · 全体人员 "+String.join("、",accounts.stream().map(NAMES::get).toList()));

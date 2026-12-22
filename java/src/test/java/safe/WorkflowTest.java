@@ -132,6 +132,9 @@ class WorkflowTest {
         send("cto",2,"ossReview",approve,pw,key(),409);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user("zhao")))
            .andExpect(jsonPath("$.oss").isEmpty());
+        mvc.perform(get("/api/workspace/version").header("Host",HOST)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/workspace/version").header("Host",HOST).with(user("zhou")))
+           .andExpect(jsonPath("$.version").value(2));
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user("zhou")))
            .andExpect(jsonPath("$.oss[0].reviewer").value("cto.chenming"));
         String personal="""
@@ -145,6 +148,8 @@ class WorkflowTest {
            ""","",key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user("zhou")))
            .andExpect(jsonPath("$.projects[0].ownerId").value("wang"));
+        mvc.perform(get("/api/workspace/version").header("Host",HOST).with(user("zhou")))
+           .andExpect(jsonPath("$.version").value(5));
         assertEquals(5,db.queryForObject("select count(*) from java_events",Integer.class));
         assertEquals(0,db.queryForObject("select count(*) from java_events where instr(snapshot,?)>0",Integer.class,pw));
     }
@@ -204,7 +209,7 @@ class WorkflowTest {
                 .andExpect(jsonPath("$.projectRoles").isEmpty())
                 .andExpect(jsonPath("$.projects[0].deliveries[0].completion.metrics.sentBytes").value(5000000000L))
                 .andExpect(jsonPath("$.projects[0].deliveries[0].status").value("已完成"))
-                .andExpect(jsonPath("$.projects[0].completion.label").value("确认项目完成"));
+                .andExpect(jsonPath("$.projects[0].completion.label").value("确认订单完成"));
     }
     @Test void wholeBucketAndDirectoryCanCoexist(){
         var r=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()

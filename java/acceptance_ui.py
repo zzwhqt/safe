@@ -57,7 +57,6 @@ def check_ram_archive(page):
         assert page.locator('[data-account-preview] .inherited-grants .grant-tile').count()==1
         page.locator('[data-direct] [data-rule-view]').click()
         page.locator('.rule-breakdown').wait_for()
-        page.locator('[data-action=return-dialog]').click()
         assert not page.locator('[data-detach]').count()
         page.keyboard.press('Escape')
         page.locator('[data-bind-index]').click()
@@ -441,6 +440,47 @@ def check_policy_diff(page):
         for url in routes:
             page.unroute(url)
 
+def check_team_inline(page):
+    scope=dict(tags={'SafeProject':'demo'},sources=['共享 RAM 权限','项目专用 AK'])
+    def fleet(r):
+        r.fulfill(json=[dict(InstanceId='i-test',RegionId='cn-test',scopes=[scope])] if 'region=' in r.request.url else dict(scopes=[scope],regions=[dict(id='cn-test')]))
+    page.route('**/api/ram/group-instances*',fleet)
+    page.route('**/api/workspace/commands',lambda r:r.fulfill(status=409,json={'message':'测试拦截'}))
+    page.evaluate("""()=>{
+      const g={id:98761,root:98761,owner:'测试',owners:['ram-zhou-ming'],ids:['ram-zhou-ming','ram-lin-xiao'],
+       teamOp:'create',status:'已批准',purpose:'测试项目',name:'组内编辑',created:'2026-12-16 08:00:00',final:[]};
+      reviewBridge.teamDetail(g)
+    }""")
+    assert page.locator('[data-team-menu]').count()==6
+    page.locator('.person-plus').click()
+    assert page.locator('.roster-list').is_visible()
+    page.locator('[data-remove-person="ram-lin-xiao"]').click()
+    assert page.locator('[data-member-submit]').is_visible()
+    page.locator('[data-restore="ram-lin-xiao"]').click()
+    assert not page.locator('[data-member-submit]').is_visible()
+    page.locator('[data-team-person="ram-lin-xiao"]').select_option('owner')
+    page.locator('[data-member-submit] textarea').fill('测试')
+    page.locator('[data-member-submit] button').click()
+    page.locator('#toast:text("测试拦截")').wait_for()
+    page.locator('.group-fleet>summary').click()
+    page.locator('.scope-row summary span:text("1 台")').wait_for()
+    assert not page.locator('.machine-card').is_visible()
+    page.locator('.scope-row summary').click()
+    assert page.locator('.machine-card').is_visible()
+    snapshot=page.request.get(origin+'/api/workspace').json()
+    page.route('**/api/workspace/commands',lambda r:r.fulfill(json=snapshot))
+    page.once('dialog',lambda d:d.accept())
+    page.evaluate("""()=>{
+      state.role='cto';state.connected=true;
+      openDialog('模拟审批','<form><input data-proof type="password" value="fixture"></form>');
+      reviewBridge.send('ossReview',{id:98761,approve:true},dialog.querySelector('form'));
+      if(!document.getElementById('request-progress').matches(':popover-open'))throw Error('缺少加载提示');
+    }""")
+    page.locator('#toast:text("权限已变更")').wait_for()
+    assert not page.locator('#request-progress').is_visible()
+    assert page.locator('#toast').evaluate("e=>Math.abs(e.getBoundingClientRect().top+e.offsetHeight/2-innerHeight/2)<2")
+    print('人员增删入口、恢复、角色变更、居中提示、标签来源和实例折叠通过')
+
 def check_delivery_group(page):
     """交付组沿用普通组入口。验证负责人设置、授权成员只读与未授权空态。"""
     page.evaluate("""()=>{
@@ -456,8 +496,8 @@ def check_delivery_group(page):
     }""")
     try:
         page.locator('[data-group-detail="98761"]').first.click()
-        assert page.locator('[data-team-menu]').count()==7
-        assert 'SafeProject = delivery-req-demo' in page.locator('#dialog .instance-scope').first.inner_text()
+        assert page.locator('[data-team-menu]').count()==6
+        assert not page.locator('.group-fleet').evaluate('e=>e.open')
         assert not page.locator('[data-request-tag]').count()
         page.locator('[data-team-menu="service"]').click()
         assert page.locator('[data-new-service]').count()==1
@@ -491,13 +531,13 @@ def check_delivery_group(page):
         print('Delivery tag and optional scoped STS preview PASS')
         assert not page.locator('[data-delete-team]').count()
         assert not page.locator('#app [data-role-info="98763"]').count()
-        page.locator('[data-team-menu="members"]').click()
+        page.locator('.person-plus').click()
         assert page.locator('.roster-list').evaluate("e=>getComputedStyle(e).overflowY")=='auto'
         assert '不能变更' in page.locator('[data-person-card="ram-lin-xiao"]').inner_text()
         assert not page.locator('[data-remove-person="ram-lin-xiao"]').count()
         assert not page.locator('[data-team-person="ram-zhao-yu"],[data-remove-person="ram-zhao-yu"]').count()
         assert '另一位' in page.locator('[data-person-card="ram-zhao-yu"]').inner_text()
-        page.locator('[data-action=return-dialog]').click()
+        page.locator('.person-plus').click()
         page.locator('[data-team-menu="api"]').click()
         assert 'mock****0001' in page.locator('#dialog').inner_text()
         assert 'SafeProject = delivery-req-demo' in page.locator('#dialog').inner_text()
@@ -538,7 +578,6 @@ def check_delivery_group(page):
         }""")
         assert not page.locator('[data-delete-team]').count()
         page.evaluate("()=>{const g=ossRequests[0];g.owners.push('ram-zhao-yu');reviewBridge.teamDetail(g)}")
-        page.locator('[data-team-menu="members"]').click()
         page.locator('[data-remove-person="ram-lin-xiao"]').click()
         assert not page.locator('[data-remove-person="ram-zhao-yu"]').count()
         page.locator('[data-restore="ram-lin-xiao"]').click()

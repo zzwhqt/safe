@@ -56,19 +56,27 @@ final class GroupInstances {
         }
     }
     static Set<Scope> scopes(Ledger l,String actor,int root){
+        return sources(l,actor,root).keySet();
+    }
+    static void source(Map<Scope,Set<String>> out,String name,JsonNode doc){
+        var found=new LinkedHashSet<Scope>();
+        collect(found,doc);
+        for(var scope:found)out.computeIfAbsent(scope,k->new LinkedHashSet<>()).add(name);
+    }
+    static Map<Scope,Set<String>> sources(Ledger l,String actor,int root){
         var team=l.latest(root);
         allow(!team.path("personal").asBoolean()&&(actor.equals("cto")||PEOPLE.contains(actor)&&l.owns(team,PEOPLE.indexOf(actor))));
-        var out=new LinkedHashSet<Scope>();
-        if(team.hasNonNull("deliveryBatch"))out.add(new Scope(Map.of("SafeProject",InstanceTags.value(team))));
+        var out=new LinkedHashMap<Scope,Set<String>>();
+        if(team.hasNonNull("deliveryBatch"))out.put(new Scope(Map.of("SafeProject",InstanceTags.value(team))),new LinkedHashSet<>(List.of("交付组标签")));
         for(var row:l.list(InstanceTags.FAMILY))if(row.path("root").asInt()==root&&"已批准".equals(row.path("status").asText()))
-            for(String tag:strings(row.path("tags")))out.add(new Scope(Map.of("SafeProject",tag)));
-        collect(out,team.path("approvedDocument"));
+            for(String tag:strings(row.path("tags")))out.computeIfAbsent(new Scope(Map.of("SafeProject",tag)),k->new LinkedHashSet<>()).add("组标签申请");
+        source(out,"共享 RAM 权限",team.path("approvedDocument"));
         var ak=SharedKeys.active(l).get(root);
-        if(ak!=null)collect(out,ak.path("approvedDocument"));
-        for(var r:l.list(Workloads.FAMILY))if(r.path("root").asInt()==root&&Workloads.active(r))collect(out,r.path("approvedDocument"));
-        for(var r:l.list(ProjectRoles.FAMILY))if(r.path("root").asInt()==root&&"已生效".equals(r.path("status").asText())&&!ProjectRoles.expired(r))collect(out,r.path("policy"));
+        if(ak!=null)source(out,"共享 AK 权限",ak.path("approvedDocument"));
+        for(var r:l.list(Workloads.FAMILY))if(r.path("root").asInt()==root&&Workloads.active(r))source(out,"项目服务角色",r.path("approvedDocument"));
+        for(var r:l.list(ProjectRoles.FAMILY))if(r.path("root").asInt()==root&&"已生效".equals(r.path("status").asText())&&!ProjectRoles.expired(r))source(out,"项目角色",r.path("policy"));
         for(var r:l.list("program"))if(r.path("root").asInt()==root&&!r.has("targetKey")&&"Active".equals(r.path("keyState").asText())&&!ProjectRoles.expired(r))
-            collect(out,ProgramKeys.latest(l,r).path("approvedDocument"));
+            source(out,r.path("console").asBoolean()?"项目专用 RAM 账号":"项目专用 AK",ProgramKeys.latest(l,r).path("approvedDocument"));
         return out;
     }
     static List<Map<String,String>> regions(TestRam ram,Set<Scope> scopes){
@@ -99,10 +107,11 @@ final class GroupInstances {
         return hits.stream().map(region->Map.of("id",region)).toList();
     }
     static Object read(Ledger l,String actor,int root,String region,String id){
-        var scopes=scopes(l,actor,root);
+        var sources=sources(l,actor,root);
+        var scopes=sources.keySet();
         if(region.isEmpty()){
             check(id.isEmpty());
-            return Map.of("scopes",scopes,"regions",regions(l.test,scopes),"billing",InstanceBilling.summary(l,root));
+            return Map.of("scopes",scopes.stream().map(s->Map.of("tags",s.tags(),"sources",sources.get(s))).toList(),"regions",regions(l.test,scopes),"billing",InstanceBilling.summary(l,root));
         }
         check(!scopes.isEmpty()&&region.matches("[a-z]{2}-[a-z0-9-]{2,28}")&&(id.isEmpty()||id.matches("i-[a-zA-Z0-9-]{1,60}")));
         var ram=l.test;

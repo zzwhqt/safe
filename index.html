@@ -461,6 +461,23 @@ dialog .facts dd{white-space:pre-line}
 .between.quantity-heading,.order-actions{display:flex;align-items:baseline;justify-content:flex-start;gap:10px;flex-wrap:wrap}
 .order-actions{margin-top:22px;gap:16px;align-items:center}
 #dialog-title .chip{margin-left:12px;vertical-align:middle}
+#toast,#request-progress{position:fixed;inset:0;margin:auto;width:fit-content;max-width:min(420px,90vw);height:fit-content;border:0;border-radius:18px;padding:18px 24px;background:var(--panel);box-shadow:0 10px 46px #10294733;overflow-wrap:anywhere;text-align:center;pointer-events:none}
+#request-progress{padding:19px}
+#request-progress::backdrop{background:#12243a12;pointer-events:none}
+dialog .form-result:not(:empty){display:none}
+.group-overview>.facts{margin:0;gap:16px 28px;padding:18px;background:var(--wash);border-radius:16px}
+.group-overview>.facts dt{color:var(--muted);font-size:.94rem}
+.group-overview>.facts dd{margin:0}
+.group-overview .member-tile{height:auto;min-height:132px}
+.person-plus{width:46px;height:46px;align-self:center;border-radius:50%;background:var(--wash);color:var(--accent);font-size:27px;display:grid;place-content:center}
+.person-plus:hover,.person-plus[aria-expanded=true]{color:white;background:var(--accent)}
+.group-fleet{border-block:1px solid var(--line);padding:14px 0}
+.group-fleet summary{cursor:pointer;font-weight:600}
+.group-fleet>summary{font-size:1.3rem}
+.scope-row{padding:12px 16px;background:var(--wash);border-radius:14px;margin-top:10px}
+.scope-row small{color:var(--muted);margin-right:14px}
+.scope-row summary span{margin-left:14px;color:var(--accent)}
+@media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
 </head>
 <body>
@@ -479,7 +496,7 @@ dialog .facts dd{white-space:pre-line}
 </nav><div class="foot"><small>演示环境</small></div></aside>
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
-<dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" class="toast" role="status"></div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
 <script>
 const people = [
  {name:'赵佳俊', team:'算法研发', cloud:'阿里云 OSS', identity:'ram/lin-xiao', key:'LTAI••••72K9', grant:'周明', approval:'陈琪', scope:'training-video/project-a/', read:28, write:1.4},
@@ -1397,8 +1414,15 @@ function notify(message,tone=''){
  toast.dataset.tone=tone;
  toast.textContent=message;
  clearTimeout(toastTimer);
- toastTimer=setTimeout(()=>{toast.textContent='';},4000);
+ if(!toast.matches(':popover-open'))toast.showPopover();
+ toastTimer=setTimeout(()=>{toast.hidePopover();toast.textContent='';},tone==='bad'?5500:2400);
 }
+new MutationObserver(changes=>{
+ for(const {target} of changes){
+  const result=target.closest?.('.form-result');
+  if(result?.isConnected&&result.textContent.trim())notify(result.textContent.trim(),'bad');
+ }
+}).observe(dialog,{subtree:true,childList:true});
 const dialogHistory=[];
 let dialogView=null;
 // Small permission lists can be inserted after opening a dialog, including additional OSS rules.
@@ -3493,7 +3517,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=board-detail-2';
+ bridge.src='/review.js?v=team-inline-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

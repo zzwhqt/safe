@@ -14,6 +14,11 @@ class GroupInstancesTest {
         var set=new LinkedHashSet<GroupInstances.Scope>();
         GroupInstances.collect(set,doc);
         assertEquals(2,set.size());
+        var labels=new LinkedHashMap<GroupInstances.Scope,Set<String>>();
+        GroupInstances.source(labels,"共享 RAM 权限",doc);
+        GroupInstances.source(labels,"项目专用 AK",doc);
+        assertEquals(set,labels.keySet());
+        assertTrue(labels.values().stream().allMatch(names->names.equals(Set.of("共享 RAM 权限","项目专用 AK"))));
         var instance=json.createObjectNode();
         var tags=instance.putObject("Tags").putArray("Tag");
         tags.addObject().put("TagKey","Project").put("TagValue","two");

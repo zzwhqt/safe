@@ -1450,19 +1450,31 @@ const reviewBridge=(()=>{
   const old=data.groupBase?.Statement||await readAll(before);
   const retained=new Set(f.sharedDelivery?old.map(statementKey):[]);
   if(!data.groupBase)reviewDetails (f,review,old);
+  let cards=[],page=0,busy=false;
   const audit=data.auditPanel,origin=new Map();
   if(audit){
    if(data.groupBase){
-    for(const row of old)origin.set(row,data.groupKey);
+    // The editor already contains the complete grant. Match its rows to approved parts, not cloud order.
+    audit.bindGroup=policies=>{
+     const key=data.groupKey,first=policies.find(p=>p.key===key),second=policies.find(p=>p.key===key+'-2');
+     const parts=[first,second];
+     const split=parts.every(p=>p&&!p.resourceGroup&&p.status!=='extra'&&Array.isArray(p.approved?.Statement)&&p.approved.Statement.length)&&
+      statementKey(parts.flatMap(p=>p.approved.Statement))===statementKey(old);
+     old.forEach((row,i)=>origin.set(row,split&&i>=first.approved.Statement.length?second.key:key));
+     audit.keys=new Set(origin.values());
+     return split;
+    };
+    audit.bindGroup([]);
    }else{
     for(const key of before)for(const row of await load(key))origin.set(row,key.startsWith('Custom/')?key:'System/'+key);
+    audit.keys=new Set(origin.values());
    }
-   audit.keys=new Set(origin.values());
    audit.updateCards=()=>{
     for(const badge of box.querySelectorAll('[data-policy-status]')){
-     const p=audit.bindings?.get(badge.dataset.policyStatus);
-     badge.innerHTML=auditMark(p?.status||'unknown');
-     badge.title=badge.dataset.policyStatus+' '+(p?.version||'');
+     const keys=[...new Set(cards[badge.dataset.policyStatus].rows.map(row=>origin.get(row)))];
+     const statuses=keys.map(key=>audit.bindings?.get(key)?.status||'unknown');
+     badge.innerHTML=[...new Set(statuses)].map(auditMark).join(' ');
+     badge.title=keys.map(key=>key+' '+(audit.bindings?.get(key)?.version||'')).join(' / ');
     }
    };
    audit.redraw?.();
@@ -1476,7 +1488,6 @@ const reviewBridge=(()=>{
   }));
   function id(rows){return JSON.stringify(rows.map(ruleKey).sort())}
   const split=rows=>permissionGroups(rows,templates,library);
-  let cards=[],page=0,busy=false;
   function rebuild(rows){
    const next=split(rows);
    cards=split(old).map(c=>{
@@ -1523,8 +1534,7 @@ const reviewBridge=(()=>{
   const guarded=c=>protections.has(c.path)&&c.rows.some(s=>s.Effect==='Allow'&&[s.Action].flat().includes('oss:PutObject'));
   function tiles(){
    return cards.map((c,i)=>{
-    const keys=audit&&!c.added?[...new Set(c.rows.map(row=>origin.get(row)))]:[];
-    const badges=keys.map(key=>'<span data-policy-status="'+esc(key||'')+'"></span>').join('');
+    const badges=audit&&!c.added?'<span data-policy-status="'+i+'"></span>':'';
     const shown=c.removed?c:{...c,rows:outputRows(c),purpose:shared?null:review?.purpose};
     const last=c.rows.at(-1);
     const editable=!data.readOnly&&!c.removed&&!listsAll(last)&&last?.Effect==='Allow'&&ecsLabel(last)&&
@@ -3070,7 +3080,7 @@ const reviewBridge=(()=>{
  function auditTiles(p,origin=""){
   const esc=escapeHtml,status=p.detaching?'待移除':auditMark(p.status);
   if(!p.cards?.length){
-   const note=p.status==='missing'?'仅平台有记录，未从此来源获得权限':p.document?'空策略':'正文未核实，不能判断具体授权';
+   const note=p.status==='missing'?'仅平台有记录，未从此来源获得权限':!p.document?'正文未核实，不能判断具体授权':values(p.document.Statement).length?'查看策略原文':'空策略';
    return '<article class="grant-tile policy-tile '+p.status+'" data-key="'+esc(p.key)+'"><div class="between"><small>'+status+'</small></div>'+
     '<button type="button" class="tile-open" data-rule-view><strong>'+esc(p.key)+'</strong><small>'+note+'</small></button>'+
     sheet(p.key,'<p>'+esc(origin)+'</p><p>'+note+'</p>'+policySummary(p.raw||p.approved||p.document,'查看原文'),'rule-sheet')+'</article>';
@@ -3088,7 +3098,7 @@ const reviewBridge=(()=>{
   const tiles=sources.flatMap(s=>{
    const ordered=[...s.policies];
    for(const p of s.policies){
-    if(!/^Custom\/safe-lab-(json|p)-\d+$/.test(p.key))continue;
+    if(!/^Custom\/safe-lab-(json|p|ak-p)-\d+$/.test(p.key))continue;
     const second=ordered.findIndex(item=>item.key===p.key+'-2');
     if(second<0)continue;
     const [part]=ordered.splice(second,1);
@@ -3110,7 +3120,7 @@ const reviewBridge=(()=>{
   const label=p=>esc(p.key)+' '+esc(p.version||'');
   return head+(src.policies.map(p=>{
    if(seen.has(p.key))return '';
-   const base=/^(Custom\/safe-lab-(?:json|p)-\d+)(?:-2)?$/.exec(p.key)?.[1];
+   const base=/^(Custom\/safe-lab-(?:json|p|ak-p)-\d+)(?:-2)?$/.exec(p.key)?.[1];
    const parts=base&&[byKey.get(base),byKey.get(base+'-2')];
    if(parts&&parts.every(readable)){
     const doc={Version:'1',Statement:parts.flatMap(part=>part.document.Statement)};
@@ -3192,6 +3202,7 @@ const reviewBridge=(()=>{
   const sources=data.sources;
   // Only match the edited source. A personal grant can have the same name as a group grant.
   const source=sources.find(s=>!!s.group===groupOnly);
+  const split=box.bindGroup?.(source?.policies||[]);
   const bound=source?.policies.filter(p=>box.keys?.has(p.key))||[];
   box.bindings=new Map(bound.map(p=>[p.key,p]));
   box.updateCards?.();
@@ -3201,13 +3212,15 @@ const reviewBridge=(()=>{
   const summary=count?'发现授权差异':partial?'核对未完成':'已核对 · 无差异';
   const rest=sources.map(s=>({...s,policies:s.policies.filter(p=>!bound.includes(p))}));
   const displayed=rest.filter(s=>s.policies.length||s.membership!=='normal');
+  // Keep both originals and individual differences in the audit detail, without a duplicate card grid.
+  const details=split?sources:displayed;
   box.innerHTML='<div class="audit-head"><div><strong class="audit-tone '+(count?'changed':partial?'unknown':'normal')+'">'+summary+'</strong>'+
    '<br><small>'+(groupOnly?'RAM 用户组策略':'RAM 直接授权与用户组')+' · '+escapeHtml(data.at)+'（北京时间）</small></div><button type="button" data-recheck class="secondary">重新核对</button></div>'+
    (sources.some(s=>s.policies.some(p=>p.incomplete))?'<p class="muted">系统策略库尚未完整加载，名称识别可能不完整。对账仍依据原始策略。</p>':'')+
    data.warnings.map(w=>'<p class="audit-tone unknown">'+escapeHtml(w)+'</p>').join('')+
-   bound.map(auditDifference).join('')+
+   (split?'':bound.map(auditDifference).join(''))+
    (auditCards(displayed)||(box.keys?'':'<p class="muted">'+(partial?'授权未完全核实':'暂无授权策略')+'</p>'))+
-   (displayed.length?'<details class="policy-sources" '+(count||displayed.length===1&&displayed[0].policies.length<=2?'open':'')+'><summary>授权来源与策略 JSON</summary>'+displayed.map(auditSource).join('')+'</details>':'');
+   (details.length?'<details class="policy-sources" '+(count||details.length===1&&details[0].policies.length<=2?'open':'')+'><summary>授权来源与策略 JSON</summary>'+details.map(auditSource).join('')+'</details>':'');
  }
  async function auditPanel(box,account){
   const finish=loadingPolicies();

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static safe.Ledger.*;
+import java.util.*;
 
 final class PolicyDraft {
     static void shared(ObjectNode input,ObjectNode row,boolean approved){
@@ -31,7 +32,7 @@ final class PolicyDraft {
             row.set(key,tags);
         }
         if(row.has(key))InstanceTags.validateScope(doc,row.get(key));
-        validate(doc,empty);
+        parts(doc,empty,prior!=null);
         for(var rule:doc.path("Statement")){
             if(prior!=null&&prior.path("Statement").valueStream().anyMatch(rule::equals))continue;
             var actions=rule.path("Action");
@@ -55,6 +56,38 @@ final class PolicyDraft {
         if(approved&&row.has("requestedGuards"))check(guards.isArray());
         if(guards.isArray())row.set(approved?"approvedGuards":"requestedGuards",guards.deepCopy());
         row.set(approved?"approvedDocument":"requestedDocument",doc.deepCopy());
+    }
+    // Keep each statement and its conditions intact. A single approved document may span two delivery policies.
+    static List<JsonNode> parts(JsonNode doc,boolean empty,boolean delivery){
+        if(!delivery||doc.toString().getBytes(UTF_8).length<=6144){
+            validate(doc,empty);
+            return doc.path("Statement").isEmpty()?List.of():List.of(doc);
+        }
+        fields(doc,"Version Statement");
+        check("1".equals(doc.path("Version").textValue())&&doc.path("Statement").isArray());
+        var result=new ArrayList<JsonNode>();
+        var part=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("Version","1");
+        var rows=part.putArray("Statement");
+        for(var rule:doc.path("Statement")){
+            rows.add(rule);
+            if(part.toString().getBytes(UTF_8).length>6144){
+                rows.remove(rows.size()-1);
+                if(rows.isEmpty()||!result.isEmpty())throw new Problem(422,"单条规则超过 6144 字节或交付授权超过两份策略，请缩小范围");
+                validate(part,false);
+                result.add(part);
+                part=part.objectNode().put("Version","1");
+                rows=part.putArray("Statement").add(rule);
+            }
+        }
+        validate(part,false);
+        result.add(part);
+        return result;
+    }
+    static Map<String,JsonNode> named(String name,JsonNode doc,boolean delivery){
+        var named=new LinkedHashMap<String,JsonNode>();
+        for(var part:parts(doc,true,delivery))
+            named.put("Custom/"+name+(named.isEmpty()?"":"-2"),part);
+        return named;
     }
     static void validate(JsonNode doc,boolean empty){
         fields(doc,"Version Statement");

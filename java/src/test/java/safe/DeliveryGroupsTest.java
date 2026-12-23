@@ -169,6 +169,39 @@ class DeliveryGroupsTest {
         }
         assertTrue(rules.get(0).get("Action").toString().contains("ecs:DescribeInstances"));
         assertEquals("Deny",rules.get(1).get("Effect").asText());
+        assertFalse(doc.toString().contains("AllocateEipAddress"));
+        var upload=role.deepCopy().put("uploadNetwork",true).put("until",1900000000123L)
+            .put("readSource","oss://egoscale-v3/\noss://egoscale-v4/\noss://egoscale-v5/\noss://egoscale-v6/\noss://egoscale-deliver/\noss://egoscale-tasks/raw/\noss://egoscale-tasks/undistort_raw/");
+        var full=ProjectRoles.policy(upload);
+        var parts=PolicyDraft.parts(full,false,true);
+        assertEquals(2,parts.size());
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(full,false));
+        var combined=json.createArrayNode();
+        for(var part:parts){
+            PolicyDraft.validate(part,false);
+            part.get("Statement").forEach(combined::add);
+        }
+        assertEquals(full.get("Statement"),combined);
+        var ops=new TreeSet<String>();
+        for(var s:combined){
+            assertEquals("2030-03-17T17:46:40.123Z",s.at("/Condition/DateLessThan/acs:CurrentTime").asText());
+            for(var a:s.path("Action")){
+                String op=a.asText(),res=s.get("Resource").toString();
+                if(op.startsWith("cms:")||op.contains("EipAddress")||op.contains("CommonBandwidthPackage")){
+                    ops.add(op);
+                    if(op.startsWith("vpc:"))assertTrue(res.contains("acs:vpc:*:1234567890123456:"));
+                }
+                if(op.equals("oss:PutObject")){
+                    assertFalse(res.contains("egoscale-tasks"));
+                    assertTrue(res.contains("egoscale-deliver/*"));
+                }
+                if(op.equals("oss:GetBucketInfo"))assertEquals(6,s.path("Resource").size());
+                if(op.equals("oss:ListObjects")&&res.contains("egoscale-tasks"))
+                    assertEquals(2,s.at("/Condition/StringLike/oss:Prefix").size());
+            }
+        }
+        assertEquals(13,ops.size());
+        assertTrue(ops.containsAll(Set.of("cms:DescribeMetricMetaList","cms:QueryMetricList","vpc:DeleteCommonBandwidthPackage","vpc:ReleaseEipAddress")));
         role.put("deliveryTags","worker\nteam=blue");
         String custom=ProjectRoles.policy(role).toString();
         assertTrue(custom.contains("acs:RequestTag/worker")&&custom.contains("acs:ResourceTag/team")&&custom.contains("blue"));
@@ -448,9 +481,10 @@ class DeliveryGroupsTest {
             send("wang","flow",create);
             assertEquals(i,ram.keys.size());
             String approval="""
-                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"delivery-shared-v3","viewers":%s}
+                {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"delivery-shared-v4","viewers":%s}
                 """.formatted(pid,l.version(),viewers);
             if(i==0){
+                assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval.replace("delivery-shared-v4","delivery-shared-v3")));
                 assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval));
                 assertTrue(ram.keys.isEmpty());
                 send("ceo","flow",approval.replace("}",",\"wholeBuckets\":[\"egoscale-v4\"]}"));
@@ -476,6 +510,9 @@ class DeliveryGroupsTest {
             int id=r.get("programId").asInt();
             var key=l.find("program",id);
             assertEquals(r.get("policy"),key.get("approvedDocument"));
+            assertTrue(key.get("approvedDocument").toString().contains("vpc:ReleaseEipAddress"));
+            assertEquals(TestRam.groupDocs(l.latest(r.get("root").asInt())).keySet(),ram.bindings.get(TestRam.group(r)));
+            assertEquals(new HashSet<>(Ledger.strings(key.get("bindings"))),ram.bindings.get("safe-lab-api-"+id));
             assertEquals(r.get("tag"),key.get("instanceTag"));
             assertEquals(r.get("tag"),l.latest(r.get("root").asInt()).get("instanceTag"));
             assertFalse(key.toString().contains("fixture-sensitive"));
@@ -571,7 +608,7 @@ class DeliveryGroupsTest {
         assertEquals(0,Collections.frequency(ram.keys.values(),"Active"));
         send("zhao","flow",second+"confirm-stop\"}");
         send("cto","flow",second+"revise-delivery\",\"reason\":\"修订\",\"manifest\":\"SHARED-SAMPLE-02@v1\",\"target\":\"oss://target/data/\",\"readSource\":\"oss://source/new/\",\"viewers\":[\"zhao\"]}");
-        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"delivery-shared-v3\",\"viewers\":[\"zhao\"]}");
+        send("ceo","flow",second+"delivery-approval\",\"hours\":\"completion\",\"ossAccess\":\"delivery-shared-v4\",\"viewers\":[\"zhao\"]}");
         assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",l.list("program").getFirst().path("id").asText()).path("secret").asText());
         assertEquals(3,ram.keys.size());
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));

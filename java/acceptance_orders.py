@@ -23,6 +23,11 @@ with sync_playwright() as engine:
         page.click('#dialog [data-form=new-project] button.primary')
     assert saved.value.ok, saved.value.status
     page.locator('[data-submit-project]').click()
+    assert page.input_value('[name=readSource]').splitlines() == [
+        'oss://egoscale-v3/', 'oss://egoscale-v4/', 'oss://egoscale-v5/', 'oss://egoscale-v6/',
+        'oss://egoscale-deliver/', 'oss://egoscale-tasks/raw/', 'oss://egoscale-tasks/undistort_raw/']
+    page.locator('#dialog').get_by_text('包括其他项目的资源',exact=False).wait_for()
+    page.fill('[name=readSource]', 'oss://sample/modified/')
     page.locator('[name=manifest]').focus()
     page.wait_for_selector('[name=manifest] option[value="SHARED-SAMPLE-02@v1"]',state='attached')
     page.select_option('[name=manifest]','SHARED-SAMPLE-02@v1')
@@ -32,6 +37,7 @@ with sync_playwright() as engine:
     page.evaluate("()=>{closeDialog();openDeliveryForm(memberProjects.find(p=>p.name==='浏览器创建').id)}")
     page.wait_for_function("()=>document.querySelector('[name=manifest]').value==='SHARED-SAMPLE-02@v1'")
     assert page.input_value('[name=title]')=='保留的草稿'
+    assert page.input_value('[name=readSource]')=='oss://sample/modified/'
     page.reload()
     page.wait_for_selector('#signout')
     page.click('nav [data-page=projects]')

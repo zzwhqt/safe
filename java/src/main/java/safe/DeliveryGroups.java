@@ -120,7 +120,8 @@ final class DeliveryGroups {
         l.db.update("delete pm from project_members pm join projects p on p.id=pm.project_id where p.public_id=?",pid);
         for(String m:members)l.db.update("insert into project_members select id,? from projects where public_id=?",LiveProjects.member(l,m),pid);
     }
-    static final String SHARED="delivery-shared-v3";
+    static final String SHARED="delivery-shared-v4";
+    static boolean shared(String mode){return SHARED.equals(mode)||"delivery-shared-v3".equals(mode);}
     static void delivery(Ledger l,ObjectNode b,String op,String actor){
         boolean start=op.equals("delivery-approval"),stop=op.equals("stop-delivery")||op.equals("completion");
         long until=b.at("/authorization/expiresAt").asLong();
@@ -136,6 +137,7 @@ final class DeliveryGroups {
             require(group.path("approvedDocument").path("Statement").isEmpty(),"交付组已有其他共享权限，请核对后再批准");
             grant.put("deliveryTags",b.path("deliveryTags").asText(ProjectRoles.DEFAULT_TAGS)).put("ossAccess",ProjectRoles.PACKAGING).put("readSource",b.get("readSource").asText())
                 .put("cloudAccount",l.test.operatorArn.split(":")[3]);
+            if(SHARED.equals(b.path("ossAccess").asText()))grant.put("uploadNetwork",true);
             grant.set("permissions",l.mapper.valueToTree(ProjectRoles.TEMPLATE));
             grant.set("policy",ProjectRoles.policy(grant));
             grant.set("viewers",b.get("viewers"));
@@ -174,7 +176,8 @@ final class DeliveryGroups {
                 if(old.equals(limit.path("acs:CurrentTime").asText()))((ObjectNode)limit).put("acs:CurrentTime",Instant.ofEpochMilli(until).toString());
             }
         }else{
-            ram.preflightDelivery(grant);
+            if(grant.at("/policy/Statement").valueStream().anyMatch(s->s.path("Action").toString().contains("\"oss:PutObject\"")))
+                ram.preflightDelivery(grant);
             row.set("deliveryTags",grant.get("deliveryTags"));
             row.set("approvedDocument",grant.get("policy"));
             var notes=row.putArray("approvedNotes");
@@ -217,6 +220,7 @@ final class DeliveryGroups {
         l.db.update("insert into java_requests values(?,'program',?)",id,key.toString());
         ProgramKeys.execute(ram,l,key);
         l.db.update("update java_requests set data=? where id=?",key.toString(),id);
+        ProgramKeys.recordParts(l,key);
     }
     static void updateKey(TestRam ram,Ledger l,ObjectNode role){
         int id=role.get("programId").asInt();
@@ -253,6 +257,7 @@ final class DeliveryGroups {
             if(!last.path("bindings").isEmpty())ProgramKeys.execute(ram,l,renewal);
             else renewal.putArray("bindings");
             l.db.update("update java_requests set data=? where id=?",renewal.toString(),change);
+            ProgramKeys.recordParts(l,renewal);
             key.put("until",until).put("operation","extend");
             if(reissued)role.set("reissuedAt",key.get("reissuedAt"));
         }

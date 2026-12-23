@@ -205,11 +205,11 @@ class WorkflowTest {
         String approve=common+"delivery-approval\",\"hours\":\"4\",\"ossAccess\":\"delivery-packaging-v2\"}";
         send(sender,2,"flow",approve,"",key(),403);
         send("ceo",2,"flow",approve,"",key(),409);
-        approve=approve.replace("delivery-packaging-v2","delivery-shared-v3");
+        approve=approve.replace("delivery-packaging-v2","delivery-shared-v4");
         send("ceo",2,"flow",approve,"",key(),200);
         mvc.perform(get("/api/workspace").header("Host",HOST).with(user(sender)))
              .andExpect(jsonPath("$.projectRoles").isEmpty())
-             .andExpect(jsonPath("$.projects[0].deliveries[0].ossAccess").value("delivery-shared-v3"));
+             .andExpect(jsonPath("$.projects[0].deliveries[0].ossAccess").value("delivery-shared-v4"));
         send(owner,3,"flow",common+"delete-project\"}","",key(),409);
         send(sender,3,"flow",common+"ak-extension-request\",\"hours\":\"2\",\"reason\":\"客户延迟\"}","",key(),200);
         String withdraw=common+"ak-extension-withdraw\",\"reason\":\"取消延期\"}";

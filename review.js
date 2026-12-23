@@ -1594,6 +1594,19 @@ const reviewBridge=(()=>{
    if(d?.Version!=='1'||!Array.isArray(d.Statement))throw Error('请保留 Version "1" 和 Statement 数组');
    return d;
   }
+  function checkPolicySize(d){
+   const size=doc=>new TextEncoder().encode(JSON.stringify(doc)).length;
+   if(size(d)<=6144)return;
+   if(!f.sharedDelivery)throw Error('超过单份策略长度，请精简 JSON。');
+   let part={Version:'1',Statement:[]},split=false;
+   for(const rule of d.Statement){
+    part.Statement.push(rule);
+    if(size(part)<=6144)continue;
+    part.Statement=[rule];
+    if(split||size(part)>6144)throw Error('单条规则超过 6144 字节或交付授权超过两份策略，请缩小范围。');
+    split=true;
+   }
+  }
   function validate(){
    button.disabled=true;
    const count=panel.querySelector('[data-count]');
@@ -1601,8 +1614,8 @@ const reviewBridge=(()=>{
     if(notice.dataset.error)throw Error(notice.textContent);
     const tags=f.applicationTags();
     const d=parse(),bytes=new TextEncoder().encode(JSON.stringify(d)).length;
-    count.textContent=d.Statement.length+' 条语句 · '+bytes+' / 6144 字节';
-    if(bytes>6144)throw Error('超过单份策略长度，请精简 JSON。');
+    count.textContent=d.Statement.length+' 条语句，'+bytes+' 字节'+(f.sharedDelivery&&bytes>6144?'，分两份策略下发':'');
+    checkPolicySize(d);
     if(!d.Statement.length&&!allowEmpty)throw Error('请从列表添加权限，或填写授权 JSON。');
     for(const s of d.Statement){
      if(retained.has(statementKey(s)))continue;
@@ -1632,7 +1645,7 @@ const reviewBridge=(()=>{
     ecsBuilder((...grants)=>{
      const pending=grants.filter(c=>!cards.some(x=>!x.removed&&id(x.rows)===id(c.rows)));
      const d=parse();d.Statement.push(...pending.flatMap(c=>c.rows));
-     if(new TextEncoder().encode(JSON.stringify(d)).length>6144)throw Error('超过单份策略长度，请减少所选资源。');
+     checkPolicySize(d);
 
      if(!pending.length)throw Error('已有相同权限。');
      for(const c of pending)append(c);
@@ -2901,9 +2914,9 @@ const reviewBridge=(()=>{
  const auditMark=code=>'<span class="audit-tone '+code+'">'+auditLabels[code]+'</span>';
  // Selection history guides display only. The cloud document remains authoritative.
  function policyHints(key){
-  const id=key.match(/^Custom\/safe-lab-json-(\d+)$/)?.[1];
+  const id=key.match(/^Custom\/safe-lab-json-(\d+)(?:-2)?$/)?.[1];
   const r=id?[...personalChanges,...state.grants,...state.programKeys].find(x=>String(x.id)===id):
-   [...state.sharedAk,...ossRequests].find(x=>x.cloudPolicy&&'Custom/'+x.cloudPolicy===key);
+   [...state.sharedAk,...ossRequests].find(x=>x.cloudPolicy&&['Custom/'+x.cloudPolicy,'Custom/'+x.cloudPolicy+'-2'].includes(key));
   return [r?.policies,r?.review?.policies,r?.requestedPolicies,r?.requested,r?.before].filter(Array.isArray).flat();
  }
  async function prepareAuditCards(sources,company=false){

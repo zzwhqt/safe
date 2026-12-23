@@ -248,7 +248,7 @@ final class Delivery {
                     note=yes?d.path("note").asText():text(d,"note",500);label=yes?"批准 AK 延期":"拒绝 AK 延期";
                     ext.put("status",yes?"已批准":"已拒绝").put("decisionNote",note).put("reviewer",user);
                     if(yes){
-                        if(l.live()&&DeliveryGroups.SHARED.equals(b.path("ossAccess").asText())){
+                        if(l.live()&&DeliveryGroups.shared(b.path("ossAccess").asText())){
                             allow(l.test.confirmation().equals(confirmation));
                             l.recheck(user,proof);
                         }
@@ -289,7 +289,7 @@ final class Delivery {
                 }
                 default -> throw new Problem(422,"不支持的操作");
                 }
-                if(DeliveryGroups.SHARED.equals(b.path("ossAccess").asText()))
+                if(DeliveryGroups.shared(b.path("ossAccess").asText()))
                     DeliveryGroups.delivery(l,b,op,user);
                 else new ProjectRoles(l).delivery(b,op,user,proof,confirmation);
                 if(ext!=null&&!"传输中".equals(b.path("status").asText()))ext.put("status","已失效");

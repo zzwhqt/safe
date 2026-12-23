@@ -177,7 +177,7 @@ def check_delivery_scope(page):
         page.once('dialog',lambda d:d.accept())
         page.locator('#dialog .decision-approved-text').click()
         page.get_by_text('已拦截审批',exact=True).wait_for()
-        assert calls[0]['ossAccess']=='delivery-shared-v3'
+        assert calls[0]['ossAccess']=='delivery-shared-v4'
         assert calls[0]['wholeBuckets']==['egoscale-v4']
         assert calls[0]['viewers']==['zhao']
         assert str(calls[0]['hours'])=='8'

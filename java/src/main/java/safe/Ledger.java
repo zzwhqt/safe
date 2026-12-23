@@ -665,7 +665,7 @@ public class Ledger {
         test.checkBinding(this,g,id);
         String role=db.queryForObject("select role from session_roles where policy=?",String.class,g.get("cloudPolicy").asText());
         current(test.names(TestRam.Op.ListPoliciesForRole,"RoleName",role,"Policies","Policy")
-                .equals(Set.of("Custom/"+g.get("cloudPolicy").asText())));
+                .equals(TestRam.groupDocs(g).keySet()));
         current(db.update("update session_tickets set used=1 where id=? and used=0 and deadline>?",
                 input.ticket(),Instant.now().getEpochSecond())==1);
         try{

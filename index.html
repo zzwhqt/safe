@@ -1140,8 +1140,12 @@ function openDeliveryForm(projectId='',previousBatch){
  if(previousBatch)form.elements.target.value=previousBatch.target||'';
  else restoreDelivery(form);
 }
-const deliveryOssMode='delivery-shared-v3';
-const packagingMode=mode=>mode===deliveryOssMode||mode==='delivery-packaging-v2';
+const deliveryOssMode='delivery-shared-v4';
+const deliveryShared=mode=>mode===deliveryOssMode||mode==='delivery-shared-v3';
+const packagingMode=mode=>deliveryShared(mode)||mode==='delivery-packaging-v2';
+const defaultDeliverySources=['egoscale-v3/','egoscale-v4/','egoscale-v5/','egoscale-v6/','egoscale-deliver/','egoscale-tasks/raw/','egoscale-tasks/undistort_raw/'].map(s=>'oss://'+s).join('\n');
+const deliveryNetworkNote='<p class="warning">全体交付组成员的个人 RAM 和项目 AK 均可查询云监控，并管理、释放本账号所有地域的 EIP 和共享带宽包，包括其他项目的资源。ECS 标签不限制这些网络操作。</p>';
+const deliveryStorageNote='egoscale-tasks 只允许列举和下载，其他所填范围允许上传、下载、列举及分片管理，禁止覆盖。';
 const deliveryTransfer=mode=>packagingMode(mode)||mode==='directory-transfer-v1';
 
 const deliveryOssRights='列举、下载、上传及分片上传管理';
@@ -1158,8 +1162,8 @@ function tagSummary(b){
  return escapeHtml((b.deliveryTags||defaultDeliveryTags).split('\n').map(t=>t.includes('=')?t:t+'（任意值）').join('、'));
 }
 function deliveryScopeFields(batch){
- return '<label>OSS 授权范围（每行一个桶或目录）<textarea name="readSource" rows="3" required placeholder="oss://source-bucket/&#10;oss://another-bucket/project/materials/">'+
-  escapeHtml(batch?deliverySourceAddress(batch):'')+'</textarea></label>'+akSelect(batch)+
+ return '<label>OSS 授权范围（每行一个桶或目录）<textarea name="readSource" rows="7" required placeholder="oss://source-bucket/&#10;oss://another-bucket/project/materials/">'+
+  escapeHtml(batch?deliverySourceAddress(batch):defaultDeliverySources)+'</textarea></label><small>'+deliveryStorageNote+'</small>'+akSelect(batch)+deliveryNetworkNote+
   '<label>实例标签范围（每行一个，满足任一即可）<textarea name="deliveryTags" required rows="2">'+escapeHtml(batch?.deliveryTags||defaultDeliveryTags)+'</textarea></label><small>只填键表示任意值，键=值表示精确匹配。</small>'+
   '<label>甲方公网接收位置（选填，每行一个）<textarea name="target" rows="3" placeholder="例如 oss://customer-bucket/delivery/ 或 cos://customer-bucket-123456/delivery/">'+
   escapeHtml(batch?.target||'')+'</textarea></label>';
@@ -1170,7 +1174,8 @@ function deliveryReadScopes(text,mode){
  if(!scopes.every(scope=>scope.provider==='oss'&&!scope.prefix.includes('${')))return [];
  const actions=['oss:GetObject','oss:ListObjects'];
  if(deliveryTransfer(mode))actions.push('oss:PutObject','oss:ListParts','oss:AbortMultipartUpload');
- return scopes.map(({provider,bucket,prefix})=>({provider,bucket,prefix,actions:[...actions]}));
+ return scopes.map(({provider,bucket,prefix})=>({provider,bucket,prefix,actions:mode===deliveryOssMode?
+  [...(bucket==='egoscale-tasks'?['oss:GetObject','oss:ListObjects']:actions),'oss:GetBucketInfo']:[...actions]}));
 }
 const invalidDeliveryTarget='请每行填写一个 OSS 或 COS 接收地址和目录，例如 oss://customer-delivery/order-1024/。';
 function deliveryWriteScope(target,allowBucket=false){
@@ -2166,13 +2171,13 @@ function deliveryCredentials(project){
 }
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
- if(ramTest)return [['授权给',project.ossAccess===deliveryOssMode?'交付组全体成员的个人 RAM 和本单项目 AK':escapeHtml(project.sender)],['交付授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
-  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见交付授权策略')],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
+ if(ramTest)return [['授权给',deliveryShared(project.ossAccess)?'交付组全体成员的个人 RAM 和本单项目 AK':escapeHtml(project.sender)],['交付授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
+  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见交付授权策略')],['文件权限',project.ossAccess===deliveryOssMode?deliveryStorageNote:deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
  if(!authorization)return [['临时 AK','尚未生成']];
  const entries=[['临时会话',escapeHtml(authorization.id)],['授权给',escapeHtml(project.sender)],
   ['专用资源组',escapeHtml('delivery-'+project.batch)+' · 用于分组和授权本批 ECS'],['交付镜像','交付打包镜像（模拟）'],
   ['打包机权限','创建、查看、启动、停止和释放本批 ECS，走受控公网出口'],
-  ['OSS 授权范围',deliveryTargetMarkup(authorization.source)],['文件权限',deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],
+  ['OSS 授权范围',deliveryTargetMarkup(authorization.source)],['文件权限',project.ossAccess===deliveryOssMode?deliveryStorageNote:deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],
   ['公网权限','仅向已批准的 Bucket 和目录上传'],
   ['凭证有效期',authorization.expiresAt?timelineTimeFormat.format(authorization.expiresAt)+'（北京时间）':
    authorization.expiryMode==='completion'?'确认完成后归还 AK':'未设置到期时间'],
@@ -2191,8 +2196,9 @@ function approvalExpiry(project,option,now=serverNow()){
 function openDeliveryApproval(project){
  openDialog('审批交付',facts([['交付标题',escapeHtml(project.title)],['传输负责人',escapeHtml(project.sender)],['预计开始（北京时间）',escapeHtml(formatPlannedAt(project.plannedAt))],['订单截止时间',escapeHtml(formatDeadline(projectDeadline(project)))],['批次交付截止时间',escapeHtml(formatDeadline(project.due))],['审批人','袁日正'],['交付批次',escapeHtml(project.batch)],['文件数量',project.total+' 个'],['申报数据量',(project.declared??project.max)+' GB'],['该交付修改次数',(project.manifest.version-1)+' 次'],['清单实际量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['OSS 授权范围',deliveryTargetMarkup(deliverySourceAddress(project))],['甲方公网接收位置',deliveryTargetMarkup(project.target)]])+bindingLine(boundBatchName(project))+'<details class="branch"><summary>查看本次批准的文件清单</summary><div class="branch-body">'+manifestPreview(project)+'</div></details>'+
  '<form class="rule section-space" data-form="delivery-approval"><input type="hidden" name="batch" value="'+escapeHtml(project.batch)+'"><input type="hidden" name="manifest" value="'+escapeHtml(project.manifest.id)+'">'+
+ (project.ossAccess===deliveryOssMode?deliveryNetworkNote+'<small>'+deliveryStorageNote+'</small>':'')+
  planExcess(getProject(project.projectId),project.sourceManifest,project.batch)+akSelect(project,true)+(ramTest?'<label>复验 CEO 工作台密码<input name="password" type="password" required autocomplete="current-password"></label>':'')+
- (ramTest?'':'<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、打包并上传到客户目标。</p>')+'<p class="form-result" role="status"></p><button class="decision-approved-text">'+(ramTest?(project.ossAccess===deliveryOssMode?'批准并下发共享 RAM 和项目 AK':'批准并下发角色和项目 AK'):'批准并签发交付会话')+'</button></form>');
+ (ramTest?'':'<p class="meta">批准后，传输负责人可使用本批模拟会话自行开机、打包并上传到客户目标。</p>')+'<p class="form-result" role="status"></p><button class="decision-approved-text">'+(ramTest?(deliveryShared(project.ossAccess)?'批准并下发共享 RAM 和项目 AK':'批准并下发角色和项目 AK'):'批准并签发交付会话')+'</button></form>');
 }
 function approveDelivery(form,record){
  const project=projects[state.project],now=serverNow();
@@ -2611,7 +2617,8 @@ function openDeliveryDetail(index,{replace=false}={}){
  state.project=index;
  const p=entry.project,credentials=deliveryCredentials(p);
  openDialog(escapeHtml(p.title)+deliveryStatusLabel(p.status),
- facts([['编号',escapeHtml(p.batch)],['订单',escapeHtml(p.name)],['订单负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['审批人','袁日正'],['批次交付截止时间',deliveryDeadlineFact(p)],['预计开始时间',escapeHtml(formatPlannedAt(p.plannedAt))],['订单截止时间',escapeHtml(formatDeadline(projectDeadline(p)))],['OSS 授权范围',deliveryTargetMarkup(deliverySourceAddress(p))],['标签范围',tagSummary(p)],['AK 过期时间',p.authorization?(p.authorization.expiresAt?escapeHtml(timelineTimeFormat.format(p.authorization.expiresAt)):'确认完成时回收'):p.requestedHours&&p.requestedHours!=='cycle'?(p.requestedHours==='completion'?akModes.completion:'批准后 '+akModes[p.requestedHours]):escapeHtml(formatDeadline(p.due))],['申请的目录权限',p.ossAccess===deliveryOssMode?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载'],['甲方公网接收位置',deliveryTargetMarkup(p.target)]])+
+ facts([['编号',escapeHtml(p.batch)],['订单',escapeHtml(p.name)],['订单负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['审批人','袁日正'],['批次交付截止时间',deliveryDeadlineFact(p)],['预计开始时间',escapeHtml(formatPlannedAt(p.plannedAt))],['订单截止时间',escapeHtml(formatDeadline(projectDeadline(p)))],['OSS 授权范围',deliveryTargetMarkup(deliverySourceAddress(p))],['标签范围',tagSummary(p)],['AK 过期时间',p.authorization?(p.authorization.expiresAt?escapeHtml(timelineTimeFormat.format(p.authorization.expiresAt)):'确认完成时回收'):p.requestedHours&&p.requestedHours!=='cycle'?(p.requestedHours==='completion'?akModes.completion:'批准后 '+akModes[p.requestedHours]):escapeHtml(formatDeadline(p.due))],['申请的目录权限',p.ossAccess===deliveryOssMode?deliveryStorageNote:deliveryShared(p.ossAccess)?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载'],['甲方公网接收位置',deliveryTargetMarkup(p.target)]])+
+ (p.ossAccess===deliveryOssMode&&p.status==='待审批'?deliveryNetworkNote:'')+
  (p.status==='待审批'?'':batchQuantityProgress(p)+batchHourProgress(p))+completionRecord(p)+completionButton('delivery',index,p,getProject(p.projectId))+
  (javaMode?reviewBridge.deliveryRole(p):'')+deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本批交付授权</h3>'+facts(transferAuthorizationFacts(p))+
   (credentials.canReveal?credentialGroup(credentials.fields,true)+'<p class="muted meta">验密后获取整组示例凭证。真实 STS 凭证可配置到阿里云 CLI 或 SDK，在批准范围内自行操作。</p>':'')+'</section>':'')+

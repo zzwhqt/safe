@@ -147,8 +147,17 @@ final class Teams {
                 join members m on pm.member_id=m.id set pm.is_owner=? where p.root_request=? and m.login=?
                 """,owners(l,r).contains(id),root,PEOPLE.get(RAM.get(id)));
         }
-        if(!r.path("membership").asBoolean()&&r.has("approvedDocument"))
+        if(!r.path("membership").asBoolean()&&r.has("approvedDocument")){
+            var parts=TestRam.groupDocs(r);
+            if(parts.isEmpty())return;
+            var docs=parts.values().iterator();
             l.db.update("update policy_grants g join approvals a on g.approval_id=a.id set g.document=? where a.request_id=?",
-                r.get("approvedDocument").toString(),r.get("id").asInt());
+                docs.next().toString(),r.get("id").asInt());
+            if(docs.hasNext())current(l.db.update("""
+                insert into policy_grants(principal_id,approval_id,policy_name,policy_version,document,valid_from)
+                select g.principal_id,g.approval_id,concat(g.policy_name,'-2'),g.policy_version,?,g.valid_from
+                from policy_grants g join approvals a on g.approval_id=a.id where a.request_id=? and g.policy_name=?
+                """,docs.next().toString(),r.get("id").asInt(),r.get("cloudPolicy").asText())==1);
+        }
     }
 }

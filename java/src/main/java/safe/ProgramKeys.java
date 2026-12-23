@@ -160,9 +160,19 @@ final class ProgramKeys {
             }
             row.put("by",CTO).put("at",time());
             l.db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
+            if("approve".equals(action))recordParts(l,row);
         }
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"program-"+action,row.get("id").asText(),Instant.now().toString(),row.toString());
+    }
+    static void recordParts(Ledger l,ObjectNode row){
+        if(!row.path("sharedDelivery").asBoolean()||row.path("bindings").size()<2)return;
+        int id=row.get("id").asInt();
+        PolicyDraft.named("safe-lab-json-"+id,row.get("approvedDocument"),true).forEach((key,doc)->
+            current(l.db.update("""
+                update policy_grants g join approvals a on a.id=g.approval_id set g.document=?
+                where a.request_id=? and g.policy_name=? and g.revoked_at is null
+                """,doc.toString(),id,key)==1));
     }
     static long owned(Ledger l,int root,String actor){
         Long scope=l.db.queryForObject("""
@@ -216,7 +226,10 @@ final class ProgramKeys {
             current("Active".equals(rec.get("state"))&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
             if(base.path("console").asBoolean())ram.call(GetLoginProfile,"UserName",name);
             else current("Active".equals(status(ram,name,decrypt(l,rec).path("AccessKeyId").asText())));
-            if(base.path("sharedDelivery").asBoolean())ram.protectUploads(row,rec.get("uid").toString());
+            if(base.path("sharedDelivery").asBoolean()){
+                row.put("sharedDelivery",true);
+                ram.protectUploads(row,rec.get("uid").toString());
+            }
             ram.replaceDocument(name,new TreeSet<>(strings(row.path("before"))),row,true);
             return;
         }
@@ -229,7 +242,7 @@ final class ProgramKeys {
             String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
             require(!uid.isBlank(),"未取得云用户编号");
             if(ProjectRoles.PACKAGING.equals(row.path("ossAccess").asText()))
-                ram.protectDelivery(l.mapper.createObjectNode().set("policy",row.get("approvedDocument")),uid);
+                ram.protectUploads(row,uid);
             ram.replaceDocument(name,Set.of(),row,true);
             if(row.path("console").asBoolean()){
                 String alias=ram.call(GetAccountAlias).path("AccountAlias").asText();

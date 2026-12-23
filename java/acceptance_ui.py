@@ -1174,6 +1174,13 @@ def check_ecs(page):
         assert picker.locator('footer button').all_inner_texts()==['添加权限卡片','取消']
         picker.locator('[data-ecs-region] option[value=cn-hangzhou]').wait_for(state='attached')
         assert picker.locator('[data-add-tag]').is_visible()
+        hint=picker.locator('.ecs-full .scope-hint')
+        hint.hover()
+        help_text=hint.evaluate("e=>getComputedStyle(e,'::after').content")
+        assert all(text in help_text for text in ('镜像','快照','安全组','密钥对','释放实例需单独勾选'))
+        hint.click()
+        assert not picker.locator('[data-full-ecs]').is_checked()
+        assert not picker.locator('[data-full-help]').is_visible()
         for tip in ('默认仅按授权标签查询','含实例查询和网络','动态资源组授权在账号','指定标签后，查看实例','同键多值用顿号','未指定卡片或申请标签时'):
             assert tip not in picker.text_content()
         picker.locator('[data-ecs-op]').first.check()

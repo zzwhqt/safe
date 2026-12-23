@@ -475,7 +475,7 @@ dialog .form-result:not(:empty){display:none}
 .scope-row summary span{margin-left:14px;color:var(--accent)}
 @media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
-<link rel="stylesheet" href="ink.css?v=6">
+<link rel="stylesheet" href="ink.css?v=7">
 </head>
 <body>
 <div class="shell">
@@ -3270,7 +3270,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=ecs-copy-1';
+ bridge.src='/review.js?v=ecs-hint-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

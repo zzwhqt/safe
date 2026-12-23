@@ -1048,7 +1048,9 @@ const reviewBridge=(()=>{
     const checks=q('.ecs-checks'),mode=q('[data-ecs-mode]');
     checks.insertAdjacentHTML('afterbegin','<label><input type="checkbox" data-view-all> 查看所有实例（密钥对管理页需要，含跨项目 IP）</label>');
     checks.insertAdjacentHTML('beforeend','<label><input type="checkbox" data-create-instance> 创建（含批量）</label>');
-    checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">登录须匹配实例标签，连接入口无法识别标签时将拒绝访问。Agent 对话为账号级操作，不额外授予登录权限。包含 Workbench 远程连接、创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。允许查询全账号云盘、快照列表和快照服务开通状态。允许从同标签实例制作镜像，源云盘也须匹配，创建镜像和快照须带授权标签。可删除同标签镜像、密钥对、安全组。禁止修改 ECS 标签及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');
+    const fullHint=hint('在授权标签范围内，可创建、启停和远程登录实例，重置密码，制作镜像和快照，删除自定义镜像，管理安全组及规则，创建、导入和删除密钥对。实例可换绑任意兼容安全组。释放实例需单独勾选。');
+    checks.insertAdjacentHTML('beforebegin','<div class="scope-title ecs-full"><label><input type="checkbox" data-full-ecs> <span>标签范围内完整管理<span>（不含释放）</span></span></label>'+fullHint+'</div>'+
+     '<p hidden data-full-help class="warning">登录须匹配实例标签，连接入口无法识别标签时将拒绝访问。Agent 对话为账号级操作，不额外授予登录权限。包含 Workbench 远程连接、创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。允许查询全账号云盘、快照列表和快照服务开通状态。允许从同标签实例制作镜像，源云盘也须匹配，创建镜像和快照须带授权标签。可删除同标签镜像、密钥对、安全组。禁止修改 ECS 标签及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');
     const full=q('[data-full-ecs]'),create=q('[data-create-instance]');
     const sync=()=>{
      for(const box of checks.querySelectorAll('input'))box.disabled=full.checked&&!box.matches('[data-view-all]')&&box.value!=='ecs:DeleteInstance';

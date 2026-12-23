@@ -257,9 +257,6 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 #live-ram pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;padding:16px;border-radius:14px;max-height:360px;overflow:auto;font-size:13px}
 #live-ram input{max-width:100%;margin:12px 0}
 #live-ram .ram-warning{color:#a13b16}
-.picked-only>label:has(input[type=checkbox]:not(:checked)):not(:has([data-all])){display:none!important}
-.picked-only:has(>[data-pick-filter]):not(:has(>label input[type=checkbox]:checked))>[data-pick-filter]::after{content:" · 暂无勾选"}
-.picked-only>[data-ram-policies]>label:not(:has(:checked)){display:none!important}
 .review-changes{padding:14px 18px;background:var(--wash);border-radius:16px;overflow-wrap:anywhere}
 .review-changes p{margin:8px 0;white-space:pre-wrap}
 .review-changes input[type=checkbox]{width:16px;height:16px;min-height:0;accent-color:var(--accent)}
@@ -358,7 +355,6 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .roster-list .catalog-line{cursor:pointer;text-align:left;width:100%;height:auto;border-radius:0;background:var(--panel);color:var(--label);white-space:normal}
 .roster-list .catalog-line:hover{background:var(--wash)}
 .roster-list .grant-plus{color:var(--accent)}
-.picked-cards .removed,.picked-cards .catalog-picker{display:none}
 .catalog-picker .grant-plus{font-size:20px;width:35px;padding:0}
 .ecs-form,.ecs-form [data-ecs-body],.ecs-form [data-ecs-actions],.ecs-picker{display:grid;gap:14px;min-width:0}
 .ecs-form{gap:20px;overflow-wrap:anywhere}
@@ -398,8 +394,6 @@ dialog button.policy-loader{display:grid;place-items:center;width:100%;height:10
 .policy-compose{display:grid;gap:10px;margin-block:18px;min-width:0}
 .policy-compose details{border-radius:15px;padding:14px;background:var(--wash)}
 .policy-compose summary{cursor:pointer;color:var(--accent);font-weight:600}
-.policy-compose .oss-buttons{flex-wrap:wrap;align-items:center}
-.policy-compose .oss-buttons label{display:flex;align-items:center;gap:6px;margin:6px 0}
 .policy-compose input[type=checkbox]{width:17px;height:17px;min-height:0}
 .policy-json .between{align-items:center;gap:8px;flex-wrap:wrap}
 .policy-json [data-policy-diff] pre,.policy-json textarea[data-document]{display:block;width:100%;height:280px;resize:vertical;max-height:none;margin:8px 0 0;font:13px/1.65 ui-monospace,monospace;background:var(--panel);padding:14px;border:1px solid var(--line);border-radius:14px}
@@ -481,7 +475,7 @@ dialog .form-result:not(:empty){display:none}
 .scope-row summary span{margin-left:14px;color:var(--accent)}
 @media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
-<link rel="stylesheet" href="ink.css?v=4">
+<link rel="stylesheet" href="ink.css?v=5">
 </head>
 <body>
 <div class="shell">
@@ -1344,22 +1338,6 @@ new MutationObserver(changes=>{
 }).observe(dialog,{subtree:true,childList:true});
 const dialogHistory=[];
 let dialogView=null;
-// Small permission lists can be inserted after opening a dialog, including additional OSS rules.
-new MutationObserver(()=>{
- for(const group of dialog.querySelectorAll('.oss-choices, .oss-buttons:has([data-op]), [data-form=project-role], [data-form=personal-edit], .rule:has(>[data-ram-policies])')){
-  const first=group.querySelector(':scope > label:has(input[type=checkbox]:not([data-all])), :scope > [data-ram-policies]');
-  if(!first||group.querySelector(':scope > [data-pick-filter]'))continue;
-  const toggle=document.createElement('button');
-  toggle.type='button';toggle.className='secondary';toggle.dataset.pickFilter='';
-  toggle.textContent='只看已勾选';toggle.setAttribute('aria-pressed','false');
-  toggle.onclick=()=>{
-   const active=group.classList.toggle('picked-only');
-   toggle.setAttribute('aria-pressed',String(active));
-   toggle.textContent=active?'显示全部':'只看已勾选';
-  };
-  first.before(toggle);
- }
-}).observe(dialog,{childList:true,subtree:true});
 function openDialog(title,body,{wide=false,replace=false,refresh,credentials,canReveal,notice=false}={}){
  const wasOpen=dialog.open;
  if(!wasOpen)dialogHistory.length=0;
@@ -3285,7 +3263,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=access-cards-1';
+ bridge.src='/review.js?v=oss-layout-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

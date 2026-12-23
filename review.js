@@ -1291,9 +1291,9 @@ const reviewBridge=(()=>{
     '</dl></li>';
   }).join('')+'</ol>';
  }
- function sheet(title,body,cls=''){
+ function sheet(title,body,cls='',closeLabel='完成'){
   return '<dialog class="access-sheet '+cls+'" aria-label="'+escapeHtml(title)+'"><header class="dialog-header"><h2>'+escapeHtml(title)+'</h2>'+
-   '<button type="button" data-sheet-close>完成</button></header><div class="dialog-content">'+body+'</div></dialog>';
+   '<button type="button" data-sheet-close>'+closeLabel+'</button></header><div class="dialog-content">'+body+'</div></dialog>';
  }
  function expiryLabel(rows){
   const dates=[...new Set(rows.map(s=>s?.Condition?.DateLessThan?.['acs:CurrentTime']||''))];
@@ -1550,12 +1550,12 @@ const reviewBridge=(()=>{
    audit?.updateCards();
    return;
   }
-  box.innerHTML=mapNotice+'<div class="between"><h3>权限卡片</h3><button type="button" class="secondary" data-only aria-pressed="false">只看已勾选</button></div><div class="grant-grid"></div><div data-inputs></div>'+
+  box.innerHTML=mapNotice+'<h3>权限卡片</h3><div class="grant-grid"></div><div data-inputs></div>'+
    '<section class="catalog-picker"><div class="catalog-tools"><input type="search" aria-label="搜索权限" placeholder="搜索可添加权限，如 OSS、ECS、权限管理"><select aria-label="策略类型"><option value="">全部类型</option><option value="System">系统策略</option><option value="Custom">自定义策略</option></select></div>'+
    '<div class="catalog-rows"></div><div class="catalog-nav"><small></small><button type="button" class="secondary">上一页</button><span></span><button type="button" class="secondary">下一页</button></div></section>';
   const grid=box.querySelector('.grant-grid'),list=box.querySelector('.catalog-rows'),nav=box.querySelector('.catalog-nav');
   if(audit){if(!data.groupBase)box.querySelector('h3').textContent='受管直接权限';grid.after(audit)}
-  const query=box.querySelector('input'),type=box.querySelector('select'),only=box.querySelector('[data-only]');
+  const query=box.querySelector('input'),type=box.querySelector('select');
   function choices(){
    const q=fold(query.value),taken=new Set(cards.flatMap(c=>[c.k,...(c.aliases||[])]));
    const rules=new Set(cards.flatMap(c=>c.rows.map(ruleKey)));
@@ -1572,19 +1572,22 @@ const reviewBridge=(()=>{
   query.oninput=type.onchange=()=>{page=0;choices()};
   const [prev,next]=nav.querySelectorAll('button');
   prev.onclick=()=>{page--;choices()};next.onclick=()=>{page++;choices()};
-  only.onclick=()=>{const on=only.getAttribute('aria-pressed')!=='true';only.setAttribute('aria-pressed',String(on));only.textContent=on?'显示全部':'只看已勾选';box.classList.toggle('picked-cards',on);limitCards(grid)};
   const panel=document.createElement('section');
   panel.className='policy-compose';
   const ossTitle='添加指定 OSS 桶或目录权限',jsonTitle='查看或编辑授权 JSON';
   panel.innerHTML='<div class="policy-tools"><button type="button" class="secondary" data-ecs-add>按标签管理 ECS 实例</button>'+
    '<button type="button" class="secondary" data-oss-add>'+ossTitle+'</button><button type="button" class="secondary" data-json-open>'+jsonTitle+'</button></div>'+
-   sheet(ossTitle,'<p class="muted">添加后自动允许 OSS Browser 列出账号全部桶名。文件操作仅授予下方指定范围，其他来源的授权仍然有效。普通上传允许覆盖。</p>'+
-   '<div class="oss-buttons"><label>桶名<input data-bucket placeholder="example-bucket"></label><label>目录前缀<input data-prefix placeholder="images/（可选）"></label></div>'+
-   '<div class="oss-buttons">'+[['GetBucketInfo','查看桶信息'],['ListObjects','列举文件'],['GetObject','下载'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([v,t])=>'<label><input type="checkbox" data-op value="'+v+'"> '+t+'</label>').join('')+
-   '<label><input type="checkbox" data-no-overwrite>仅上传，不允许覆盖</label>'+
-   '<button type="button" class="secondary" data-append>添加权限卡片</button></div>'+
-   '<small data-region-row hidden>只需填写桶名，系统自动查询地域。目录可选。</small>'+
-   '<small>禁止覆盖按当前用户和目录生效，不兼容已开启或暂停版本控制的桶。撤销上传授权不会删除桶侧保护。其他来源的授权仍生效。</small><hr><div class="between"><strong>OSS Browser 桶列表</strong><button type="button" class="secondary" data-list-buckets>仅补齐旧授权的桶列表</button></div><small>新申请自动附带，无需重复添加。授权指定目录时建议使用预设路径直达。</small><p role="status" data-bucket-result></p>','oss-sheet')+
+   sheet(ossTitle,'<div class="oss-target"><label>桶名<input data-bucket placeholder="example-bucket" autocomplete="off"></label>'+
+    '<label>目录前缀（可选）<input data-prefix placeholder="例如 images/" autocomplete="off"></label></div>'+
+    '<fieldset class="oss-actions"><legend>操作权限</legend><div>'+
+    [['GetBucketInfo','查看桶信息'],['ListObjects','列举文件'],['GetObject','下载'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([v,t])=>
+     '<label><input type="checkbox" data-op value="'+v+'">'+t+'</label>').join('')+
+    '<label><input type="checkbox" data-no-overwrite>仅上传不覆盖</label></div></fieldset>'+
+    '<small>添加后可列出本账号全部桶名。文件操作仅限所填范围，其他授权仍然有效。</small>'+
+    '<small data-region-row hidden>系统自动查询桶地域。禁止覆盖按用户和目录生效，不兼容已开启或暂停版本控制的桶。撤销上传授权不会删除桶侧保护。</small>'+
+    '<p role="status" data-bucket-result></p>'+
+    '<footer class="oss-footer"><button type="button" data-append>添加权限卡片</button>'+
+    '<button type="button" class="secondary" data-oss-cancel>取消</button></footer>','oss-sheet','返回')+
    sheet(jsonTitle,'<div class="between"><button type="button" class="secondary" data-copy-json>复制 JSON</button><div><button type="button" class="secondary" data-edit-json hidden>编辑</button> <button type="button" class="secondary" data-pretty>格式化</button></div></div>'+
    '<small>禁止覆盖通过桶侧规则单独执行，含此规则时请使用卡片调整权限。</small>'+
    '<div data-policy-diff hidden></div><textarea aria-label="授权 JSON" data-document spellcheck="false" rows="12"></textarea><p role="alert" data-json-error></p>','policy-json')+
@@ -1708,21 +1711,31 @@ const reviewBridge=(()=>{
    }
   };
   const bucketResult=panel.querySelector('[data-bucket-result]');
-  function ensureBucketList(auto){
+  function ensureBucketList(){
    const granted=cards.some(c=>!c.removed&&c.rows.some(s=>s.Effect==='Allow'&&!s.Condition&&
     values(s.Resource).includes('*')&&values(s.Action).some(a=>['oss:ListBuckets','oss:*','*'].includes(a))));
    if(!granted&&!cards.some(c=>!c.removed&&c.autoList))
-    append({autoList:auto,note:'OSS Browser 显示账号全部桶名',rows:[{Effect:'Allow',Action:'oss:ListBuckets',Resource:'*'}]});
+    append({autoList:true,note:'OSS Browser 显示账号全部桶名',rows:[{Effect:'Allow',Action:'oss:ListBuckets',Resource:'*'}]});
   }
-  panel.querySelector('[data-list-buckets]').onclick=()=>{
-   try{
-    ensureBucketList(false);
-    bucketResult.textContent='已添加全部桶名权限，请在权限卡片中核对。';
-   }catch(e){bucketResult.textContent=e.message}
+  const appendButton=ossSheet.querySelector('[data-append]');
+  let lookup;
+  ossSheet.onclose=()=>{
+   lookup?.abort();
+   bucketResult.textContent='';
+   appendButton.disabled=false;
   };
-  const appendButton=panel.querySelector('[data-append]');
+  ossSheet.querySelector('[data-oss-cancel]').onclick=()=>{
+   for(const field of ossSheet.querySelectorAll('input')){
+    if(field.type==='checkbox')field.checked=false;
+    else field.value='';
+   }
+   protect.onchange();
+   ossSheet.close();
+  };
   appendButton.onclick=async()=>{
-   warning.textContent='';
+   bucketResult.textContent='';
+   const request=new AbortController();
+   lookup=request;
    try{
     const bucket=panel.querySelector('[data-bucket]').value.trim();
     let path=panel.querySelector('[data-prefix]').value.trim().replace(/^\/+|\/+$/g,'');
@@ -1744,7 +1757,8 @@ const reviewBridge=(()=>{
      appendButton.disabled=true;
      bucketResult.textContent='正在查询桶地域…';
      const prefix=panel.querySelector('[data-prefix]').value;
-     const {region}=await api('/api/ram/oss-region?bucket='+encodeURIComponent(bucket));
+     const {region}=await api('/api/ram/oss-region?bucket='+encodeURIComponent(bucket),{signal:request.signal});
+     if(request.signal.aborted)return;
      if(!ossSheet.open||!protect.checked||bucket!==panel.querySelector('[data-bucket]').value.trim()||prefix!==panel.querySelector('[data-prefix]').value)
       throw Error('配置已变化，请重新添加。');
      if(!/^[a-z]{2}-[a-z0-9-]+$/.test(region))throw Error('桶地域查询失败，请重试。');
@@ -1756,12 +1770,15 @@ const reviewBridge=(()=>{
      if(!cards.some(c=>!c.removed&&c.rows.some(s=>statementKey(s)===statementKey(meta))))append({path:bucket+'/',browserScope:true,rows:[meta]});
     }
     if(d.Statement.length)append({path:scope,browserScope:true,rows:d.Statement});
-    ensureBucketList(true);
+    ensureBucketList();
     bucketResult.textContent='';
     ossSheet.close();
     notify('已添加 OSS 权限，请核对卡片');
-   }catch(e){bucketResult.textContent=warning.textContent=protect.checked?'未添加禁止覆盖权限。'+e.message:e.message}
-   finally{appendButton.disabled=false}
+   }catch(e){
+    if(!request.signal.aborted)bucketResult.textContent=protect.checked?'未添加禁止覆盖权限。'+e.message:e.message;
+   }finally{
+    if(lookup===request){lookup=null;appendButton.disabled=false}
+   }
   };
   function render(write=true){
    if(!cards.some(c=>c.browserScope&&!c.removed))cards=cards.filter(c=>!c.autoList);
@@ -3130,8 +3147,7 @@ const reviewBridge=(()=>{
   }
  });
  function limitCards(grid){
-  const picked=grid.closest('.picked-cards');
-  const items=[...grid.children].filter(el=>el.matches('.grant-tile,.account-tile')&&(!picked||!el.matches('.removed')));
+  const items=grid.querySelectorAll(':scope > .grant-tile,:scope > .account-tile');
   let more=grid.querySelector(':scope > [data-expand-cards]');
   const expanded=grid.classList.contains('expanded');
   items.forEach((card,i)=>card.hidden=!expanded&&i>=4);

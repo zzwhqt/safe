@@ -1052,7 +1052,20 @@ def check_oss_browser(page):
     form.locator('[data-oss-add]').click()
     def rows():
         return json.loads(form.locator('[data-document]').input_value())['Statement']
-    assert not form.locator('[data-browser-read]').count()
+    assert not form.locator('[data-browser-read],[data-list-buckets],[data-pick-filter],[data-only]').count()
+    sheet=form.locator('.oss-sheet')
+    assert sheet.locator('[data-sheet-close]').inner_text()=='返回'
+    assert sheet.locator('footer button').all_inner_texts()==['添加权限卡片','取消']
+    sheet.locator('[data-bucket]').fill('example-draft')
+    sheet.locator('[data-op][value=PutObject]').check()
+    sheet.locator('[data-sheet-close]').click()
+    assert not rows()
+    form.locator('[data-oss-add]').click()
+    assert sheet.locator('[data-bucket]').input_value()=='example-draft'
+    sheet.locator('[data-oss-cancel]').click()
+    assert not sheet.is_visible() and not rows()
+    form.locator('[data-oss-add]').click()
+    assert not sheet.locator('[data-bucket]').input_value() and not sheet.locator('input:checked').count()
     for action in ['GetBucketInfo','GetObject','ListObjects']:
         form.locator(f'[data-op][value={action}]').check()
     assert form.locator('[data-op]:checked').count()==3
@@ -1065,11 +1078,6 @@ def check_oss_browser(page):
         bucket,files=[s for s in rows() if s['Action']!='oss:ListBuckets'][-2:]
         assert bucket==dict(Effect='Allow',Action=['oss:ListObjects','oss:GetBucketInfo'],Resource='acs:oss:*:*:'+name)
         assert files==dict(Effect='Allow',Action=['oss:GetObject'],Resource=bucket['Resource']+'/*')
-    form.locator('[data-oss-add]').click()
-    assert len(rows())==9
-    form.locator('[data-list-buckets]').click()
-    form.locator('[data-list-buckets]').click()
-    page.keyboard.press('Escape')
     assert len(rows())==9 and rows().count(dict(Effect='Allow',Action='oss:ListBuckets',Resource='*'))==1
     form.locator('.grant-tile').filter(has_text='OSS 全部桶名').locator('[data-toggle]').click()
     assert len(rows())==8

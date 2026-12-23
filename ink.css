@@ -277,9 +277,6 @@ main#app>.warning{font-size:14px;line-height:1.6;margin:0 0 24px;border-radius:1
  .team-sections .team-menu button{font-size:14px;padding:12px}
  .dialog-header:has(+.dialog-content #team-form) h2{font-size:18px}
 }
-.oss-sheet hr{width:100%;border:0;border-top:1px solid var(--line)}
-.oss-sheet .between{flex-wrap:wrap}
-.oss-sheet .between button{flex:none}
 dialog.access-sheet{width:min(760px,94%);max-width:94%;max-height:88dvh;cursor:auto;overflow-wrap:anywhere}
 .access-sheet .dialog-header h2{font-size:20px}
 .access-sheet .dialog-content{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
@@ -295,8 +292,41 @@ dialog.access-sheet{width:min(760px,94%);max-width:94%;max-height:88dvh;cursor:a
 .access-sheet .rule-breakdown dd{font-size:14px}
 .policy-tools button{flex:1 1 auto}
 .policy-json .between>div{display:flex;gap:8px;flex-wrap:wrap}
-.oss-sheet .oss-buttons label{flex-wrap:wrap}
-.oss-sheet input:not([type=checkbox]){min-width:0;flex:1 1 150px}
+dialog.oss-sheet{width:min(704px,94%)}
+.oss-sheet .dialog-content{gap:20px}
+.oss-target,.oss-actions>div,.oss-footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.oss-sheet .oss-target label{display:grid;gap:8px;font-size:15px;font-weight:600}
+.oss-target input{width:100%;min-width:0;padding:12px;font-weight:400}
+.oss-actions{margin:0;padding:0;border:0;min-width:0}
+.oss-actions legend{padding:0;margin-bottom:8px;font-size:15px;font-weight:600}
+.oss-actions>div{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.oss-sheet .oss-actions label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:48px;font-size:15px;cursor:pointer}
+.oss-actions label:has(:checked){border-color:var(--blue);background:var(--good-bg);color:var(--good)}
+.oss-actions label:has(:disabled){background:var(--wash);color:var(--muted);cursor:default}
+.oss-actions input[type=checkbox]{margin:0;flex:none;accent-color:var(--blue)}
+.oss-sheet small,.oss-sheet [data-bucket-result]{font-size:14px;margin:0;line-height:1.6}
+.oss-sheet [data-bucket-result]:empty{display:none}
+.oss-sheet [data-bucket-result]{color:var(--danger)}
+.oss-footer{border-top:1px solid var(--line);padding-top:16px}
+.oss-footer button{min-height:44px;padding:8px;text-align:center;font-weight:600}
+.oss-footer [data-append]{background:var(--label);color:var(--panel)}
+.oss-footer [data-append]:enabled:hover{background:var(--black-hover)}
+.oss-footer [data-append]:disabled{background:var(--muted);color:var(--panel)}
+@media(max-width:660px){
+ .oss-actions>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:540px){
+ .oss-target{grid-template-columns:1fr}
+ .oss-sheet .dialog-header h2{font-size:18px}
+ .oss-sheet .dialog-content{gap:16px}
+ .oss-sheet .oss-actions label{padding:8px;gap:4px;font-size:14px}
+}
+@media(max-width:360px){
+ .oss-sheet .oss-actions label{font-size:13px}
+ .oss-sheet .dialog-header{gap:4px}
+ .oss-sheet [data-sheet-close]{padding-inline:4px}
+ .oss-sheet .dialog-header h2{font-size:16px}
+}
 [data-json-error]{color:var(--danger)}
 pre.access-json+[data-copy-json]{margin-block:4px 12px}
 @media(max-width:940px){

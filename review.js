@@ -34,6 +34,7 @@ const reviewBridge=(()=>{
   savedNotices=data.prefs||{};
   state.executions=data.executions||[];
   state.executionVersion=data.executionVersion;
+  state.pipelineVersion=data.pipelineVersion;
   state.removals=data.removals||[];
   for(const m of data.teamDirectory||[]){
    if(!m.supported||!m.id.startsWith('ram-user-')||teamIds.includes(m.id))continue;
@@ -115,7 +116,7 @@ const reviewBridge=(()=>{
     b.manifest=makeManifest(b,b.revision);
     if(b.authorization){
      Object.assign(b.authorization,{manifestId:b.manifest.id,source:b.readSource,target:b.target,scopes:deliveryWriteScopes(b.target),readScopes:deliveryReadScopes(b.readSource,b.ossAccess)});
-     recordApprovalEvidence(b);recordBatchTraffic(b,Math.round(b.gb*1e9));
+     recordApprovalEvidence(b);recordBatchTraffic(b,b.pipelineBytes??Math.round(b.gb*1e9));
     }
     projects.push(b);project.batches.push(b.batch);
    }
@@ -133,6 +134,8 @@ const reviewBridge=(()=>{
     const ids=(getProject(project)?.participants||[]).filter(id=>nameOf(id)===record.sender);
     if(ids.length===1)data.senderId=ids[0];
    }
+   const binding=boardFormSnapshots.get(form)?.pipeline;
+   if(binding)data.pipeline=binding;
    data.viewers=readViewers(form);
    if(!data.viewers)return;
   }
@@ -334,11 +337,11 @@ const reviewBridge=(()=>{
    checking=true;
    try{
     const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
-    if(current.version===version&&current.executionVersion===state.executionVersion){status.textContent='自动同步中';return}
+    if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion){status.textContent='自动同步中';return}
     if(blocked()){status.textContent='有更新，结束编辑后同步';return}
     const since=version;
     const data=await api('/api/workspace',{signal:AbortSignal.timeout(20000)});
-    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion)return;
+    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion&&data.pipelineVersion===state.pipelineVersion)return;
     if(data.initialPassword||data.id!==identity){location.reload();return}
     const view=dialog.open?dialogView:null;
     const scroll=dialog.querySelector('.dialog-content')?.scrollTop;
@@ -3372,6 +3375,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {directMember,permissionHistory,myHistory,keyDetails,personalKeys,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {pipeline:input=>postLive('/api/pipeline/batches',input),directMember,permissionHistory,myHistory,keyDetails,personalKeys,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

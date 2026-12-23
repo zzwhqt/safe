@@ -75,7 +75,13 @@ final class LiveProjects {
                 l.db.update("insert into delivery_versions(delivery_id,revision,editor_id,form_snapshot,oss_prefixes,destinations) values(?,?,?,?,?,?)",
                     did,rev,member(l,actor),b.toString(),l.mapper.valueToTree(b.get("readSource").asText().split("\\R")).toString(),
                     l.mapper.valueToTree(b.get("target").asText().lines().toList()).toString());
-                l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,manifest.get("id").asText(),bytes,
+                if(Pipeline.bound(b)){
+                    for(var part:manifest.get("batches")){
+                        String ref="pipeline:"+part.get("id").asLong();
+                        l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,ref,
+                            part.get("bytes").asLong(),Math.round(part.get("seconds").asDouble()),ref);
+                    }
+                }else l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,manifest.get("id").asText(),bytes,
                     manifest.get("hours").asLong()*3600,manifest.get("key").asText());
                 l.db.update("insert into approvals(kind,applicant_id,delivery_id,revision,requested,request_key) values('DELIVERY',?,?,?,?,?)",
                     applicant,did,rev,b.toString(),code+"-"+rev);

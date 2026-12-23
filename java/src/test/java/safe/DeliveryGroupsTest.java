@@ -133,6 +133,60 @@ class DeliveryGroupsTest {
         assertEquals(true,response.get("connected"),action);
         assertEquals("已连接控制账号 ceshi",response.get("cloudState"),action);
     }
+    @Test @EnabledIfEnvironmentVariable(named="SAFE_PIPELINE_FIXTURE",matches=".+")
+    void pipelineBinding() throws Exception{
+        var fixture=Path.of(System.getenv("SAFE_PIPELINE_FIXTURE"));
+        var source=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:33987/safe_delivery_test?connectionTimeZone=UTC","fixture",System.getenv("SAFE_DELIVERY_TEST_PASSWORD"));
+        var db=new JdbcTemplate(source);
+        tx=new TransactionTemplate(new DataSourceTransactionManager(source));
+        var path=Files.createDirectory(temp.resolve("ram-test"));
+        Files.writeString(path.resolve("account.sha256"),"0".repeat(64));
+        Files.createSymbolicLink(path.resolve("pipeline.json"),fixture.resolve("pipeline.json"));
+        var ram=new Cloud(path);
+        l=new Ledger(db,json,null,null,ram);
+        l.mysql=true;
+        db.update("insert into cloud_context values(1,?)",ram.pin);
+        Ledger.NAMES.forEach((login,n)->db.update("insert into members(login,display_name,password_hash) values(?,?,'fixture')",login,n));
+        send("wang","project","""
+            {"name":"独立绑定验证","customer":"验收","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
+            """);
+        var pid=db.queryForObject("select public_id from projects",String.class);
+        var input=(ObjectNode)json.readTree(fixture.resolve("sample.json").toFile());
+        var expected=input.get("ids");
+        input.remove(List.of("customer","projectId"));
+        input.put("project",pid);
+        assertThrows(Ledger.Problem.class,()->l.pipelineBatches(()->"zhou",input));
+        var list=l.pipelineBatches(()->"wang",json.createObjectNode().put("project",pid));
+        var available=new HashSet<Long>();
+        for(var row:list.path("batches"))assertTrue(available.add(row.get("id").asLong()));
+        for(var id:expected)assertTrue(available.contains(id.asLong()));
+        assertTrue(available.size()>expected.size());
+        var preview=l.pipelineBatches(()->"wang",input);
+        System.out.println("Pipeline list size="+available.size());
+        assertEquals(expected.size(),preview.get("batches").size());
+        var body=l.parse("""
+            {"op":"new-delivery","title":"绑定验证","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00",
+             "target":"","readSource":"oss://source/data1/","viewers":["*"]}
+            """).put("project",pid).put("manifest",preview.get("key").asText());
+        body.set("pipeline",input);
+        send("wang","flow",body.toString());
+        var links=db.queryForList("select board_batch_id from delivery_batches",String.class);
+        assertEquals(expected.size(),links.size());
+        for(var id:expected)assertTrue(links.contains("pipeline:"+id.asText()));
+        l.pipeline.sync();
+        var order=json.valueToTree(l.workspace(()->"wang")).at("/projects/0/deliveries/0");
+        assertEquals("待审批",order.path("status").asText());
+        assertEquals(expected.size(),order.path("pipelineProgress").size());
+        long sent=0;
+        for(var part:order.path("pipelineProgress")){
+            assertFalse(part.has("stale"));
+            assertTrue(part.path("uploaded").asLong()>0);
+            sent+=part.get("uploaded").asLong();
+        }
+        assertEquals(sent,order.path("pipelineBytes").asLong());
+        assertTrue(ram.keys.isEmpty());
+        System.out.println("Pipeline verified batch count="+links.size()+", positive progress, no RAM issuance");
+    }
     @Test void loginFailureIsolation(){
         var window=new SafeApplication.LoginWindow();
         for(int i=0;i<12;i++)window.blocked("joe",1000,true);

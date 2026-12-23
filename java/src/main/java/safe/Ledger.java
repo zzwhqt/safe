@@ -243,10 +243,35 @@ public class Ledger {
         String id=p.getName();
         return Map.of("id",id,"name",NAMES.get(id),"account",LOGIN.get(id),"role",PEOPLE.contains(id)?"developer":id);
     }
+    final Pipeline pipeline=new Pipeline(this);
+    @PostMapping("/api/pipeline/batches")
+    ObjectNode pipelineBatches(Principal p,@RequestBody ObjectNode input){
+        String actor=p.getName(),pid=text(input,"project",64);
+        allow(pipeline.enabled()&&(PEOPLE.contains(actor)||"cto".equals(actor)));
+        allow(db.queryForObject("""
+            select count(*) from projects p join members m on m.id=p.owner_id
+            where p.public_id=? and p.deleted_at is null and (m.login=? or ?='cto' or exists
+            (select 1 from project_members pm join members x on x.id=pm.member_id where pm.project_id=p.id and x.login=?))
+            """,Integer.class,pid,actor,actor,actor)==1);
+        return input.has("ids")?pipeline.manifest(input,false):pipeline.catalog(input.path("refresh").asBoolean());
+    }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=5000,fixedDelay=540000)
+    public void warmPipeline(){
+        if(!pipeline.enabled())return;
+        try{pipeline.catalog(true);}catch(Problem e){
+            org.slf4j.LoggerFactory.getLogger(Pipeline.class).warn("Pipeline 批次预加载未完成");
+        }
+    }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=15000,fixedDelay=60000)
+    public void refreshPipeline(){pipeline.sync();}
+
     @GetMapping("/api/workspace/version")
     Map<String,Object> workspaceVersion(Principal p){
-        if(live()&&"cto".equals(p.getName()))return Map.of("version",version(),"executionVersion",executionVersion());
-        return Map.of("version",version());
+        var result=new HashMap<String,Object>();
+        result.put("version",version());
+        if(live()&&"cto".equals(p.getName()))result.put("executionVersion",executionVersion());
+        if(pipeline.enabled())result.put("pipelineVersion",pipeline.version);
+        return result;
     }
     String executionVersion(){
         return db.queryForObject("select coalesce((select concat(task,':',state,':',json_length(steps)) from execution_log order by started desc,task desc limit 1),'')",String.class);
@@ -340,8 +365,13 @@ public class Ledger {
             if(live())record.put("orderVersion",rs.getInt("version"));
             return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
         },live()?new Object[]{id,id,id}:new Object[]{});
-        result.put("projects",projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
-                strings(x.path("spec").path("memberIds")).contains(id)).toList());
+        var visibleProjects=projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
+                strings(x.path("spec").path("memberIds")).contains(id)).toList();
+        if(pipeline.enabled()){
+            result.put("pipelineVersion",pipeline.version);
+            for(var order:visibleProjects)for(var b:order.path("deliveries"))pipeline.attach((ObjectNode)b,false);
+        }
+        result.put("projects",visibleProjects);
         if(live()&&(cto||person>=0)){
             var directory=Teams.directory(this);
             result.put("teamDirectory",directory);

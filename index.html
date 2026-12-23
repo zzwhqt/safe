@@ -1120,7 +1120,6 @@ async function loadBoardManifests(form){
  finally{if(form.dataset.loadingBoard===project.id)delete form.dataset.loadingBoard}
 }
 function openDeliveryForm(projectId='',previousBatch){
- if(state.corporate){notify('生产运维看板尚未接入，暂不能提交模拟批次','bad');return}
  if(projectId&&!canCreateDelivery(getProject(projectId)))return;
  const options=deliveryApplicationProjects().filter(canCreateDelivery).map(project=>'<option value="'+project.id+'" '+(project.id===projectId?'selected':'')+'>'+escapeHtml(project.name)+'</option>').join('');
  if(!options){if(dialog.open)closeDialog();setDemoRoute('projects');return;}

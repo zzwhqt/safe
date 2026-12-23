@@ -96,7 +96,6 @@ final class Delivery {
         return ids.getFirst();
     }
     boolean manifest(ObjectNode b,ArrayNode rows,String pid,JsonNode spec,String proof){
-        if(l.test.corporate)throw new Problem(409,"生产运维看板尚未接入，不能用模拟批次申请交付");
         String base="OPS-"+pid.toUpperCase(Locale.ROOT),key=text(d,"manifest",160);
         boolean sample=key.equals("SHARED-SAMPLE-02@v1"),old=key.equals(base+"-PKG-01@v1");
         check(sample||old||key.equals(base+"-PKG-01@v2"));

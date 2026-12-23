@@ -167,6 +167,18 @@ class WorkflowTest {
         send("cto",3,"accountReview","{\"id\":3,\"approve\":false,\"note\":\"驳回\"}",password("cto"),key(),200);
         send("wang",4,"withdraw",cancel.replace("2","3"),"",key(),409);
     }
+    @Test void companyCanSubmitAndReviseButCannotGrantSimulatedDelivery(@Autowired TestRam ram) throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",true);
+        try {
+            withdrawAndResubmit();
+            String id=db.queryForObject("select id from projects where title='重新申请'",String.class);
+            send("ceo",4,"flow","""
+                {"project":"%s","batch":"REQ-2","op":"delivery-approval","hours":"4","ossAccess":"delivery-shared-v4"}
+                """.formatted(id),"",key(),409);
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",false);
+        }
+    }
     @Test void withdrawAndResubmit() throws Exception {
         send("wang",0,"project","""
             {"name":"重新申请","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}

@@ -22,5 +22,5 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: node --check review.js
+      - run: node --check review.js && node --check workspace-ui.js && node --check policy-index.js
       - run: mvn -B -ntp -f java/pom.xml package

@@ -54,10 +54,13 @@ def check_ram_archive(page):
         page.locator('.archive-preview').click()
         page.locator('[data-direct] .grant-tile').first.wait_for()
         assert page.locator('[data-account-preview] .account-keys strong').count()==2
-        assert page.locator('[data-account-preview] .inherited-grants .grant-tile').count()==1
-        page.locator('[data-direct] [data-rule-view]').click()
-        page.locator('.rule-breakdown').wait_for()
+        assert page.locator('[data-account-preview] .grant-grid').count()==1
+        assert page.locator('[data-account-preview] .grant-tile').count()==2
+        assert '继承自 mock-team' in page.locator('[data-direct] .grant-tile').last.text_content()
+        page.locator('[data-direct] [data-rule-view]').first.click()
+        page.locator('.rule-sheet[open] .rule-breakdown').wait_for()
         assert not page.locator('[data-detach]').count()
+        page.keyboard.press('Escape')
         page.keyboard.press('Escape')
         page.locator('[data-bind-index]').click()
         assert page.locator('#ram-archive .archive-keys span').count()==2
@@ -122,6 +125,7 @@ def check_delivery_scope(page):
     page.route('**/api/workspace/commands',block)
     try:
         page.evaluate("""()=>{
+          window.deliveryFixture={length:projects.length,memberLength:memberProjects.length,selected:state.project};
           memberProjects.push({id:'test',kind:'delivery',name:'明文范围验收',leaders:['wang'],participants:['wang','zhao','zhou'],
             ownerAccount:'zhao.yu',projectMemberAccounts:['lin.xiao','zhou.ming'],deadline:'2028-01-03T10:00',batches:[]});
           openDeliveryForm('test');
@@ -176,7 +180,7 @@ def check_delivery_scope(page):
         page.once('dialog',lambda d:d.accept())
         page.locator('#dialog .decision-approved-text').click()
         page.get_by_text('已拦截审批',exact=True).wait_for()
-        assert calls[0]['ossAccess']=='delivery-shared-v3'
+        assert calls[0]['ossAccess']=='delivery-shared-v4'
         assert calls[0]['wholeBuckets']==['egoscale-v4']
         assert calls[0]['viewers']==['zhao']
         assert str(calls[0]['hours'])=='8'
@@ -214,7 +218,12 @@ def check_delivery_scope(page):
         page.keyboard.press('Escape')
         print('Batch list/detail, compact approval and legacy scope PASS',flush=True)
     finally:
-        page.evaluate("()=>memberProjects.pop()")
+        page.evaluate("""()=>{
+          const f=window.deliveryFixture;
+          if(!f)return;
+          closeDialog();projects.length=f.length;memberProjects.length=f.memberLength;state.project=f.selected;
+          deliveryDrafts.delete('test');delete window.deliveryFixture;delete window.previousBatchIndex;delete window.batchTest;
+        }""")
         page.unroute('**/api/workspace/commands',block)
 
 def check_role_cards(page,version):
@@ -250,9 +259,9 @@ def check_role_cards(page,version):
         show()
         cards=page.locator('[data-role-cards] .policy-tile')
         assert cards.count()==4 and '查看实例和监控' in cards.first.inner_text()
-        assert 'OSS · demo/dir/' in cards.nth(1).inner_text() and '2 条规则' in cards.nth(1).inner_text()
-        assert '中止分片上传' in cards.nth(1).inner_text() and '整桶任务列表 / demo' in cards.nth(2).inner_text()
-        assert 'egoscale-v4/（整桶）' in cards.last.inner_text() and '2 条规则' in cards.last.inner_text()
+        assert 'OSS · demo/dir/' in cards.nth(1).inner_text() and cards.nth(1).locator('.rule-breakdown li').count()==2
+        assert '中止分片上传' in cards.nth(1).text_content() and '整桶任务列表 / demo' in cards.nth(2).inner_text()
+        assert 'egoscale-v4/（整桶）' in cards.last.inner_text() and cards.last.locator('.rule-breakdown li').count()==2
         assert 'acs:ResourceTag' not in page.locator('#dialog').inner_text()
         assert '绑定批次' in page.locator('#dialog').inner_text()
         assert page.locator('.role-info dt').all_text_contents()==['成员账号','状态','角色名','主账号 UID','审批人','有效期','申请原因','绑定批次']
@@ -261,27 +270,30 @@ def check_role_cards(page,version):
         assert page.locator('.role-login h3').inner_text()=='所属 RAM 账号'
         assert not page.locator('#dialog details[open]').count()
         assert not page.locator('#dialog [data-cloud-session]').count()
-        eye=page.locator('#dialog [data-credential-toggle]')
+        download=page.locator('#dialog [data-credential-download]')
         password=page.locator('#dialog [data-credential-value=password]')
         assert '••' in password.inner_text()
-        eye.click()
+        download.click()
         page.locator('#dialog [name=password]').fill('test-only')
-        page.locator('#dialog form .primary').click()
-        page.get_by_text('mock-only',exact=True).wait_for()
+        with page.expect_download() as saved:
+            page.locator('#dialog form .primary').click()
+        assert json.loads(saved.value.path().read_text())==dict(login='sample@example.invalid',password='mock-only')
+        saved.value.delete()
+        assert 'mock-only' not in page.locator('#dialog').text_content()
         cards.first.locator('[data-rule-view]').click()
-        details=page.locator('.rule-breakdown').inner_text()
+        details=page.locator('.rule-sheet[open] .rule-breakdown').inner_text()
         assert '查看实例状态' in details and 'SafeProject = example' in details and '2030-01-01 08:00:00' in details
-        page.locator('[data-action=return-dialog]').click()
+        page.keyboard.press('Escape')
         assert '••' in password.inner_text()
         page.keyboard.press('Escape')
         show(delivery=False)
         assert cards.count()==2 and '上传' not in cards.last.inner_text()
         assert page.locator('.role-info dd').last.inner_text()=='—'
-        assert eye.count()==1 and not page.locator('#dialog [data-cloud-session]').count()
+        assert download.count()==1 and not page.locator('#dialog [data-cloud-session]').count()
         page.keyboard.press('Escape')
         for args in [dict(role='cto',status='待审批',delivery=False),dict(role='cto'),dict(status='已撤销'),dict(target='ram-lin-xiao')]:
             show(**args)
-            assert cards.count()==(4 if args.get('delivery',True) else 2) and eye.count()==0 and not page.locator('#dialog [data-cloud-session]').count()
+            assert cards.count()==(4 if args.get('delivery',True) else 2) and download.count()==0 and not page.locator('#dialog [data-cloud-session]').count()
             if args.get('status')=='待审批':
                 assert page.locator('#dialog input[name=right]:checked').input_value()=='view'
                 assert page.locator('#dialog button[value=reject]').count()==1
@@ -327,7 +339,7 @@ def check_policy_diff(page):
                 return copy.textContent;
             }""")
         assert not diff.is_visible() and 'JSON 变更对比' not in page.locator('#ram-change').inner_text()
-        editor.locator('summary').click()
+        page.locator('#ram-change [data-json-open]').click()
         diff.wait_for()
         assert not area.is_visible()
         assert diff.locator('pre del').all_text_contents()==['aa']
@@ -340,17 +352,19 @@ def check_policy_diff(page):
         assert not diff.is_visible() and json.loads(area.input_value())==doc('aabc')
         editor.locator('[data-pretty]').click()
         assert area.is_visible() and not diff.is_visible()
-        editor.locator('summary').click()
-        editor.locator('summary').click()
+        page.keyboard.press('Escape')
+        page.locator('#ram-change [data-json-open]').click()
         assert area.is_visible() and toggle.inner_text()=='查看差异'
         toggle.click()
         assert toggle.inner_text()=='编辑'
         assert diff.is_visible() and not area.is_visible()
+        page.keyboard.press('Escape')
         page.locator('#ram-change .grant-tile.added [data-toggle]').click()
         assert not diff.locator('pre ins').count()
         assert 'aaaa' in ''.join(diff.locator('pre del').all_text_contents())
         assert preview_draft()==area.input_value()
         page.locator('#ram-change .grant-tile.removed [data-toggle]').click()
+        page.locator('#ram-change [data-json-open]').click()
         assert not diff.is_visible()
         assert area.is_visible()
         assert json.loads(area.input_value())==old
@@ -373,8 +387,10 @@ def check_policy_diff(page):
         assert area.is_visible() and area.input_value()=='{' and toggle.inner_text()=='查看差异'
         assert not diff.is_visible() and page.locator('#ram-change .primary').is_disabled()
         page.keyboard.press('Escape')
+        page.keyboard.press('Escape')
         # Reproduce a ten-statement application with differently ordered cloud keys.
-        actions=['ecs:Describe*','ecs:List*','ecs:Query*',['vpc:DescribeVpcs','vpc:DescribeVSwitches'],
+        # Keep this ordering fixture valid under the tag conflict rules.
+        actions=['ecs:DescribeRegions','ecs:DescribeZones','ecs:DescribeInstanceTypes',['vpc:DescribeVpcs','vpc:DescribeVSwitches'],
                  ['oss:Get*','oss:List*'],['ram:Get*','ram:List*','ram:GenerateCredentialReport'],
                  ['accessanalyzer:Get*','accessanalyzer:List*'],
                  ['ecs:DescribeInstances','ecs:StartInstance','ecs:StopInstance','ecs:RebootInstance','ecs:DeleteInstance'],
@@ -389,7 +405,7 @@ def check_policy_diff(page):
         area.wait_for(state='attached')
         held.pop().fulfill(json=data)
         spinner.wait_for(state='detached')
-        editor.locator('summary').click()
+        page.locator('#ram-change [data-json-open]').click()
         original=preview_draft()
         assert original==area.input_value() and not diff.locator('del').count()
         assert 'asrs:*' in ''.join(diff.locator('ins').all_text_contents())
@@ -402,6 +418,7 @@ def check_policy_diff(page):
         toggle.click()
         assert diff.is_visible() and toggle.inner_text()=='编辑'
         assert preview_draft()==custom and not diff.locator('del').count()
+        page.keyboard.press('Escape')
         page.keyboard.press('Escape')
         page.evaluate("""()=>{
             state.role='developer';
@@ -460,7 +477,13 @@ def check_team_inline(page):
     assert not page.locator('[data-member-submit]').is_visible()
     page.locator('[data-team-person="ram-lin-xiao"]').select_option('owner')
     page.locator('[data-member-submit] textarea').fill('测试')
-    page.locator('[data-member-submit] button').click()
+    page.locator('[data-member-submit] [type=reset]').click()
+    assert not page.locator('[data-member-submit]').is_visible()
+    assert page.locator('[data-team-person="ram-lin-xiao"]').input_value()=='member'
+    page.locator('[data-team-person="ram-lin-xiao"]').select_option('owner')
+    assert not page.locator('[data-member-submit] textarea').input_value()
+    page.locator('[data-member-submit] textarea').fill('测试')
+    page.locator('[data-member-submit] .primary').click()
     page.locator('#toast:text("测试拦截")').wait_for()
     page.locator('.group-fleet>summary').click()
     page.locator('.scope-row summary span:text("1 台")').wait_for()
@@ -481,8 +504,15 @@ def check_team_inline(page):
     assert page.locator('#toast').evaluate("e=>Math.abs(e.getBoundingClientRect().top+e.offsetHeight/2-innerHeight/2)<2")
     print('人员增删入口、恢复、角色变更、居中提示、标签来源和实例折叠通过')
 
-def check_delivery_group(page):
+def check_delivery_group(page,version):
     """交付组沿用普通组入口。验证负责人设置、授权成员只读与未授权空态。"""
+    def audit(route):
+        policies=[dict(key='Custom/mock-'+str(i),status='normal',document=dict(Version='1',
+                  Statement=[dict(Effect='Allow',Action='oss:GetObject',Resource='acs:oss:*:*:demo/path'+str(i)+'/*')])) for i in range(6)]
+        route.fulfill(json=dict(at='测试',warnings=[],sources=[
+            dict(group='',membership='normal',policies=policies[:3]),
+            dict(group='mock',label='测试组',membership='normal',policies=policies[3:])]))
+    page.route('**/api/ram/reconciliation?account=program-98762',audit)
     page.evaluate("""()=>{
       const g={id:98761,root:98761,owner:'王熠明',creator:1,owners:['ram-zhao-yu'],
        ids:['ram-zhao-yu','ram-lin-xiao'],lockedIds:['ram-lin-xiao'],deliveryProject:'group-check',
@@ -540,8 +570,28 @@ def check_delivery_group(page):
         page.locator('.person-plus').click()
         page.locator('[data-team-menu="api"]').click()
         assert 'mock****0001' in page.locator('#dialog').inner_text()
+        page.locator('[data-account-id="98762"]').click()
+        cards=page.locator('[data-account-detail] .policy-tile:visible')
+        cards.first.wait_for()
+        assert cards.count()==4 and page.locator('[data-account-detail] .grant-grid').count()==1
+        page.locator('[data-expand-cards]').click()
+        assert cards.count()==6
+        page.locator('[data-expand-cards]').click()
+        assert cards.count()==4
+        page.locator('[data-account-detail] .row details>summary').click()
         assert 'SafeProject = delivery-req-demo' in page.locator('#dialog').inner_text()
         assert page.locator('[data-program="show"]').count()==1
+        def download_key(route):
+            assert route.request.post_data_json==dict(account='98762',proof='test-only')
+            route.fulfill(json=dict(id='sample-id',secret='sample-key',version=version))
+        page.route('**/api/program/reveal',download_key,times=1)
+        page.locator('[data-program="show"]').click()
+        page.locator('#program-form [data-proof]').fill('test-only')
+        with page.expect_download() as saved:
+            page.locator('#program-form .primary').click()
+        assert json.loads(saved.value.path().read_text())==dict(AccessKeyId='sample-id',AccessKeySecret='sample-key')
+        saved.value.delete()
+        assert 'sample-key' not in page.locator('#dialog').text_content()
         page.locator('[data-program="visibility"]').click()
         assert page.locator('[data-viewer-mode]').input_value()=='owners'
         page.locator('[data-viewer-mode]').select_option('selected')
@@ -564,6 +614,7 @@ def check_delivery_group(page):
         page.locator('[data-action=return-dialog]').click()
         page.evaluate("()=>{ossRequests[0].owners=['ram-lin-xiao'];state.programKeys[0].viewers=['*'];reviewBridge.teamDetail(ossRequests[0])}")
         page.locator('[data-team-menu="api"]').click()
+        page.locator('[data-account-id="98762"]').click()
         assert page.locator('[data-program="show"]').count()==1
         assert not page.locator('[data-program="visibility"],[data-program="change"],[data-program="request"]').count()
         page.locator('[data-action=return-dialog]').click()
@@ -582,16 +633,15 @@ def check_delivery_group(page):
         assert not page.locator('[data-remove-person="ram-zhao-yu"]').count()
         page.locator('[data-restore="ram-lin-xiao"]').click()
         assert page.locator('[data-remove-person="ram-zhao-yu"]').count()==1
-        page.locator('[data-action=return-dialog]').click()
         page.locator('[data-delete-team]').click()
         assert page.locator('#delete-team [data-proof]').is_visible()
         assert '普通权限项目' in page.locator('#delete-team').inner_text()
         page.route('**/api/workspace/commands',intercept)
         try:
-            page.locator('#delete-team button').click()
+            page.locator('#delete-team .decision-rejected-text').click()
             assert len(saves)==1
             page.locator('#delete-team [data-proof]').fill('dummy')
-            page.locator('#delete-team button').click()
+            page.locator('#delete-team .decision-rejected-text').click()
             page.get_by_text('已拦截设置',exact=True).wait_for()
             assert saves[1]==dict(root=98761,base=98761)
         finally:
@@ -599,8 +649,9 @@ def check_delivery_group(page):
         print('Delivery group, sole owner, credential viewers and project deletion dialog PASS',flush=True)
     finally:
         page.evaluate("""()=>{
-          dialog.close();ossRequests.shift();state.programKeys.shift();state.projectRoles.shift();render();
+          closeDialog();ossRequests.shift();state.programKeys.shift();state.projectRoles.shift();render();
         }""")
+        page.unroute('**/api/ram/reconciliation?account=program-98762',audit)
 
 def check_group_cards(page):
     """仅使用隔离组与只读接口桩，核对时不能覆盖编辑草稿。"""
@@ -624,7 +675,8 @@ def check_group_cards(page):
         form=page.locator('#team-form')
         tile=form.locator('.grant-tile')
         tile.locator('.audit-tone.normal').wait_for()
-        assert tile.count()==1 and '列举文件、下载' in tile.inner_text()
+        assert tile.count()==1 and '2 项操作' in tile.inner_text()
+        assert '列举文件' in tile.text_content() and '下载' in tile.text_content()
         assert not form.locator('.audit-diff,.inherited-grants').count()
         tile.locator('[data-toggle]').click()
         draft=form.locator('[data-document]')
@@ -645,12 +697,14 @@ def check_group_cards(page):
         form.locator('[data-recheck]').click()
         tile.locator('.audit-tone.missing').wait_for()
         assert tile.count()==1 and json.loads(draft.input_value())==approved
+        tile.locator('[data-rule-view]').click()
         tile.locator('[data-note]').fill('交付视频下载')
         tile.locator('[data-expire]').fill('2030-01-02T09:30')
         assert all(s['Condition']['DateLessThan']['acs:CurrentTime']=='2030-01-02T01:30:00.000Z'
                    for s in json.loads(draft.input_value())['Statement'])
         assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['交付视频下载']*2
         tile.locator('[data-expire]').fill('')
+        page.keyboard.press('Escape')
         assert json.loads(draft.input_value())==approved
         print('Shared card use and Beijing expiry PASS')
         page.evaluate("()=>{state.tagRequests=[{id:98766,root:98765,tags:['alpha','beta'],status:'已批准'}]}")
@@ -679,8 +733,11 @@ def check_group_cards(page):
         page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
             owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],
             cloudPolicy:'safe-lab-p-98765',approvedDocument:doc})""",legacy)
+        form.locator('.policy-tile:has([data-add-reads]) [data-rule-view]').first.click()
         form.locator('[data-add-reads]').click()
+        form.locator('.policy-tile:has([data-note]) [data-rule-view]').first.click()
         form.locator('[data-note]').fill('核对实例')
+        page.keyboard.press('Escape')
         new=json.loads(draft.input_value())
         assert new['Statement'][-1]==legacy['Statement'][0]
         assert 'vpc:DescribeVpcs' in new['Statement'][0]['Action']
@@ -696,6 +753,7 @@ def check_group_cards(page):
         assert form.locator('[data-card-tags]').count()==1 and json.loads(draft.input_value())==new
         assert form.locator('[data-note]').input_value()=='核对实例'
         page.evaluate("()=>{state.role='developer'}")
+        form.locator('.policy-tile:has([data-upgrade-list]) [data-rule-view]').first.click()
         form.locator('[data-upgrade-list]').click()
         upgraded=json.loads(draft.input_value())['Statement']
         assert 'ecs:DescribeInstances' in upgraded[0]['Action'] and upgraded[0]['Resource']=='*'
@@ -708,10 +766,12 @@ def check_group_cards(page):
               {Effect:'Allow',Action:state.creationReads,Resource:'*'},
               {Effect:'Allow',Action:['ecs:RunInstances','ecs:CreateInstance'],Resource:'*',Condition:{StringEquals:{'acs:RequestTag/test':'cash'}}}
             ]}})""")
+        form.locator('.policy-tile:has([data-tag-reads]) [data-rule-view]').first.click()
         form.locator('[data-tag-reads]').click()
         assert {'tag:ListTagKeys','tag:ListTagValues'}<=set(json.loads(draft.input_value())['Statement'][0]['Action'])
         assert not form.locator('[data-tag-reads]').count()
         assert form.locator('[data-add-reads]').inner_text()=='补齐协议与查询权限'
+        form.locator('.policy-tile:has([data-add-reads]) [data-rule-view]').first.click()
         form.locator('[data-add-reads]').click()
         upgraded=json.loads(draft.input_value())['Statement']
         assert 'ecs:ModifyUserBusinessBehavior' in upgraded[0]['Action']
@@ -726,7 +786,9 @@ def check_group_cards(page):
         picker.locator('[data-tag-key]').fill('test')
         picker.locator('[data-tag-value]').fill('cash')
         picker.locator('.primary').click()
+        form.locator('.policy-tile:has([data-expire]) [data-rule-view]').first.click()
         form.locator('[data-expire]').first.fill('2030-01-01T10:00')
+        page.keyboard.press('Escape')
         final=json.loads(draft.input_value())
         page.keyboard.press("Escape")
         page.evaluate("""doc=>{
@@ -737,10 +799,11 @@ def check_group_cards(page):
         }""",final)
         assert '标签范围内完整管理' in form.locator('.grant-tile.added').first.inner_text()
         assert 'test = cash' in form.locator('.grant-tile.added').first.inner_text()
-        assert 'Workbench' in form.locator('.grant-tile.added').first.inner_text()
+        assert 'Workbench' in form.locator('.grant-tile.added').first.text_content()
         assert form.locator('[data-expire]').first.input_value()=='2030-01-01T10:00'
         assert json.loads(draft.input_value())==final
         assert form.locator('[data-release]').is_checked()
+        form.locator('.policy-tile:has([data-release]) [data-rule-view]').first.click()
         form.locator('[data-release]').uncheck()
         changed=json.loads(draft.input_value())['Statement']
         assert changed[5]['Effect']=='Deny' and changed[5]['Condition']==changed[3]['Condition']
@@ -751,18 +814,21 @@ def check_group_cards(page):
             owner:'测试成员',creator:1,owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",
             dict(Version='1',Statement=changed[:5]))
         assert form.locator('.primary').is_disabled()
+        form.locator('.policy-tile:has([data-migrate-release]) [data-rule-view]').first.click()
         form.locator('[data-migrate-release]').click()
         assert json.loads(draft.input_value())['Statement']==changed[:6]
         page.keyboard.press("Escape")
         page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'旧完整管理',
             owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",
             dict(Version='1',Statement=changed[:12]))
+        form.locator('.policy-tile:has([data-workbench]) [data-rule-view]').first.click()
         form.locator('[data-workbench]').click()
         assert json.loads(draft.input_value())['Statement']==changed[:14]
         page.keyboard.press("Escape")
         page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'单入口',
             owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",
             dict(Version='1',Statement=changed[:13]))
+        form.locator('.policy-tile:has([data-workbench]) [data-rule-view]').first.click()
         form.locator('[data-workbench]').click()
         assert json.loads(draft.input_value())['Statement']==changed[:14]
         assert not form.locator('[data-workbench]').count()
@@ -771,6 +837,7 @@ def check_group_cards(page):
         old[0]['Action'].remove('ecs-workbench:ChatMessages')
         page.evaluate("""doc=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'旧版登录',
             owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],approvedDocument:doc})""",dict(Version='1',Statement=old))
+        form.locator('.policy-tile:has([data-workbench]) [data-rule-view]').first.click()
         form.locator('[data-workbench]').click()
         assert json.loads(draft.input_value())['Statement']==changed[:14]
         print('Release opt-in, CTO removal and legacy change PASS')
@@ -802,7 +869,7 @@ def check_preset_card(page):
     try:
         page.evaluate("""doc=>{
          const group={id:98765,root:98765,name:'测试组',owners:['ram-zhao-yu'],ids:['ram-zhao-yu']};
-         state.sharedAk.unshift({...group,status:'已批准',policies:['ASRSFullAccess'],cloudPolicy:'safe-lab-ak-p-98765',approvedDocument:doc});
+         state.sharedAk.unshift({...group,status:'已批准',policies:['ASRSFullAccess'],cloudPolicy:'safe-lab-ak-p-98765',cloudTarget:'safe-lab-ak-g-98765',approvedDocument:doc});
          return reviewBridge.teamForm('sharedAk',group);
         }""",approved)
         def inspect():
@@ -810,16 +877,16 @@ def check_preset_card(page):
             tile.locator('.audit-tone.normal').wait_for()
             title=tile.locator('strong').first.inner_text()
             assert tile.count()==1 and title=='混合云存储设备管理权限'
-            assert 'ASRSFullAccess' in tile.inner_text() and 'ram:' not in tile.inner_text()
-            assert '查看 2 条规则' in tile.inner_text()
+            assert 'ASRSFullAccess' in tile.text_content() and 'ram:' not in tile.inner_text()
+            assert '2 项操作' in tile.inner_text()
             tile.locator('[data-rule-view]').click()
             assert page.locator('#dialog .rule-breakdown li').count()==2
-            body=page.locator('#dialog').inner_text()
+            body=page.locator('.rule-sheet[open]').inner_text()
             assert '创建服务关联角色' in body and 'hcs-hgw.aliyuncs.com' in body
             assert 'StringEquals' not in body and 'ram:CreateServiceLinkedRole' not in body
-            page.locator('#dialog summary').click()
-            assert json.loads(page.locator('#dialog pre').inner_text())==approved['Statement']
-            page.locator('[data-action=return-dialog]').click()
+            page.locator('.rule-sheet[open] summary').click()
+            assert json.loads(page.locator('.rule-sheet[open] pre').inner_text())==approved['Statement']
+            page.keyboard.press('Escape')
         inspect()
         assert not page.locator('#team-form [data-document]').is_visible()
         assert json.loads(page.locator('#team-form [data-document]').input_value())==approved
@@ -841,6 +908,55 @@ def check_preset_card(page):
         page.unroute('**/api/ram/policy-document?key=ASRSFullAccess',template)
         page.evaluate("()=>state.sharedAk.shift()")
 
+def check_merged_policy(page):
+    key='Custom/safe-lab-json-98765'
+    rows=[dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*'),
+          dict(Effect='Deny',Action=['oss:DeleteObject'],Resource='acs:oss:*:*:sample/*',
+               Condition={'StringLike':{'oss:Prefix':'raw/*'}})]
+    parts=[dict(key=key+suffix,status='normal',version='v1',document=dict(Version='1',Statement=[row]))
+           for suffix,row in zip(['','-2'],rows)]
+    sources=[dict(group='',membership='normal',policies=parts[::-1])]
+    url='**/api/ram/reconciliation?account=program-98765'
+    def reconcile(route):
+        route.fulfill(json=dict(at='测试',sources=sources,warnings=[]))
+    page.route(url,reconcile)
+    try:
+        page.evaluate("""async ()=>{
+          Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async t=>{window.testCopy=t}}});
+          openDialog('项目 AK','<section id="merge-test"></section>',{wide:true});
+          await reviewBridge.keyDetails(dialog.querySelector('#merge-test'),null,{id:98765});
+        }""")
+        box=page.locator('#merge-test')
+        copy=box.locator('[data-copy-policy]')
+        assert box.locator('.grant-grid').count()==1
+        assert box.locator('.grant-tile').count()==2
+        copy.click()
+        assert json.loads(page.evaluate('window.testCopy'))==dict(Version='1',Statement=rows)
+        assert box.locator('.combined-policy > details:last-child details').count()==2
+        page.evaluate('()=>{navigator.clipboard.writeText=async()=>{throw Error()}}')
+        copy.click()
+        assert json.loads(page.evaluate('getSelection().toString()'))['Statement']==rows
+        def refresh():
+            box.locator('[data-recheck]').click()
+            box.locator('.audit-head').wait_for()
+        parts[1].update(status='changed',approved=dict(Version='1',Statement=[]))
+        refresh()
+        assert box.locator('.audit-diff').count()==1 and copy.count()==1
+        sources.append(dict(group='another',label='其他组',membership='normal',policies=[sources[0]['policies'].pop()]))
+        refresh()
+        assert copy.count()==0
+        assert box.locator('.grant-grid').count()==1
+        assert box.locator('.grant-tile').count()==2
+        sources[0]['policies'].append(sources.pop()['policies'][0])
+        parts[1].pop('document')
+        parts[1]['status']='missing'
+        refresh()
+        assert copy.count()==0 and box.locator('.audit-diff').count()==1
+    finally:
+        page.evaluate("()=>{delete navigator.clipboard;delete window.testCopy}")
+        page.keyboard.press('Escape')
+        page.unroute(url,reconcile)
+
 def check_library(page,lib):
     entries=lib['entries']
     assert len(entries)==lib['total']>0
@@ -857,10 +973,10 @@ def check_library(page,lib):
               openDialog('模板核对','<section id="library-test"></section>',{wide:true});
               await reviewBridge.keyDetails(dialog.querySelector('#library-test'),null,{id:9999999});
             }""")
-            result=page.locator('#library-test .grant-grid').evaluate_all("""gs=>gs.map(g=>({
-              count:g.querySelectorAll('article').length,
+            result=page.locator('#library-test .policy-tile').evaluate_all("""gs=>gs.map(g=>({
+                  count:g.querySelectorAll('[data-rule-view]').length,
               label:g.querySelector('strong')?.textContent,
-              name:g.querySelector('.policy-summary')?.textContent}))""")
+                  name:g.querySelector('[data-preset]')?.textContent||g.querySelector('.tile-open strong').textContent}))""")
             page.keyboard.press('Escape')
             return result
         manual=cards()
@@ -936,16 +1052,33 @@ def check_oss_browser(page):
     page.evaluate("()=>reviewBridge.teamForm('create')")
     assert page.locator('#team-form input,#team-form textarea').count()==2
     assert not page.locator('#team-form [data-document]').count()
-    page.keyboard.press('Escape')
+    assert page.locator('#team-form > footer button').all_inner_texts()==['创建组','取消']
+    page.locator('#team-form [data-action=cancel-form]').click()
+    assert not page.locator('#dialog').is_visible()
     page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
     form=page.locator('#team-form')
-    form.locator('.policy-compose details summary').first.click()
+    form.locator('[data-oss-add]').click()
     def rows():
         return json.loads(form.locator('[data-document]').input_value())['Statement']
-    form.locator('[data-op][value=DeleteObject]').check()
-    form.locator('[data-browser-read]').click()
+    assert not form.locator('[data-browser-read],[data-list-buckets],[data-pick-filter],[data-only]').count()
+    sheet=form.locator('.oss-sheet')
+    assert sheet.locator('[data-sheet-close]').inner_text()=='返回'
+    assert sheet.locator('footer button').all_inner_texts()==['添加权限卡片','取消']
+    sheet.locator('[data-bucket]').fill('example-draft')
+    sheet.locator('[data-op][value=PutObject]').check()
+    sheet.locator('[data-sheet-close]').click()
+    assert not rows()
+    form.locator('[data-oss-add]').click()
+    assert sheet.locator('[data-bucket]').input_value()=='example-draft'
+    sheet.locator('[data-oss-cancel]').click()
+    assert not sheet.is_visible() and not rows()
+    form.locator('[data-oss-add]').click()
+    assert not sheet.locator('[data-bucket]').input_value() and not sheet.locator('input:checked').count()
+    for action in ['GetBucketInfo','GetObject','ListObjects']:
+        form.locator(f'[data-op][value={action}]').check()
     assert form.locator('[data-op]:checked').count()==3
     for version in range(3,7):
+        if version>3:form.locator('[data-oss-add]').click()
         name='example-v'+str(version)
         form.locator('[data-bucket]').fill(name)
         form.locator('[data-append]').click()
@@ -953,12 +1086,10 @@ def check_oss_browser(page):
         bucket,files=[s for s in rows() if s['Action']!='oss:ListBuckets'][-2:]
         assert bucket==dict(Effect='Allow',Action=['oss:ListObjects','oss:GetBucketInfo'],Resource='acs:oss:*:*:'+name)
         assert files==dict(Effect='Allow',Action=['oss:GetObject'],Resource=bucket['Resource']+'/*')
-    assert len(rows())==9
-    form.locator('[data-list-buckets]').click()
-    form.locator('[data-list-buckets]').click()
     assert len(rows())==9 and rows().count(dict(Effect='Allow',Action='oss:ListBuckets',Resource='*'))==1
     form.locator('.grant-tile').filter(has_text='OSS 全部桶名').locator('[data-toggle]').click()
     assert len(rows())==8
+    form.locator('[data-oss-add]').click()
     form.locator('[data-bucket]').fill('example-dir')
     form.locator('[data-prefix]').fill('camera/raw/')
     form.locator('[data-append]').click()
@@ -972,7 +1103,7 @@ def check_oss_browser(page):
     assert not rows()
     page.keyboard.press('Escape')
     page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
-    form.locator('.policy-compose details summary').first.click()
+    form.locator('[data-oss-add]').click()
     form.locator('[data-no-overwrite]').check()
     assert not form.locator('[data-region]').count()
     form.locator('[data-bucket]').fill('example-guard')
@@ -1038,6 +1169,25 @@ def check_ecs(page):
         form=page.locator('#team-form')
         area=form.locator('[data-document]')
         picker=page.locator('[data-ecs-builder]')
+        form.locator('[name=reason]').fill('保留上一层草稿')
+        form.locator('[data-ecs-add]').click()
+        assert picker.locator('footer button').all_inner_texts()==['添加权限卡片','取消']
+        picker.locator('[data-ecs-region] option[value=cn-hangzhou]').wait_for(state='attached')
+        assert picker.locator('[data-add-tag]').is_visible()
+        hint=picker.locator('.ecs-full .scope-hint')
+        hint.hover()
+        help_text=hint.evaluate("e=>getComputedStyle(e,'::after').content")
+        assert all(text in help_text for text in ('镜像','快照','安全组','密钥对','释放实例需单独勾选'))
+        hint.click()
+        assert not picker.locator('[data-full-ecs]').is_checked()
+        assert not picker.locator('[data-full-help]').is_visible()
+        for tip in ('默认仅按授权标签查询','含实例查询和网络','动态资源组授权在账号','指定标签后，查看实例','同键多值用顿号','未指定卡片或申请标签时'):
+            assert tip not in picker.text_content()
+        picker.locator('[data-ecs-op]').first.check()
+        picker.locator('[data-action=cancel-form]').click()
+        assert form.locator('[name=reason]').input_value()=='保留上一层草稿'
+        assert not json.loads(area.input_value())['Statement']
+        form.locator('[name=reason]').fill('')
         def choose(kind,mode,targets):
             form.locator('[data-ecs-add]').click()
             picker.locator('[data-ecs-kind]').select_option('instance' if kind=='create' else kind)
@@ -1121,8 +1271,10 @@ def check_ecs(page):
         assert rows[5]['Effect']=='Deny' and rows[5]['Condition']==rows[3]['Condition']
         assert set(rows[5]['Action'])=={'ecs:DeleteInstance','ecs:DeleteInstances','ecs:ModifyInstanceAutoReleaseTime'}
         assert not form.locator('[data-release]').is_checked()
+        form.locator('.policy-tile:has([data-release]) [data-rule-view]').first.click()
         form.locator('[data-release]').check()
         assert json.loads(area.input_value())['Statement'][5]['Effect']=='Allow'
+        form.locator('.policy-tile:has([data-release]) [data-rule-view]').first.click()
         form.locator('[data-release]').uncheck()
         assert json.loads(area.input_value())['Statement']==rows
         assert form.locator('.grant-tile').count()==3
@@ -1130,7 +1282,7 @@ def check_ecs(page):
         assert rows[12]==dict(rows[3],Action='ecs-workbench:LoginECSInstance')
         assert rows[13]==dict(rows[3],Action='ecs-workbench:LoginInstance',Resource='acs:ecs-workbench:*:123:workbench/*')
         assert rows[14]==dict(Effect='Allow',Action=['ecs:DescribeSecurityGroups','ecs:DescribeNetworkInterfaces'],Resource='*')
-        assert '可查询所有项目的网卡' in form.locator('.grant-tile').nth(1).inner_text()
+        assert '可查询所有项目的网卡' in form.locator('.grant-tile').nth(1).text_content()
         assert 'ecs:AuthorizeSecurityGroup' in rows[15]['Action'] and 'ecs:DeleteSecurityGroup' in rows[15]['Action'] and rows[15]['Condition']==rows[3]['Condition']
         assert rows[16]['Condition']==rows[1]['Condition']
         binds=['ecs:JoinSecurityGroup','ecs:LeaveSecurityGroup']
@@ -1139,9 +1291,15 @@ def check_ecs(page):
         assert not {'ecs:JoinSecurityGroup','ecs:ModifyInstanceAttribute'}.intersection(rows[15]['Action'])
         assert rows[15]['Resource']=='acs:ecs:*:123:securitygroup/*'
         assert rows[18]==dict(Action=binds+['ecs:ModifyInstanceAttribute'],Effect='Allow',Resource='acs:ecs:*:123:securitygroup/*')
-        assert '支持控制台换绑' in form.locator('.grant-tile').nth(1).inner_text()
-        for field in form.locator('[data-note]').all():field.fill('按标签管理')
-        for field in form.locator('[data-expire]').all():field.fill('2030-01-01T10:00')
+        assert '支持控制台换绑' in form.locator('.grant-tile').nth(1).text_content()
+        for tile in form.locator('.policy-tile:has([data-note])').all():
+            tile.locator('[data-rule-view]').click()
+            tile.locator('[data-note]').fill('按标签管理')
+            page.keyboard.press('Escape')
+        for tile in form.locator('.policy-tile:has([data-expire])').all():
+            tile.locator('[data-rule-view]').click()
+            tile.locator('[data-expire]').fill('2030-01-01T10:00')
+            page.keyboard.press('Escape')
         assert all(s['Condition']['DateLessThan'] for s in json.loads(area.input_value())['Statement'])
         assert form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['按标签管理']*21
         for _ in range(3):form.locator('.grant-tile [data-toggle]').first.click()
@@ -1166,6 +1324,7 @@ def check_ecs(page):
         form.locator('[data-tag-value]').fill('beta')
         assert not area.input_value() and form.locator('.primary').is_disabled()
         form.locator('[data-tag-value]').fill('alpha、beta')
+        form.locator('.policy-tile:has([data-card-tags]) [data-rule-view]').first.click()
         form.locator('[data-card-tags]').click()
         page.locator('#dialog [data-tag-value]').fill('beta、gamma')
         page.locator('[data-save-tags]').click()
@@ -1190,19 +1349,22 @@ def check_ecs(page):
         for _ in range(2):form.locator('.grant-tile.added [data-toggle]').last.click()
         assert create['Resource']=='*' and create['Condition']['StringEquals']=={
             'vpc:VPC':['acs:vpc:cn-hangzhou:123:vpc/vpc-test'],'ecs:InstanceType':['ecs.test.large'],'ecs:ImageSource':'System'}
-        form.locator('.policy-json summary').click()
+        form.locator('[data-json-open]').click()
         raw=area.input_value()
         form.locator('[data-edit-json]').click()
         area.fill(json.dumps(json.loads(raw),sort_keys=True))
         cards=form.locator('.grant-tile')
         assert cards.count()==6 and 'Project = alpha' in cards.first.inner_text()
+        page.keyboard.press('Escape')
         cards.first.locator('[data-rule-view]').click()
-        assert '已有资源标签 Project = alpha' in page.locator('.rule-breakdown').inner_text()
-        page.locator('[data-action=return-dialog]').click()
+        assert '已有资源标签 Project = alpha' in page.locator('.rule-sheet[open] .rule-breakdown').inner_text()
+        page.keyboard.press('Escape')
         assert json.loads(area.input_value())==json.loads(raw)
         for action in ['ecs:*','*']:
+            form.locator('[data-json-open]').click()
             area.fill(json.dumps({'Version':'1','Statement':[{'Effect':'Allow','Action':action,'Resource':'*'}]}))
             assert not form.locator('.primary').is_disabled()
+            page.keyboard.press('Escape')
             form.locator('[data-add-tag]').click()
             form.locator('[data-tag-key]').fill('Project')
             form.locator('[data-tag-value]').fill('alpha')
@@ -1231,7 +1393,7 @@ def check_manual_rules(page,lib):
     doc=next(x['document'] for x in lib['entries'] if x['key']=='ASRSFullAccess')
     page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
     form=page.locator('#team-form')
-    form.locator('.policy-json summary').click()
+    form.locator('[data-json-open]').click()
     area=form.locator('[data-document]')
     area.fill(json.dumps(doc))
     toggle=form.locator('[data-edit-json]')
@@ -1241,7 +1403,7 @@ def check_manual_rules(page,lib):
     assert not form.locator('[data-policy-diff] pre del').count()
     assert 'asrs:*' in ''.join(form.locator('[data-policy-diff] pre ins').all_text_contents())
     tile=form.locator('.grant-grid .grant-tile')
-    assert tile.count()==1 and 'ASRSFullAccess' in tile.inner_text()
+    assert tile.count()==1 and 'ASRSFullAccess' in tile.text_content()
     assert not form.locator('[name=policy]').count()
     custom=json.loads(json.dumps(doc))
     custom['Statement'][0]['Resource']='acs:asrs:*:*:example'
@@ -1251,6 +1413,7 @@ def check_manual_rules(page,lib):
     assert tile.count()==2 and '混合云存储设备自定义权限' in tile.first.inner_text()
     assert 'ASRSFullAccess' not in form.locator('.grant-grid').inner_text()
     assert json.loads(area.input_value())==custom
+    page.keyboard.press('Escape')
     page.keyboard.press('Escape')
     print('manual JSON and custom scope PASS')
 def check_order_sync(page):
@@ -1320,23 +1483,30 @@ with sync_playwright() as playwright:
                     check_manual_rules(page,lib)
                     check_role_cards(page,result.value.json()['version'])
                     check_delivery_scope(page)
-                    check_delivery_group(page)
+                    check_delivery_group(page,result.value.json()['version'])
                     check_ram_archive(page)
                     check_policy_diff(page)
                     check_ecs(page)
                     check_group_cards(page)
+                    check_merged_policy(page)
                     check_preset_card(page)
-                    page.get_by_role("button",name="个人 AK 申请",exact=True).click()
-                    page.locator("#dialog-title").wait_for()
-                    assert not page.locator("#dialog [data-document],#dialog [name=reason]").count()
-                    page.keyboard.press("Escape")
+                    ak_apply=page.get_by_role("button",name="个人 AK 申请",exact=True)
+                    if page.locator('[data-personal-key]').count():
+                        assert not ak_apply.count()
+                    else:
+                        ak_apply.click()
+                        page.locator("#dialog-title").wait_for()
+                        assert not page.locator("#dialog [data-document],#dialog [name=reason]").count()
+                        page.keyboard.press("Escape")
                     assert not page.locator('[data-personal-edit]').count()
                     if page.locator('[data-access-card]').count():
                         page.locator('[data-access-card]').first.click()
                         audit=page.locator('#dialog .ram-audit')
                         audit.locator('.audit-head').wait_for(timeout=30000)
                         assert not audit.locator('[data-toggle],[data-pick]').count()
-                        assert audit.locator('.inherited-grants').count()==1
+                        assert audit.locator('.grant-grid').count()<=1
+                        assert audit.locator('.grant-tile:visible').count()<=4
+                        assert not page.locator('main [data-action="grant"]').count()
                         audit.locator('[data-recheck]').click()
                         audit.locator('.audit-head').wait_for(timeout=30000)
                         page.keyboard.press("Escape")

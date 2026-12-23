@@ -22,7 +22,7 @@ class TestRamTest {
             JsonNode call(Op op,String...args){
                 ObjectNode result=json.createObjectNode();
                 switch(op){
-                    case GetCallerIdentity -> result.put("Arn","acs:ram::"+identity).put("IdentityType","RAMUser").put("AccountId",identity.split(":")[0]);
+                    case GetCallerIdentity -> result.put("UserId","fixture-id").put("Arn","acs:ram::"+identity).put("IdentityType","RAMUser").put("AccountId",identity.split(":")[0]);
                     case ListPolicies -> {
                         boolean first=args.length==2;
                         result.put("IsTruncated",first);
@@ -102,6 +102,24 @@ class TestRamTest {
         assertFalse(writes.contains(TestRam.Op.CreateAccessKey));
         ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
         assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+    }
+    @Test void additionalTestOperatorIsPinnedAndProtected() throws Exception {
+        var home=fake("123:user/ceshi").home;
+        var file=home.resolve("test-operator");
+        Files.writeString(file,"second "+RamArchive.hash("acs:ram::123:user/second|fixture-id"));
+        var ram=fake("123:user/second");
+        ram.verifyOperator();
+        assertEquals("second",ram.operator);
+        assertTrue(ram.protectedOperator("ceshi"));
+        var original=fake("123:user/ceshi");
+        original.verifyOperator();
+        assertTrue(original.protectedOperator("SECOND"));
+        assertThrows(Ledger.Problem.class,()->fake("123:user/other").verifyOperator());
+        assertThrows(Ledger.Problem.class,()->fake("999:user/second").verifyOperator());
+        Files.writeString(file,"second "+RamArchive.hash("acs:ram::123:user/second|recreated"));
+        assertThrows(Ledger.Problem.class,()->fake("123:user/second").verifyOperator());
+        Files.writeString(file,"invalid");
+        assertThrows(Ledger.Problem.class,()->fake("123:user/second"));
     }
     @Test void identityAndLimits() throws Exception {
         assertThrows(Ledger.Problem.class,()->fake("999:user/admin").verifyOperator());

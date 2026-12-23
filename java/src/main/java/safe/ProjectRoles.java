@@ -40,6 +40,7 @@ final class ProjectRoles {
         check(!options.isEmpty()&&RIGHTS.keySet().containsAll(options));
         long until=r.path("until").asLong();
         boolean packaging=PACKAGING.equals(r.path("ossAccess").asText());
+        boolean upload=packaging&&r.path("uploadNetwork").asBoolean();
         if(packaging)packagingPolicy(doc,r.path("cloudAccount").asText(),until,r.path("deliveryTags").asText(DEFAULT_TAGS));
         else for(String option:options){
             var s=statement(doc,RIGHTS.get(option),"*",until);
@@ -50,6 +51,7 @@ final class ProjectRoles {
         }
         if(!packaging&&options.contains("create"))statement(doc,r.path("consoleReads").asBoolean()?InstanceTags.CREATION_READS:List.of("ecs:DescribeRegions","ecs:DescribeZones",
             "ecs:DescribeInstanceTypes","ecs:DescribeAvailableResource"),"*",until);
+        if(upload)uploadNetwork(doc,r.path("cloudAccount").asText(),until);
         if(r.hasNonNull("readSource")){
             // Older approvals retain their read-only scope on retry and renewal.
             boolean transfer=packaging||TRANSFER.equals(r.path("ossAccess").asText());
@@ -57,6 +59,7 @@ final class ProjectRoles {
             String sources=r.get("readSource").asText();
             var whole=wholeBuckets(sources);
             var objects=doc.arrayNode();
+            var taskObjects=doc.arrayNode();
             var prefixes=new LinkedHashMap<String,ArrayNode>();
             for(String prefix:sources.split("\\R")){
                 check(prefix.startsWith("oss://"));
@@ -70,7 +73,8 @@ final class ProjectRoles {
                 }
                 String arn="acs:oss:*:*:"+parts[0];
                 if(packaging){
-                    objects.add(arn+"/"+parts[1]+"*");
+                    boolean task=upload&&"egoscale-tasks".equals(parts[0]);
+                    (task?taskObjects:objects).add(arn+"/"+parts[1]+"*");
                     if(root)buckets.add(arn);
                     else prefixes.computeIfAbsent(arn,k->doc.arrayNode()).add(parts[1]+"*");
                     continue;
@@ -82,17 +86,39 @@ final class ProjectRoles {
                 if(transfer)buckets.add(arn);
             }
             if(packaging){
-                statement(doc,List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"),"*",until).set("Resource",objects);
+                if(!objects.isEmpty())statement(doc,List.of("oss:GetObject","oss:PutObject","oss:ListParts","oss:AbortMultipartUpload"),"*",until).set("Resource",objects);
+                if(!taskObjects.isEmpty())statement(doc,List.of("oss:GetObject"),"*",until).set("Resource",taskObjects);
                 prefixes.forEach((arn,paths)->statement(doc,List.of("oss:ListObjects"),arn,until)
                     .withObject("/Condition").putObject("StringLike").set("oss:Prefix",paths));
+                if(upload){
+                    var names=new LinkedHashSet<>(buckets);
+                    names.addAll(prefixes.keySet());
+                    statement(doc,List.of("oss:GetBucketInfo"),"*",until)
+                        .set("Resource",doc.arrayNode().addAll(names.stream().map(TextNode::valueOf).toList()));
+                    String tasks="acs:oss:*:*:egoscale-tasks";
+                    if(buckets.remove(tasks))statement(doc,List.of("oss:ListObjects"),tasks,until);
+                    prefixes.remove(tasks);
+                }
                 if(!prefixes.isEmpty())statement(doc,List.of("oss:ListMultipartUploads"),"*",until)
                     .set("Resource",doc.arrayNode().addAll(prefixes.keySet().stream().map(TextNode::valueOf).toList()));
                 if(!buckets.isEmpty())statement(doc,List.of("oss:ListObjects","oss:ListMultipartUploads"),"*",until)
                     .set("Resource",doc.arrayNode().addAll(buckets.stream().map(TextNode::valueOf).toList()));
             }else for(String bucket:buckets)statement(doc,List.of("oss:ListMultipartUploads"),bucket,until);
-            PolicyDraft.validate(doc,false);
+            PolicyDraft.parts(doc,false,upload);
         }
         return doc;
+    }
+    static void uploadNetwork(ObjectNode doc,String owner,long until){
+        String vpc="acs:vpc:*:"+owner+":";
+        statement(doc,List.of("vpc:AllocateEipAddress","vpc:DescribeEipAddresses","vpc:ModifyEipAddressAttribute",
+            "vpc:ReleaseEipAddress"),vpc+"eip/*",until);
+        statement(doc,List.of("vpc:AssociateEipAddress","vpc:UnassociateEipAddress"),"*",until)
+            .set("Resource",doc.arrayNode().add(vpc+"eip/*").add(vpc+"instance/*").add("acs:ecs:*:"+owner+":instance/*"));
+        statement(doc,List.of("vpc:CreateCommonBandwidthPackage","vpc:DescribeCommonBandwidthPackages",
+            "vpc:AddCommonBandwidthPackageIp","vpc:RemoveCommonBandwidthPackageIp","vpc:DeleteCommonBandwidthPackage"),
+            vpc+"combandwidthpackage/*",until);
+        // CMS 2019 DescribeMetricList checks QueryMetricList.
+        statement(doc,List.of("cms:DescribeMetricMetaList","cms:QueryMetricList"),"*",until);
     }
     static final String DEFAULT_TAGS="delivery_transfer_worker\nservice=delivery-packaging";
     static String deliveryTags(String text){
@@ -313,7 +339,7 @@ final class ProjectRoles {
             allow(!project.path("personal").asBoolean()&&(cto||Teams.owners(l,project).contains(TestRam.IDS.get(PEOPLE.indexOf(actor)))));
             String target=text(d,"target",64);
             check(strings(project.get("ids")).contains(target));
-            for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&live(a))
+            for(var a:l.list(FAMILY))if(a.path("root").asInt()==root&&target.equals(a.get("target").asText())&&blocksChange(a))
                 throw new Problem(409,"该成员已有角色或待审申请，请先撤销原角色");
             r=fresh(project.get("name").asText(),target,InstanceTags.value(project),actor);
             var tags=InstanceTags.approved(l,project);
@@ -364,10 +390,23 @@ final class ProjectRoles {
             default -> "撤销角色";
         });
     }
+    boolean blocksChange(ObjectNode role){
+        if(!live(role))return false;
+        if(!expired(role)||role.has("batch"))return true;
+        if(!role.has("arn"))return false;
+        l.test.verifyOperator();
+        var check=audit(role);
+        for(String field:List.of("accessMatches","roleBinding","userMatches","trustMatches","switchBound","switchMatches"))
+            require(check.path(field).asBoolean(),"已过期角色与云端记录不符，请先由 CTO 核对或撤销");
+        String until=Instant.ofEpochMilli(role.get("until").asLong()).toString();
+        for(var rule:role.at("/policy/Statement"))
+            if("Allow".equals(rule.path("Effect").asText())&&!until.equals(rule.at("/Condition/DateLessThan/acs:CurrentTime").asText()))return true;
+        return false;
+    }
     void guard(int root,List<String> kept,String closing){
         for(var r:l.list(FAMILY)){
             String id=r.get("target").asText();
-            if(live(r)&&(id.equals(closing)||root>0&&root==r.path("root").asInt()&&!kept.contains(id)))
+            if((id.equals(closing)||root>0&&root==r.path("root").asInt()&&!kept.contains(id))&&blocksChange(r))
                 throw new Problem(409,"请先处理该成员的项目角色，再移除成员或注销账号");
         }
     }
@@ -375,7 +414,7 @@ final class ProjectRoles {
         String key=b.get("batch").asText();
         if(op.equals("delivery-approval")){
             if(l.test.enabled&&!l.live()){allow(l.test.confirmation().equals(confirm));l.recheck(actor,proof);}
-            int index=PEOPLE.stream().map(NAMES::get).toList().indexOf(b.get("sender").asText());
+            int index=PEOPLE.indexOf(LiveProjects.identity(b,"senderId",NAMES,"sender"));
             require(index>=0,"请选择拥有个人工作台身份的交付人员");
             String target=TestRam.IDS.get(index);
             var r=fresh(b.get("title").asText(),target,InstanceTags.delivery(key),actor);

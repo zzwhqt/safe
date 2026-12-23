@@ -37,7 +37,7 @@ final class InstanceBilling {
                 count++;
             }
             token=data.path("NextToken").asText("");
-            if(token.isEmpty())require(data.path("TotalCount").asInt(count)==count,"账单缺页");
+            if(token.isEmpty())require(data.path("TotalCount").asText().equals(Integer.toString(count)),"账单缺页");
         }while(!token.isEmpty());
         return sums;
     }
@@ -64,7 +64,7 @@ final class InstanceBilling {
             select bill_day,instance_id from ecs_cost_day
             where bill_day>=? or synced_at is null or failed=1 or
               (bill_day>=? and bill_day<? and synced_at<?)
-            group by bill_day,instance_id order by min(synced_at),bill_day desc
+            group by bill_day,instance_id order by min(synced_at),bill_day desc,instance_id limit 300
             """,day.minusDays(2),day.withDayOfMonth(1).minusMonths(1),day.withDayOfMonth(1),
             day.getDayOfMonth()>=4?day.withDayOfMonth(4).atStartOfDay().minusHours(8):LocalDate.of(1970,1,1).atStartOfDay());
         for(var job:jobs){
@@ -77,7 +77,7 @@ final class InstanceBilling {
                     where bill_day=? and instance_id=?
                     """,amounts.isEmpty()?null:l.mapper.valueToTree(amounts).toString(),date,id);
             }catch(RuntimeException ex){
-                l.db.update("update ecs_cost_day set failed=1 where bill_day=? and instance_id=?",date,id);
+                l.db.update("update ecs_cost_day set failed=1,synced_at=utc_timestamp() where bill_day=? and instance_id=?",date,id);
                 LOG.warn("账单读取失败，{}",ex.getClass().getSimpleName());
             }
             try{Thread.sleep(550);}catch(InterruptedException ex){Thread.currentThread().interrupt();return;}

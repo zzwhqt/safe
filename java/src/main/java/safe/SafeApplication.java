@@ -8,7 +8,7 @@ import javax.crypto.spec.PBEKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
-import java.util.concurrent.atomic.AtomicInteger;
+
 import org.springframework.boot.*;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
@@ -76,8 +76,30 @@ public class SafeApplication {
                 .orElseThrow(()->new UsernameNotFoundException("unknown user"));
     }
 
-    private final AtomicInteger failures=new AtomicInteger();
-    private volatile long lockedUntil;
+    private final LoginWindow failures=new LoginWindow();
+    static final class LoginWindow {
+        private final Map<String,ArrayDeque<Long>> byLogin=new HashMap<>();
+        private long sweep;
+        synchronized boolean blocked(String name,long now,boolean failure){
+            if(now>=sweep){
+                byLogin.values().removeIf(q->q.isEmpty()||q.getLast()<=now-60000);
+                sweep=now+60000;
+            }
+            String id=Objects.toString(name,"").strip().toLowerCase(Locale.ROOT);
+            if(id.length()>128)return true;
+            var q=byLogin.get(id);
+            if(q==null){
+                if(!failure)return false;
+                if(byLogin.size()>=10000)return true;
+                byLogin.put(id,q=new ArrayDeque<>());
+            }
+            while(!q.isEmpty()&&q.getFirst()<=now-60000)q.removeFirst();
+            if(q.size()>=12)return true;
+            if(failure)q.add(now);
+            return false;
+        }
+        synchronized void clear(String name){byLogin.remove(name.strip().toLowerCase(Locale.ROOT));}
+    }
     @Bean SecurityFilterChain security(HttpSecurity http,UserDetailsService directory,@Value("${safe.public-origin:}") String origin) throws Exception {
         http.addFilterBefore(new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
@@ -106,7 +128,7 @@ public class SafeApplication {
                         return;
                     }
                 }
-                if(req.getRequestURI().equals("/api/login") && lockedUntil>System.currentTimeMillis()){
+                if(req.getRequestURI().equals("/api/login") && failures.blocked(req.getParameter("username"),System.currentTimeMillis(),false)){
                     res.setStatus(429);return;
                 }
                 chain.doFilter(req,res);
@@ -117,9 +139,9 @@ public class SafeApplication {
             .requestMatchers("/api/my-ram").hasRole("cto")
             .anyRequest().authenticated())
           .formLogin(f->f.loginPage("/login.html").loginProcessingUrl("/api/login")
-            .successHandler((r,s,a)->{failures.set(0);s.setStatus(204);})
+            .successHandler((r,s,a)->{failures.clear(a.getName());s.setStatus(204);})
             .failureHandler((r,s,e)->{
-                if(failures.incrementAndGet()>=12){lockedUntil=System.currentTimeMillis()+60000;failures.set(0);}
+                failures.blocked(r.getParameter("username"),System.currentTimeMillis(),true);
                 s.setStatus(401);
             }).permitAll())
           .logout(l->l.logoutUrl("/api/logout").logoutSuccessHandler((r,s,a)->s.setStatus(204)))
@@ -143,7 +165,8 @@ public class SafeApplication {
                        test.pin!=null&&!test.pin.equals(db.queryForObject("select account_hash from cloud_context where id=1",String.class)))
                         throw new IllegalStateException("公司环境必须使用独立公司库并核对云账号指纹");
                 }else if(test.enabled && (!test.home.equals(Path.of("/var/lib/safe-live")) ||
-                    !"safe_live".equals(db.queryForObject("select database()",String.class))))
+                    !"safe_live".equals(db.queryForObject("select database()",String.class))||test.pin==null||
+                    !test.pin.equals(db.queryForObject("select account_hash from cloud_context where id=1",String.class))))
                     throw new IllegalStateException("真实 RAM 仅允许专用测试库");
             }else{
             if(test.corporate)throw new IllegalStateException("公司环境只允许 MySQL");

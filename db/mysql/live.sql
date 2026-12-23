@@ -19,6 +19,12 @@ ALTER TABLE deliveries ADD batch_code VARCHAR(80) UNIQUE;
 ALTER TABLE approvals ADD request_id INT UNIQUE, ADD UNIQUE(kind,delivery_id,revision,request_id);
 ALTER TABLE permission_projects ADD root_request INT UNIQUE;
 
+-- 仅在一处兼容旧账号别名，后续关联使用 members.id。
+CREATE OR REPLACE VIEW member_accounts AS
+  SELECT id,login,CASE login WHEN 'zhao' THEN 'ram-lin-xiao' WHEN 'wang' THEN 'ram-zhao-yu'
+    WHEN 'zhou' THEN 'ram-zhou-ming' WHEN 'xiaoyang' THEN 'ram-xiaoyang' WHEN 'lihong' THEN 'ram-lihong'
+    ELSE CONCAT('ram-user-',login) END AS account_ref
+  FROM members WHERE login NOT IN ('cto','ceo');
 DELIMITER //
 CREATE TRIGGER audit_insert AFTER INSERT ON java_events FOR EACH ROW
 BEGIN
@@ -51,17 +57,20 @@ BEGIN
   DECLARE who VARCHAR(64);
   DECLARE user_key VARCHAR(64);
   DECLARE root_id INT;
+  -- 申请者与授权对象独立核实
   SET kind_code=CASE WHEN family_name='grants' THEN 'ACCOUNT' WHEN family_name='projectRole' THEN 'ROLE'
     WHEN item->>'$.membership'='true' THEN 'MEMBERSHIP'
     WHEN family_name='oss' AND item->>'$.personal'='false' AND item->>'$.previous' IS NULL THEN 'PROJECT' ELSE 'POLICY' END;
   SET result=CASE WHEN item->>'$.status' LIKE '待%审批' THEN 'PENDING'
     WHEN item->>'$.status'='已驳回' THEN 'REJECTED' ELSE 'APPROVED' END;
-  SET who=COALESCE(item->>'$.applicant',ELT(1+CAST(COALESCE(item->>'$.person',item->>'$.creator') AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong'));
+  SET who=COALESCE(item->>'$.applicant',item->>'$.creatorLogin',ELT(1+CAST(COALESCE(item->>'$.person',item->>'$.creator') AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong'));
   IF item->>'$.direct'='true' THEN SET who='cto'; END IF;
   SELECT id INTO applicant FROM members WHERE login=who;
+  IF applicant IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='SAFE:找不到申请人，请核对工作台成员档案'; END IF;
   IF result<>'PENDING' THEN
     SELECT id INTO reviewer FROM members WHERE login=IF(item->>'$.by'='yuan.rizheng','ceo','cto');
   END IF;
+  IF result<>'PENDING' AND reviewer IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='SAFE:找不到审批人，请核对工作台成员档案'; END IF;
   SET root_id=CAST(item->>'$.root' AS UNSIGNED);
   IF family_name='oss' AND item->>'$.personal'='false' AND result='APPROVED' THEN
     INSERT INTO permission_projects(name,root_request) VALUES(item->>'$.name',root_id)
@@ -70,14 +79,17 @@ BEGIN
     DELETE FROM principal_bindings WHERE scope_id=scope_key AND target_kind='CONSOLE_GROUP';
     DELETE FROM permission_members WHERE scope_id=scope_key AND NOT EXISTS(
       SELECT 1 FROM JSON_TABLE(item,'$.ids[*]' COLUMNS (account_name VARCHAR(64) PATH '$')) a
-      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' ELSE IF(a.account_name LIKE 'ram-user-%',SUBSTRING(a.account_name,10),NULL) END
+      JOIN member_accounts m ON m.account_ref=a.account_name
       WHERE m.id=permission_members.member_id);
     INSERT INTO permission_members(scope_id,member_id,is_owner)
-      SELECT scope_key,m.id,COALESCE(JSON_CONTAINS(item->'$.owners',JSON_QUOTE(a.account_name)),0)=1 OR COALESCE(m.login=ELT(1+CAST(j.data->>'$.creator' AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong'),0)
+      SELECT scope_key,m.id,IF(item->'$.owners' IS NOT NULL,JSON_CONTAINS(item->'$.owners',JSON_QUOTE(a.account_name)),COALESCE(m.login=COALESCE(j.data->>'$.creatorLogin',ELT(1+CAST(j.data->>'$.creator' AS UNSIGNED),'zhao','wang','zhou','xiaoyang','lihong')),0))
       FROM JSON_TABLE(item,'$.ids[*]' COLUMNS (account_name VARCHAR(64) PATH '$')) a
-      JOIN members m ON m.login=CASE a.account_name WHEN 'ram-lin-xiao' THEN 'zhao' WHEN 'ram-zhao-yu' THEN 'wang' WHEN 'ram-zhou-ming' THEN 'zhou' WHEN 'ram-xiaoyang' THEN 'xiaoyang' WHEN 'ram-lihong' THEN 'lihong' ELSE IF(a.account_name LIKE 'ram-user-%',SUBSTRING(a.account_name,10),NULL) END
+      JOIN member_accounts m ON m.account_ref=a.account_name
       JOIN java_requests j ON j.id=root_id
       ON DUPLICATE KEY UPDATE is_owner=permission_members.is_owner;
+    IF JSON_LENGTH(item->'$.ids')<>(SELECT COUNT(*) FROM permission_members WHERE scope_id=scope_key) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='SAFE:组成员身份不完整，请核对 RAM 关联';
+    END IF;
   END IF;
   IF root_id IS NOT NULL THEN
     SELECT MAX(id) INTO scope_key FROM permission_projects WHERE root_request=root_id;
@@ -116,3 +128,13 @@ BEGIN
   END IF;
 END//
 DELIMITER ;
+
+CREATE TABLE IF NOT EXISTS execution_log (
+  task CHAR(36) PRIMARY KEY, family VARCHAR(40) NOT NULL, request_ref VARCHAR(80) NOT NULL,
+  actor VARCHAR(128) NOT NULL, subject VARCHAR(128) NOT NULL, started DATETIME(6) NOT NULL,
+  state VARCHAR(24) NOT NULL, steps JSON NOT NULL, reason VARCHAR(240) NOT NULL DEFAULT '',
+  resolution JSON NULL,
+  INDEX(started),INDEX(state,started)
+);
+CREATE TABLE IF NOT EXISTS oss_write_lock(bucket VARCHAR(64) CHARACTER SET ascii PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS schema_history(version INT PRIMARY KEY, applied_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6),digest CHAR(64) NOT NULL);

@@ -14,7 +14,7 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft && github.event.pull_request.user.type == 'User' && !endsWith(github.actor, '[bot]')
     environment: 测试
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: write
@@ -43,14 +43,26 @@ jobs:
           language: Chinese
           ocr_version: '1.14.13'
           upload_artifacts: 'false'
-          review_concurrency: '3'
+          review_concurrency: '2'
+          review_task_timeout: '12'
+          llm_timeout: '240'
           sticky_summary: 'true'
-          incremental: 'true'
+          incremental: 'false'
           background: 重点审查跨项目权限边界、审批幂等、凭证保护、交付数据一致性与数据库约束。
-      - name: 确认报告发布
+      - name: 确认报告发布和文件覆盖
+        if: always()
         env:
           REPORT: ${{ steps.ocr.outputs.summary_comment_url }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_STATUS: ${{ steps.ocr.outcome }}
           FAILED: ${{ steps.ocr.outputs.comments_failed }}
         run: |
           test -n "$REPORT" && test "${FAILED:-0}" = 0 || { echo "::error::审查报告未发布完整，请检查工作流"; exit 1; }
           echo "[查看代码审查报告]($REPORT)" >> "$GITHUB_STEP_SUMMARY"
+          id="${REPORT##*#issuecomment-}"
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::无法定位评审摘要"; exit 1; }
+          body=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/$id" --jq .body)
+          if [[ "$RUN_STATUS" != success || "$body" != *"<!-- ocr-summary -->"* ]] || grep -Eiq 'partial review|not reviewed: [1-9]|review failed' <<< "$body"; then
+            echo "::error::文件覆盖不完整或审查失败，需补审后再合并"
+            exit 1
+          fi

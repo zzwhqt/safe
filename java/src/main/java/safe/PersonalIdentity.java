@@ -15,7 +15,9 @@ final class PersonalIdentity {
         check(statements.isArray());
         var deny=data.objectNode().put("Effect","Deny").put("Resource","*");
         deny.putArray("Action").add("ram:CreateAccessKey").add("ram:CreateLoginProfile").add("ram:UpdateLoginProfile");
-        for(var rule:statements)if(rule.equals(deny))return;
+        for(var rule:statements)if(rule.path("Action").isArray()&&rule.size()==3&&"Deny".equals(rule.path("Effect").asText())
+            &&"*".equals(rule.path("Resource").asText())&&new java.util.HashSet<>(strings(rule.get("Action"))).equals(
+            java.util.Set.of("ram:CreateAccessKey","ram:CreateLoginProfile","ram:UpdateLoginProfile")))return;
         ((com.fasterxml.jackson.databind.node.ArrayNode)statements).add(deny);
     }
     static void available(Ledger l,String actor){

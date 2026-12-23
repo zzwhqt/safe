@@ -30,7 +30,11 @@ final class Delivery {
             for(String k:List.of("read","deleted")){
                 var list=d.path(k);check(list.isArray()&&list.size()<=5000);
                 for(var id:list)check(id.isTextual()&&id.asText().length()<=400);
-                p.set(k,list);
+                var merged=new LinkedHashSet<String>();
+                p.path(k).forEach(i->merged.add(i.asText()));
+                list.forEach(i->merged.add(i.asText()));
+                if(merged.size()>5000)throw new Problem(422,"通知标记已达到上限，请联系管理员");
+                p.set(k,l.mapper.valueToTree(merged));
             }
         }else{
             allow(cto);
@@ -65,7 +69,7 @@ final class Delivery {
         catch(Exception ex){throw new Problem(422,"日期格式错误");}
     }
     ObjectNode event(ObjectNode b,String label,String note){
-        return l.mapper.createObjectNode().put("actor",actor).put("at",now).put("source","服务器时间")
+        return l.mapper.createObjectNode().put("actorId",user).put("actor",actor).put("at",now).put("source","服务器时间")
             .put("sequence",l.version()+1).put("title",b.path("title").asText()).put("label",label)
             .put("binding",b.at("/sourceManifest/key").asText()).put("subject",b.path("batch").asText()).put("note",note);
     }
@@ -84,6 +88,13 @@ final class Delivery {
         }
         check(!addresses.isEmpty());return String.join("\n",addresses);
     }
+    String senderId(List<String> participants,String name){
+        var ids=participants.stream().distinct().filter(x->name.equals(NAMES.get(x))).toList();
+        String id=d.path("senderId").asText("");
+        if(!id.isBlank()){allow(ids.contains(id));return id;}
+        if(ids.size()!=1)throw new Problem(409,"无法唯一确认传输负责人，请重新选择");
+        return ids.getFirst();
+    }
     boolean manifest(ObjectNode b,ArrayNode rows,String pid,JsonNode spec,String proof){
         String base="OPS-"+pid.toUpperCase(Locale.ROOT),key=text(d,"manifest",160);
         boolean sample=key.equals("SHARED-SAMPLE-02@v1"),old=key.equals(base+"-PKG-01@v1");
@@ -99,7 +110,7 @@ final class Delivery {
         check(Set.of("cycle","completion","1","2","4","8","12").contains(hours));
         String tags=ProjectRoles.deliveryTags(d.path("deliveryTags").asText(b.path("deliveryTags").asText(ProjectRoles.DEFAULT_TAGS)));
         b.put("requestedHours",hours).put("deliveryTags",tags);
-        b.putObject("sourceManifest").put("id",id).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
+        b.putObject("sourceManifest").put("source","simulation").put("id",id).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
             .put("name",sample?"验收样本包":"正式交付包").put("bytes",bytes).put("hours",sample?60:old?960:1000).put("total",total);
         b.put("revision",b.path("revision").asInt()+1).put("target",scope("target",false)).put("readSource",scope("readSource",true))
             .put("ossAccess",DeliveryGroups.SHARED)
@@ -146,7 +157,7 @@ final class Delivery {
                 String sender=text(d,"sender",50),planned=text(d,"plannedAt",16),due=text(d,"due",16);
                 check(participants.stream().anyMatch(x->NAMES.get(x).equals(sender))&&stamp(planned)<=stamp(due));
                 b=rows.addObject().put("batch","REQ-"+(l.version()+1)).put("projectId",pid).put("title",text(d,"title",80))
-                    .put("requester",NAMES.get(user)).put("requesterAccount",LOGIN.get(user)).put("sender",sender)
+                    .put("requesterId",user).put("senderId",senderId(participants,sender)).put("requester",NAMES.get(user)).put("requesterAccount",LOGIN.get(user)).put("sender",sender)
                     .put("plannedAt",planned).put("due",due).put("createdOn",LocalDate.now(ZONE).toString());
                 b.put("instanceTag",InstanceTags.delivery(b.get("batch").asText()));
                 label="创建交付申请";note="所属订单 "+spec.get("name").asText();
@@ -161,8 +172,8 @@ final class Delivery {
                 String key=text(d,"batch",60);
                 b=(ObjectNode)rows.valueStream().filter(r->key.equals(r.path("batch").asText())).findFirst().orElseThrow(()->new Problem(404,"交付不存在"));
                 String status=b.get("status").asText(),stage=b.path("stage").asText();
-                boolean pending=status.equals("待审批"),active=status.equals("传输中"),sender=b.get("sender").asText().equals(NAMES.get(user));
-                boolean requester=b.get("requesterAccount").asText().equals(LOGIN.get(user));
+                boolean pending=status.equals("待审批"),active=status.equals("传输中"),sender=user.equals(LiveProjects.identity(b,"senderId",NAMES,"sender"));
+                boolean requester=user.equals(LiveProjects.identity(b,"requesterId",LOGIN,"requesterAccount"));
                 ObjectNode auth=(ObjectNode)b.get("authorization");
                 ObjectNode ext=(ObjectNode)b.withArray("akExtensions").valueStream().filter(r->"待审批".equals(r.path("status").asText())).findFirst().orElse(null);
                 switch(op){
@@ -203,7 +214,7 @@ final class Delivery {
                         allow(member||cto);
                         String newSender=text(d,"sender",50),planned=text(d,"plannedAt",16),due=text(d,"due",16);
                         check(participants.stream().anyMatch(x->NAMES.get(x).equals(newSender))&&stamp(planned)<=stamp(due));
-                        b.put("title",text(d,"title",80)).put("sender",newSender).put("plannedAt",planned).put("due",due);
+                        b.put("title",text(d,"title",80)).put("senderId",senderId(participants,newSender)).put("sender",newSender).put("plannedAt",planned).put("due",due);
                     }
                     note=text(d,"reason",120);label="修改并重新提交交付";
                     if(l.live())b.set("viewers",l.mapper.valueToTree(ProgramKeys.viewers(d,participants)));
@@ -220,12 +231,12 @@ final class Delivery {
                     allow(mine||sender);current(active&&ext==null&&auth.hasNonNull("expiresAt"));
                     int hours=d.path("hours").asInt();check(hours>0&&hours<=8760);
                     String reason=text(d,"reason",500);label="申请 AK 延期";note=hours+" 小时 · "+reason;
-                    b.withArray("akExtensions").addObject().put("status","待审批").put("reason",reason).put("actor",actor).put("hours",hours).put("createdAt",now)
+                    b.withArray("akExtensions").addObject().put("status","待审批").put("reason",reason).put("actorId",user).put("actor",actor).put("hours",hours).put("createdAt",now)
                         .put("authorizationId",auth.get("id").asText()).put("originalExpiry",auth.get("expiresAt").asLong());
                 }
                 case "ak-extension-withdraw" -> {
                     current(active&&ext!=null);
-                    allow(actor.equals(ext.path("actor").asText()));
+                    allow(user.equals(LiveProjects.identity(ext,"actorId",NAMES,"actor")));
                     label="撤回 AK 延期申请";note=text(d,"reason",400);
                     ext.put("status","已撤回").put("decisionNote",note).put("withdrawnAt",now);
                 }
@@ -235,7 +246,7 @@ final class Delivery {
                     note=yes?d.path("note").asText():text(d,"note",500);label=yes?"批准 AK 延期":"拒绝 AK 延期";
                     ext.put("status",yes?"已批准":"已拒绝").put("decisionNote",note).put("reviewer",user);
                     if(yes){
-                        if(l.live()&&DeliveryGroups.SHARED.equals(b.path("ossAccess").asText())){
+                        if(l.live()&&DeliveryGroups.shared(b.path("ossAccess").asText())){
                             allow(l.test.confirmation().equals(confirmation));
                             l.recheck(user,proof);
                         }
@@ -244,7 +255,9 @@ final class Delivery {
                     }
                 }
                 case "progress","finish-batch","reconcile-batch" -> {
+                    if(l.test.corporate)throw new Problem(409,"正式环境禁止使用模拟计量");
                     allow(sender||cto);current(active);
+                    current(!auth.path("revoked").asBoolean()&&(!auth.hasNonNull("expiresAt")||auth.path("expiresAt").asLong()>now));
                     if(op.equals("reconcile-batch")){
                         current(stage.equals("待对账"));
                         boolean ok=b.path("sent").asInt()==b.get("total").asInt()&&b.get("gb").asDouble()>=b.get("max").asDouble();
@@ -274,13 +287,15 @@ final class Delivery {
                 }
                 default -> throw new Problem(422,"不支持的操作");
                 }
-                if(DeliveryGroups.SHARED.equals(b.path("ossAccess").asText()))
+                if(DeliveryGroups.shared(b.path("ossAccess").asText()))
                     DeliveryGroups.delivery(l,b,op,user);
                 else new ProjectRoles(l).delivery(b,op,user,proof,confirmation);
                 if(ext!=null&&!"传输中".equals(b.path("status").asText()))ext.put("status","已失效");
             }
             if(op.equals("new-delivery")||op.equals("revise-delivery"))
                 note+=" · 标签 "+b.get("deliveryTags").asText().replace("\n"," 或 ")+" · 申请有效期 "+switch(b.get("requestedHours").asText()){case "cycle"->"至交付截止";case "completion"->"完成回收";default->b.get("requestedHours").asText()+" 小时";};
+            if(op.equals("ak-extension-review")&&b.has("reissuedAt"))note+=" · 已补发 AK，保留原进度";
+            b.remove("reissuedAt");
             b.withArray("timeline").add(event(b,label,note));
         }
         if(l.live())LiveProjects.save(l,pid,p,user,owner);

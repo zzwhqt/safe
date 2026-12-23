@@ -87,6 +87,7 @@ final class ConsoleLogin {
                                 out.println(ram.status());
                             }else if("connect-company".equals(command)){
                                 require(!ram.corporate&&ledger.live()&&ledger.company==null,"公司读取凭证已配置或当前环境不支持");
+                                require(ram.pin!=null&&!ram.pin.isBlank(),"请先核验并固定云账号身份");
                                 ledger.company=new CompanyRam(ledger.mapper,ram.pin,in.readLine());
                                 out.println("公司读取凭证已载入内存");
                             }else if("verify".equals(command)){

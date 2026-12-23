@@ -153,7 +153,7 @@ CREATE TABLE approvals (
   pending_key VARBINARY(128) GENERATED ALWAYS AS (IF(decision='PENDING',request_key,NULL)) STORED,
   pending_delivery BIGINT GENERATED ALWAYS AS (IF(kind='DELIVERY' AND decision='PENDING',delivery_id,NULL)) STORED,
   UNIQUE(applicant_id,kind,pending_key),
-  UNIQUE(pending_delivery,revision),
+  UNIQUE KEY one_pending_delivery(pending_delivery),
   UNIQUE(id,decision),
   CHECK(OCTET_LENGTH(request_key)>0),
   FOREIGN KEY(scope_id,delivery_id) REFERENCES permission_projects(id,delivery_id),

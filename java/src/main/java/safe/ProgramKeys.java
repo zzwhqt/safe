@@ -160,9 +160,19 @@ final class ProgramKeys {
             }
             row.put("by",CTO).put("at",time());
             l.db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
+            if("approve".equals(action))recordParts(l,row);
         }
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"program-"+action,row.get("id").asText(),Instant.now().toString(),row.toString());
+    }
+    static void recordParts(Ledger l,ObjectNode row){
+        if(!row.path("sharedDelivery").asBoolean()||row.path("bindings").size()<2)return;
+        int id=row.get("id").asInt();
+        PolicyDraft.named("safe-lab-json-"+id,row.get("approvedDocument"),true).forEach((key,doc)->
+            current(l.db.update("""
+                update policy_grants g join approvals a on a.id=g.approval_id set g.document=?
+                where a.request_id=? and g.policy_name=? and g.revoked_at is null
+                """,doc.toString(),id,key)==1));
     }
     static long owned(Ledger l,int root,String actor){
         Long scope=l.db.queryForObject("""
@@ -178,6 +188,32 @@ final class ProgramKeys {
         for(var k:keys)if(key.equals(k.path("AccessKeyId").asText()))return k.path("Status").asText();
         return "Deleted";
     }
+    // Replace a missing key only for the verified delivery identity. A disabled key is an intentional stop.
+    static boolean renewCredential(TestRam ram,Ledger l,ObjectNode key){
+        int id=key.get("id").asInt();
+        var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",id);
+        String name=key.get("name").asText(),uid=rec.get("uid").toString();
+        require(name.equals(rec.get("username"))&&"Active".equals(rec.get("state"))&&
+            uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()),"交付身份已变化，不能续期");
+        String old=decrypt(l,rec).path("AccessKeyId").asText();
+        require(!old.isBlank(),"无法核对交付 AK");
+        String state=status(ram,name,old);
+        if("Active".equals(state))return false;
+        require("Deleted".equals(state)&&ProjectRoles.expired(key),"已停用的密钥不能自动恢复");
+        var check=ram.call(ListAccessKeys,"UserName",name);
+        var list=check.at("/AccessKeys/AccessKey");
+        require(!check.path("IsTruncated").asBoolean()&&list.isArray()&&list.isEmpty(),"原密钥状态不确定，暂停补发");
+        var next=ram.call(CreateAccessKey,"UserName",name).path("AccessKey");
+        String kid=next.path("AccessKeyId").asText();
+        require(kid.length()>8&&!next.path("AccessKeySecret").asText().isBlank()&&"Active".equals(status(ram,name,kid)),"新 AK 回读失败");
+        String mask=kid.substring(0,4)+"****"+kid.substring(kid.length()-4);
+        byte[] nonce=ConsoleLogin.random(12);
+        byte[] cipher=ConsoleLogin.crypt(ram.home,Cipher.ENCRYPT_MODE,"api:"+uid,nonce,next.toString().getBytes(StandardCharsets.UTF_8));
+        l.db.update("update program_secrets set masked=?,nonce=?,ciphertext=? where request_id=?",mask,nonce,cipher,id);
+        current(l.db.update("update credentials set masked_id=?,issued_at=utc_timestamp(6) where vault_ref=? and revoked_at is null",mask,"program/"+id)==1);
+        key.put("masked",mask).put("reissuedAt",time());
+        return true;
+    }
     static void execute(TestRam ram,Ledger l,ObjectNode row){
         String name=row.get("name").asText(),owner=row.get("applicant").asText();
         int id=row.get("id").asInt(),root=row.path("root").asInt();
@@ -190,7 +226,10 @@ final class ProgramKeys {
             current("Active".equals(rec.get("state"))&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
             if(base.path("console").asBoolean())ram.call(GetLoginProfile,"UserName",name);
             else current("Active".equals(status(ram,name,decrypt(l,rec).path("AccessKeyId").asText())));
-            if(base.path("sharedDelivery").asBoolean())ram.protectUploads(row,rec.get("uid").toString());
+            if(base.path("sharedDelivery").asBoolean()){
+                row.put("sharedDelivery",true);
+                ram.protectUploads(row,rec.get("uid").toString());
+            }
             ram.replaceDocument(name,new TreeSet<>(strings(row.path("before"))),row,true);
             return;
         }
@@ -203,7 +242,7 @@ final class ProgramKeys {
             String uid=ram.call(GetUser,"UserName",name).at("/User/UserId").asText();
             require(!uid.isBlank(),"未取得云用户编号");
             if(ProjectRoles.PACKAGING.equals(row.path("ossAccess").asText()))
-                ram.protectDelivery(l.mapper.createObjectNode().set("policy",row.get("approvedDocument")),uid);
+                ram.protectUploads(row,uid);
             ram.replaceDocument(name,Set.of(),row,true);
             if(row.path("console").asBoolean()){
                 String alias=ram.call(GetAccountAlias).path("AccountAlias").asText();

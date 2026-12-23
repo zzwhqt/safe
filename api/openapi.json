@@ -4235,7 +4235,7 @@
     },
     "/api/projects/{id}/delivery-manifests": {
       "get": {
-        "summary": "从运维看板查询可绑定批次",
+        "summary": "展开批次版本时列出可绑定版本",
         "description": "可操作主体：负责人或成员",
         "operationId": "get_api_projects_id_delivery_manifests",
         "tags": [
@@ -4296,11 +4296,109 @@
         ],
         "responses": {
           "200": {
-            "description": "从运维看板查询可绑定批次",
+            "description": "展开批次版本时列出可绑定版本",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ManifestPage"
+                  "$ref": "#/components/schemas/ManifestSummaryPage"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "^[^\\s]+$"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/delivery-manifests/{batchId}/versions/{version}": {
+      "get": {
+        "summary": "选定后读取该批次该版本的汇总数据",
+        "description": "可操作主体：负责人或成员",
+        "operationId": "get_api_projects_id_delivery_manifests_batchId_versions_version",
+        "tags": [
+          "projects"
+        ],
+        "x-audience": "负责人或成员",
+        "x-phase": "planned",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[^\\s]+$"
+            }
+          },
+          {
+            "name": "batchId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[^\\s]+$"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[^\\s]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "选定后读取该批次该版本的汇总数据",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Manifest"
                 }
               }
             },
@@ -9094,6 +9192,35 @@
         ],
         "additionalProperties": false
       },
+      "ManifestSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\s]+$"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\s]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name"
+        ],
+        "additionalProperties": false
+      },
       "Manifest": {
         "type": "object",
         "properties": {
@@ -9109,9 +9236,11 @@
             "maxLength": 256,
             "pattern": "^[^\\s]+$"
           },
-          "digest": {
+          "name": {
             "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "\\S"
           },
           "files": {
             "type": "integer",
@@ -9131,12 +9260,16 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [
           "id",
           "version",
-          "digest",
+          "name",
           "files",
           "bytes",
           "seconds",
@@ -10509,13 +10642,13 @@
         ],
         "additionalProperties": false
       },
-      "ManifestPage": {
+      "ManifestSummaryPage": {
         "type": "object",
         "properties": {
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Manifest"
+              "$ref": "#/components/schemas/ManifestSummary"
             }
           },
           "nextCursor": {

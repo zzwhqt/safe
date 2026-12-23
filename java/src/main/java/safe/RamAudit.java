@@ -70,12 +70,12 @@ final class RamAudit {
         var direct=new TreeMap<String,JsonNode>();
         for(String key:local){
             JsonNode doc=null;
-            if(key.matches("Custom/safe-lab-json-[0-9]+")){
-                int id=Integer.parseInt(key.substring("Custom/safe-lab-json-".length()));
+            if(key.matches("Custom/safe-lab-json-[0-9]+(-2)?")){
+                int id=Integer.parseInt(key.substring("Custom/safe-lab-json-".length()).split("-")[0]);
                 for(String f:program?List.of("program"):List.of("personal","grants"))
                     for(var r:ledger.list(f))if(r.path("id").asInt()==id&&r.has("approvedDocument")
                         &&(program?("program-"+r.path("targetKey").asInt(id)).equals(account):
-                        r.path("person").asInt(-1)==RAM.get(account)))doc=r.get("approvedDocument");
+                        r.path("person").asInt(-1)==RAM.get(account)))doc=PolicyDraft.named("safe-lab-json-"+id,r.get("approvedDocument"),program).get(key);
             }
             direct.put(TestRam.binding(key),doc);
         }
@@ -94,8 +94,8 @@ final class RamAudit {
     }
     void addPolicy(Map<String,JsonNode> target,ObjectNode grant){
         String key=grant.path("cloudPolicy").asText();
-        if(!key.isBlank())target.put("Custom/"+key,grant.hasNonNull("approvedDocument")?
-            grant.get("approvedDocument"):ram.document(grant.path("final")));
+        if(grant.hasNonNull("approvedDocument"))target.putAll(TestRam.groupDocs(grant));
+        else if(!key.isBlank())target.put("Custom/"+key,ram.document(grant.path("final")));
     }
     void addGroup(ObjectNode team,ObjectNode grant,boolean ak){
         var docs=new TreeMap<String,JsonNode>();

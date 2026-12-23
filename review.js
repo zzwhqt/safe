@@ -510,9 +510,9 @@ const reviewBridge=(()=>{
  function deliveryRole(b){
   if(['待审批','已拒绝','已撤回'].includes(b.status))return '';
   const r=roleBy(b.roleId),group=currentProjects().find(g=>g.root===b.groupRoot);
-  if(!r&&!group)return b.instanceTag?deliveryTags(b,b.instanceTag):'';
+  if(!r&&!group)return '';
   const link=group?'<button class="secondary" data-delivery-team="'+group.id+'">查看所属组与项目 AK</button>':'';
-  return '<section class="row"><h3>交付组权限</h3>'+deliveryTags(r||b,r?.tag||groupTag(group))+(r?roleRows([r]):'')+link+'</section>';
+  return (r?roleRows([r]):'')+link;
  }
  document.addEventListener('click',e=>{
   const id=e.target.closest('[data-delivery-team]')?.dataset.deliveryTeam;
@@ -1462,7 +1462,6 @@ const reviewBridge=(()=>{
       statementKey(parts.flatMap(p=>p.approved.Statement))===statementKey(old);
      old.forEach((row,i)=>origin.set(row,split&&i>=first.approved.Statement.length?second.key:key));
      audit.keys=new Set(origin.values());
-     return split;
     };
     audit.bindGroup([]);
    }else{
@@ -1609,9 +1608,9 @@ const reviewBridge=(()=>{
   box.querySelector('.catalog-picker').before(panel);
   const area=panel.querySelector('[data-document]'),warning=panel.querySelector('[data-warning]'),button=f.querySelector('.primary');
   box.insertAdjacentHTML('beforebegin','<section class="scope-choice" data-tag-editor><div class="scope-title">'+
-   '<button type="button" class="rights-link" data-add-tag>为项目申请可用标签</button>'+
+   '<strong>为项目申请可用标签</strong>'+
    hint('直接给项目所有限制标签范围的权限新增标签范围。仅适用于本次申请中支持标签的 ECS 操作，审批后生效。')+
-   '</div><div data-tag-rows></div><p role="alert"></p></section>');
+   '<button type="button" class="secondary" data-add-tag>添加</button></div><div data-tag-rows></div><p role="alert"></p></section>');
   const scopeBox=box.previousElementSibling,notice=scopeBox.querySelector('[role=alert]');
   f.applicationTags=tagEditor(scopeBox,review?.requestedScope,()=>render());
   if(review?.requestedScope&&Object.keys(review.requestedScope).length)scopeBox.insertAdjacentHTML('beforeend','<small>审批时卡片保留申请人提交的最终范围，放宽范围需同步编辑卡片。</small>');
@@ -3202,7 +3201,7 @@ const reviewBridge=(()=>{
   const sources=data.sources;
   // Only match the edited source. A personal grant can have the same name as a group grant.
   const source=sources.find(s=>!!s.group===groupOnly);
-  const split=box.bindGroup?.(source?.policies||[]);
+  box.bindGroup?.(source?.policies||[]);
   const bound=source?.policies.filter(p=>box.keys?.has(p.key))||[];
   box.bindings=new Map(bound.map(p=>[p.key,p]));
   box.updateCards?.();
@@ -3212,15 +3211,13 @@ const reviewBridge=(()=>{
   const summary=count?'发现授权差异':partial?'核对未完成':'已核对 · 无差异';
   const rest=sources.map(s=>({...s,policies:s.policies.filter(p=>!bound.includes(p))}));
   const displayed=rest.filter(s=>s.policies.length||s.membership!=='normal');
-  // Keep both originals and individual differences in the audit detail, without a duplicate card grid.
-  const details=split?sources:displayed;
   box.innerHTML='<div class="audit-head"><div><strong class="audit-tone '+(count?'changed':partial?'unknown':'normal')+'">'+summary+'</strong>'+
    '<br><small>'+(groupOnly?'RAM 用户组策略':'RAM 直接授权与用户组')+' · '+escapeHtml(data.at)+'（北京时间）</small></div><button type="button" data-recheck class="secondary">重新核对</button></div>'+
    (sources.some(s=>s.policies.some(p=>p.incomplete))?'<p class="muted">系统策略库尚未完整加载，名称识别可能不完整。对账仍依据原始策略。</p>':'')+
    data.warnings.map(w=>'<p class="audit-tone unknown">'+escapeHtml(w)+'</p>').join('')+
-   (split?'':bound.map(auditDifference).join(''))+
+   (groupOnly?sources.flatMap(s=>s.policies):bound).map(auditDifference).join('')+
    (auditCards(displayed)||(box.keys?'':'<p class="muted">'+(partial?'授权未完全核实':'暂无授权策略')+'</p>'))+
-   (details.length?'<details class="policy-sources" '+(count||details.length===1&&details[0].policies.length<=2?'open':'')+'><summary>授权来源与策略 JSON</summary>'+details.map(auditSource).join('')+'</details>':'');
+   (groupOnly?'':displayed.map(auditSource).join(''));
  }
  async function auditPanel(box,account){
   const finish=loadingPolicies();
@@ -3237,15 +3234,6 @@ const reviewBridge=(()=>{
    await prepareAuditCards(groupOnly?data.sources.map(s=>({policies:s.policies.filter(p=>p.status==='extra')})):data.sources);
    box.redraw=()=>{
     renderAudit(box,data,groupOnly);
-    const link=document.createElement('button');
-    link.className='secondary';link.type='button';link.textContent='动态资源组授权';
-    link.dataset.ecsGroups=account;link.onclick=()=>{
-     const id=Number(account.split('-')[1]);
-     const root=account.startsWith('program-')?state.programKeys.find(k=>k.id===id)?.root:id;
-     const g=ossRequests.find(r=>r.id===root);
-     resourceGroups(account,g?.deliveryBatch?[groupTag(g)]:null);
-    };
-    box.append(link);
     box.querySelector('[data-recheck]').onclick=()=>auditPanel(box,account);
    };
    box.redraw();

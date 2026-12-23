@@ -5,6 +5,25 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PipelineTest {
+    @Test void packagingIsIndependentOfFinalAndUploadedDuration(){
+        var json=new ObjectMapper();
+        var data=json.createObjectNode().put("batch_id",1).put("customer_id",7).put("total_duration",7200)
+            .put("packaged_duration",3600.25).put("uploaded_duration",900);
+        var batch=json.createObjectNode();
+        var parts=batch.putObject("sourceManifest").put("source","pipeline").put("hours",2).putArray("batches");
+        parts.add(Pipeline.normalize(data,1));
+        parts.add(Pipeline.normalize(data.put("batch_id",2).put("packaged_duration",0).put("uploaded_duration",0),2));
+        var pipeline=new Pipeline(null);
+        pipeline.attach(batch,false);
+        assertEquals(3600.25/3600,batch.get("packagedHours").asDouble());
+        assertEquals(0.25,batch.get("pipelineHours").asDouble());
+        data.remove("packaged_duration");
+        data.remove("uploaded_duration");
+        parts.add(Pipeline.normalize(data.put("batch_id",3),3).put("seconds",7200));
+        pipeline.attach(batch,false);
+        assertTrue(batch.get("packagedHours").isNull());
+        assertFalse(batch.hasNonNull("pipelineHours"));
+    }
     @Test void snapshotsMustMatchRunAndCannotInferUploadFromCompletion()throws Exception{
         var json=new ObjectMapper();
         var d=json.createObjectNode().put("batch_id",42).put("customer_id",12).put("status","completed");

@@ -184,6 +184,20 @@ class DeliveryGroupsTest {
             sent+=part.get("uploaded").asLong();
         }
         assertEquals(sent,order.path("pipelineBytes").asLong());
+        double seconds=0;
+        for(var part:order.path("pipelineProgress")){
+            assertTrue(part.path("packagedSeconds").isNumber());
+            seconds+=part.get("packagedSeconds").asDouble();
+            assertEquals(Math.round(part.get("packagedSeconds").asDouble()),db.queryForObject(
+                "select duration_seconds from delivery_batches where board_batch_id=?",Long.class,"pipeline:"+part.get("id")));
+        }
+        assertEquals(seconds/3600,preview.get("hours").asDouble(),1e-8);
+        assertEquals(seconds/3600,order.get("packagedHours").asDouble(),1e-8);
+        var legacy=(ObjectNode)order.deepCopy();
+        for(var part:legacy.at("/sourceManifest/batches"))((ObjectNode)part).remove("packagedSeconds");
+        legacy.remove("packagedHours");
+        l.pipeline.attach(legacy,false);
+        assertEquals(seconds/3600,legacy.get("packagedHours").asDouble(),1e-8);
         assertTrue(ram.keys.isEmpty());
         System.out.println("Pipeline verified batch count="+links.size()+", positive progress, no RAM issuance");
     }

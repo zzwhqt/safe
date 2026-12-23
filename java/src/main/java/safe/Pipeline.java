@@ -80,8 +80,9 @@ final class Pipeline {
                         long id=b.path("batch_id").asLong();
                         check(id>0);
                         unique.put(id,l.mapper.createObjectNode().put("id",id).put("name",b.path("batch_name").asText())
-                            .put("tasks",b.path("task_count").asInt()).put("seconds",b.path("total_duration").asDouble())
-                            .put("status",b.path("status").asText()).put("transferStatus",b.path("transfer_status").asText("")));
+                            .put("tasks",b.path("task_count").asInt())
+                            .put("status",b.path("status").asText()).put("transferStatus",b.path("transfer_status").asText(""))
+                            .set("packagedSeconds",duration(b,"packaged_duration")));
                     }
                 }
             }catch(InterruptedException e){
@@ -97,12 +98,25 @@ final class Pipeline {
             return result;
         }
     }
+    private static JsonNode duration(JsonNode data,String field){
+        var value=data.path(field);
+        return value.isNumber()&&Double.isFinite(value.asDouble())&&value.asDouble()>=0?value:NullNode.instance;
+    }
+    private static JsonNode packagedHours(JsonNode parts){
+        double seconds=0;
+        for(var part:parts){
+            if(!part.path("packagedSeconds").isNumber())return NullNode.instance;
+            seconds+=part.get("packagedSeconds").asDouble();
+        }
+        return DoubleNode.valueOf(seconds/3600);
+    }
     static ObjectNode normalize(JsonNode data,long id){
         check(id>0&&data.path("batch_id").asLong()==id&&data.path("customer_id").asLong()>0);
         var row=JsonNodeFactory.instance.objectNode().put("id",id).put("customerId",data.get("customer_id").asLong())
             .put("name",data.path("name").asText()).put("tasks",data.path("task_count").asInt())
-            .put("seconds",data.path("total_duration").asDouble()).put("status",data.path("status").asText())
+            .put("status",data.path("status").asText())
             .put("transferStatus",data.path("transfer_status").asText("")).put("checked",System.currentTimeMillis());
+        row.set("packagedSeconds",duration(data,"packaged_duration"));
         JsonNode formal=null;
         for(var p:data.path("packages"))if("formal".equals(p.path("package_type").asText())&&
                 (formal==null||p.path("id").asLong()>formal.path("id").asLong()))formal=p;
@@ -119,8 +133,8 @@ final class Pipeline {
                 .put("done",progress.path("done_items").asInt()).put("failed",progress.path("failed_items").asInt())
                 .put("reported",progress.path("reported_at").asText(""));
         }
-        if(data.path("uploaded_duration").isNumber()&&data.get("uploaded_duration").asDouble()>=0)
-            row.put("uploadedSeconds",data.get("uploaded_duration").asDouble());
+        var uploadedDuration=duration(data,"uploaded_duration");
+        if(uploadedDuration.isNumber())row.set("uploadedSeconds",uploadedDuration);
         return row;
     }
     ObjectNode read(long id){
@@ -141,7 +155,6 @@ final class Pipeline {
         var out=l.mapper.createObjectNode().put("source","pipeline");
         var parts=out.putArray("batches");
         long bytes=0;
-        double seconds=0;
         int tasks=0;
         for(long id:selected){
             var part=read(id);
@@ -152,15 +165,15 @@ final class Pipeline {
                 part.put("estimated",true).put("bytes",estimate);
             }
             bytes=Math.addExact(bytes,part.get("bytes").asLong());
-            seconds+=part.get("seconds").asDouble();
             tasks=Math.addExact(tasks,part.get("tasks").asInt());
             parts.add(part);
         }
-        check(seconds>=0&&tasks>=0);
+        check(tasks>=0);
+        out.set("hours",packagedHours(parts));
         String key="pipeline-"+RamArchive.hash(selected.toString());
         return out.put("key",key).put("id",key).put("version","1")
             .put("name","Pipeline · "+parts.size()+" 个批次")
-            .put("bytes",bytes).put("total",tasks).put("hours",seconds/3600);
+            .put("bytes",bytes).put("total",tasks);
     }
     static boolean bound(JsonNode b){return "pipeline".equals(b.at("/sourceManifest/source").asText());}
     static boolean overlaps(JsonNode a,JsonNode b){
@@ -188,6 +201,7 @@ final class Pipeline {
         }
         batch.put("pipelinePartial",!complete).put("pipelineBytes",uploaded).put("gb",uploaded/1e9)
             .put("sent",done).put("failed",failed);
+        batch.set("packagedHours",packagedHours(rows));
         if(hasDuration)batch.put("pipelineHours",seconds/3600);else batch.remove("pipelineHours");
     }
     void sync(){

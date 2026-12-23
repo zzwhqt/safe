@@ -289,10 +289,15 @@ final class Delivery {
                     label="确认交付完成";note=(stamp(b.get("due").asText())<now?"逾期完成 · ":"")+b.get("gb")+" / "+b.get("max")+" GB · "+reason;
                     auth.put("revoked",true);b.put("status","已完成");b.remove("stage");
                     b.set("completion",event(b,label,note).put("reason",reason));
-                    double hours=b.at("/sourceManifest/hours").asDouble();
-                    b.withObject("/completion").putObject("metrics").put("sentBytes",bytes).put("targetBytes",target).put("sentHours",hours*(double)bytes/target)
-                        .put("targetHours",hours).put("sentFiles",b.get("sent").asInt()).put("targetFiles",b.get("total").asInt()).put("manifestId",key+" / v"+b.get("revision"));
-                    if(Pipeline.bound(b))b.withObject("/completion/metrics").set("sentHours",b.get("pipelineHours"));
+                    var metrics=b.withObject("/completion").putObject("metrics").put("sentBytes",bytes).put("targetBytes",target)
+                        .put("sentFiles",b.get("sent").asInt()).put("targetFiles",b.get("total").asInt()).put("manifestId",key+" / v"+b.get("revision"));
+                    if(Pipeline.bound(b)){
+                        metrics.set("sentHours",b.get("pipelineHours"));
+                        metrics.set("targetHours",b.get("packagedHours"));
+                    }else{
+                        double hours=b.at("/sourceManifest/hours").asDouble();
+                        metrics.put("sentHours",hours*(double)bytes/target).put("targetHours",hours);
+                    }
                 }
                 default -> throw new Problem(422,"不支持的操作");
                 }

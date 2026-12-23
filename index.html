@@ -475,7 +475,7 @@ dialog .form-result:not(:empty){display:none}
 .scope-row summary span{margin-left:14px;color:var(--accent)}
 @media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
-<link rel="stylesheet" href="ink.css?v=5">
+<link rel="stylesheet" href="ink.css?v=6">
 </head>
 <body>
 <div class="shell">
@@ -1338,6 +1338,13 @@ new MutationObserver(changes=>{
 }).observe(dialog,{subtree:true,childList:true});
 const dialogHistory=[];
 let dialogView=null;
+function employeeAccess(){
+ return javaMode&&state.page==='access'&&state.role==='developer';
+}
+function accessActions(button,inline=false){
+ if(!employeeAccess())return button;
+ return '<footer class="access-actions">'+button+'<button class="secondary" '+(inline?'type="reset"':'type="button" data-action="cancel-form"')+'>取消</button></footer>';
+}
 function openDialog(title,body,{wide=false,replace=false,refresh,credentials,canReveal,notice=false}={}){
  const wasOpen=dialog.open;
  if(!wasOpen)dialogHistory.length=0;
@@ -1350,10 +1357,10 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
  dialogView={wide,notice,refresh,credentials,canReveal,project:state.project};
  dialog.classList.toggle('dialog-wide',wide);
  dialog.classList.toggle('dialog-notice',notice);
- const back=dialogHistory.length>0;
+ const back=dialogHistory.length>0,access=employeeAccess();
  dialog.innerHTML='<header class="dialog-header"><h2 id="dialog-title" tabindex="-1">'+title+'</h2><button data-action="'+
-  (back?'return-dialog':'close')+'" aria-label="'+(back?'返回上一级':'关闭对话框')+'">'+(back?'返回':'关闭')+
-  '</button></header><div class="dialog-content">'+body+'</div>';
+  (back?'return-dialog':'close')+'" aria-label="'+(back?'返回上一级':access?'返回':'关闭对话框')+'">'+(back||access?'返回':'关闭')+
+  '</button></header><div class="dialog-content'+(access?' access-forms':'')+'">'+body+'</div>';
  if(javaMode){
   reviewBridge.addProof(dialog.querySelector("form"));
   const hint=dialog.querySelector('.oss-editor > .muted');
@@ -1948,7 +1955,7 @@ function requestCredentialDownload(){
  if(!dialogView?.credentials)return;
  openDialog('验证登录密码',
   '<form class="rule" data-form="credential-verify"><label>请输入你的工作台登录密码<input name="password" type="password" autocomplete="current-password" required></label>'+
-  '<p class="muted meta">'+(javaMode?'下载的 JSON 文件未加密，请妥善保管。':'演示密码 123456')+'</p><p class="form-result" role="status"></p><button class="primary">验证并下载</button></form>');
+  '<p class="muted meta">'+(javaMode?'下载的 JSON 文件未加密，请妥善保管。':'演示密码 123456')+'</p><p class="form-result" role="status"></p>'+accessActions('<button class="primary">验证并下载</button>')+'</form>');
  dialog.querySelector('input[name=password]').focus();
 }
 function verifyDialogCredentials(form,record){
@@ -2966,7 +2973,7 @@ function saveInvestigation(record){
 function action(button){
  const type=button.dataset.action;
  if(type==='close'){closeDialog();return;}
- if(type==='return-dialog'){returnDialog();return;}
+ if(type==='return-dialog'||type==='cancel-form'){returnDialog();return;}
  if(type==='dismiss-notice'){dialogHistory.length?returnDialog():closeDialog();return;}
  if(type==='dashboard-exceptions'){openDashboardExceptions();return;}
  if(type==='new-project'){openProjectForm();return;}
@@ -3263,7 +3270,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=oss-layout-1';
+ bridge.src='/review.js?v=access-forms-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

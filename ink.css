@@ -292,37 +292,81 @@ dialog.access-sheet{width:min(760px,94%);max-width:94%;max-height:88dvh;cursor:a
 .access-sheet .rule-breakdown dd{font-size:14px}
 .policy-tools button{flex:1 1 auto}
 .policy-json .between>div{display:flex;gap:8px;flex-wrap:wrap}
+/* 员工权限表单与内层授权弹窗共用字段、选项和操作栏。 */
+.access-forms :is(form.rule,[data-member-submit],[data-ecs-builder],[data-ecs-actions],[data-ecs-body]){
+ display:grid;grid-template-columns:minmax(0,1fr);gap:20px;min-width:0;overflow-wrap:anywhere
+}
+.access-forms :is(form.rule,[data-member-submit],[data-ecs-builder])>:is(p,h3,small){margin:0}
+.access-forms :is(.form-result,[data-ecs-body],[data-rg-ops],[data-warning],[data-count]):empty{display:none}
+.access-forms :is(form.rule,[data-member-submit],.ecs-top,[data-ecs-actions],[data-ecs-body])>label:not(:has([type=checkbox])){
+ display:grid;gap:8px;min-width:0;font-size:15px;font-weight:600
+}
+.access-forms :is(label,.viewer-picker)>:is(input:not([type=checkbox],[type=radio]),select,textarea){
+ width:100%;min-width:0;min-height:44px;margin:0;padding:12px;font-weight:400;font-size:16px;box-sizing:border-box
+}
+.access-forms .policy-fields label:not(:has([type=checkbox])){display:grid;gap:8px;font-size:15px;font-weight:600}
+.access-forms .policy-fields{gap:16px}
+.access-forms select[multiple]{background-image:none}
+.access-forms .viewer-picker{min-width:0;gap:8px;margin:0;padding:0;border:0}
+.access-forms .viewer-picker legend,.access-forms .date-picker-field>label{font-weight:600;font-size:15px;padding:0;margin-bottom:8px}
+.access-forms .viewer-picker small{font-size:14px}
+.access-forms [data-form=project-role]{margin-top:16px}
+.access-forms [data-ecs-actions]>label:has([data-full-ecs]:checked){border-color:var(--blue);background:var(--good-bg);color:var(--good)}
+.access-forms .viewer-choices{padding:0;border:none;max-height:216px}
+.access-forms .ecs-top{gap:12px}
+.access-forms [data-ecs-actions]{gap:12px}
+.access-forms [data-ecs-actions] .warning{font-size:14px;line-height:1.6}
+.access-forms [data-ecs-actions] [data-full-ecs]{accent-color:var(--blue)}
+.access-forms [data-ecs-actions] label:has([data-full-ecs]:disabled){color:var(--muted);background:var(--wash);cursor:default}
+.access-forms [data-tag-rows] .ecs-top{grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end;margin-top:12px}
+.access-forms [data-tag-rows] button{min-height:44px}
+.access-forms .ecs-checks label:has([data-view-all]),.access-forms .ecs-checks label:only-child{grid-column:1/-1}
+.access-forms [data-ecs-actions] .muted,.access-forms [data-ecs-builder] small,.access-forms form.rule>small{font-size:14px;line-height:1.6}
+.access-forms [data-ecs-builder] .scope-choice{margin:0}
+.access-forms [data-ecs-builder] [data-resource-group]{justify-self:start}
+.access-forms .policy-json .between{flex-wrap:wrap;gap:8px}
+.access-forms .policy-json small{font-size:14px;line-height:1.6}
+.access-forms .policy-json textarea{width:100%;min-width:0;margin:0;padding:12px}
+.access-forms .policy-json [data-json-error]:empty{display:none}
 dialog.oss-sheet{width:min(704px,94%)}
 .oss-sheet .dialog-content{gap:20px}
-.oss-target,.oss-actions>div,.oss-footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.oss-target,.option-grid,.access-forms .ecs-checks,.access-forms .viewer-choices,.access-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .oss-sheet .oss-target label{display:grid;gap:8px;font-size:15px;font-weight:600}
 .oss-target input{width:100%;min-width:0;padding:12px;font-weight:400}
-.oss-actions{margin:0;padding:0;border:0;min-width:0}
-.oss-actions legend{padding:0;margin-bottom:8px;font-size:15px;font-weight:600}
-.oss-actions>div{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.oss-sheet .oss-actions label{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:48px;font-size:15px;cursor:pointer}
-.oss-actions label:has(:checked){border-color:var(--blue);background:var(--good-bg);color:var(--good)}
-.oss-actions label:has(:disabled){background:var(--wash);color:var(--muted);cursor:default}
-.oss-actions input[type=checkbox]{margin:0;flex:none;accent-color:var(--blue)}
+.access-options{margin:0;padding:0;border:0;min-width:0}
+.access-options legend{padding:0;margin-bottom:8px;font-size:15px;font-weight:600}
+.option-grid,.access-forms .ecs-checks{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+:is(.oss-sheet,.access-forms) :is(.option-grid,.ecs-checks,.viewer-choices) label,.access-forms [data-ecs-actions]>label:has([data-full-ecs]){
+ display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:12px;min-height:48px;font-size:15px;cursor:pointer;text-wrap:balance;background:var(--panel)
+}
+:is(.oss-sheet,.access-forms) :is(.option-grid,.ecs-checks,.viewer-choices) label:has(:checked){border-color:var(--blue);background:var(--good-bg);color:var(--good)}
+:is(.oss-sheet,.access-forms) :is(.option-grid,.ecs-checks,.viewer-choices) label:has(:disabled){background:var(--wash);color:var(--muted);cursor:default}
+:is(.oss-sheet,.access-forms) :is(.option-grid,.ecs-checks,.viewer-choices) input[type=checkbox]{margin:0;flex:none;accent-color:var(--blue)}
 .oss-sheet small,.oss-sheet [data-bucket-result]{font-size:14px;margin:0;line-height:1.6}
 .oss-sheet [data-bucket-result]:empty{display:none}
 .oss-sheet [data-bucket-result]{color:var(--danger)}
-.oss-footer{border-top:1px solid var(--line);padding-top:16px}
-.oss-footer button{min-height:44px;padding:8px;text-align:center;font-weight:600}
-.oss-footer [data-append]{background:var(--label);color:var(--panel)}
-.oss-footer [data-append]:enabled:hover{background:var(--black-hover)}
-.oss-footer [data-append]:disabled{background:var(--muted);color:var(--panel)}
+.access-actions{margin:0;border-top:1px solid var(--line);padding-top:16px}
+.access-actions button{min-height:44px;padding:8px;text-align:center;font-weight:600}
+.access-actions [data-append]{background:var(--label);color:var(--panel)}
+.access-actions [data-append]:enabled:hover{background:var(--black-hover)}
+.access-actions :is([data-append],.primary):disabled{background:var(--muted);color:var(--panel)}
 @media(max-width:660px){
- .oss-actions>div{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .option-grid,.access-forms .ecs-checks,.access-forms .viewer-choices{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:540px){
- .oss-target{grid-template-columns:1fr}
+ .oss-target,.access-forms [data-tag-rows] .ecs-top{grid-template-columns:minmax(0,1fr)}
+ .access-forms :is(form.rule,[data-member-submit],[data-ecs-builder],[data-ecs-actions],[data-ecs-body]){gap:16px}
+ .access-forms [data-tag-rows] button{justify-self:end}
+ .access-actions button{font-size:14px}
+ .access-forms .access-actions:has([value=submit]){grid-template-columns:minmax(0,1fr) auto}
+ .access-forms .access-actions:has([value=submit]) .secondary{padding-inline:16px}
+ .access-forms [data-form=project-role] .option-grid{grid-template-columns:minmax(0,1fr)}
  .oss-sheet .dialog-header h2{font-size:18px}
  .oss-sheet .dialog-content{gap:16px}
- .oss-sheet .oss-actions label{padding:8px;gap:4px;font-size:14px}
+ :is(.oss-sheet,.access-forms) :is(.option-grid,.ecs-checks,.viewer-choices) label{padding:8px;gap:4px;font-size:14px}
 }
 @media(max-width:360px){
- .oss-sheet .oss-actions label{font-size:13px}
+ :is(.oss-sheet,.access-forms) :is(.option-grid,.ecs-checks,.viewer-choices) label{font-size:13px}
  .oss-sheet .dialog-header{gap:4px}
  .oss-sheet [data-sheet-close]{padding-inline:4px}
  .oss-sheet .dialog-header h2{font-size:16px}

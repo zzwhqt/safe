@@ -425,7 +425,7 @@ const reviewBridge=(()=>{
    (editable?'<label>授权范围<select data-session-mode>'+types.map(t=>'<option>'+t+'</option>').join('')+'</select></label>':'<h3>'+mode+'</h3>')+
    '<div data-session-ecs>'+tagInfo(groupTags(g))+(editable&&groupTags(g).length>1?'<label>本次会话归属标签<select data-sts-tag>'+groupTags(g).filter(v=>ecsSession(g,'SafeProject',v).Statement.some(s=>s.Effect==='Allow')).map(v=>'<option>'+escapeHtml(v)+'</option>').join('')+'</select></label>':'')+(editable&&groupTags(g).length===1?'<div class="ecs-top"><label>附加标签键（可选）<input data-session-key placeholder="例如 Env" maxlength="64"></label><label>附加标签值<input data-session-value placeholder="例如 production" maxlength="128"></label></div>':'')+'</div><div data-session-preview></div>'+
    '<p class="warning">仅发放所选范围。10 分钟内领取一次，领取后有效 15 分钟。'+(cto?'':'下载的 JSON 文件未加密，请妥善保管。')+'</p>'+
-   (cto&&ticket?'<p>等待员工本人领取</p>':'<form class="rule" data-sts-form><label>复验工作台登录密码<input type="password" autocomplete="current-password" required maxlength="128"></label><p role="alert" class="form-result"></p><button class="primary">'+action+'</button></form>'));
+   (cto&&ticket?'<p>等待员工本人领取</p>':'<form class="rule" data-sts-form><label>复验工作台登录密码<input type="password" autocomplete="current-password" required maxlength="128"></label><p role="alert" class="form-result"></p>'+accessActions('<button class="primary">'+action+'</button>')+'</form>'));
   const f=dialog.querySelector('[data-sts-form]');
   const select=dialog.querySelector('[data-session-mode]'),ecs=dialog.querySelector('[data-session-ecs]'),preview=dialog.querySelector('[data-session-preview]');
   function refresh(){
@@ -567,7 +567,9 @@ const reviewBridge=(()=>{
   const login=r?'<section class="role-login"><h3>所属 RAM 账号</h3>'+
    (fields?credentialGroup(fields)+'<small>仅本人验密下载。自行修改过的云端密码不会同步。</small>':
     '<p>'+escapeHtml(r.username||'未绑定')+'</p>'+(ownRole(r)?'<small>平台没有此个人 RAM 账号的可查看密码。</small>':''))+'</section>':'';
-  const rights=edit?'<h3>'+(update?'编辑角色权限':r?'审批选择':'角色权限')+'</h3>'+Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join(''):'';
+  const roleTitle=update?'编辑角色权限':r?'审批选择':'角色权限';
+  const choices=Object.entries(roleOptions).map(([key,title])=>'<label class="permission-action"><input type="checkbox" value="'+key+'" name="right" '+((r?.permissions||['view']).includes(key)?'checked':'')+'>'+title+'</label>').join('');
+  const rights=!edit?'':employeeAccess()?'<fieldset class="access-options"><legend>'+roleTitle+'</legend><div class="option-grid">'+choices+'</div></fieldset>':'<h3>'+roleTitle+'</h3>'+choices;
   openDialog(r?'项目角色详情':'创建项目角色',
    (r?roleInfo(r)+login+deliveryTags(r,r.instanceTags||r.tag)+'<section class="role-permissions"><h3>'+(pending?'申请的角色权限':'角色权限')+'</h3>'+roleCards(r)+'</section>':
     '<h3>'+escapeHtml(g.name)+'</h3>'+tagInfo(groupTags(g))+'<p class="muted">成员用个人 RAM 登录后切换角色。创建实例时需填写上述标签。创建权限含购买页的网络、镜像、价格、安全组等只读查询。</p>')+
@@ -575,7 +577,7 @@ const reviewBridge=(()=>{
    (r?(r.policy?'<details class="branch"><summary>策略 JSON</summary><pre class="access-json">'+escapeHtml(JSON.stringify(r.policy,null,2))+'</pre></details>':'')+
     '<details class="branch"><summary>操作记录</summary>'+(r.history||[]).map(h=>'<p>'+escapeHtml(h.at+' · '+h.actor+' · '+h.action+' · '+h.status)+'</p>').join('')+(r.note?'<p>处理意见　'+escapeHtml(r.note)+'</p>':'')+'</details>':
    '<label>用途说明<textarea required maxlength="400" name="purpose"></textarea></label>'+dateTimeField('until','有效期至（可选，留空至撤销）'))+
-   (buttons&&cto?roleProof():'')+'<p class="form-result" role="alert"></p>'+buttons+'</form>',{wide:true,credentials:fields});
+   (buttons&&cto?roleProof():'')+'<p class="form-result" role="alert"></p>'+(r?buttons:accessActions(buttons))+'</form>',{wide:true,credentials:fields});
   if(fields)dialogView.account=r.target;
   const f=dialog.querySelector('form');
   if(f.elements.until)f.elements.until.required=false;
@@ -627,7 +629,7 @@ const reviewBridge=(()=>{
   const pending=state.programKeys.find(k=>!k.root&&!k.targetKey&&k.status==='待审批');
   if(pending)return openDialog('个人 AK 申请','<p>申请 #'+pending.id+' 等待 CTO 审批。</p><p>'+escapeHtml(pending.purpose)+'</p>'+programSummary(pending));
   if(personalKeys().length)return openDialog('个人 AK','<p>已有个人 AK，业务权限请在所属组申请。存量密钥不会自动变更。</p>');
-  openDialog('申请个人 AK','<form class="rule"><p>仅限程序调用，不能登录控制台。初始无业务权限，加入组后继承共享 AK 权限。</p><p class="form-result"></p><button class="primary">提交给 CTO</button></form>');
+  openDialog('申请个人 AK','<form class="rule"><p>仅限程序调用，不能登录控制台。初始无业务权限，加入组后继承共享 AK 权限。</p><p class="form-result"></p>'+accessActions('<button class="primary">提交给 CTO</button>')+'</form>');
   const f=dialog.querySelector('form');
   f.onsubmit=e=>{e.preventDefault();e.stopPropagation();send('program',{operation:'request',root:0,requestedPolicies:[]},f)};
  }
@@ -970,11 +972,12 @@ const reviewBridge=(()=>{
  });
  function ecsBuilder(add,account,scope,application){
   const groupLink=account?'<button type="button" class="secondary" data-resource-group>按动态资源组单独授权</button>':'<small>动态资源组授权在账号或共享身份开通后单独申请。</small>';
+  const addButton='<button class="primary" disabled>添加权限卡片</button>';
   openDialog('按标签管理 ECS 实例','<form class="ecs-form" data-ecs-builder>'+
    '<div class="ecs-top"><label>操作类别<select data-ecs-kind>'+Object.entries(ecsTypes).filter(([id])=>id!=='create'&&(!state.corporate||id==='instance'||id==='sg')).map(([id,[name]])=>'<option value="'+id+'">'+name+'</option>').join('')+'</select></label>'+
    '<label>地域<select data-ecs-region><option value="">全部地域</option></select></label></div>'+
    '<div data-ecs-actions></div><div data-ecs-body></div><p role="alert" class="form-result"></p>'+
-   '<div class="between">'+groupLink+'<button class="primary" disabled>添加权限卡片</button></div></form>',{wide:true});
+   (employeeAccess()?groupLink+accessActions(addButton):'<div class="between">'+groupLink+addButton+'</div>')+'</form>',{wide:true});
   const f=dialog.querySelector('[data-ecs-builder]'),q=s=>f.querySelector(s);
   const kind=q('[data-ecs-kind]'),region=q('[data-ecs-region]'),body=q('[data-ecs-body]'),error=q('.form-result'),submit=q('.primary');
   let owner,revision=0;
@@ -1579,14 +1582,14 @@ const reviewBridge=(()=>{
    '<button type="button" class="secondary" data-oss-add>'+ossTitle+'</button><button type="button" class="secondary" data-json-open>'+jsonTitle+'</button></div>'+
    sheet(ossTitle,'<div class="oss-target"><label>桶名<input data-bucket placeholder="example-bucket" autocomplete="off"></label>'+
     '<label>目录前缀（可选）<input data-prefix placeholder="例如 images/" autocomplete="off"></label></div>'+
-    '<fieldset class="oss-actions"><legend>操作权限</legend><div>'+
+    '<fieldset class="access-options"><legend>操作权限</legend><div class="option-grid">'+
     [['GetBucketInfo','查看桶信息'],['ListObjects','列举文件'],['GetObject','下载'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([v,t])=>
      '<label><input type="checkbox" data-op value="'+v+'">'+t+'</label>').join('')+
     '<label><input type="checkbox" data-no-overwrite>仅上传不覆盖</label></div></fieldset>'+
     '<small>添加后可列出本账号全部桶名。文件操作仅限所填范围，其他授权仍然有效。</small>'+
     '<small data-region-row hidden>系统自动查询桶地域。禁止覆盖按用户和目录生效，不兼容已开启或暂停版本控制的桶。撤销上传授权不会删除桶侧保护。</small>'+
     '<p role="status" data-bucket-result></p>'+
-    '<footer class="oss-footer"><button type="button" data-append>添加权限卡片</button>'+
+    '<footer class="access-actions"><button type="button" data-append>添加权限卡片</button>'+
     '<button type="button" class="secondary" data-oss-cancel>取消</button></footer>','oss-sheet','返回')+
    sheet(jsonTitle,'<div class="between"><button type="button" class="secondary" data-copy-json>复制 JSON</button><div><button type="button" class="secondary" data-edit-json hidden>编辑</button> <button type="button" class="secondary" data-pretty>格式化</button></div></div>'+
    '<small>禁止覆盖通过桶侧规则单独执行，含此规则时请使用卡片调整权限。</small>'+
@@ -1915,7 +1918,7 @@ const reviewBridge=(()=>{
     if(copy.Condition&&!Object.keys(eq).length)delete copy.Condition.StringEquals;
     if(copy.Condition&&!Object.keys(copy.Condition).length)delete copy.Condition;
     tagButton.closest('dialog').close();
-    openDialog('编辑卡片标签',tagFields('仅本卡片')+'<button type="button" class="primary" data-save-tags>保存标签</button>');
+    openDialog('编辑卡片标签',tagFields('仅本卡片')+accessActions('<button type="button" class="primary" data-save-tags>保存标签</button>'));
     const editor=dialog.querySelector('[data-tag-editor]'),read=tagEditor(editor,initial);
     dialog.querySelector('[data-save-tags]').onclick=()=>{
      try{
@@ -2024,11 +2027,13 @@ const reviewBridge=(()=>{
   }catch(err){f.querySelector('[data-list]').textContent=err.message}finally{finish()}
  }
 
- function ramFooter(review,cto){
+ function ramFooter(review,cto,inline=false){
+  const submit='<button disabled class="primary" value="submit">'+(cto?'确认并下发':'提交给 CTO')+'</button>';
   return '<label>'+(cto?'处理意见':'申请原因')+'<textarea name="reason" required rows="3" maxlength="500" placeholder="'+(cto?'说明处理依据':'说明项目、用途及所需访问范围')+'"></textarea></label>'+
    (cto?'<label>工作台登录密码<input type="password" data-proof required autocomplete="current-password"></label>':'')+
-   '<p class="form-result" role="alert"></p><div class="oss-buttons"><button disabled class="primary" value="submit">'+(cto?'确认并下发':'提交给 CTO')+'</button>'+
-   (review?'<button class="secondary oss-reject" formnovalidate value="reject">驳回</button>':'')+'</div>';
+   '<p class="form-result" role="alert"></p>'+
+   (employeeAccess()&&!review?accessActions(submit,inline):'<div class="oss-buttons">'+submit+
+    (review?'<button class="secondary oss-reject" formnovalidate value="reject">驳回</button>':'')+'</div>');
  }
  async function ramApply(review){
   const person=review?.person??demoDeveloper().person;
@@ -2036,7 +2041,7 @@ const reviewBridge=(()=>{
   const pending=state.grants.find(g=>g.person===person&&g.status==='待 CTO 审批');
   if(!review&&existing){
     if(pending)return openDialog('已有待审批申请','<p>申请 #'+pending.id+' 正在审批。</p>');
-    openDialog('注销 RAM 账号','<form class="rule"><p>'+escapeHtml(existing.name)+' · 请先移除项目、角色与直接授权。</p><label>注销原因<textarea required maxlength="1000" name="reason"></textarea></label><p class="form-result"></p><button class="primary">提交给 CTO</button></form>');
+    openDialog('注销 RAM 账号','<form class="rule"><p>'+escapeHtml(existing.name)+' · 请先移除项目、角色与直接授权。</p><label>注销原因<textarea required maxlength="1000" name="reason"></textarea></label><p class="form-result"></p>'+accessActions('<button class="primary">提交给 CTO</button>')+'</form>');
     const f=dialog.querySelector('form');
     f.onsubmit=e=>{e.preventDefault();e.stopPropagation();send('account',{operation:'close',content:f.elements.reason.value.trim()},f)};
    return;
@@ -2365,7 +2370,7 @@ const reviewBridge=(()=>{
      '<p>删除后，'+r.ids.length+' 位成员将失去该项目的共享权限。项目账号、AK、角色和资源组授权会被收回，待审批申请将失效。</p>'+
      (external.length?'<p class="warning">将一并删除以下归档 RAM 用户和名下全部 AK　'+escapeHtml(state.archivedRam.filter(x=>x.root===r.root).map(x=>x.name).join('、'))+'</p>':'')+
      '<p class="muted">保留个人账号、其他项目授权、服务器、OSS 文件和审计记录。</p>'+
-     roleProof()+'<p class="form-result" role="alert"></p><button class="decision-rejected-text">'+(request?'提交删除申请':'确认删除组')+'</button></form>');
+     roleProof()+'<p class="form-result" role="alert"></p>'+accessActions('<button class="decision-rejected-text">'+(request?'提交删除申请':'确认删除组')+'</button>')+'</form>');
     const form=dialog.querySelector('#delete-team');
     form.onsubmit=e=>{
      e.preventDefault();e.stopPropagation();
@@ -2483,7 +2488,10 @@ const reviewBridge=(()=>{
  }
  function rosterEditor(box,base,writable){
   const original=new Map(base.ids.map(id=>[id,owners(base).includes(id)?'owner':'member']));
-  const draft=new Map(original);
+  let draft=new Map(original);
+  if(box.parentElement.querySelector('[data-member-submit] [type=reset]')){
+   box.parentElement.onreset=()=>{draft=new Map(original);draw()};
+  }
   const peopleName=id=>people[accountById(id).person].name;
   const options=[['member','项目成员'],['owner','项目负责人']];
   function draw(){
@@ -2560,7 +2568,7 @@ const reviewBridge=(()=>{
   const title=({sharedAk:'为成员个人 AK 继承共享权限',members:'项目人员编辑',join:'申请加入组',create:'创建组',shared:'给成员个人 RAM 设置继承共享权限'})[op];
   if(!review&&(join||create)&&!state.eligible.includes(self))return openDialog(title,'<p>请先开通个人 RAM 控制台账号，并确保至少一把个人 AK 处于启用状态。</p>');
   if(create&&!review){
-   openDialog('创建组','<form class="rule" id="team-form"><label>组名<input name="title" required maxlength="64"></label><label>组内容<textarea name="purpose" rows="3" required maxlength="500"></textarea></label><small>你将成为负责人。创建后可分别申请共享 RAM、共享 AK 或其他授权。</small><p class="form-result" role="alert"></p><button class="primary">创建组</button></form>');
+   openDialog('创建组','<form class="rule" id="team-form"><label>组名<input name="title" required maxlength="64"></label><label>组内容<textarea name="purpose" rows="3" required maxlength="500"></textarea></label><small>你将成为负责人。创建后可分别申请共享 RAM、共享 AK 或其他授权。</small><p class="form-result" role="alert"></p>'+accessActions('<button class="primary">创建组</button>')+'</form>');
    const form=dialog.querySelector('#team-form');
    form.onsubmit=e=>{
     e.preventDefault();e.stopPropagation();
@@ -2575,7 +2583,7 @@ const reviewBridge=(()=>{
   const info=review?'<p>申请人　'+escapeHtml(review.owner)+' · '+escapeHtml(review.created)+'</p><p>'+escapeHtml(review.purpose)+'</p><p>负责人　'+escapeHtml(memberText(owners(review)))+'</p><p>成员　'+escapeHtml(memberText(review.ids))+'</p>'+
     (review.membership?permissionHistory(review)+'<p>原负责人　'+escapeHtml(memberText(owners(base)))+'</p>':policySummary(review.requestedDocument,'申请原文')):'';
   const fields=join&&!review?'<label>选择组<select name="root" required>'+dir.map(g=>'<option value="'+g.root+'" '+(g.pending?'disabled':'')+'>'+escapeHtml(g.name)+(g.pending?' · 变更待审批':'')+'</option>').join('')+'</select></label>':create&&!review?'<label>项目名称<input name="title" maxlength="64" required></label><p>负责人　'+escapeHtml(memberText([self]))+'</p>':'<h3>'+escapeHtml(review?.name||base.name)+'</h3>';
-  if(inline)inline.innerHTML='<form id="team-form">'+roster+(writable?'<div class="rule" hidden data-member-submit>'+ramFooter(null,admin)+'</div>':'')+'</form>';
+  if(inline)inline.innerHTML='<form id="team-form">'+roster+(writable?'<div class="rule" hidden data-member-submit>'+ramFooter(null,admin,true)+'</div>':'')+'</form>';
   else openDialog((review?'审批 · ':'')+title,'<form class="rule" id="team-form">'+fields+info+
    (ak?'<p class="muted">授权给组内成员启用中的个人 AK，不影响个人工作台和项目 AK。后续新增的个人 AK 自动继承。</p>':'')+
    (member&&base?.deliveryProject?'<p class="muted">CTO 批准后同步到订单和它的所有交付组。绑定角色的人员不能移除或变更身份。</p>':'')+
@@ -3318,7 +3326,7 @@ const reviewBridge=(()=>{
     openDialog('设置可见成员','<form class="rule"><strong>'+escapeHtml(key.project+' · '+key.masked)+'</strong>'+
      viewerPicker(roster,key.viewers,consoleMode?'项目账号':'项目 AK')+
      '<small>仅影响今后的下载，已下载的密码或密钥仍可使用。</small>'+roleProof()+
-     '<p class="form-result" role="status"></p><button class="primary">保存可见范围</button></form>');
+     '<p class="form-result" role="status"></p>'+accessActions('<button class="primary">保存可见范围</button>')+'</form>');
     const form=dialog.querySelector('form');
     form.onsubmit=e=>{
      e.preventDefault();e.stopPropagation();
@@ -3336,7 +3344,7 @@ const reviewBridge=(()=>{
    let fields=operation==='reject'?'<label>说明<textarea required maxlength="400" name="reason"></textarea></label>':'';
    if(operation==='approve')fields+='<p>个人 AK · 仅程序访问，不开放控制台。业务权限由所属组提供。</p>';
    fields+='<label>工作台登录密码<input data-proof type="password" autocomplete="current-password" required></label>';
-   openDialog(b.textContent,'<form class="rule" id="program-form">'+(operation==='show'?'<p>下载的 JSON 文件未加密，请妥善保管。</p>':'')+fields+'<p role="status" class="form-result"></p><button class="primary">'+escapeHtml(b.textContent)+'</button></form>');
+   openDialog(b.textContent,'<form class="rule" id="program-form">'+(operation==='show'?'<p>下载的 JSON 文件未加密，请妥善保管。</p>':'')+fields+'<p role="status" class="form-result"></p>'+accessActions('<button class="primary">'+escapeHtml(b.textContent)+'</button>')+'</form>');
    const f=document.getElementById('program-form');
    f.onsubmit=async ev=>{
     ev.preventDefault();ev.stopPropagation();

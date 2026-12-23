@@ -477,7 +477,13 @@ def check_team_inline(page):
     assert not page.locator('[data-member-submit]').is_visible()
     page.locator('[data-team-person="ram-lin-xiao"]').select_option('owner')
     page.locator('[data-member-submit] textarea').fill('测试')
-    page.locator('[data-member-submit] button').click()
+    page.locator('[data-member-submit] [type=reset]').click()
+    assert not page.locator('[data-member-submit]').is_visible()
+    assert page.locator('[data-team-person="ram-lin-xiao"]').input_value()=='member'
+    page.locator('[data-team-person="ram-lin-xiao"]').select_option('owner')
+    assert not page.locator('[data-member-submit] textarea').input_value()
+    page.locator('[data-member-submit] textarea').fill('测试')
+    page.locator('[data-member-submit] .primary').click()
     page.locator('#toast:text("测试拦截")').wait_for()
     page.locator('.group-fleet>summary').click()
     page.locator('.scope-row summary span:text("1 台")').wait_for()
@@ -632,10 +638,10 @@ def check_delivery_group(page,version):
         assert '普通权限项目' in page.locator('#delete-team').inner_text()
         page.route('**/api/workspace/commands',intercept)
         try:
-            page.locator('#delete-team button').click()
+            page.locator('#delete-team .decision-rejected-text').click()
             assert len(saves)==1
             page.locator('#delete-team [data-proof]').fill('dummy')
-            page.locator('#delete-team button').click()
+            page.locator('#delete-team .decision-rejected-text').click()
             page.get_by_text('已拦截设置',exact=True).wait_for()
             assert saves[1]==dict(root=98761,base=98761)
         finally:
@@ -1046,7 +1052,9 @@ def check_oss_browser(page):
     page.evaluate("()=>reviewBridge.teamForm('create')")
     assert page.locator('#team-form input,#team-form textarea').count()==2
     assert not page.locator('#team-form [data-document]').count()
-    page.keyboard.press('Escape')
+    assert page.locator('#team-form > footer button').all_inner_texts()==['创建组','取消']
+    page.locator('#team-form [data-action=cancel-form]').click()
+    assert not page.locator('#dialog').is_visible()
     page.evaluate("()=>reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',ids:['ram-zhou-ming'],owners:['ram-zhou-ming'],final:[]})")
     form=page.locator('#team-form')
     form.locator('[data-oss-add]').click()
@@ -1161,6 +1169,14 @@ def check_ecs(page):
         form=page.locator('#team-form')
         area=form.locator('[data-document]')
         picker=page.locator('[data-ecs-builder]')
+        form.locator('[name=reason]').fill('保留上一层草稿')
+        form.locator('[data-ecs-add]').click()
+        assert picker.locator('footer button').all_inner_texts()==['添加权限卡片','取消']
+        picker.locator('[data-ecs-op]').first.check()
+        picker.locator('[data-action=cancel-form]').click()
+        assert form.locator('[name=reason]').input_value()=='保留上一层草稿'
+        assert not json.loads(area.input_value())['Statement']
+        form.locator('[name=reason]').fill('')
         def choose(kind,mode,targets):
             form.locator('[data-ecs-add]').click()
             picker.locator('[data-ecs-kind]').select_option('instance' if kind=='create' else kind)

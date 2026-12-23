@@ -235,3 +235,79 @@ main#app>.warning{font-size:14px;line-height:1.6;margin:0 0 24px;border-radius:1
  .deadline-lane-controls select{width:auto;flex:1 1 100px;font-size:14px}
  .deadline-lane-controls button{min-height:40px;min-width:36px}
 }
+
+/* 员工权限与密钥 */
+.team-sections{display:grid;gap:24px;min-width:0}
+.team-sections .team-menu+section{margin-top:16px}
+.scope-title{display:flex;align-items:center;gap:8px;position:relative}
+.scope-title .scope-hint{display:grid;place-items:center;width:20px;min-height:20px;height:20px;padding:0;background:transparent;border:1px solid currentColor;border-radius:50%;color:var(--muted);font-size:13px}
+.scope-hint:is(:hover,:focus)::after{content:attr(aria-label);position:absolute;inset:auto auto auto 0;top:calc(100% + 6px);z-index:4;width:min(320px,100%);padding:12px;box-sizing:border-box;color:var(--panel);background:var(--label);border-radius:8px;font:400 14px/1.55 var(--font-body);text-align:left;pointer-events:none}
+.team-sections .team-menu button{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-radius:var(--radius-card)}
+.team-menu button::after{content:"";width:7px;height:7px;flex:none;border:solid currentColor;border-width:1px 1px 0 0;transform:rotate(45deg)}
+.credential-group,.policy-tools{display:flex;flex-wrap:wrap;gap:12px}
+[data-account-detail] .row .oss-buttons{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));width:min(100%,420px);gap:8px}
+[data-account-detail] .row .oss-buttons button{text-align:center;white-space:nowrap}
+.credential-group .secondary,.policy-tile .between button{flex:none}
+.grant-grid:has(>.policy-tile){grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;gap:12px}
+.grant-grid>.policy-tile,.grant-grid>.account-tile{height:154px;min-height:0;min-width:0;padding:12px;border:1px solid var(--line);border-radius:var(--radius-card);text-align:left;cursor:pointer}
+.grant-grid>.policy-tile:hover,.grant-grid>.account-tile:hover{border-color:var(--muted)}
+.grant-grid>.policy-tile:focus-within{outline:2px solid var(--color-focus)}
+.grant-grid>.policy-tile>.between{gap:4px}
+.account-tile,.policy-tile .tile-open{display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:8px;background:var(--wash)}
+.policy-tile .tile-open,.policy-tile .tile-open:hover{padding:0;background:transparent;color:inherit;text-align:left;flex:1}
+.policy-tile .tile-open:focus-visible{outline:none}
+.grant-grid .tile-open>*,.policy-tile>.between>small,.grant-grid .account-tile>*{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grant-grid .tile-open strong,.account-tile strong{font-size:16px;line-height:1.4}
+.grant-grid .tile-open small,.grant-grid .account-tile small{font-size:13px;line-height:1.5}
+.grant-grid.account-grid{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.account-grid .account-tile{flex:0 0 min(100%,clamp(194px,calc(25% - 24px),224px))}
+.grant-grid .account-add{display:grid;place-items:center;text-align:center;flex:none;height:46px;width:46px;border-radius:50%;font-size:26px;line-height:1;background:var(--label);color:var(--panel);padding:0}
+.grant-grid .account-add:hover{background:var(--black-hover)}
+.grant-grid>button[data-expand-cards]{grid-column:1/-1;flex:0 0 100%;width:100%;text-align:center;background:none;border:0;color:var(--muted)}
+.grant-grid>button[data-expand-cards]:hover{background:var(--wash)}
+.grant-grid>p:only-child{grid-column:1/-1}
+.scope-title button[data-add-tag]{width:auto;background:none;border:0;padding:4px 0;min-height:32px}
+.policy-sources{margin:12px 0}
+[data-account-detail] .row{overflow-wrap:anywhere;display:grid;gap:12px;padding-top:0}
+[data-account-detail] .row .between{flex-wrap:wrap}
+[data-account-detail] .section-space{margin-top:0}
+.policy-tools .secondary{text-align:center}
+.team-sections .team-menu button,.policy-tools .secondary{text-wrap:balance}
+@media(max-width:410px){
+ .team-sections .team-menu button{font-size:14px;padding:12px}
+ .dialog-header:has(+.dialog-content #team-form) h2{font-size:18px}
+}
+.oss-sheet hr{width:100%;border:0;border-top:1px solid var(--line)}
+.oss-sheet .between{flex-wrap:wrap}
+.oss-sheet .between button{flex:none}
+dialog.access-sheet{width:min(760px,94%);max-width:94%;max-height:88dvh;cursor:auto;overflow-wrap:anywhere}
+.access-sheet .dialog-header h2{font-size:20px}
+.access-sheet .dialog-content{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.access-sheet .policy-fields,.policy-notes{display:grid;gap:8px}
+.policy-fields:empty,.policy-notes:empty,.policy-compose [role=alert]:empty,.scope-choice [role=alert]:empty{display:none}
+.access-sheet .policy-fields label{font-size:14px}
+.access-sheet .policy-fields input:not([type=checkbox]){font-size:14px;padding:12px;background:var(--panel);color:var(--label)}
+.access-sheet .policy-fields input[type=checkbox]{width:18px;height:18px;min-height:0}
+.access-sheet .policy-fields label:has([type=checkbox]){display:flex;align-items:center;gap:8px}
+.access-sheet .policy-fields button,.access-sheet [data-copy-json]{justify-self:start}
+.access-sheet .rule-breakdown li:last-child{padding-bottom:8px}
+.access-sheet .rule-breakdown dl>div:first-child dd{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:4px 16px}
+.access-sheet .rule-breakdown dd{font-size:14px}
+.policy-tools button{flex:1 1 auto}
+.policy-json .between>div{display:flex;gap:8px;flex-wrap:wrap}
+.oss-sheet .oss-buttons label{flex-wrap:wrap}
+.oss-sheet input:not([type=checkbox]){min-width:0;flex:1 1 150px}
+[data-json-error]{color:var(--danger)}
+pre.access-json+[data-copy-json]{margin-block:4px 12px}
+@media(max-width:940px){
+ .grant-grid:has(>.policy-tile){grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:720px){
+ .grant-grid:has(>.policy-tile){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .policy-tools{display:grid;grid-template-columns:1fr}
+}
+@media(max-width:450px){
+ .grant-grid:has(>.policy-tile){grid-template-columns:1fr}
+ .account-grid .account-tile{flex-basis:calc(100% - 60px)}
+ [data-account-detail] .row .oss-buttons{grid-template-columns:1fr}
+}

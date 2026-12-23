@@ -138,7 +138,7 @@ nav [data-page="notifications"]{position:relative}
 @media(max-width:520px){.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
 .credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
 .credential-fields{flex:1;min-width:0;margin:0}.credential-fields dd{overflow-wrap:anywhere}
-.credential-group .eye-button{display:grid;place-items:center;color:var(--label);border:1px solid var(--line);padding:0}
+
 select{appearance:none;-webkit-appearance:none;background-color:var(--panel);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23546279' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;padding-right:34px}
 select option{background:var(--panel);color:var(--label)}
 .date-picker-field{display:grid;gap:6px;min-width:0}
@@ -323,11 +323,7 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .policy-tile .policy-summary{font-size:13px;color:var(--muted)}
 .policy-tile .rule-flags{display:flex;gap:6px;flex-wrap:wrap;color:inherit;font-size:12px}
 .rule-flags b{color:var(--danger)}
-.policy-tile .rule-open{margin-top:auto;width:100%;display:flex;min-height:40px;justify-content:space-between;align-items:center;border-top:1px solid var(--line);border-radius:0;background:transparent;color:var(--accent);font-size:14px;font-weight:600;padding:9px 2px 0}
-.rule-open::after{content:"";width:7px;height:7px;margin-right:4px;border-right:2px solid currentColor;border-top:2px solid currentColor;transform:rotate(45deg)}
-.rule-open:hover{text-decoration:underline}
-.rule-open:active{transform:translateY(1px)}
-.rule-open:focus-visible,.rule-breakdown+details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rule-breakdown+details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .permission-change{margin:8px 0;overflow-wrap:anywhere}
 .permission-change summary{cursor:pointer;color:var(--accent);padding:6px 0}
 .permission-change summary:focus-visible{outline:2px solid var(--accent)}
@@ -485,7 +481,7 @@ dialog .form-result:not(:empty){display:none}
 .scope-row summary span{margin-left:14px;color:var(--accent)}
 @media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
-<link rel="stylesheet" href="ink.css?v=3">
+<link rel="stylesheet" href="ink.css?v=4">
 </head>
 <body>
 <div class="shell">
@@ -579,7 +575,7 @@ async function loadLiveRam(){
    const matches=data.policies.filter(p=>JSON.stringify(p).toLowerCase().includes(search.value.trim().toLowerCase()));
    const items=matches.map(p=>{
     const sources=p.sources.map(s=>e(s.source)+' · '+e(s.scope)+(s.date?' · '+e(fmt(s.date)):'')).join('<br>');
-    return '<details class="branch"><summary><strong>'+e(p.name)+'</strong>　'+(p.type==='System'?'系统':'自定义')+'策略 '+e(p.version||'')+'<small>'+sources+'</small></summary><div class="branch-body"><p>'+e(p.description||'暂无描述')+'</p><pre>'+e(p.document?JSON.stringify(p.document,null,2):'策略正文不可用')+'</pre></div></details>';
+    return '<details class="branch"><summary><strong>'+e(p.name)+'</strong>　'+(p.type==='System'?'系统':'自定义')+'策略 '+e(p.version||'')+'<small>'+sources+'</small></summary><div class="branch-body"><p>'+e(p.description||'暂无描述')+'</p><pre class="access-json">'+e(p.document?JSON.stringify(p.document,null,2):'策略正文不可用')+'</pre></div></details>';
    });
    list.innerHTML='<p class="muted">包含直接和用户组授权，尚未关联平台项目及临时会话。</p>'+items.join('');
    if(!items.length)list.textContent='没有匹配的策略';
@@ -1368,13 +1364,12 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
  const wasOpen=dialog.open;
  if(!wasOpen)dialogHistory.length=0;
  if(wasOpen&&dialogView){
-  maskDialogCredentials();
   if(!replace){
    dialogHistory.push({...dialogView,nodes:[...dialog.children],
     scrollTop:dialog.querySelector('.dialog-content').scrollTop,focus:document.activeElement});
   }
  }
- dialogView={wide,notice,refresh,credentials,canReveal,project:state.project,revealed:false};
+ dialogView={wide,notice,refresh,credentials,canReveal,project:state.project};
  dialog.classList.toggle('dialog-wide',wide);
  dialog.classList.toggle('dialog-notice',notice);
  const back=dialogHistory.length>0;
@@ -1398,7 +1393,6 @@ function openDialog(title,body,{wide=false,replace=false,refresh,credentials,can
 function closeDialog(){
  rememberDelivery(dialog.querySelector('form[data-form="new-delivery"]'));
  delete dialog.dataset.sourceLane;
- maskDialogCredentials();
  dialogHistory.length=0;
  dialogView=null;
  if(dialog.open)dialog.close();
@@ -1411,7 +1405,6 @@ function returnDialog(){
  rememberDelivery(dialog.querySelector('form[data-form="new-delivery"]'));
  const previous=dialogHistory.pop();
  if(!previous){closeDialog();return;}
- maskDialogCredentials();
  dialogView=previous;
  state.project=previous.project;
  if(previous.dirty&&previous.refresh){
@@ -1788,7 +1781,9 @@ function ramCard(account){
 }
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。','<div class="oss-buttons">'+(ramTest&&currentCards().length?'':'<button class="secondary" data-action="grant">RAM 申请</button>')+'<button class="secondary" data-personal-ak>个人 AK 申请</button></div>')+
+ const applyRam=currentCards().some(c=>c.service==='ram')?'':'<button class="secondary" data-action="grant">RAM 申请</button>';
+ const applyAk=ramTest&&reviewBridge.personalKeys().length?'':'<button class="secondary" data-personal-ak>个人 AK 申请</button>';
+ return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。',applyRam||applyAk?'<div class="oss-buttons">'+applyRam+applyAk+'</div>':'')+
  rightsBoard()+(javaMode?reviewBridge.myHistory():personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>');
 }
@@ -1955,41 +1950,27 @@ function accessCredentials(card){
 function maskedCredential(field,key){
  return field.masked??(['password','secret'].includes(key)?'••••••••••••':field.value.slice(0,3)+'••••••'+field.value.slice(-4));
 }
-function eyeIcon(revealed){
- return '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
-  (revealed?'<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9 5.4A9.7 9.7 0 0 1 12 5c6 0 10 7 10 7a15 15 0 0 1-3.2 3.6M6.1 6.1A16.9 16.9 0 0 0 2 12s4 7 10 7a9 9 0 0 0 4-.9"/>':
-   '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="2.5"/>')+'</svg>';
+function downloadCredentials(kind,fields){
+ if(Object.values(fields).some(v=>v==null||v===''))throw Error('凭据不完整，无法下载。');
+ const url=URL.createObjectURL(new Blob([JSON.stringify(fields,null,2)],{type:'application/json'}));
+ const link=document.createElement('a');
+ link.href=url;
+ link.download=kind+'-'+Date.now()+'.json';
+ try{link.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),30000)}
+ notify('已发起凭据下载，请妥善保管本地文件');
 }
 function credentialGroup(fields,canReveal=true){
  const entries=Object.entries(fields);
  if(!entries.length)return '<p class="muted">当前未配置访问凭据。</p>';
  return '<div class="credential-group"><dl class="facts credential-fields">'+entries.map(([key,field])=>
   '<div><dt>'+escapeHtml(field.label)+'</dt><dd class="mono" data-credential-value="'+key+'">'+escapeHtml(maskedCredential(field,key))+'</dd></div>').join('')+'</dl>'+
-  (canReveal?'<button type="button" class="eye-button" data-credential-toggle aria-label="显示整组凭据" aria-pressed="false">'+eyeIcon(false)+'</button>':'')+'</div>';
+  (canReveal?'<button type="button" class="secondary" data-credential-download>验密下载</button>':'')+'</div>';
 }
-function displayDialogCredentials(reveal){
+function requestCredentialDownload(){
  if(!dialogView?.credentials)return;
- Object.entries(dialogView.credentials).forEach(([key,field])=>{
-  const value=dialog.querySelector('[data-credential-value="'+key+'"]');
-  if(value)value.textContent=reveal?field.value:maskedCredential(field,key);
- });
- const button=dialog.querySelector('[data-credential-toggle]');
- if(button){
-  button.innerHTML=eyeIcon(reveal);
-  button.setAttribute('aria-pressed',String(reveal));
-  button.setAttribute('aria-label',(reveal?'隐藏':'显示')+'整组凭据');
- }
- dialogView.revealed=reveal;
-}
-function maskDialogCredentials(){
- if(dialogView?.revealed)displayDialogCredentials(false);
-}
-function toggleDialogCredentials(){
- if(!dialogView?.credentials)return;
- if(dialogView.revealed){displayDialogCredentials(false);return;}
  openDialog('验证登录密码',
   '<form class="rule" data-form="credential-verify"><label>请输入你的工作台登录密码<input name="password" type="password" autocomplete="current-password" required></label>'+
-  '<p class="muted meta">演示密码 123456</p><p class="form-result" role="status"></p><button class="primary">验证并显示</button></form>');
+  '<p class="muted meta">'+(javaMode?'下载的 JSON 文件未加密，请妥善保管。':'演示密码 123456')+'</p><p class="form-result" role="status"></p><button class="primary">验证并下载</button></form>');
  dialog.querySelector('input[name=password]').focus();
 }
 function verifyDialogCredentials(form,record){
@@ -2002,12 +1983,11 @@ function verifyDialogCredentials(form,record){
   form.elements.password.focus();return;
  }
  if(owner.canReveal&&!owner.canReveal()){
-  form.querySelector('.form-result').textContent='当前授权已失效，无法显示凭据。';
+  form.querySelector('.form-result').textContent='当前授权已失效，无法下载凭据。';
   return;
  }
+ downloadCredentials('credentials',Object.fromEntries(Object.entries(owner.credentials).map(([key,field])=>[key,field.value])));
  returnDialog();
- displayDialogCredentials(true);
- dialog.querySelector('[data-credential-toggle]')?.focus({preventScroll:true});
 }
 
 function ramLoginFields(){
@@ -2019,7 +1999,7 @@ function openAccessDetail(id){
   if(!card)return;
   const fields=state.role==='developer'?ramLoginFields():null;
   openDialog(escapeHtml(card.account)+' · 权限详情','<section data-ram-detail></section>'+
-   (fields?'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密查看，30 秒后隐藏。自行修改过的云端密码不会同步。</small><div class="oss-buttons"><button class="secondary decision-rejected-text" data-ram-close="true" data-action="grant">申请注销个人 RAM</button></div>':''),{wide:true,credentials:fields});
+   (fields?'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密下载。自行修改过的云端密码不会同步。</small><div class="oss-buttons"><button class="secondary decision-rejected-text" data-ram-close="true" data-action="grant">申请注销个人 RAM</button></div>':''),{wide:true,credentials:fields});
   if(fields)dialogView.account=id;
   return reviewBridge.keyDetails(dialog.querySelector('[data-ram-detail]'),card.identity,null);
  }
@@ -2627,7 +2607,7 @@ function openDeliveryDetail(index,{replace=false}={}){
  (p.ossAccess===deliveryOssMode&&p.status==='待审批'?deliveryNetworkNote:'')+
  (p.status==='待审批'?'':batchQuantityProgress(p)+batchHourProgress(p))+completionRecord(p)+completionButton('delivery',index,p,getProject(p.projectId))+
  (javaMode?reviewBridge.deliveryRole(p):'')+deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本批交付授权</h3>'+facts(transferAuthorizationFacts(p))+
-  (credentials.canReveal?credentialGroup(credentials.fields,true)+'<p class="muted meta">验密后获取整组示例凭证。真实 STS 凭证可配置到阿里云 CLI 或 SDK，在批准范围内自行操作。</p>':'')+'</section>':'')+
+  (credentials.canReveal?credentialGroup(credentials.fields,true)+'<p class="muted meta">验密后下载整组示例凭证。真实 STS 凭证可配置到阿里云 CLI 或 SDK，在批准范围内自行操作。</p>':'')+'</section>':'')+
  (p.authorization||p.sessionUsage||p.approvalEvidence?'<section class="row"><h3>交付监控</h3>'+deliverySessionStats(p)+'</section>':'')+
  deliveryActions(p),
  {wide:true,replace,refresh:()=>openDeliveryDetail(projects.findIndex(x=>x.batch===p.batch),{replace:true}),credentials:credentials.canReveal?credentials.fields:undefined,canReveal:()=>deliveryCredentials(p).canReveal});
@@ -3087,7 +3067,7 @@ document.addEventListener('click',event=>{
   return;
  }
  if(button.dataset.accessCard){openAccessDetail(button.dataset.accessCard);return;}
- if(button.hasAttribute('data-credential-toggle')){toggleDialogCredentials();return;}
+ if(button.hasAttribute('data-credential-download')){requestCredentialDownload();return;}
  if(button.dataset.deleteProject){openProjectDeletion(button.dataset.deleteProject);return;}
  if(button.dataset.submitProject){openDeliveryForm(button.dataset.submitProject);return;}
  if(button.hasAttribute('data-lane-expand-all')){
@@ -3250,7 +3230,7 @@ dialog.addEventListener('input',event=>{
 });
 
 dialog.addEventListener('keydown',event=>{
- if(event.key!=='Escape')return;
+ if(event.key!=='Escape'||dialog.querySelector('.access-sheet[open]'))return;
  event.preventDefault();
  returnDialog();
 });
@@ -3305,7 +3285,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=merged-policy-1';
+ bridge.src='/review.js?v=access-cards-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

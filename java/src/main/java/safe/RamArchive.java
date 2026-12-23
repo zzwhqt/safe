@@ -24,7 +24,9 @@ final class RamArchive {
     void identify(){
         if(company==null)ram.verifyOperator();else company.identify();
     }
-    String operator(){return company==null?ram.operator:company.operator();}
+    boolean protectedOperator(String name){
+        return company==null?ram.protectedOperator(name):name.equalsIgnoreCase(company.operator());
+    }
     String namespace(){return company==null?ram.pin:"company/"+company.pin();}
 
     static String hash(String id){
@@ -83,7 +85,7 @@ final class RamArchive {
         return owners;
     }
     void checkUser(String name,String uid){
-        require(!name.equalsIgnoreCase(operator()),"连接账号不可归档或变更");
+        require(!protectedOperator(name),"连接账号不可归档或变更");
         verifyIdentity(name,uid);
     }
     private void verifyIdentity(String name,String uid){
@@ -127,7 +129,7 @@ final class RamArchive {
                 require(!name.isBlank()&&!uid.isBlank()&&seen.add(uid),"RAM 身份信息不完整，请刷新");
                 var item=users.addObject().put("uid",uid).put("name",name).put("display",row.path("DisplayName").asText());
                 if(company!=null)item.put("company",true);
-                if(name.equalsIgnoreCase(operator()))item.put("owner",company==null?"系统控制账号":"公司查询账号").put("protected",true);
+                if(protectedOperator(name))item.put("owner",company==null?"系统控制账号":"公司查询账号").put("protected",true);
                 else if(managed.containsKey(uid))item.put("owner",managed.get(uid)).put("managed",true);
                 else if(archived.containsKey(uid)){
                     var old=archived.get(uid);

@@ -36,6 +36,11 @@ class TestRam {
     final Path home;
     final boolean corporate;
     String operatorPin;
+    private String extraTestName,extraTestPin;
+    boolean protectedOperator(String name){
+        return name.equalsIgnoreCase(operator)||(!corporate&&
+            (name.equalsIgnoreCase("ceshi")||name.equalsIgnoreCase(extraTestName)));
+    }
     String confirmation(){return corporate?"company-ram":"test-ram";}
     final ObjectMapper json;
     final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
@@ -70,6 +75,15 @@ class TestRam {
         pin=Files.readString(home.resolve("account.sha256")).trim();
         if(corporate)require(!pin.equals(Files.readString(home.getParent().resolve("account.sha256")).strip()),"公司账号与测试账号不能相同");
         if(!pin.matches("[0-9a-f]{64}"))throw new IllegalStateException("未固定测试账号");
+        Path extra=home.resolve("test-operator");
+        if(!corporate&&Files.exists(extra)){
+            String[] fields=Files.readString(extra).strip().split(" ");
+            require(fields.length==2&&fields[0].matches("[a-zA-Z0-9@._-]{1,64}")&&
+                !fields[0].toLowerCase(Locale.ROOT).startsWith("safe-lab-")&&fields[1].matches("[0-9a-f]{64}"),
+                "额外测试控制身份配置无效");
+            extraTestName=fields[0];
+            extraTestPin=fields[1];
+        }
         if(prompt){
             var console=Objects.requireNonNull(System.console(),"请从终端启动");
             key=new String(console.readPassword("测试控制用户 AccessKey ID（隐藏）: ")).strip();
@@ -133,7 +147,11 @@ class TestRam {
             String arn=identity.path("Arn").asText(),prefix="acs:ram::"+uid+":user/";
             require(hash.equals(pin)&&arn.startsWith(prefix)&&identity.path("IdentityType").asText().equals("RAMUser"),"控制用户不属于已核实的云账号");
             String name=arn.substring(prefix.length());
-            require(corporate?RamArchive.hash(arn).equals(operatorPin):name.equals("ceshi"),"仅允许指定的控制身份");
+            String userId=identity.path("UserId").asText("");
+            boolean allowed=corporate?RamArchive.hash(arn).equals(operatorPin):
+                name.equals("ceshi")||(name.equals(extraTestName)&&!userId.isBlank()&&
+                    RamArchive.hash(arn+"|"+userId).equals(extraTestPin));
+            require(allowed,"仅允许指定的控制身份");
             require(operator==null||operator.equals(name),"控制身份已变化");
             operator=name;operatorArn=arn;
         }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
@@ -317,6 +335,9 @@ class TestRam {
         }
         require(db.queryForObject("select count(*) from test_targets where lower(name)='ceshi'",Integer.class)==0,
                 "控制用户不能用作成员");
+        if(extraTestName!=null)
+            require(db.queryForObject("select count(*) from test_targets where lower(name)=lower(?)",Integer.class,extraTestName)==0,
+                "额外测试控制用户不能用作成员");
         if(!sqlite)return;
         db.execute("create table if not exists session_roles(policy text primary key,role text unique)");
         db.execute("create table if not exists session_tickets(id text primary key,actor text,grant_id integer,uid text,deadline integer,used integer)");

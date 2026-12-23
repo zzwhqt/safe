@@ -847,6 +847,53 @@ def check_preset_card(page):
         page.unroute('**/api/ram/policy-document?key=ASRSFullAccess',template)
         page.evaluate("()=>state.sharedAk.shift()")
 
+def check_merged_policy(page):
+    key='Custom/safe-lab-json-98765'
+    rows=[dict(Effect='Allow',Action='ecs:DescribeInstances',Resource='*'),
+          dict(Effect='Deny',Action=['oss:DeleteObject'],Resource='acs:oss:*:*:sample/*',
+               Condition={'StringLike':{'oss:Prefix':'raw/*'}})]
+    parts=[dict(key=key+suffix,status='normal',version='v1',document=dict(Version='1',Statement=[row]))
+           for suffix,row in zip(['','-2'],rows)]
+    sources=[dict(group='',membership='normal',policies=parts[::-1])]
+    url='**/api/ram/reconciliation?account=program-98765'
+    def reconcile(route):
+        route.fulfill(json=dict(at='测试',sources=sources,warnings=[]))
+    page.route(url,reconcile)
+    try:
+        page.evaluate("""async ()=>{
+          Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async t=>{window.testCopy=t}}});
+          openDialog('项目 AK','<section id="merge-test"></section>',{wide:true});
+          await reviewBridge.keyDetails(dialog.querySelector('#merge-test'),null,{id:98765});
+        }""")
+        box=page.locator('#merge-test')
+        copy=box.locator('[data-copy-policy]')
+        assert box.locator('.grant-grid').count()==1
+        assert box.locator('.grant-tile').count()==2
+        copy.click()
+        assert json.loads(page.evaluate('window.testCopy'))==dict(Version='1',Statement=rows)
+        assert box.locator('.combined-policy > details:last-child details').count()==2
+        page.evaluate('()=>{navigator.clipboard.writeText=async()=>{throw Error()}}')
+        copy.click()
+        assert json.loads(page.evaluate('getSelection().toString()'))['Statement']==rows
+        def refresh():
+            box.locator('[data-recheck]').click()
+            box.locator('.audit-head').wait_for()
+        parts[1].update(status='changed',approved=dict(Version='1',Statement=[]))
+        refresh()
+        assert box.locator('.audit-diff').count()==1 and copy.count()==1
+        sources.append(dict(group='another',label='其他组',membership='normal',policies=[sources[0]['policies'].pop()]))
+        refresh()
+        assert copy.count()==0
+        sources[0]['policies'].append(sources.pop()['policies'][0])
+        parts[1].pop('document')
+        parts[1]['status']='missing'
+        refresh()
+        assert copy.count()==0 and box.locator('.audit-diff').count()==1
+    finally:
+        page.evaluate("()=>{delete navigator.clipboard;delete window.testCopy}")
+        page.keyboard.press('Escape')
+        page.unroute(url,reconcile)
+
 def check_library(page,lib):
     entries=lib['entries']
     assert len(entries)==lib['total']>0
@@ -1331,6 +1378,7 @@ with sync_playwright() as playwright:
                     check_policy_diff(page)
                     check_ecs(page)
                     check_group_cards(page)
+                    check_merged_policy(page)
                     check_preset_card(page)
                     page.get_by_role("button",name="个人 AK 申请",exact=True).click()
                     page.locator("#dialog-title").wait_for()

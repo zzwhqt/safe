@@ -2970,10 +2970,50 @@ const reviewBridge=(()=>{
   const esc=escapeHtml;
   const title=src.group?esc(src.label)+(src.group===src.label?'':' · '+esc(src.group)):'直接授权';
   const head='<div class="audit-title"><strong>'+title+'</strong>'+(src.membership==='normal'?'':auditMark(src.membership))+'</div>';
-  return head+(src.policies.map(p=>'<div class="audit-title"><small>'+esc(p.key)+' '+esc(p.version||'')+'</small>'+
-   (p.status==='binding'?'<small>按策略名核对</small>':'')+'</div><div class="grant-grid">'+auditTiles(p)+'</div>'+
-   (auditDifference(p)||policySummary(p.document,'查看云端策略 JSON'))).join('')||'<p class="muted">此来源未读取到授权策略</p>');
+  // Only reassemble the two named parts of one grant within this source.
+  const byKey=new Map(src.policies.map(p=>[p.key,p]));
+  const seen=new Set();
+  const readable=p=>p&&!p.resourceGroup&&['normal','changed'].includes(p.status)&&
+   p.document?.Version==='1'&&Array.isArray(p.document.Statement)&&p.document.Statement.length;
+  const label=p=>esc(p.key)+' '+esc(p.version||'');
+  return head+(src.policies.map(p=>{
+   if(seen.has(p.key))return '';
+   const base=/^(Custom\/safe-lab-(?:json|p)-\d+)(?:-2)?$/.exec(p.key)?.[1];
+   const parts=base&&[byKey.get(base),byKey.get(base+'-2')];
+   if(parts&&parts.every(readable)){
+    const doc={Version:'1',Statement:parts.flatMap(part=>part.document.Statement)};
+    parts.forEach(part=>seen.add(part.key));
+    return '<section class="combined-policy"><div class="audit-title"><small>2 份云端策略，合计 '+doc.Statement.length+' 条规则</small>'+
+     '<button type="button" class="secondary" data-copy-policy>复制合并 JSON</button></div>'+
+     '<div class="grant-grid">'+parts.map(auditTiles).join('')+'</div>'+
+     policySummary(doc,'查看合并 JSON')+parts.map(auditDifference).join('')+
+     '<details><summary>云端原始策略（2 份）</summary>'+parts.map(part=>policySummary(part.document,label(part))).join('')+'</details></section>';
+   }
+   return '<div class="audit-title"><small>'+label(p)+'</small>'+
+    (p.status==='binding'?'<small>按策略名核对</small>':'')+'</div><div class="grant-grid">'+auditTiles(p)+'</div>'+
+    (auditDifference(p)||policySummary(p.document,'查看云端策略 JSON'));
+  }).join('')||'<p class="muted">此来源未读取到授权策略</p>');
  }
+ dialog.addEventListener('click',async event=>{
+  const button=event.target.closest('[data-copy-policy]');
+  if(!button)return;
+  const details=button.closest('.combined-policy').querySelector(':scope > details');
+  const pre=details.querySelector('pre');
+  try{
+   await navigator.clipboard.writeText(pre.textContent);
+   notify('已复制合并 JSON');
+  }catch{
+   if(!pre.isConnected)return;
+   details.open=true;
+   const range=document.createRange();
+   range.selectNodeContents(pre);
+   const selection=window.getSelection();
+   selection.removeAllRanges();
+   selection.addRange(range);
+   pre.scrollIntoView({block:'nearest'});
+   notify('浏览器未允许复制，请手动复制已选中的 JSON','bad');
+  }
+ });
  function renderAudit(box,data,groupOnly){
   const sources=data.sources;
   // Only match the edited source. A personal grant can have the same name as a group grant.

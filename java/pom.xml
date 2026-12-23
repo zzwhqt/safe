@@ -16,7 +16,7 @@
  <build>
   <resources>
    <resource><directory>src/main/resources</directory></resource>
-   <resource><directory>..</directory><includes><include>index.html</include><include>review.js</include><include>workspace-ui.js</include><include>policy-index.js</include></includes><targetPath>static</targetPath></resource>
+   <resource><directory>..</directory><includes><include>index.html</include><include>ink.css</include><include>ink.js</include><include>review.js</include><include>workspace-ui.js</include><include>policy-index.js</include></includes><targetPath>static</targetPath></resource>
   </resources>
   <plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins>
  </build>

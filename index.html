@@ -479,6 +479,7 @@ dialog .form-result:not(:empty){display:none}
 .scope-row summary span{margin-left:14px;color:var(--accent)}
 @media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
+<link rel="stylesheet" href="ink.css?v=2">
 </head>
 <body>
 <div class="shell">
@@ -497,6 +498,7 @@ dialog .form-result:not(:empty){display:none}
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
+<script src="ink.js?v=1"></script>
 <script src="workspace-ui.js?v=2"></script>
 <script src="policy-index.js?v=2"></script>
 <script>
@@ -1318,6 +1320,7 @@ function render(){
   app.querySelector('[aria-label="个人密钥"] .head').insertAdjacentHTML('afterend',livePanel());
   loadLiveRam();
  }
+ window.inkRender?.();
  for(const lane of app.querySelectorAll('[data-deadline-lane]')){
   const key=lane.dataset.deadlineLane,scroll=previousScroll.get(key);
   if(scroll&&!(dialog.open&&dialog.dataset.sourceLane===key))lane.querySelector('.deadline-lane-track').scrollTo(...scroll);
@@ -2261,7 +2264,7 @@ function timelineMarkup(title,entries){
   '<p class="muted meta">按北京时间显示（UTC+08:00）</p><ol class="timeline-list">'+ordered.map(event=>
    '<li><div class="between timeline-event-top">'+(deliveryDecisionClass(event.label)?chip(escapeHtml(event.label),deliveryDecisionClass(event.label)==='decision-approved-text'?'approve':'reject'):'<strong>'+escapeHtml(event.label)+'</strong>')+'<time datetime="'+new Date(event.at).toISOString()+'">'+timelineTimeFormat.format(event.at)+'</time></div>'+
    '<div class="timeline-event-heading"><strong>'+escapeHtml(event.title)+'</strong><span class="muted">'+escapeHtml(event.actorLabel||'操作人')+' '+escapeHtml(event.actor)+'</span></div>'+
-   '<p class="timeline-event-content">'+escapeHtml(event.note)+(event.subject!==event.title?' · 批次 '+escapeHtml(event.subject):'')+
+   '<p class="timeline-event-content">'+escapeHtml(event.note)+(event.subject&&event.subject!==event.title?' · 批次 '+escapeHtml(event.subject):'')+
    '<span class="muted meta timeline-event-source">'+escapeHtml(event.source)+'</span></p>'+bindingLine(event.binding)+(javaMode&&event.permission?.entry?reviewBridge.permissionHistory(event.permission.entry,event.permission.stage):javaMode&&event.roster?reviewBridge.permissionHistory(event.roster):'')+'</li>').join('')+'</ol></div></details>';
 }
 function boundBatchName(batch){

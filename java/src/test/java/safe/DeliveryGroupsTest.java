@@ -122,8 +122,11 @@ class DeliveryGroupsTest {
         }
     }
     void send(String actor,String action,String payload){
+        send(actor,action,payload,"test-ram");
+    }
+    void send(String actor,String action,String payload,String confirmation){
         var response=tx.execute(s->{
-            try{return l.change(()->actor,UUID.randomUUID(),new Ledger.Command(l.version(),action,l.parse(payload),"proof"),"test-ram");}
+            try{return l.change(()->actor,UUID.randomUUID(),new Ledger.Command(l.version(),action,l.parse(payload),"proof"),confirmation);}
             catch(RuntimeException e){throw e;}
             catch(Exception e){throw new AssertionError(e);}
         });
@@ -440,7 +443,8 @@ class DeliveryGroupsTest {
         Path path=Files.createDirectory(temp.resolve("ram-test"));
         Files.writeString(path.resolve("account.sha256"),"0".repeat(64));
         var ram=new Cloud(path);
-        l=new Ledger(db,json,null,null,ram){
+        l=new Ledger(db,json,null,login->org.springframework.security.core.userdetails.User
+            .withUsername(login).password("fixture").roles("USER").build(),ram){
             @Override void recheck(String user,String proof){allow("proof".equals(proof));}
         };
         l.mysql=true;
@@ -490,7 +494,14 @@ class DeliveryGroupsTest {
                 send("ceo","flow",approval.replace("}",",\"wholeBuckets\":[\"egoscale-v4\"]}"));
             }else{
                 assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval.replace("[]","[\"*\"]")));
-                send("ceo","flow",approval);
+                org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",true);
+                try {
+                    assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval,"test-ram"));
+                    assertEquals(1,ram.keys.size());
+                    send("ceo","flow",approval,"company-ram");
+                } finally {
+                    org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",false);
+                }
             }
         }
         assertEquals(2,ram.keys.size());

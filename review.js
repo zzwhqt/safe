@@ -145,7 +145,10 @@ const reviewBridge=(()=>{
   const liveRole=ramTest&&(op==='delivery-approval'||(b?.programId||roleBy(b?.roleId)?.arn)&&
     (op==='ak-extension-review'&&record.decision==='approve'||['stop-delivery','completion'].includes(op)));
   if(liveRole){
-   if(!confirm('本次操作会同步变更'+cloudLabel()+'中的交付授权。确认继续？'))return;
+   const warning=state.corporate&&op==='delivery-approval'&&b?.sourceManifest?.source==='simulation'
+    ?'本次使用模拟批次。批准后将向公司云账号下发真实的共享 RAM 权限和项目 AK。请核对成员、授权范围和有效期。确认批准？'
+    :'本次操作会同步变更'+cloudLabel()+'中的交付授权。确认继续？';
+   if(!confirm(warning))return;
   }
   if(form)for(const field of form.querySelectorAll('[type=password]'))field.value='';
   busy=true;

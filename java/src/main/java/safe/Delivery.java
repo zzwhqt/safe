@@ -184,7 +184,6 @@ final class Delivery {
                 }
                 case "delivery-approval" -> {
                     allow(ceo);current(pending);
-                    if(l.test.corporate)throw new Problem(409,"模拟批次不能用于正式授权");
                     if(l.live()&&b.has("viewers")){
                         ProgramKeys.viewers(b,participants);
                         if(!b.get("viewers").equals(d.path("viewers")))

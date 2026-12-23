@@ -953,6 +953,55 @@ def check_merged_policy(page):
         refresh()
         assert copy.count()==0 and box.locator('.audit-diff').count()==1
     finally:
+        page.unroute(url,reconcile)
+        page.keyboard.press('Escape')
+
+    # 共享权限编辑器已经按整份批准记录生成卡片，对账分片不能再生成第二组。
+    url='**/api/ram/reconciliation?account=group-98765'
+    key='Custom/safe-lab-p-98765'
+    parts=[dict(key=key+suffix,status='normal',version='v1',approved=doc,document=doc)
+           for suffix,doc in zip(['','-2'],[dict(Version='1',Statement=[row]) for row in rows])]
+    sources[:]=[dict(group='safe-lab-g-98765',label='测试组',membership='normal',policies=parts[::-1])]
+    page.route(url,reconcile)
+    try:
+        page.evaluate("""doc=>{
+          navigator.clipboard.writeText=async t=>{window.testCopy=t};
+          return reviewBridge.teamForm('shared',{id:98765,root:98765,name:'测试组',
+            owners:['ram-zhao-yu'],ids:['ram-zhao-yu'],cloudTarget:'safe-lab-g-98765',
+            cloudPolicy:'safe-lab-p-98765',approvedDocument:doc,sharedDelivery:true});
+        }""",dict(Version='1',Statement=rows))
+        box=page.locator('#team-form')
+        box.locator('.audit-head').wait_for()
+        copy=box.locator('[data-copy-policy]')
+        assert box.locator('.grant-grid').count()==1 and box.locator('.policy-tile').count()==2
+        assert '空策略' not in box.inner_text()
+        copy.click()
+        assert json.loads(page.evaluate('window.testCopy'))['Statement']==rows
+        assert box.locator('.combined-policy > details:last-child details').count()==2
+        draft=box.locator('[data-document]')
+        assert not box.locator('[data-policy-diff] :is(del,ins)').count()
+        box.locator('[data-toggle]').first.click()
+        edited=draft.input_value()
+        parts[1].update(status='changed',document=dict(Version='1',Statement=[rows[0]]))
+        refresh()
+        assert box.locator('.audit-diff').count()==1 and copy.count()==1
+        assert box.locator('.policy-tile').last.locator('.audit-tone.changed').count()==1
+        assert draft.input_value()==edited
+        parts[1].pop('document')
+        parts[1]['status']='missing'
+        refresh()
+        assert copy.count()==0 and box.locator('.audit-diff').count()==1
+        assert box.locator('.policy-tile').last.locator('.audit-tone.missing').count()==1
+        assert draft.input_value()==edited
+        parts[1]['status']='unknown'
+        refresh()
+        assert copy.count()==0 and box.locator('.policy-tile').last.locator('.audit-tone.unknown').count()==1
+        parts[1].update(status='extra',document=parts[1].pop('approved'))
+        refresh()
+        assert copy.count()==0 and box.locator('.ram-audit .policy-tile').count()==1
+        assert box.locator('.audit-diff').count()==1 and draft.input_value()==edited
+        print('Shared grant split, cloud order, copy, changes, missing, unknown and extra PASS')
+    finally:
         page.evaluate("()=>{delete navigator.clipboard;delete window.testCopy}")
         page.keyboard.press('Escape')
         page.unroute(url,reconcile)

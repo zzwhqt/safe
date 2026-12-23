@@ -89,6 +89,7 @@ button.decision-approved-text:hover,button.decision-rejected-text:hover{backgrou
 .dashboard-exception-icon{display:inline-grid;place-items:center;width:20px;height:20px;border:1px solid currentColor;border-radius:50%;color:var(--warn);font-size:.8rem}
 .dashboard-metrics .metric{width:100%;min-height:96px;padding:9px 12px;border-radius:17px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .dashboard-metrics .metric h3,.dashboard-metric-label{font-size:.8125rem;font-weight:700}
+.dashboard-exceptions h3{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .dashboard-metrics .metric strong{font-size:1.8rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dashboard-metrics button.metric:hover{background:var(--wash)}
 .dashboard-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
@@ -102,15 +103,15 @@ nav [data-page="notifications"]{position:relative}
 .nav-unread-count{display:inline-grid;min-width:1.35rem;height:1.35rem;padding:0 4px;place-items:center;margin-left:auto;border-radius:999px;background:#b82137;color:#fff;font-size:.69rem;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
 @media(max-width:720px){.nav-unread-count{position:absolute;inset:0 1px auto auto}}
 .dashboard-grid .panel{min-width:0}.dashboard-grid .head{flex-wrap:wrap;gap:6px}.dashboard-grid .head button{min-height:34px;font-size:.8125rem}
-.panel.dashboard-volume{display:grid;grid-template-columns:max-content max-content 1fr;align-items:center;gap:5px clamp(12px,2vw,28px);padding:10px 14px;overflow-x:auto;white-space:nowrap}
-.dashboard-volume .head{margin:0;gap:12px}
-.dashboard-volume .card-progress{display:contents}
-.dashboard-volume .progress-summary{margin:0;gap:clamp(12px,1.65vw,24px)}
-.dashboard-volume .progress-stat{display:flex;flex:none;align-items:baseline;gap:6px}
-.dashboard-volume .split-track,.dashboard-volume .over-plan{grid-column:1 / -1;margin:0}
-.dashboard-volume .split-track{height:7px}
-.dashboard-volume > p{grid-column:2 / -1}
-.dashboard-volume .quantity-heading{justify-content:flex-start;align-items:baseline;gap:8px}
+.panel.dashboard-volume{padding:10px 14px 14px}
+.dashboard-volume .head{margin:0 0 10px}
+.dashboard-volume h1{font-size:1.375rem;margin:0}
+.dashboard-volume .card-progress{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px 12px;margin:0}
+.dashboard-volume .split-track{order:-1;height:7px;margin:0}
+.dashboard-volume .progress-summary{flex:2 1 auto;justify-content:space-between;flex-wrap:wrap;gap:10px 12px;margin:0}
+.dashboard-volume .progress-stat{display:flex;flex:none;align-items:baseline;gap:6px;white-space:nowrap}
+.dashboard-volume .over-plan{width:100%}
+.dashboard-volume .quantity-heading{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-start;align-items:baseline;gap:2px 8px;white-space:nowrap}
 .dashboard-volume .quantity-heading strong{font-size:clamp(.875rem,1.2vw,1.0625rem)}
 .dashboard-volume .quantity-heading small{color:var(--label);font-size:clamp(1rem,1.55vw,1.375rem);font-weight:700;font-variant-numeric:tabular-nums}
 .dashboard-note{font-size:.8125rem;margin:0 0 8px}
@@ -128,6 +129,11 @@ nav [data-page="notifications"]{position:relative}
 
 @media(max-width:1260px){.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid .dashboard-notifications{grid-column:1 / -1}}
 @media(max-width:900px){.dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){
+ .dashboard-volume .quantity-heading{width:100%;justify-content:space-between}
+ .dashboard-volume .progress-stat{flex-direction:column;gap:2px}
+ .dashboard-volume h1{font-size:1.1875rem}
+}
 @media(max-width:650px){.dashboard-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.dashboard-row-main .binding-line{font-size:.75rem}.dashboard-row-end small{white-space:normal}}
 .credential-group{display:flex;gap:8px;align-items:flex-start;margin-block:8px 12px}
@@ -479,7 +485,7 @@ dialog .form-result:not(:empty){display:none}
 .scope-row summary span{margin-left:14px;color:var(--accent)}
 @media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
-<link rel="stylesheet" href="ink.css?v=2">
+<link rel="stylesheet" href="ink.css?v=3">
 </head>
 <body>
 <div class="shell">
@@ -498,7 +504,7 @@ dialog .form-result:not(:empty){display:none}
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
-<script src="ink.js?v=1"></script>
+<script src="ink.js?v=2"></script>
 <script src="workspace-ui.js?v=2"></script>
 <script src="policy-index.js?v=2"></script>
 <script>
@@ -743,7 +749,7 @@ function dashboardOverview(projectsForMember,today){
   total:sum.total+totals.total,sent:sum.sent+totals.sent,pending:sum.pending+totals.pending,
   unbound:sum.unbound+totals.unbound,excess:sum.excess+totals.excess
  }),{total:0,sent:0,pending:0,unbound:0,excess:0});
- return '<section class="panel dashboard-volume"><div class="head"><h2>订单交付总览</h2>'+
+ return '<section class="panel dashboard-volume"><div class="head"><h1>订单交付总览</h1>'+
   '<select class="date-range-control" data-overview-range aria-label="订单交付总览时间范围">'+
   Object.entries(dashboardOverviewOptions).map(([key,label])=>'<option value="'+key+'" '+(key===dashboardOverviewRange?'selected':'')+'>'+label+'</option>').join('')+'</select></div>'+
   (selected.length?projectQuantityProgress(aggregate,'相关订单总交付量'):'<p class="muted">所选时间内暂无订单或交付活动。</p>')+'</section>';
@@ -793,11 +799,9 @@ function dashboardHighlights(related,entries,today){
   '<h3><span class="dashboard-exception-icon" aria-hidden="true">!</span> 异常项</h3><strong>'+exceptions+' <span>项</span></strong></button></section>';
 }
 function developerHome(){
- const {name,job}=demoDeveloper();
  const today=beijingDate(),entries=visibleProjects(),projectsForMember=developerDashboardProjects();
  const dueProjects=projectsForMember.filter(({project})=>!project.completion&&dashboardDaysLeft(project.deadline,today)<=dashboardDeadlineRanges.projects);
- return '<p class="muted dashboard-note">'+escapeHtml(name+' · '+job)+' · 截至 '+dashboardDate(today)+'</p>'+
-  '<div class="dashboard-layout">'+dashboardHighlights(projectsForMember,entries,today)+'<div class="dashboard-grid">'+
+ return '<div class="dashboard-layout">'+dashboardHighlights(projectsForMember,entries,today)+'<div class="dashboard-grid">'+
   dashboardOverview(projectsForMember,today)+
   deadlineLane('developer-home')+
   '<section class="panel dashboard-list-card dashboard-projects"><div class="head"><div><h2>临期订单</h2><small>'+dueProjects.length+' 个</small></div>'+deadlineRangeControl('projects','临期订单')+'<button class="secondary" data-page="projects" data-view-all>查看全部订单</button></div>'+

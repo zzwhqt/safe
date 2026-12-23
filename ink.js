@@ -68,7 +68,6 @@
   main.dataset.view=page
   if(previous!==page){search='';selectedFilter='all'}
   previous=page
-  if(page==='developer-home'&&!one('h1',main))main.prepend(make('h1','ink-home','我的工作台'))
   if(page==='ceo-home'&&!one('h1',main))main.prepend(make('h1','ink-home','交付工作台'))
   if(page!=='access'||state.role!=='developer')return
   const intro=one('.intro',main),group=n=>one('[aria-label="'+n+'"]',main)

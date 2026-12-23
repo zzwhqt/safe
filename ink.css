@@ -189,7 +189,7 @@ aside .account-control{display:flex;position:relative;min-width:0}
 .ink-access .ink-groups .access-card-heading{min-width:0}
 .ink-access .ink-groups .access-card-heading strong{overflow-wrap:anywhere}
 .ink-bar nav{min-width:0}
-.ink-bar nav button{flex:none}
+.ink-bar nav button{flex:none;flex-direction:row}
 .ink-access .rights-card>.rights-actions:has(>button:only-child:is([data-access-card],[data-personal-key],[data-group-detail])){display:none}
 .ink-access .ink-black .access-card{color:var(--panel)}
 .ink-black .access-grid>small{display:block;color:var(--on-black);padding-bottom:12px}

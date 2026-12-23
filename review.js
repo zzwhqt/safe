@@ -871,7 +871,7 @@ const reviewBridge=(()=>{
    return tags;
   };
  }
- const tagFields=title=>'<section class="scope-choice" data-tag-editor><div class="between"><strong>'+title+'（可选）</strong><button type="button" data-add-tag class="secondary">添加标签</button></div><div data-tag-rows></div><small>同键多值用顿号隔开，匹配任一值。不同键须同时满足。整行留空取消限制。</small><p role="alert"></p></section>';
+ const tagFields=(title,showHelp=true)=>'<section class="scope-choice" data-tag-editor><div class="between"><strong>'+title+'（可选）</strong><button type="button" data-add-tag class="secondary">添加标签</button></div><div data-tag-rows></div>'+(showHelp?'<small>同键多值用顿号隔开，匹配任一值。不同键须同时满足。整行留空取消限制。</small>':'')+'<p role="alert"></p></section>';
  function listFilter(rule){
   if(rule?.Effect!=='Allow'||!values(rule.Action).includes('ecs:DescribeInstances'))return;
   const eq=rule.Condition?.StringEquals;
@@ -971,7 +971,7 @@ const reviewBridge=(()=>{
   if(id)tagForm(null,state.tagRequests.find(r=>r.id===Number(id)));
  });
  function ecsBuilder(add,account,scope,application){
-  const groupLink=account?'<button type="button" class="secondary" data-resource-group>按动态资源组单独授权</button>':'<small>动态资源组授权在账号或共享身份开通后单独申请。</small>';
+  const groupLink=account?'<button type="button" class="secondary" data-resource-group>按动态资源组单独授权</button>':'';
   const addButton='<button class="primary" disabled>添加权限卡片</button>';
   openDialog('按标签管理 ECS 实例','<form class="ecs-form" data-ecs-builder>'+
    '<div class="ecs-top"><label>操作类别<select data-ecs-kind>'+Object.entries(ecsTypes).filter(([id])=>id!=='create'&&(!state.corporate||id==='instance'||id==='sg')).map(([id,[name]])=>'<option value="'+id+'">'+name+'</option>').join('')+'</select></label>'+
@@ -985,7 +985,7 @@ const reviewBridge=(()=>{
   const picker=key=>'<section class="ecs-picker" data-kind="'+key+'"><div class="between"><strong>选择'+ecsNames[key]+'</strong><small></small></div>'+
    '<input type="search" aria-label="搜索'+ecsNames[key]+'" placeholder="搜索名称或 ID"><div class="ecs-list">正在加载…</div></section>';
   const tagBox=document.createElement('div');
-  tagBox.innerHTML=tagFields('本卡片标签').replace('整行留空取消限制。','未指定卡片或申请标签时，实例管理自动生成唯一 SafeProject 标签。指定实例 ID 或仅查看全部实例时除外。');
+  tagBox.innerHTML=tagFields('本卡片标签',false);
   body.before(tagBox);
   const readTags=tagEditor(tagBox.firstElementChild);
   const creating=()=>q('[data-create-instance]')?.checked||q('[data-full-ecs]')?.checked;
@@ -1002,8 +1002,8 @@ const reviewBridge=(()=>{
    if(!reg&&k!=='create'&&(k!=='instance'||mode==='ids')){error.textContent='指定具体资源时请先选择地域。';return}
    if(!owner&&k!=='create')return;
    tagBox.hidden=!['instance','create'].includes(k);
-   body.innerHTML=(['instance','create'].includes(k)?(scope?tagInfo(scope):'')+'<small>默认仅按授权标签查询，请先在控制台筛选相应标签。勾选后可见所有地域及其他项目的实例和 IP，不扩大管理权限。标签键和值始终可查。</small>':'')+
-    (k==='instance'?(mode==='ids'?picker('instance'):'<p>含实例查询和网络、交换机、安全组、标签等只读查询。未设置标签时，所选操作适用于范围内所有实例。</p>'):
+   body.innerHTML=(!tagBox.hidden&&scope?tagInfo(scope):'')+
+    (k==='instance'?(mode==='ids'?picker('instance'):''):
     k==='create'?'<p>默认不限网络、可用区、实例规格、付费类型和镜像来源。设置标签后创建时必须携带指定标签。额外标签键未受这条策略限制。</p>'+
      '<small>可查询密钥对。指定标签后附带创建和导入密钥对权限，必须填写授权标签。未指定标签时不附带。包含网络、镜像、价格等查询及用户级默认设置写入（含抢占式协议确认，不受标签限制）。不会授权新建网络。</small>'+
      '<details><summary>可选限制</summary>'+(reg?picker('vpc'):'<p>如需指定 VPC，请先选择地域。可用区在购买页选择。</p>')+picker('type')+
@@ -1046,7 +1046,6 @@ const reviewBridge=(()=>{
    if(options.length)q('[data-ecs-mode]').onchange=show;
    if(k==='instance'){
     const checks=q('.ecs-checks'),mode=q('[data-ecs-mode]');
-    checks.insertAdjacentHTML('afterend','<p class="muted">指定标签后，查看实例附带同标签安全组只读权限。创建实例时可选同一 VPC 内任意兼容的已有安全组。创建后仅授权标签内的实例可换绑任意兼容组，换绑可能改变网络访问范围。控制台整组替换需完整管理权限。仅可创建和编辑授权标签内的安全组，同时'+eniNotice+'。禁止修改标签。完整管理默认包含删除同标签安全组，其余模式需单独申请。两张卡片的范围与有效期分别维护。</p>');
     checks.insertAdjacentHTML('afterbegin','<label><input type="checkbox" data-view-all> 查看所有实例（密钥对管理页需要，含跨项目 IP）</label>');
     checks.insertAdjacentHTML('beforeend','<label><input type="checkbox" data-create-instance> 创建（含批量）</label>');
     checks.insertAdjacentHTML('beforebegin','<label><input type="checkbox" data-full-ecs> 标签范围内完整管理（不含释放）</label><p hidden data-full-help class="warning">登录须匹配实例标签，连接入口无法识别标签时将拒绝访问。Agent 对话为账号级操作，不额外授予登录权限。包含 Workbench 远程连接、创建和支持标签鉴权的 ECS 管理操作，可重置密码。释放实例需单独勾选，包含单台、批量和定时释放。未勾选时，同范围内其他授权也不能释放。允许查询全账号云盘、快照列表和快照服务开通状态。允许从同标签实例制作镜像，源云盘也须匹配，创建镜像和快照须带授权标签。可删除同标签镜像、密钥对、安全组。禁止修改 ECS 标签及变更已有实例密钥对绑定，对此身份的其他组授权也生效。</p>');

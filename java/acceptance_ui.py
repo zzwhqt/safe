@@ -1172,6 +1172,10 @@ def check_ecs(page):
         form.locator('[name=reason]').fill('保留上一层草稿')
         form.locator('[data-ecs-add]').click()
         assert picker.locator('footer button').all_inner_texts()==['添加权限卡片','取消']
+        picker.locator('[data-ecs-region] option[value=cn-hangzhou]').wait_for(state='attached')
+        assert picker.locator('[data-add-tag]').is_visible()
+        for tip in ('默认仅按授权标签查询','含实例查询和网络','动态资源组授权在账号','指定标签后，查看实例','同键多值用顿号','未指定卡片或申请标签时'):
+            assert tip not in picker.text_content()
         picker.locator('[data-ecs-op]').first.check()
         picker.locator('[data-action=cancel-form]').click()
         assert form.locator('[name=reason]').input_value()=='保留上一层草稿'

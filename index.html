@@ -475,7 +475,7 @@ dialog .form-result:not(:empty){display:none}
 .scope-row summary span{margin-left:14px;color:var(--accent)}
 @media(max-width:720px){.group-overview .grant-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.group-overview .team-menu,.group-overview>.facts{grid-template-columns:1fr}.scope-row small{display:block}}
 </style>
-<link rel="stylesheet" href="ink.css?v=7">
+<link rel="stylesheet" href="ink.css?v=8">
 </head>
 <body>
 <div class="shell">
@@ -494,7 +494,7 @@ dialog .form-result:not(:empty){display:none}
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control"><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
-<script src="ink.js?v=2"></script>
+<script src="ink.js?v=3"></script>
 <script src="workspace-ui.js?v=2"></script>
 <script src="policy-index.js?v=2"></script>
 <script>
@@ -1823,7 +1823,8 @@ function rightsBoard(allGroups=false){
  const users=currentCards().map(c=>{if(ramTest){const attr='data-access-card="'+c.id+'"';return rightsCard('RAM','blue','个人 RAM',c.account,attr,cto?'data-personal-edit="'+c.id+'"':attr,cto?'编辑权限':'查看详情')}const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
  if(ramTest)users.push(...reviewBridge.archivedCards());
- const shared=currentProjects().filter(r=>allGroups||!cto||!ramTest||r.ids.some(id=>accountById(id)?.person===audience())).map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(cto?(r.emptyTeam?'空组':'管理组'):ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"','data-group-detail="'+r.id+'"',cto?'管理权限':'查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
+ const deliveryRoots=new Set(ossRequests.filter(r=>r.deliveryBatch||r.deliveryProject||r.sharedDelivery).map(r=>r.root||r.id));
+ const shared=currentProjects().filter(r=>allGroups||!cto||!ramTest||r.ids.some(id=>accountById(id)?.person===audience())).map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(cto?(r.emptyTeam?'空组':'管理组'):ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"'+(deliveryRoots.has(r.root||r.id)?' data-delivery-group':''),'data-group-detail="'+r.id+'"',cto?'管理权限':'查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
  if(allGroups)return section('全部组','包含所有成员负责或参与的组。',shared);
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
  const temp=currentSessions().map(({batch:b,index:i})=>{
@@ -2143,7 +2144,7 @@ function deliveryCredentials(project){
 function transferAuthorizationFacts(project){
  const authorization=project.authorization;
  if(ramTest)return [['授权给',deliveryShared(project.ossAccess)?'交付组全体成员的个人 RAM 和本单项目 AK':escapeHtml(project.sender)],['交付授权期限',authorization?.expiresAt?timelineTimeFormat.format(authorization.expiresAt):'确认完成后回收'],
-  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见交付授权策略')],['文件权限',project.ossAccess===deliveryOssMode?deliveryStorageNote:deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],['客户目标',escapeHtml(project.target||'未填写')],['公网流向','仅记录目标，未限制公网出口']];
+  ['OSS 授权范围',deliveryTargetMarkup(project.readSource||authorization?.source||'见交付授权策略')],['文件权限',project.ossAccess===deliveryOssMode?deliveryStorageNote:deliveryTransfer(project.ossAccess)?deliveryOssRights+(packagingMode(project.ossAccess)?'，禁止覆盖':'，可覆盖')+'（含整桶分片任务列表）':'列举、下载'],['客户目标（甲方公网接收位置）',deliveryTargetMarkup(project.target)],['公网流向','仅记录目标，未限制公网出口']];
  if(!authorization)return [['临时 AK','尚未生成']];
  const entries=[['临时会话',escapeHtml(authorization.id)],['授权给',escapeHtml(project.sender)],
   ['专用资源组',escapeHtml('delivery-'+project.batch)+' · 用于分组和授权本批 ECS'],['交付镜像','交付打包镜像（模拟）'],
@@ -2227,10 +2228,10 @@ function sampleTimelineEvent(label,actor,note,date,subject,title=subject,binding
 function projectCreation(project){
  return project.creation?[project.creation,...(project.rosterEvents||[])]:[];
 }
-function timelineMarkup(title,entries){
+function timelineMarkup(title,entries,context=''){
  const ordered=[...entries].sort((a,b)=>a.at-b.at||a.sequence-b.sequence);
  return '<details class="branch business-timeline"><summary><strong>'+escapeHtml(title)+'</strong> · '+ordered.length+' 条</summary><div class="branch-body">'+
-  '<p class="muted meta">按北京时间显示（UTC+08:00）</p><ol class="timeline-list">'+ordered.map(event=>
+  context+'<p class="muted meta">按北京时间显示（UTC+08:00）</p><ol class="timeline-list">'+ordered.map(event=>
    '<li><div class="between timeline-event-top">'+(deliveryDecisionClass(event.label)?chip(escapeHtml(event.label),deliveryDecisionClass(event.label)==='decision-approved-text'?'approve':'reject'):'<strong>'+escapeHtml(event.label)+'</strong>')+'<time datetime="'+new Date(event.at).toISOString()+'">'+timelineTimeFormat.format(event.at)+'</time></div>'+
    '<div class="timeline-event-heading"><strong>'+escapeHtml(event.title)+'</strong><span class="muted">'+escapeHtml(event.actorLabel||'操作人')+' '+escapeHtml(event.actor)+'</span></div>'+
    '<p class="timeline-event-content">'+escapeHtml(event.note)+(event.subject&&event.subject!==event.title?' · 批次 '+escapeHtml(event.subject):'')+
@@ -2582,19 +2583,33 @@ function deliveryDeadlineFact(batch){
  return deadlineTimeMarkup(batch.due)+' · <span class="'+deadlineTone(dashboardDaysLeft(batch.due,beijingDate()))+'">'+
   (remaining<0?'已逾期 ':'剩余 ')+duration+'</span>';
 }
+function deliverySection(title,content){
+ return '<details class="branch"><summary><strong>'+title+'</strong></summary><div class="branch-body">'+content+'</div></details>';
+}
+function deliveryAuthorization(p,credentials){
+ const expiry=p.authorization?(p.authorization.expiresAt?escapeHtml(timelineTimeFormat.format(p.authorization.expiresAt)):'确认完成时回收'):
+  p.requestedHours&&p.requestedHours!=='cycle'?(p.requestedHours==='completion'?akModes.completion:'批准后 '+akModes[p.requestedHours]):escapeHtml(formatDeadline(p.due));
+ const entries=p.authorization?transferAuthorizationFacts(p):[['OSS 授权范围',deliveryTargetMarkup(deliverySourceAddress(p))]];
+ entries.push(['标签范围',tagSummary(p)],['AK 过期时间',expiry],
+  ['申请的目录权限',p.ossAccess===deliveryOssMode?deliveryStorageNote:deliveryShared(p.ossAccess)?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载']);
+ if(!p.authorization||!ramTest)entries.push(['甲方公网接收位置',deliveryTargetMarkup(p.target)]);
+ return deliverySection('本批交付授权',facts(entries)+
+  (p.ossAccess===deliveryOssMode&&p.status==='待审批'?deliveryNetworkNote:'')+
+  (javaMode?reviewBridge.deliveryRole(p):'')+
+  (credentials.canReveal?credentialGroup(credentials.fields,true)+'<p class="muted meta">验密后下载整组示例凭证。真实 STS 凭证可配置到阿里云 CLI 或 SDK，在批准范围内自行操作。</p>':''));
+}
 function openDeliveryDetail(index,{replace=false}={}){
  const entry=visibleProjects().find(item=>item.index===index);
  if(!entry)return;
  state.project=index;
  const p=entry.project,credentials=deliveryCredentials(p);
  openDialog(escapeHtml(p.title)+deliveryStatusLabel(p.status),
- facts([['编号',escapeHtml(p.batch)],['订单',escapeHtml(p.name)],['订单负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['审批人','袁日正'],['批次交付截止时间',deliveryDeadlineFact(p)],['预计开始时间',escapeHtml(formatPlannedAt(p.plannedAt))],['订单截止时间',escapeHtml(formatDeadline(projectDeadline(p)))],['OSS 授权范围',deliveryTargetMarkup(deliverySourceAddress(p))],['标签范围',tagSummary(p)],['AK 过期时间',p.authorization?(p.authorization.expiresAt?escapeHtml(timelineTimeFormat.format(p.authorization.expiresAt)):'确认完成时回收'):p.requestedHours&&p.requestedHours!=='cycle'?(p.requestedHours==='completion'?akModes.completion:'批准后 '+akModes[p.requestedHours]):escapeHtml(formatDeadline(p.due))],['申请的目录权限',p.ossAccess===deliveryOssMode?deliveryStorageNote:deliveryShared(p.ossAccess)?deliveryOssRights+'（含整桶分片任务列表）':'列举、下载'],['甲方公网接收位置',deliveryTargetMarkup(p.target)]])+
- (p.ossAccess===deliveryOssMode&&p.status==='待审批'?deliveryNetworkNote:'')+
- (p.status==='待审批'?'':batchQuantityProgress(p)+batchHourProgress(p))+completionRecord(p)+completionButton('delivery',index,p,getProject(p.projectId))+
- (javaMode?reviewBridge.deliveryRole(p):'')+deliveryEvidence(p)+(p.authorization?'<section class="row"><h3>本批交付授权</h3>'+facts(transferAuthorizationFacts(p))+
-  (credentials.canReveal?credentialGroup(credentials.fields,true)+'<p class="muted meta">验密后下载整组示例凭证。真实 STS 凭证可配置到阿里云 CLI 或 SDK，在批准范围内自行操作。</p>':'')+'</section>':'')+
- (p.authorization||p.sessionUsage||p.approvalEvidence?'<section class="row"><h3>交付监控</h3>'+deliverySessionStats(p)+'</section>':'')+
- deliveryActions(p),
+ '<div class="delivery-detail"><div class="delivery-progress">'+batchQuantityProgress(p)+batchHourProgress(p)+'</div>'+
+ (expiredDelivery(p)?'<strong class="decision-rejected-text">授权已过期，重新申请 AK 后可继续累计进度。</strong>':'')+
+ '<section class="delivery-info"><h3>交付信息</h3>'+facts([['编号',escapeHtml(p.batch)],['订单',escapeHtml(p.name)],['订单负责人',escapeHtml(p.owner)],['传输负责人',escapeHtml(p.sender)],['审批人','袁日正'],['批次交付截止时间',deliveryDeadlineFact(p)],['预计开始时间',escapeHtml(formatPlannedAt(p.plannedAt))],['订单截止时间',escapeHtml(formatDeadline(projectDeadline(p)))]])+'</section>'+
+ deliveryAuthorization(p,credentials)+deliveryEvidence(p)+
+ deliverySection('交付监控',p.authorization||p.sessionUsage||p.approvalEvidence?deliverySessionStats(p):'<p class="muted">暂无交付监控数据</p>')+'</div>'+
+ deliveryActions(p,index),
  {wide:true,replace,refresh:()=>openDeliveryDetail(projects.findIndex(x=>x.batch===p.batch),{replace:true}),credentials:credentials.canReveal?credentials.fields:undefined,canReveal:()=>deliveryCredentials(p).canReveal});
 }
 const batchStatusHint={
@@ -2787,7 +2802,7 @@ function submitAkExtension(form,record){
  render();invalidateDialogHistory();returnDialog();
  notify(form.dataset.form==='ak-extension-request'?'已提交 AK 延期申请':'已处理 AK 延期申请');
 }
-function deliveryActions(project){
+function deliveryActions(project,index){
 
  const actions=['<button class="secondary" data-action="manifest">查看文件清单</button>'];
  if(state.role==='ceo'&&project.status==='待审批')actions.unshift('<button class="decision-approved-text" data-action="approve">审批交付</button>','<button class="decision-rejected-text" data-action="reject-batch">拒绝申请</button>');
@@ -2806,7 +2821,7 @@ function deliveryActions(project){
   if(project.stage==='待对账')actions.unshift('<button class="primary" data-action="reconcile-batch">核对交付结果</button>');
  }
  if(!javaMode&&state.role==='cto'&&project===projects[0])actions.push('<button class="secondary" data-action="linked-access">查看关联云账号</button>');
- return '<div class="actions section-space">'+actions.join('')+'</div>';
+ return '<div class="actions section-space">'+completionButton('delivery',index,project,getProject(project.projectId))+actions.join('')+'</div>';
 }
 function recordApprovalEvidence(project){
  const approval=project.authorization;
@@ -2814,9 +2829,13 @@ function recordApprovalEvidence(project){
   multipartListBuckets:deliveryTransfer(project.ossAccess)?[...new Set(approval.readScopes.map(s=>s.bucket))]:[]};
 }
 function deliveryEvidence(project){
- return '<section class="row"><h3>清单与客户目标</h3>'+facts([['该交付修改次数',(project.manifest.version-1)+' 次'],['清单总量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['文件数量',project.manifest.total+' 个'],['批准依据',project.approvalEvidence?'<span class="decision-approved-text">'+(project.approvalEvidence.manifestId===project.manifest.id?'已批准':'修改前已批准')+'</span>':'尚未批准']])+bindingLine(boundBatchName(project))+'</section>'+
- '<section class="row"><h3>审批与传输记录</h3><p class="muted">'+(expiredDelivery(project)?'<strong class="decision-rejected-text">授权已过期，重新申请 AK 后可继续累计进度。</strong>':batchStatusHint[project.stage||project.status])+'</p>'+(project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline])+
- (project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'')+'</section>';
+ const manifest=facts([['该交付修改次数',(project.manifest.version-1)+' 次'],['清单总量',formatGb(project.manifest.bytes)],['总时长',formatHours(project.manifest.hours)],['文件数量',project.manifest.total+' 个'],['批准依据',project.approvalEvidence?'<span class="decision-approved-text">'+(project.approvalEvidence.manifestId===project.manifest.id?'已批准':'修改前已批准')+'</span>':'尚未批准']])+bindingLine(boundBatchName(project));
+ const hint=batchStatusHint[project.stage||project.status];
+ const context=(hint&&!expiredDelivery(project)?'<p class="muted">'+escapeHtml(hint)+'</p>':'')+
+  (project.status==='已拒绝'&&project.rejectionReason?'<p class="decision-rejected-text">'+escapeHtml(project.rejectionReason)+'</p>':'')+
+  completionRecord(project)+(project.receipt?facts([['对账结论',escapeHtml(project.receipt.result)],['确认文件',project.receipt.files+' 个'],['确认数据量',formatGb(project.receipt.bytes)],['记录人',escapeHtml(project.receipt.by)]]):'');
+ return deliverySection('清单与客户目标',manifest)+
+  timelineMarkup('交付时间线',[...projectCreation(getProject(project.projectId)||{}),...project.timeline],context);
 }
 function processDeliveryAction(type,project){
  if(javaMode&&['finish-batch','confirm-stop','reconcile-batch'].includes(type)){
@@ -3270,7 +3289,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').hidden=true;
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=group-parts-1';
+ bridge.src='/review.js?v=delivery-info-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

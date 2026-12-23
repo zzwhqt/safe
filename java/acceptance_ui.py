@@ -199,8 +199,15 @@ def check_delivery_scope(page):
         assert int(page.locator('[data-page=ceo-home] [data-count]').text_content())>=1
         page.evaluate("()=>{state.role='developer';openDeliveryDetail(state.project)}")
         assert '待审批' in page.locator('#dialog-title').inner_text()
-        assert 'team=blue' in page.locator('#dialog').inner_text()
-        assert '批准后 8 小时' in page.locator('#dialog').inner_text()
+        detail=page.locator('.delivery-detail')
+        assert detail.locator(':scope > .delivery-progress:first-child .card-progress').count()==2
+        assert detail.locator('.delivery-info dt').all_inner_texts()==['编号','订单','订单负责人','传输负责人','审批人','批次交付截止时间','预计开始时间','订单截止时间']
+        assert detail.locator(':scope > details > summary strong').all_text_contents()==['本批交付授权','清单与客户目标','交付时间线','交付监控']
+        assert not detail.locator('details[open]').count()
+        auth=detail.locator(':scope > details').first
+        auth.locator('summary').first.click()
+        assert 'team=blue' in auth.inner_text() and '批准后 8 小时' in auth.inner_text()
+        assert auth.locator('dt').filter(has_text='OSS 授权范围').count()==1
         page.keyboard.press('Escape')
         page.evaluate("""()=>{
           state.role='developer';
@@ -525,6 +532,18 @@ def check_delivery_group(page,version):
       render();
     }""")
     try:
+        toggle=page.locator('[data-delivery-filter]')
+        toggle.click()
+        assert toggle.get_attribute('aria-pressed')=='true'
+        assert page.locator('.ink-groups .access-card:visible:not([data-delivery-group])').count()==0
+        search=page.locator('.ink-groups input[type=search]')
+        search.fill('没有匹配的测试组')
+        assert page.locator('.ink-groups .ink-empty').is_visible()
+        search.fill('测试交付')
+        assert page.locator('[data-group-detail="98761"]').first.is_visible()
+        search.fill('')
+        toggle.click()
+        assert toggle.get_attribute('aria-pressed')=='false'
         page.locator('[data-group-detail="98761"]').first.click()
         assert page.locator('[data-team-menu]').count()==6
         assert not page.locator('.group-fleet').evaluate('e=>e.open')
@@ -974,17 +993,23 @@ def check_merged_policy(page):
         box.locator('.audit-head').wait_for()
         copy=box.locator('[data-copy-policy]')
         assert box.locator('.grant-grid').count()==1 and box.locator('.policy-tile').count()==2
-        assert '空策略' not in box.inner_text()
-        copy.click()
-        assert json.loads(page.evaluate('window.testCopy'))['Statement']==rows
-        assert box.locator('.combined-policy > details:last-child details').count()==2
+        assert '空策略' not in box.inner_text() and '授权来源与策略 JSON' not in box.inner_text()
+        assert not box.locator('[data-ecs-groups],.combined-policy,[data-copy-policy]').count()
+        title=box.locator('.scope-title strong').filter(has_text='为项目申请可用标签')
+        title.click()
+        assert not box.locator('[data-tag-key]').count()
+        add=box.locator('.scope-title [data-add-tag]')
+        assert add.inner_text()=='添加'
+        add.click()
+        assert box.locator('[data-tag-key]').count()==1
+        box.locator('[data-tag-rows] button').click()
         draft=box.locator('[data-document]')
         assert not box.locator('[data-policy-diff] :is(del,ins)').count()
         box.locator('[data-toggle]').first.click()
         edited=draft.input_value()
         parts[1].update(status='changed',document=dict(Version='1',Statement=[rows[0]]))
         refresh()
-        assert box.locator('.audit-diff').count()==1 and copy.count()==1
+        assert box.locator('.audit-diff').count()==1 and copy.count()==0
         assert box.locator('.policy-tile').last.locator('.audit-tone.changed').count()==1
         assert draft.input_value()==edited
         parts[1].pop('document')
@@ -1000,7 +1025,7 @@ def check_merged_policy(page):
         refresh()
         assert copy.count()==0 and box.locator('.ram-audit .policy-tile').count()==1
         assert box.locator('.audit-diff').count()==1 and draft.input_value()==edited
-        print('Shared grant split, cloud order, copy, changes, missing, unknown and extra PASS')
+        print('Shared grant split, cloud order, tags, changes, missing, unknown and extra PASS')
     finally:
         page.evaluate("()=>{delete navigator.clipboard;delete window.testCopy}")
         page.keyboard.press('Escape')

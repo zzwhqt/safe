@@ -16,7 +16,9 @@
   const list=field.closest('.ink-groups')
   const term=field.value.trim().toLowerCase()
   const rows=all('.rights-card',list)
-  for(const row of rows)row.hidden=!row.textContent.toLowerCase().includes(term)
+  one('[data-delivery-filter]',list).setAttribute('aria-pressed',String(deliveryOnly))
+  for(const row of rows)row.hidden=(deliveryOnly&&!one('[data-delivery-group]',row))||!row.textContent.toLowerCase().includes(term)
+  one('.head h2 small',list).textContent=rows.filter(row=>!row.hidden).length
   one('.ink-empty',list).hidden=!rows.length||rows.some(row=>!row.hidden)
  }
  function filterRequests(button){
@@ -38,7 +40,7 @@
   if(parts.length===2)intro.replaceChildren(parts[0]+'，',make('br','ink-break'),parts[1])
  }
  const brand=()=>'<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path fill="currentColor" d="M16 1 29 6v9c0 7-6 13-13 16C9 28 3 22 3 15V6Z"/><path fill="var(--panel)" d="M9 10h14v3H9zm0 5h14v3H9zm4 5h6v3h-6z"/></svg>数据安全工作台'
- let previous='',search=''
+ let previous='',search='',deliveryOnly=false
  function design(){
   const main=appNode(), page=state.page
   if(!one('.ink-bar')){
@@ -66,7 +68,7 @@
    }
   }
   main.dataset.view=page
-  if(previous!==page){search='';selectedFilter='all'}
+  if(previous!==page){search='';deliveryOnly=false;selectedFilter='all'}
   previous=page
   if(page==='ceo-home'&&!one('h1',main))main.prepend(make('h1','ink-home','交付工作台'))
   if(page!=='access'||state.role!=='developer')return
@@ -93,7 +95,9 @@
   groups.classList.add('ink-groups')
   one('[data-oss-new]',groups)?.insertAdjacentHTML('afterbegin',svg('plus'))
   const field=make('label','ink-search',svg('search')+'<input type="search" placeholder="搜索组名或我的身份" aria-label="搜索所属组">')
-  one('.head',groups).after(field)
+  const tools=make('div','ink-group-tools','<button type="button" class="secondary" data-delivery-filter>筛选交付组</button>')
+  tools.prepend(field)
+  one('.head',groups).after(tools)
   const grid=one('.access-grid',groups)
   grid.after(make('p','ink-empty','没有匹配的组'))
   for(const entry of all('.access-card',groups)){
@@ -110,6 +114,7 @@
    one('.access-chevron',entry).innerHTML=svg('more')
   }
   const input=one('input',field)
+  one('[data-delivery-filter]',tools).onclick=()=>{deliveryOnly=!deliveryOnly;filterGroups(input)}
   input.value=search;filterGroups(input)
   input.oninput=()=>{search=input.value;filterGroups(input)}
   if(!history||!one('[data-my-request]',history))return

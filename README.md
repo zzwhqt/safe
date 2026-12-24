@@ -16,7 +16,7 @@
 
 订单在工作台创建，一个订单可多次交付。申请交付时直接从 Pipeline 批次列表按名称或编号搜索，勾选一个或多个批次。无需选择客户或项目。只有选中的批次计入该次交付。保留模拟批次入口用于测试。
 
-仅在测试服务的私有数据目录配置 `pipeline.json`，宿主机路径为 `/var/lib/safe-lab/pipeline.json`。配置只包含 `username` 和 `password` 两个字符串，权限 0600，仅服务用户读取，不进工作树、静态目录或打包产物。公司模式禁用连接。服务端仅登录并查询客户和批次，不向 Pipeline 提交变更。Pipeline 交付仅按打包成功时长统计上传工时，申请不填写 GB。升级已有 MySQL 库时先执行 `db/mysql/pipeline-hours.sql`，再更新服务。脚本只扩展 `deliveries` 的计量方式，既有行保留原字节计划。新库使用 `schema.sql`。
+仅在测试服务的私有数据目录配置 `pipeline.json`，宿主机路径为 `/var/lib/safe-lab/pipeline.json`。配置只包含 `username` 和 `password` 两个字符串，权限 0600，仅服务用户读取，不进工作树、静态目录或打包产物。公司模式禁用连接。服务端仅登录并查询客户和批次，不向 Pipeline 提交变更。Pipeline 交付按打包成功时长与批次总时长显示打包进度。历史打包不计入本次上传。申请不填写 GB。升级已有 MySQL 库时先执行 `db/mysql/pipeline-hours.sql`，再更新服务。脚本只扩展 `deliveries` 的计量方式，既有行保留原字节计划。新库使用 `schema.sql`。
 
 真实联调用单独的 MySQL 交付验收库和空白数据，设置 `SAFE_DELIVERY_TEST_PASSWORD`，让 `SAFE_PIPELINE_FIXTURE` 指向仓库外的受限目录。该目录包含测试配置和一份只用于核对的 `sample.json`，仅含已知批次编号数组 `ids`。独立运行 `DeliveryGroupsTest#pipelineBinding`，与常规测试分库或每轮重建隔离库。仅提交待审申请并回读进度，不触发审批及云端写入。
 
@@ -33,6 +33,19 @@
 遇到审批失败，先区分“未执行写入”和“可能部分生效”。一次审批包含多次云调用，数据库回滚不能撤销云端已完成的操作。详见[交付审批失败时如何判断授权状态](成员职责开发设计.md#交付审批失败时如何判断授权状态)。
 
 当前工作台读写入口见 Java 的 `Ledger`（`/api/workspace`、`/api/workspace/version`、`/api/workspace/commands`）。[OpenAPI](api/openapi.json) 另含设计中的资源接口，不等同于已部署路由清单。[需求地图](需求地图.html) 保留历史示例和候选方案。
+
+### 交付项目 AK 的 OSS 内网下载计量
+
+按登录人可见的交付编号调用 `GET /api/deliveries/{batch}/oss-traffic`，例如 `GET /api/deliveries/REQ-105/oss-traffic`。接口从交付记录匹配项目 AK，返回 `batch`、`status` 和已核实的累计 `bytes`、`since`、`through`（时间为 Unix 毫秒）。未签发或未接入时不返回字节数。查询不存在或不可见的交付返回 404。页面使用 `/api/workspace` 中相同的 `ossMeter` 数据，避免逐单请求。不要传入 AK。
+
+默认关闭。先在隔离环境验证，再接测试环境。每个环境独立配置，不能共用日志源、数据库或控制身份。
+
+1. 在对应 MySQL 库的 `keys.sql` 之后执行可重复运行的 [oss-meter.sql](db/mysql/oss-meter.sql)。仅新增计量表。回退时停用日志源并保留此表。
+2. 确认全部相关桶已接入 [OSS 实时日志查询](https://help.aliyun.com/zh/oss/user-guide/real-time-log-query)。每个桶只选一个日志源，避免重复投递到多个 Logstore 后重计。在 `oss_access_log` 主题下确认 `access_id`、`bucket`、`request_id`、`host`、`operation`、`http_status`、`response_body_length` 可用于 SQL 分析。日志保存期应覆盖回查时段和停机时间。未开启日志之前的流量无法还原。
+3. 由本环境已核验的控制身份只读查询指定 Logstore，按 [SLS 查询权限说明](https://help.aliyun.com/zh/sls/resolve-common-errors-that-may-occur-when-i-query-and-analyze-logs) 配置相应日志库的 `log:GetLogStoreLogs`。存量 AK 首次匹配还需查询 RAM 用户及其 AK 列表。交付人员和项目 AK 无需读取日志。服务配置项 `safe.oss-logstores` 使用 `地域/Project/Logstore`，多个来源以英文逗号分隔，例如 `cn-hangzhou/example-project/oss-log-store`。部署时也可通过 Spring Boot 环境变量 `SAFE_OSS_LOGSTORES` 设置。只填日志位置，禁止填写密钥。重启后按既有方式接回控制身份。
+4. 在隔离环境运行 `OssMeterTest`、接口回归和 MySQL 验证。使用测试数据核对内网整文件、分段、重复下载及公网对照，比较同一时段按桶和请求 ID 去重后的日志响应体字节数与详情读数。检查补发 AK 后累计、重复同步、查询失败保留读数，以及其他批次和已交付量不变。
+
+后台约每 5 分钟查询一次，预留 3 分钟日志投递时间。首次接入的存量有效 AK 最多回查约 7 天，实际覆盖以可用日志为准。历史数据按时间窗口逐轮追赶。只有配置的日志源成功返回才更新读数。空结果只能表示该时段未匹配到日志，无法证明所有桶均已接入。
 
 ---
 

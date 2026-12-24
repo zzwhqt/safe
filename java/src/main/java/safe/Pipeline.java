@@ -79,10 +79,11 @@ final class Pipeline {
                     for(var b:batches){
                         long id=b.path("batch_id").asLong();
                         check(id>0);
-                        unique.put(id,l.mapper.createObjectNode().put("id",id).put("name",b.path("batch_name").asText())
+                        var entry=l.mapper.createObjectNode().put("id",id).put("name",b.path("batch_name").asText())
                             .put("tasks",b.path("task_count").asInt())
-                            .put("status",b.path("status").asText()).put("transferStatus",b.path("transfer_status").asText(""))
-                            .set("packagedSeconds",duration(b,"packaged_duration")));
+                            .put("status",b.path("status").asText()).put("transferStatus",b.path("transfer_status").asText(""));
+                        durations(entry,b);
+                        unique.put(id,entry);
                     }
                 }
             }catch(InterruptedException e){
@@ -102,11 +103,15 @@ final class Pipeline {
         var value=data.path(field);
         return value.isNumber()&&Double.isFinite(value.asDouble())&&value.asDouble()>=0?value:NullNode.instance;
     }
-    private static JsonNode packagedHours(JsonNode parts){
+    private static void durations(ObjectNode row,JsonNode data){
+        row.set("packagedSeconds",duration(data,"packaged_duration"));
+        row.set("totalSeconds",duration(data,"total_duration"));
+    }
+    private static JsonNode sumHours(JsonNode parts,String field){
         double seconds=0;
         for(var part:parts){
-            if(!part.path("packagedSeconds").isNumber())return NullNode.instance;
-            seconds+=part.get("packagedSeconds").asDouble();
+            if(!part.path(field).isNumber())return NullNode.instance;
+            seconds+=part.get(field).asDouble();
         }
         return DoubleNode.valueOf(seconds/3600);
     }
@@ -116,7 +121,7 @@ final class Pipeline {
             .put("name",data.path("name").asText()).put("tasks",data.path("task_count").asInt())
             .put("status",data.path("status").asText())
             .put("transferStatus",data.path("transfer_status").asText("")).put("checked",System.currentTimeMillis());
-        row.set("packagedSeconds",duration(data,"packaged_duration"));
+        durations(row,data);
         var progress=data.path("transfer_progress");
         long run=data.at("/transfer_run/run_id").asLong(),reported=progress.path("run_id").asLong();
         if(run>0)row.put("runId",run);
@@ -153,7 +158,8 @@ final class Pipeline {
             parts.add(part);
         }
         check(tasks>=0);
-        out.set("hours",packagedHours(parts));
+        out.set("hours",sumHours(parts,"totalSeconds"));
+        out.set("packagedHours",sumHours(parts,"packagedSeconds"));
         String key="pipeline-"+RamArchive.hash(selected.toString());
         return out.put("key",key).put("id",key).put("version","1")
             .put("name","Pipeline · "+parts.size()+" 个批次")
@@ -184,9 +190,8 @@ final class Pipeline {
         }
         batch.put("pipelinePartial",!complete).put("sent",done).put("failed",failed);
         if(!hoursOnly)batch.put("pipelineBytes",uploaded).put("gb",uploaded/1e9);
-        var hours=packagedHours(rows);
-        batch.set("packagedHours",hours);
-        batch.set("pipelineHours",hours);
+        batch.set("packagedHours",sumHours(rows,"packagedSeconds"));
+        batch.set("totalHours",sumHours(rows,"totalSeconds"));
     }
     void sync(){
         if(!enabled())return;

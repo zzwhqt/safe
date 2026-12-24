@@ -35,6 +35,7 @@ const reviewBridge=(()=>{
   state.executions=data.executions||[];
   state.executionVersion=data.executionVersion;
   state.pipelineVersion=data.pipelineVersion;
+  state.meterVersion=data.meterVersion;
   state.removals=data.removals||[];
   for(const m of data.teamDirectory||[]){
    if(!m.supported||!m.id.startsWith('ram-user-')||teamIds.includes(m.id))continue;
@@ -337,11 +338,11 @@ const reviewBridge=(()=>{
    checking=true;
    try{
     const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
-    if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion){status.textContent='自动同步中';return}
+    if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion&&current.meterVersion===state.meterVersion){status.textContent='自动同步中';return}
     if(blocked()){status.textContent='有更新，结束编辑后同步';return}
     const since=version;
     const data=await api('/api/workspace',{signal:AbortSignal.timeout(20000)});
-    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion&&data.pipelineVersion===state.pipelineVersion)return;
+    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion&&data.pipelineVersion===state.pipelineVersion&&data.meterVersion===state.meterVersion)return;
     if(data.initialPassword||data.id!==identity){location.reload();return}
     const view=dialog.open?dialogView:null;
     const scroll=dialog.querySelector('.dialog-content')?.scrollTop;

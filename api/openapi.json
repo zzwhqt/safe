@@ -5,6 +5,25 @@
     "version": "1.0.0-draft"
   },
   "paths": {
+    "/api/deliveries/{batch}/oss-traffic": {
+      "get": {
+        "summary": "查询可见交付的项目 AK 累计 OSS 内网拉取流量",
+        "operationId": "deliveryOssTraffic",
+        "parameters": [{"name":"batch","in":"path","required":true,"schema":{"type":"string"}}],
+        "responses": {
+          "200": {
+            "description": "后台最近一次读数。未接入、尚未签发或尚无有效读数时省略 bytes。",
+            "content": {"application/json":{"schema":{"type":"object","required":["batch","status"],"properties":{
+              "batch":{"type":"string"},"status":{"type":"string"},
+              "bytes":{"type":"integer","minimum":0,"description":"内网拉取字节数，含补发前的累计值"},
+              "since":{"type":"integer","description":"统计起点，Unix 毫秒"},
+              "through":{"type":"integer","description":"统计截止时间，Unix 毫秒"}
+            }}}}
+          },
+          "404":{"description":"交付不存在或不可见"}
+        }
+      }
+    },
     "/api/session": {
       "get": {
         "summary": "当前身份与服务端时间",

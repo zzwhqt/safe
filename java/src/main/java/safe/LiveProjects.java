@@ -80,7 +80,7 @@ final class LiveProjects {
                     for(var part:manifest.get("batches")){
                         String ref="pipeline:"+part.get("id").asLong();
                         l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,ref,
-                            hoursOnly?0:part.get("bytes").asLong(),Math.round(part.path("packagedSeconds").asDouble()),ref);
+                            hoursOnly?0:part.get("bytes").asLong(),Math.round(part.path("totalSeconds").asDouble()),ref);
                     }
                 }else l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,manifest.get("id").asText(),bytes,
                     manifest.get("hours").asLong()*3600,manifest.get("key").asText());

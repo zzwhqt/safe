@@ -29,6 +29,9 @@ public class Ledger {
     final UserDetailsService users;
     final TestRam test;
     volatile CompanyRam company;
+    OssMeter ossMeter=new OssMeter(this,"");
+    @org.springframework.beans.factory.annotation.Value("${safe.oss-logstores:}")
+    void configureOssMeter(String stores){ossMeter=new OssMeter(this,stores);}
     @org.springframework.beans.factory.annotation.Value("${safe.mysql:false}") boolean mysql;
     boolean usesMySql(){return mysql;}
     boolean live(){return mysql && test.enabled;}
@@ -270,11 +273,36 @@ public class Ledger {
         var result=new HashMap<String,Object>();
         result.put("version",version());
         if(live()&&"cto".equals(p.getName()))result.put("executionVersion",executionVersion());
+        if(live()&&ossMeter.enabled())result.put("meterVersion",ossMeter.snapshot.version());
         if(pipeline.enabled())result.put("pipelineVersion",pipeline.version);
         return result;
     }
     String executionVersion(){
         return db.queryForObject("select coalesce((select concat(task,':',state,':',json_length(steps)) from execution_log order by started desc,task desc limit 1),'')",String.class);
+    }
+
+    private List<ObjectNode> visibleOrders(String id,int person){
+        var projects=db.query(live()?"select p.public_id as id,m.login as owner,p.spec,p.version from projects p join members m on m.id=p.owner_id where p.deleted_at is null and (? in ('ceo','cto') or m.login=? or exists(select 1 from project_members pm join members x on x.id=pm.member_id where pm.project_id=p.id and x.login=?)) order by p.id":
+            "select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
+            ObjectNode record=parse(rs.getString("spec"));
+            if(live())record.put("orderVersion",rs.getInt("version"));
+            return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
+        },live()?new Object[]{id,id,id}:new Object[]{});
+        return projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
+                strings(x.path("spec").path("memberIds")).contains(id)).toList();
+    }
+    @Transactional(readOnly=true)
+    @GetMapping("/api/deliveries/{batch}/oss-traffic")
+    ObjectNode deliveryTraffic(Principal p,@PathVariable("batch") String batch){
+        String actor=p.getName();
+        allow(live()&&(PEOPLE.contains(actor)||"cto".equals(actor)||"ceo".equals(actor)));
+        for(var order:visibleOrders(actor,PEOPLE.indexOf(actor)))for(var b:order.path("deliveries")){
+            if(!batch.equals(b.path("batch").asText()))continue;
+            ossMeter.attach(List.of(order),ossMeter.snapshot);
+            var reading=b.has("ossMeter")?(ObjectNode)b.get("ossMeter"):mapper.createObjectNode().put("status","未签发项目 AK");
+            return reading.put("batch",batch);
+        }
+        throw new Problem(404,"未找到交付");
     }
 
     @Transactional(readOnly=true)
@@ -359,14 +387,12 @@ public class Ledger {
                     r.remove("targetUid");return r;
                 }).toList());
         }
-        var projects=db.query(live()?"select p.public_id as id,m.login as owner,p.spec,p.version from projects p join members m on m.id=p.owner_id where p.deleted_at is null and (? in ('ceo','cto') or m.login=? or exists(select 1 from project_members pm join members x on x.id=pm.member_id where pm.project_id=p.id and x.login=?)) order by p.id":
-            "select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
-            ObjectNode record=parse(rs.getString("spec"));
-            if(live())record.put("orderVersion",rs.getInt("version"));
-            return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
-        },live()?new Object[]{id,id,id}:new Object[]{});
-        var visibleProjects=projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
-                strings(x.path("spec").path("memberIds")).contains(id)).toList();
+        var visibleProjects=visibleOrders(id,person);
+        if(live()){
+            var snapshot=ossMeter.snapshot;
+            if(ossMeter.enabled())result.put("meterVersion",snapshot.version());
+            ossMeter.attach(visibleProjects,snapshot);
+        }
         if(pipeline.enabled()){
             result.put("pipelineVersion",pipeline.version);
             for(var order:visibleProjects)for(var b:order.path("deliveries"))pipeline.attach((ObjectNode)b,false);
@@ -476,6 +502,8 @@ public class Ledger {
     public void syncInstanceBills(){
         if(live()&&test.operator!=null)InstanceBilling.sync(this);
     }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=45000,fixedDelay=300000)
+    public void syncOssMeter(){ossMeter.sync();}
     @GetMapping("/api/ram/group-instances")
     Object groupInstances(Principal p,@RequestParam int root,@RequestParam(defaultValue="") String region,
                           @RequestParam(defaultValue="") String instance){

@@ -11,6 +11,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class DeliveryGroupsTest {
     @TempDir Path temp;
@@ -182,24 +184,29 @@ class DeliveryGroupsTest {
         assertEquals(expected.size(),db.queryForObject("select count(*) from delivery_batches where total_bytes=0",Integer.class));
         assertFalse(order.has("pipelineBytes"));
         assertFalse(order.has("gb"));
-        assertEquals(order.get("packagedHours"),order.get("pipelineHours"));
-        double seconds=0;
+        assertFalse(order.has("pipelineHours"));
+        double seconds=0,packaged=0;
         for(var part:order.path("pipelineProgress")){
             assertFalse(part.has("stale"));
             assertFalse(part.has("bytes"));
             assertFalse(part.has("uploaded"));
             assertTrue(part.path("packagedSeconds").isNumber());
-            seconds+=part.get("packagedSeconds").asDouble();
-            assertEquals(Math.round(part.get("packagedSeconds").asDouble()),db.queryForObject(
+            assertTrue(part.path("totalSeconds").isNumber());
+            seconds+=part.get("totalSeconds").asDouble();
+            packaged+=part.get("packagedSeconds").asDouble();
+            assertEquals(Math.round(part.get("totalSeconds").asDouble()),db.queryForObject(
                 "select duration_seconds from delivery_batches where board_batch_id=?",Long.class,"pipeline:"+part.get("id")));
         }
         assertEquals(seconds/3600,preview.get("hours").asDouble(),1e-8);
-        assertEquals(seconds/3600,order.get("packagedHours").asDouble(),1e-8);
+        assertEquals(packaged/3600,preview.get("packagedHours").asDouble(),1e-8);
+        assertEquals(packaged/3600,order.get("packagedHours").asDouble(),1e-8);
+        assertEquals(seconds/3600,order.get("totalHours").asDouble(),1e-8);
         var legacy=(ObjectNode)order.deepCopy();
-        for(var part:legacy.at("/sourceManifest/batches"))((ObjectNode)part).remove("packagedSeconds");
-        legacy.remove("packagedHours");
+        for(var part:legacy.at("/sourceManifest/batches"))((ObjectNode)part).remove(List.of("packagedSeconds","totalSeconds"));
+        legacy.remove(List.of("packagedHours","totalHours"));
         l.pipeline.attach(legacy,false);
-        assertEquals(seconds/3600,legacy.get("packagedHours").asDouble(),1e-8);
+        assertEquals(packaged/3600,legacy.get("packagedHours").asDouble(),1e-8);
+        assertEquals(seconds/3600,legacy.get("totalHours").asDouble(),1e-8);
         assertTrue(ram.keys.isEmpty());
         System.out.println("Pipeline verified batch count="+links.size()+", hours only, no RAM issuance");
     }
@@ -545,6 +552,7 @@ class DeliveryGroupsTest {
             {"name":"交付验收","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
             """);
         String pid=db.queryForObject("select public_id from projects",String.class);
+        l.configureOssMeter("cn-beijing/fixture/oss-store");
         for(int i=0;i<2;i++){
             String viewers=i==0?"[\"*\"]":"[]";
             String create="""
@@ -585,6 +593,17 @@ class DeliveryGroupsTest {
             info.set("policy",group.get("approvedDocument"));
             return info;
         }).toList();
+        String firstBatch=roles.get(0).path("batch").asText();
+        assertEquals(2,db.queryForObject("select count(*) from oss_ak_meter",Integer.class));
+        assertEquals(1,db.update("update oss_ak_meter set recent_bytes=700,through_sec=since_sec+600 where request_id=?",
+            roles.get(0).get("programId").asInt()));
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(l).build();
+        String traffic="/api/deliveries/{batch}/oss-traffic";
+        mvc.perform(get(traffic,firstBatch).principal(()->"wang")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.bytes").value(700)).andExpect(jsonPath("$.batch").value(firstBatch))
+            .andExpect(jsonPath("$.key_hash").doesNotExist());
+        mvc.perform(get(traffic,firstBatch).principal(()->"zhou")).andExpect(status().isNotFound());
+        assertFalse(l.deliveryTraffic(()->"ceo",roles.get(1).get("batch").asText()).has("bytes"));
         assertNotEquals(roles.get(0).get("root"),roles.get(1).get("root"));
         assertNotEquals(roles.get(0).get("tag"),roles.get(1).get("tag"));
         for(var r:roles){

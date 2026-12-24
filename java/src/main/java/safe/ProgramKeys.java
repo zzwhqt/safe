@@ -212,6 +212,7 @@ final class ProgramKeys {
         l.db.update("update program_secrets set masked=?,nonce=?,ciphertext=? where request_id=?",mask,nonce,cipher,id);
         current(l.db.update("update credentials set masked_id=?,issued_at=utc_timestamp(6) where vault_ref=? and revoked_at is null",mask,"program/"+id)==1);
         key.put("masked",mask).put("reissuedAt",time());
+        if(key.has("batch"))l.ossMeter.issued(id,kid);
         return true;
     }
     static void execute(TestRam ram,Ledger l,ObjectNode row){
@@ -274,6 +275,7 @@ final class ProgramKeys {
                 select id,kind,'AK',?,?,utc_timestamp(6) from principals where external_id=? and cloud_uid=?
                 """,mask,"program/"+id,uid,ram.pin);
             row.put("keyState","Active").put("masked",mask);
+            if(row.has("batch"))l.ossMeter.issued(id,kid);
         }else{
             var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",id);
             String uid=rec.get("uid").toString();

@@ -64,6 +64,9 @@ final class Delivery {
         l.db.update("replace into preferences values(?,?)",user,p.toString());
         return p.put("id",user);
     }
+    private static String hoursLabel(JsonNode hours){
+        return hours.isNumber()?String.format(Locale.ROOT,"%.2f 小时",hours.asDouble()):"暂未回传";
+    }
     static long stamp(String date){
         try{return LocalDateTime.parse(date).atZone(ZONE).toInstant().toEpochMilli();}
         catch(Exception ex){throw new Problem(422,"日期格式错误");}
@@ -122,7 +125,7 @@ final class Delivery {
             .put("ossAccess",DeliveryGroups.SHARED)
             .put("total",total).put("sent",0).put("gb",0).put("failed",0).put("max",bytes/1e9).put("declared",bytes/1e9).put("status","待审批");
         if(real)b.remove(List.of("max","declared","gb"));
-        b.remove(List.of("authorization","receipt","stage","rejectionReason","pipelineBytes","pipelineProgress","pipelineHours","packagedHours","pipelinePartial"));
+        b.remove(List.of("authorization","receipt","stage","rejectionReason","pipelineBytes","pipelineProgress","pipelineHours","totalHours","packagedHours","pipelinePartial"));
         return exception;
     }
     ObjectNode run(String proof,String confirmation){
@@ -287,8 +290,7 @@ final class Delivery {
                     if(Pipeline.bound(b))l.pipeline.attach(b,true);
                     long bytes=b.path("pipelineBytes").asLong(Math.round(b.path("gb").asDouble()*1e9)),target=b.at("/sourceManifest/bytes").asLong();
                     String reason=bytes<target||b.path("pipelinePartial").asBoolean()?text(d,"reason",400):"";
-                    String amount=Pipeline.bound(b)?(b.hasNonNull("pipelineHours")?
-                        String.format(Locale.ROOT,"按打包成功时长计 %.2f 小时",b.get("pipelineHours").asDouble()):"打包成功时长暂未回传"):
+                    String amount=Pipeline.bound(b)?"打包成功 / 批次总时长 "+hoursLabel(b.get("packagedHours"))+" / "+hoursLabel(b.get("totalHours")):
                         b.get("gb")+" / "+b.get("max")+" GB";
                     label="确认交付完成";note=(stamp(b.get("due").asText())<now?"逾期完成 · ":"")+amount+" · "+reason;
                     auth.put("revoked",true);b.put("status","已完成");b.remove("stage");
@@ -297,8 +299,8 @@ final class Delivery {
                         .put("sentFiles",b.get("sent").asInt()).put("targetFiles",b.get("total").asInt()).put("manifestId",key+" / v"+b.get("revision"));
                     if(target>0)metrics.put("sentBytes",bytes).put("targetBytes",target);
                     if(Pipeline.bound(b)){
-                        metrics.set("sentHours",b.get("pipelineHours"));
-                        metrics.set("targetHours",b.get("packagedHours"));
+                        metrics.set("packagedHours",b.get("packagedHours"));
+                        metrics.set("targetHours",b.get("totalHours"));
                     }else{
                         double hours=b.at("/sourceManifest/hours").asDouble();
                         metrics.put("sentHours",hours*(double)bytes/target).put("targetHours",hours);

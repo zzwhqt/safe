@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PipelineTest {
-    @Test void packagingCountsAsUploadHoursButDoesNotCompleteTransfer(){
+    @Test void packagingAndBatchTotalsAreIndependentOfTransfer(){
         var json=new ObjectMapper();
         var data=json.createObjectNode().put("batch_id",1).put("customer_id",7).put("total_duration",7200)
             .put("packaged_duration",3600.25).put("uploaded_duration",900);
@@ -16,14 +16,19 @@ class PipelineTest {
         var pipeline=new Pipeline(null);
         pipeline.attach(batch,false);
         assertEquals(3600.25/3600,batch.get("packagedHours").asDouble());
-        assertEquals(3600.25/3600,batch.get("pipelineHours").asDouble());
+        assertEquals(4,batch.get("totalHours").asDouble());
+        assertFalse(batch.has("pipelineHours"));
         assertTrue(batch.get("pipelinePartial").asBoolean());
         data.remove("packaged_duration");
         data.remove("uploaded_duration");
         parts.add(Pipeline.normalize(data.put("batch_id",3),3).put("seconds",7200));
         pipeline.attach(batch,false);
         assertTrue(batch.get("packagedHours").isNull());
-        assertFalse(batch.hasNonNull("pipelineHours"));
+        assertEquals(6,batch.get("totalHours").asDouble());
+        data.remove("total_duration");
+        parts.add(Pipeline.normalize(data.put("batch_id",4),4));
+        pipeline.attach(batch,false);
+        assertTrue(batch.get("totalHours").isNull());
     }
     @Test void snapshotsMustMatchRunAndCannotInferUploadFromCompletion()throws Exception{
         var json=new ObjectMapper();

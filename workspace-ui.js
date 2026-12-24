@@ -269,15 +269,3 @@ async function restoreDelivery(form){
   await showBoardManifestSummary(form);
  }
 }
-function planExcess(order,item,exclude){
- if(!order||!item)return '';
- let bytes=item.bytes??0,hours=item.hours??0;
- for(const b of projects)if(b.projectId===order.id&&b.batch!==exclude&&!['已拒绝','已撤回'].includes(b.status)){
-  if(b.sourceManifest?.source!=='pipeline')bytes+=Number(b.sourceManifest?.bytes||0);
-  hours+=manifestHours(b);
- }
- const over=[];
- if(item.source!=='pipeline'&&item.source?.source!=='pipeline'&&bytes>order.planBytes)over.push('大小超出 '+formatGb(bytes-order.planBytes));
- if(hours>order.deliveryHours)over.push('工时超出 '+formatHours(hours-order.deliveryHours));
- return over.length?'<p class="decision-rejected-text" role="status">含本次申请，订单计划'+over.join('，')+'。仍可继续。</p>':'';
-}

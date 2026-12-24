@@ -16,7 +16,7 @@
 
 订单在工作台创建，一个订单可多次交付。申请交付时直接从 Pipeline 批次列表按名称或编号搜索，勾选一个或多个批次。无需选择客户或项目。只有选中的批次计入该次交付。保留模拟批次入口用于测试。
 
-仅在测试服务的私有数据目录配置 `pipeline.json`，宿主机路径为 `/var/lib/safe-lab/pipeline.json`。配置只包含 `username` 和 `password` 两个字符串，权限 0600，仅服务用户读取，不进工作树、静态目录或打包产物。公司模式禁用连接。服务端仅登录并查询客户和批次，不向 Pipeline 提交变更。复用现有交付版本和批次表，无需迁移。
+仅在测试服务的私有数据目录配置 `pipeline.json`，宿主机路径为 `/var/lib/safe-lab/pipeline.json`。配置只包含 `username` 和 `password` 两个字符串，权限 0600，仅服务用户读取，不进工作树、静态目录或打包产物。公司模式禁用连接。服务端仅登录并查询客户和批次，不向 Pipeline 提交变更。Pipeline 交付仅按打包成功时长统计上传工时，申请不填写 GB。升级已有 MySQL 库时先执行 `db/mysql/pipeline-hours.sql`，再更新服务。脚本只扩展 `deliveries` 的计量方式，既有行保留原字节计划。新库使用 `schema.sql`。
 
 真实联调用单独的 MySQL 交付验收库和空白数据，设置 `SAFE_DELIVERY_TEST_PASSWORD`，让 `SAFE_PIPELINE_FIXTURE` 指向仓库外的受限目录。该目录包含测试配置和一份只用于核对的 `sample.json`，仅含已知批次编号数组 `ids`。独立运行 `DeliveryGroupsTest#pipelineBinding`，与常规测试分库或每轮重建隔离库。仅提交待审申请并回读进度，不触发审批及云端写入。
 

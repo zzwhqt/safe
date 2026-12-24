@@ -253,7 +253,7 @@ public class Ledger {
             where p.public_id=? and p.deleted_at is null and (m.login=? or ?='cto' or exists
             (select 1 from project_members pm join members x on x.id=pm.member_id where pm.project_id=p.id and x.login=?))
             """,Integer.class,pid,actor,actor,actor)==1);
-        return input.has("ids")?pipeline.manifest(input,false):pipeline.catalog(input.path("refresh").asBoolean());
+        return input.has("ids")?pipeline.manifest(input):pipeline.catalog(input.path("refresh").asBoolean());
     }
     @org.springframework.scheduling.annotation.Scheduled(initialDelay=5000,fixedDelay=540000)
     public void warmPipeline(){

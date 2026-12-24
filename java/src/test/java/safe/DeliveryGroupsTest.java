@@ -177,15 +177,17 @@ class DeliveryGroupsTest {
         var order=json.valueToTree(l.workspace(()->"wang")).at("/projects/0/deliveries/0");
         assertEquals("待审批",order.path("status").asText());
         assertEquals(expected.size(),order.path("pipelineProgress").size());
-        long sent=0;
-        for(var part:order.path("pipelineProgress")){
-            assertFalse(part.has("stale"));
-            assertTrue(part.path("uploaded").asLong()>0);
-            sent+=part.get("uploaded").asLong();
-        }
-        assertEquals(sent,order.path("pipelineBytes").asLong());
+        assertFalse(preview.has("bytes"));
+        assertEquals(1,db.queryForObject("select count(*) from deliveries where hours_only and target_bytes=0",Integer.class));
+        assertEquals(expected.size(),db.queryForObject("select count(*) from delivery_batches where total_bytes=0",Integer.class));
+        assertFalse(order.has("pipelineBytes"));
+        assertFalse(order.has("gb"));
+        assertEquals(order.get("packagedHours"),order.get("pipelineHours"));
         double seconds=0;
         for(var part:order.path("pipelineProgress")){
+            assertFalse(part.has("stale"));
+            assertFalse(part.has("bytes"));
+            assertFalse(part.has("uploaded"));
             assertTrue(part.path("packagedSeconds").isNumber());
             seconds+=part.get("packagedSeconds").asDouble();
             assertEquals(Math.round(part.get("packagedSeconds").asDouble()),db.queryForObject(
@@ -199,7 +201,7 @@ class DeliveryGroupsTest {
         l.pipeline.attach(legacy,false);
         assertEquals(seconds/3600,legacy.get("packagedHours").asDouble(),1e-8);
         assertTrue(ram.keys.isEmpty());
-        System.out.println("Pipeline verified batch count="+links.size()+", positive progress, no RAM issuance");
+        System.out.println("Pipeline verified batch count="+links.size()+", hours only, no RAM issuance");
     }
     @Test void loginFailureIsolation(){
         var window=new SafeApplication.LoginWindow();

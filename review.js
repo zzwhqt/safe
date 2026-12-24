@@ -116,7 +116,7 @@ const reviewBridge=(()=>{
     b.manifest=makeManifest(b,b.revision);
     if(b.authorization){
      Object.assign(b.authorization,{manifestId:b.manifest.id,source:b.readSource,target:b.target,scopes:deliveryWriteScopes(b.target),readScopes:deliveryReadScopes(b.readSource,b.ossAccess)});
-     recordApprovalEvidence(b);recordBatchTraffic(b,b.pipelineBytes??Math.round(b.gb*1e9));
+     recordApprovalEvidence(b);recordBatchTraffic(b,b.pipelineBytes??Math.round((b.gb??0)*1e9));
     }
     projects.push(b);project.batches.push(b.batch);
    }

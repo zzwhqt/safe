@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PipelineTest {
-    @Test void packagingIsIndependentOfFinalAndUploadedDuration(){
+    @Test void packagingCountsAsUploadHoursButDoesNotCompleteTransfer(){
         var json=new ObjectMapper();
         var data=json.createObjectNode().put("batch_id",1).put("customer_id",7).put("total_duration",7200)
             .put("packaged_duration",3600.25).put("uploaded_duration",900);
@@ -16,7 +16,8 @@ class PipelineTest {
         var pipeline=new Pipeline(null);
         pipeline.attach(batch,false);
         assertEquals(3600.25/3600,batch.get("packagedHours").asDouble());
-        assertEquals(0.25,batch.get("pipelineHours").asDouble());
+        assertEquals(3600.25/3600,batch.get("pipelineHours").asDouble());
+        assertTrue(batch.get("pipelinePartial").asBoolean());
         data.remove("packaged_duration");
         data.remove("uploaded_duration");
         parts.add(Pipeline.normalize(data.put("batch_id",3),3).put("seconds",7200));
@@ -32,6 +33,9 @@ class PipelineTest {
         assertFalse(Pipeline.normalize(d,42).has("uploaded"));
         p.put("run_id",20);
         assertEquals(700,Pipeline.normalize(d,42).path("uploaded").asLong());
+        assertFalse(Pipeline.normalize(d,42).path("transferComplete").asBoolean());
+        p.put("uploaded_bytes",1000);
+        assertTrue(Pipeline.normalize(d,42).path("transferComplete").asBoolean());
         p.put("uploaded_bytes",1001);
         assertFalse(Pipeline.normalize(d,42).has("uploaded"));
         d.remove("transfer_progress");

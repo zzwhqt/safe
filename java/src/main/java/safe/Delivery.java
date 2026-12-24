@@ -101,7 +101,7 @@ final class Delivery {
         boolean sample=key.equals("SHARED-SAMPLE-02@v1"),old=key.equals(base+"-PKG-01@v1");
         boolean real=d.has("pipeline");
         check(real||sample||old||key.equals(base+"-PKG-01@v2"));
-        var source=real?l.pipeline.manifest(d.path("pipeline"),true):l.mapper.createObjectNode()
+        var source=real?l.pipeline.manifest(d.path("pipeline")):l.mapper.createObjectNode()
             .put("source","simulation").put("id",key.split("@")[0]).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
             .put("name",sample?"验收样本包":"正式交付包").put("bytes",sample?12900000000L:old?238400000000L:245600000000L)
             .put("hours",sample?60:old?960:1000).put("total",sample?60:old?1200:1240);
@@ -109,9 +109,9 @@ final class Delivery {
         boolean exception=stamp(b.get("due").asText())>Instant.parse(spec.get("deadline").asText()).toEpochMilli();
         for(var item:rows)if(item!=b&&Pipeline.overlaps(item.path("sourceManifest"),source))exception=true;
         if(exception)l.recheck(user,proof);
-        long bytes=source.get("bytes").asLong();
+        long bytes=source.path("bytes").asLong();
         int total=source.get("total").asInt();
-        check(bytes>0);
+        check(real||bytes>0);
 
         String hours=d.path("requestedHours").asText(b.path("requestedHours").asText("cycle"));
         check(Set.of("cycle","completion","1","2","4","8","12").contains(hours));
@@ -121,7 +121,8 @@ final class Delivery {
         b.put("revision",b.path("revision").asInt()+1).put("target",scope("target",false)).put("readSource",scope("readSource",true))
             .put("ossAccess",DeliveryGroups.SHARED)
             .put("total",total).put("sent",0).put("gb",0).put("failed",0).put("max",bytes/1e9).put("declared",bytes/1e9).put("status","待审批");
-        b.remove(List.of("authorization","receipt","stage","rejectionReason"));
+        if(real)b.remove(List.of("max","declared","gb"));
+        b.remove(List.of("authorization","receipt","stage","rejectionReason","pipelineBytes","pipelineProgress","pipelineHours","packagedHours","pipelinePartial"));
         return exception;
     }
     ObjectNode run(String proof,String confirmation){
@@ -284,13 +285,17 @@ final class Delivery {
                     allow(mine||sender);current(auth!=null&&(active||status.equals("已停止")));
                     l.recheck(user,proof);
                     if(Pipeline.bound(b))l.pipeline.attach(b,true);
-                    long bytes=b.path("pipelineBytes").asLong(Math.round(b.get("gb").asDouble()*1e9)),target=b.at("/sourceManifest/bytes").asLong();
+                    long bytes=b.path("pipelineBytes").asLong(Math.round(b.path("gb").asDouble()*1e9)),target=b.at("/sourceManifest/bytes").asLong();
                     String reason=bytes<target||b.path("pipelinePartial").asBoolean()?text(d,"reason",400):"";
-                    label="确认交付完成";note=(stamp(b.get("due").asText())<now?"逾期完成 · ":"")+b.get("gb")+" / "+b.get("max")+" GB · "+reason;
+                    String amount=Pipeline.bound(b)?(b.hasNonNull("pipelineHours")?
+                        String.format(Locale.ROOT,"按打包成功时长计 %.2f 小时",b.get("pipelineHours").asDouble()):"打包成功时长暂未回传"):
+                        b.get("gb")+" / "+b.get("max")+" GB";
+                    label="确认交付完成";note=(stamp(b.get("due").asText())<now?"逾期完成 · ":"")+amount+" · "+reason;
                     auth.put("revoked",true);b.put("status","已完成");b.remove("stage");
                     b.set("completion",event(b,label,note).put("reason",reason));
-                    var metrics=b.withObject("/completion").putObject("metrics").put("sentBytes",bytes).put("targetBytes",target)
+                    var metrics=b.withObject("/completion").putObject("metrics")
                         .put("sentFiles",b.get("sent").asInt()).put("targetFiles",b.get("total").asInt()).put("manifestId",key+" / v"+b.get("revision"));
+                    if(target>0)metrics.put("sentBytes",bytes).put("targetBytes",target);
                     if(Pipeline.bound(b)){
                         metrics.set("sentHours",b.get("pipelineHours"));
                         metrics.set("targetHours",b.get("packagedHours"));

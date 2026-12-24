@@ -117,24 +117,15 @@ final class Pipeline {
             .put("status",data.path("status").asText())
             .put("transferStatus",data.path("transfer_status").asText("")).put("checked",System.currentTimeMillis());
         row.set("packagedSeconds",duration(data,"packaged_duration"));
-        JsonNode formal=null;
-        for(var p:data.path("packages"))if("formal".equals(p.path("package_type").asText())&&
-                (formal==null||p.path("id").asLong()>formal.path("id").asLong()))formal=p;
-        if(formal!=null){
-            row.put("packageId",formal.path("id").asLong());
-            if(formal.path("file_size").asLong()>0)row.put("bytes",formal.get("file_size").asLong());
-        }
         var progress=data.path("transfer_progress");
         long run=data.at("/transfer_run/run_id").asLong(),reported=progress.path("run_id").asLong();
         if(run>0)row.put("runId",run);
         long uploaded=progress.path("uploaded_bytes").asLong(-1),total=progress.path("total_bytes").asLong();
         if(reported>0&&(run==0||run==reported)&&total>0&&uploaded>=0&&uploaded<=total){
-            row.put("runId",reported).put("uploaded",uploaded).put("bytes",total)
+            row.put("runId",reported).put("uploaded",uploaded).put("transferComplete",uploaded==total&&progress.path("failed_items").asLong()==0)
                 .put("done",progress.path("done_items").asInt()).put("failed",progress.path("failed_items").asInt())
                 .put("reported",progress.path("reported_at").asText(""));
         }
-        var uploadedDuration=duration(data,"uploaded_duration");
-        if(uploadedDuration.isNumber())row.set("uploadedSeconds",uploadedDuration);
         return row;
     }
     ObjectNode read(long id){
@@ -143,7 +134,7 @@ final class Pipeline {
         latest.put(id,row);
         return row.deepCopy();
     }
-    ObjectNode manifest(JsonNode input,boolean submit){
+    ObjectNode manifest(JsonNode input){
         var ids=input.path("ids");
         check(ids.isArray()&&!ids.isEmpty());
         var selected=new TreeSet<Long>();
@@ -152,19 +143,12 @@ final class Pipeline {
         var inventory=cached!=null?cached:catalog(false);
         for(var b:inventory.path("batches"))known.add(b.get("id").asLong());
         if(!known.containsAll(selected))throw new Problem(409,"批次列表已变化，请刷新后重新选择");
-        var out=l.mapper.createObjectNode().put("source","pipeline");
+        var out=l.mapper.createObjectNode().put("source","pipeline").put("hoursOnly",true);
         var parts=out.putArray("batches");
-        long bytes=0;
         int tasks=0;
         for(long id:selected){
             var part=read(id);
-            if(!part.has("bytes")){
-                long estimate=input.path("estimates").path(String.valueOf(id)).asLong();
-                if(submit&&estimate<=0)throw new Problem(422,"批次 #"+id+" 暂无大小，请填写预计数据量");
-                check(estimate>=0&&estimate<=100000000000000L);
-                part.put("estimated",true).put("bytes",estimate);
-            }
-            bytes=Math.addExact(bytes,part.get("bytes").asLong());
+            part.remove("uploaded");
             tasks=Math.addExact(tasks,part.get("tasks").asInt());
             parts.add(part);
         }
@@ -173,7 +157,7 @@ final class Pipeline {
         String key="pipeline-"+RamArchive.hash(selected.toString());
         return out.put("key",key).put("id",key).put("version","1")
             .put("name","Pipeline · "+parts.size()+" 个批次")
-            .put("bytes",bytes).put("total",tasks);
+            .put("total",tasks);
     }
     static boolean bound(JsonNode b){return "pipeline".equals(b.at("/sourceManifest/source").asText());}
     static boolean overlaps(JsonNode a,JsonNode b){
@@ -185,24 +169,24 @@ final class Pipeline {
         if(!bound(batch)||batch.has("completion"))return;
         var rows=batch.putArray("pipelineProgress");
         long uploaded=0,done=0,failed=0;
-        double seconds=0;
-        boolean complete=true,hasDuration=true;
+        boolean complete=true,hoursOnly=batch.at("/sourceManifest/hoursOnly").asBoolean();
         for(var part:batch.at("/sourceManifest/batches")){
             long id=part.get("id").asLong();
             var row=refresh?read(id):latest.getOrDefault(id,(ObjectNode)part);
             check(row.path("customerId").asLong()==part.path("customerId").asLong());
+            row=row.deepCopy();
+            if(!row.path("transferComplete").asBoolean()||!"succeeded".equals(row.path("transferStatus").asText()))complete=false;
+            if(!hoursOnly)uploaded+=row.path("uploaded").asLong();
+            row.remove("uploaded");
             rows.add(row);
-            if(!row.has("uploaded"))complete=false;
-            if(!row.has("uploadedSeconds"))hasDuration=false;
-            uploaded+=row.path("uploaded").asLong();
             done+=row.path("done").asLong();
             failed+=row.path("failed").asLong();
-            seconds+=row.path("uploadedSeconds").asDouble();
         }
-        batch.put("pipelinePartial",!complete).put("pipelineBytes",uploaded).put("gb",uploaded/1e9)
-            .put("sent",done).put("failed",failed);
-        batch.set("packagedHours",packagedHours(rows));
-        if(hasDuration)batch.put("pipelineHours",seconds/3600);else batch.remove("pipelineHours");
+        batch.put("pipelinePartial",!complete).put("sent",done).put("failed",failed);
+        if(!hoursOnly)batch.put("pipelineBytes",uploaded).put("gb",uploaded/1e9);
+        var hours=packagedHours(rows);
+        batch.set("packagedHours",hours);
+        batch.set("pipelineHours",hours);
     }
     void sync(){
         if(!enabled())return;

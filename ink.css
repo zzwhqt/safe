@@ -275,6 +275,7 @@ main#app>.warning{font-size:14px;line-height:1.6;margin:0 0 24px;border-radius:1
 .delivery-detail{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .delivery-progress{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 .delivery-progress .card-progress{margin:0}
+.delivery-progress .card-progress:only-child{grid-column:1/-1}
 .delivery-info{padding:20px;border-radius:12px;background:var(--wash)}
 .delivery-detail .facts{gap:16px 24px;margin:16px 0 0}
 .delivery-detail>.branch{margin:0}

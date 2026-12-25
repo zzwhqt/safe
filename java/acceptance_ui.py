@@ -115,9 +115,18 @@ def check_ram_archive(page):
         assert requests[-1]['data']==dict(name='existing-team',uid='team-id',usage='sharedAk',root=888888)
         page.evaluate("""u=>{
             closeDialog();state.role='developer';state.accessTab='people';
-            state.archivedRam=[{...u,member:'wang',owner:'王熠明',canApply:true}];setDemoRoute('access');
+            state.archivedRam=[{...u,member:'wang',owner:'王熠明',usage:'memberAk',canApply:true},
+              {...u,uid:'other',root:888888,usage:'projectAk'},
+              {...u,uid:'console',root:888888,usage:'projectRam'}];setDemoRoute('access');
         }""",user)
+        assert page.locator('[data-import-view="mock-archive"][data-archive-ak]').count()==1
+        assert page.evaluate("""()=>{
+            const box=document.createElement('div');
+            box.innerHTML=reviewBridge.archivedCards(888888).join('');
+            return [...box.querySelectorAll('.access-icon')].map(el=>el.textContent);
+        }""")==['AK','RAM']
         page.locator('[data-import-change="mock-archive"]').click()
+        assert '个人 AK' in page.locator('#dialog-title').inner_text()
         page.locator('[data-detach]').click()
         assert page.locator('[data-detach]').inner_text()=='恢复'
         page.locator('#imported-account [name=reason]').fill('解除绑定')

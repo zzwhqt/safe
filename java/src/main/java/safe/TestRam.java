@@ -373,14 +373,23 @@ class TestRam {
         return PolicyDraft.named(name,row.get("approvedDocument"),row.path("sharedDelivery").asBoolean());
     }
     void syncOss(Ledger ledger,ObjectNode row){
-        var before=row.has("previous")?ledger.find("oss",row.get("previous").asInt()):null;
+        syncOss(ledger,row,false);
+    }
+    int syncOss(Ledger ledger,ObjectNode row,boolean repair){
+        var before=repair?row:row.has("previous")?ledger.find("oss",row.get("previous").asInt()):null;
         if(before!=null&&before.path("localOnly").asBoolean())before=null;
         var ids=strings(row.get("ids"));
-        var oldIds=before==null?List.<String>of():strings(before.get("ids"));
+        boolean personal=row.get("personal").asBoolean(),membership=repair||row.path("membership").asBoolean();
+        boolean team=ledger.live()&&!personal;
+        if(team){
+            var ready=Teams.directory(ledger).stream().filter(Teams.Candidate::console).map(Teams.Candidate::id).toList();
+            ids=ids.stream().filter(ready::contains).toList();
+        }
+        var oldIds=before==null?List.<String>of():team?Teams.boundConsoles(ledger,before):strings(before.get("ids"));
         var users=new HashMap<String,String>();
         for(String id:new HashSet<>(java.util.stream.Stream.concat(ids.stream(),oldIds.stream()).toList()))
             users.put(id,checkUser(ledger,id));
-        boolean personal=row.get("personal").asBoolean(),membership=row.path("membership").asBoolean();
+
         String target=personal?users.get(ids.getFirst()):before==null?RamNames.team(ledger,this,row.get("name").asText(),true):group(before);
         String kind=personal?"UserName":"GroupName";
         String previous=before==null?"":before.path("cloudPolicy").asText();
@@ -390,7 +399,12 @@ class TestRam {
         var planned=membership?prior:PolicyDraft.named(next,doc,row.path("sharedDelivery").asBoolean());
         if(!personal){
             if(before==null)write(Op.CreateGroup,"GroupName",target);
-            require(names(Op.ListUsersForGroup,kind,target,"Users","User").equals(new HashSet<>(oldIds.stream().map(users::get).toList())),
+            var actual=names(Op.ListUsersForGroup,kind,target,"Users","User");
+            if(repair){
+                require(ids.containsAll(oldIds),"已绑定账号不在当前可同步名单中，请先核对");
+                oldIds=oldIds.stream().filter(id->actual.contains(users.get(id))).toList();
+            }
+            require(actual.equals(new HashSet<>(oldIds.stream().map(users::get).toList())),
                     "项目组已有其他成员或云端名单已变动");
         }
         var query=personal?Op.ListPoliciesForUser:Op.ListPoliciesForGroup;
@@ -423,6 +437,21 @@ class TestRam {
         }
         require(names(query,kind,target,"Policies","Policy").equals(expected),"云端绑定回读不一致");
         row.put("cloudPolicy",next).put("cloudTarget",target);
+        if(repair){
+            // Record late-opened identities against the existing approval, without issuing a new grant.
+            ledger.db.update("""
+                insert into principal_bindings(scope_id,group_or_role_id,account_id,approval_id,member_id,cloud_uid,target_kind,account_kind)
+                select g.scope_id,g.id,p.id,a.id,p.member_id,g.cloud_uid,'CONSOLE_GROUP','PERSON_CONSOLE'
+                from principals g join approvals a on a.scope_id=g.scope_id and a.request_id=? and a.decision='APPROVED'
+                join permission_members m on m.scope_id=g.scope_id
+                join principals p on p.member_id=m.member_id and p.cloud_uid=g.cloud_uid and p.kind='PERSON_CONSOLE' and p.disabled_at is null
+                join test_targets t on t.uid=p.external_id and t.created=1 join console_logins c on c.uid=t.uid and c.active=1
+                where g.cloud_uid=? and g.external_id=? and g.kind='CONSOLE_GROUP' and g.disabled_at is null
+                and not exists(select 1 from principal_bindings b where b.group_or_role_id=g.id and b.account_id=p.id)
+                """,row.get("id").asInt(),pin,target);
+            require(new HashSet<>(Teams.boundConsoles(ledger,row)).equals(new HashSet<>(ids)),"共享 RAM 绑定记录不一致");
+        }
+        return ids.size();
     }
     void protectUploads(ObjectNode row,String uid){
         var doc=row.path("approvedDocument");
@@ -685,6 +714,7 @@ class TestRam {
                 if(row.path("root").asInt()==0&&!row.has("targetKey")&&!row.path("operation").asText().equals("delete"))
                     SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
             }
+            else if(family.equals("syncTeam"))Teams.applySync(ledger,row);
             else if(family.equals("renameCloudTeam"))CloudTeams.rename(ledger,row);
             else if(family.equals(RamRename.ACTION))RamRename.apply(ledger,row);
             else if(family.equals(RamArchive.FAMILY))new RamArchive(ledger).apply(row);

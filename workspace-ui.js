@@ -25,7 +25,7 @@ function dashboardNotifications(entries,related,grants,today){
    deadlineNotice(target,index,batch.title,batch.due);
   if(batch.status==='待审批')notices.push({
    id:'delivery-pending:'+batch.batch+':'+batch.manifest.id,key:index,target,title:batch.title,
-   caption:'交付申请待袁日正审批',tone:'pending',rank:2,order:last.at
+   caption:'交付申请待 CEO 审批',tone:'pending',rank:2,order:last.at
   });
   if(batch.stage||batch.status==='已停止')notices.push({
    id:'delivery-followup:'+batch.batch+':'+last.sequence,key:index,target,title:batch.title,
@@ -164,7 +164,7 @@ function workFilterResults(page){
    });
  }else{
   cards=visibleProjects().filter(({project:batch})=>statusMatches(deliveryFilterStatus(batch))&&
-   matchWorkQuery(query,[batch.title,batch.name,batch.batch,batch.manifest.source?.id,batch.manifest.source?.key,batch.manifest.source?.batches?.map(b=>b.name+' '+b.id).join(' '),batch.sender,batch.owner,batch.requester,batch.customer,'袁日正',batch.status]))
+   matchWorkQuery(query,[batch.title,batch.name,batch.batch,batch.manifest.source?.id,batch.manifest.source?.key,batch.manifest.source?.batches?.map(b=>b.name+' '+b.id).join(' '),batch.sender,batch.owner,batch.requester,batch.customer,state.approver||'CEO',batch.status]))
    .sort((a,b)=>compare(a.project,b.project)).map(({project:batch,index})=>batchWorkCard(batch,index));
  }
  return '<div class="work-grid">'+(cards.join('')||'<p class="muted">没有符合当前筛选条件的'+(page==='projects'?'订单。':'交付批次。')+'</p>')+'</div>';
@@ -260,7 +260,7 @@ async function restoreDelivery(form){
  if(mode&&draft.viewerMode)mode.value=draft.viewerMode;
  for(const el of form.querySelectorAll('[data-viewer]'))el.checked=draft.viewers.includes(el.value);
  if(draft.pipeline&&state.pipelineVersion!=null){setupPipeline(form,getProject(key),draft.pipeline);return;}
- if(draft.manifest){
+ if(!state.corporate&&draft.manifest){
   const box=form.querySelector('[data-pipeline]');
   if(box){box.remove();boardSelect(form).closest('label').style.display='';}
   await loadBoardManifests(form);

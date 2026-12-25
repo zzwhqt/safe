@@ -38,6 +38,7 @@ final class Delivery {
             }
         }else{
             allow(cto);
+            if(l.test.corporate)throw new Problem(409,"公司环境不支持演示告警操作");
             if(op.equals("rule")){
                 double limit=d.path("limit").asDouble();
                 check(limit>0&&Double.isFinite(limit));
@@ -99,10 +100,14 @@ final class Delivery {
         if(ids.size()!=1)throw new Problem(409,"无法唯一确认传输负责人，请重新选择");
         return ids.getFirst();
     }
+    void requireBinding(JsonNode batch){
+        if(l.test.corporate&&!Pipeline.bound(batch))throw new Problem(409,"请重新绑定真实 Pipeline 批次后再授权");
+    }
     boolean manifest(ObjectNode b,ArrayNode rows,String pid,JsonNode spec,String proof){
         String base="OPS-"+pid.toUpperCase(Locale.ROOT),key=text(d,"manifest",160);
         boolean sample=key.equals("SHARED-SAMPLE-02@v1"),old=key.equals(base+"-PKG-01@v1");
         boolean real=d.has("pipeline");
+        if(l.test.corporate&&!real)throw new Problem(409,"请绑定真实 Pipeline 批次");
         check(real||sample||old||key.equals(base+"-PKG-01@v2"));
         var source=real?l.pipeline.manifest(d.path("pipeline")):l.mapper.createObjectNode()
             .put("source","simulation").put("id",key.split("@")[0]).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
@@ -194,6 +199,7 @@ final class Delivery {
                 }
                 case "delivery-approval" -> {
                     allow(ceo);current(pending);
+                    requireBinding(b);
                     if(l.live()&&b.has("viewers")){
                         ProgramKeys.viewers(b,participants);
                         if(!b.get("viewers").equals(d.path("viewers")))
@@ -238,6 +244,7 @@ final class Delivery {
                     allow(sender||cto);current(stage.equals("停止确认中"));b.remove("stage");label="确认停传";
                 }
                 case "ak-extension-request" -> {
+                    requireBinding(b);
                     allow(mine||sender);current(active&&ext==null&&auth.hasNonNull("expiresAt"));
                     int hours=d.path("hours").asInt();check(hours>0&&hours<=8760);
                     String reason=text(d,"reason",500);label="申请 AK 延期";note=hours+" 小时 · "+reason;
@@ -256,6 +263,7 @@ final class Delivery {
                     note=yes?d.path("note").asText():text(d,"note",500);label=yes?"批准 AK 延期":"拒绝 AK 延期";
                     ext.put("status",yes?"已批准":"已拒绝").put("decisionNote",note).put("reviewer",user);
                     if(yes){
+                        requireBinding(b);
                         if(l.live()&&DeliveryGroups.shared(b.path("ossAccess").asText())){
                             allow(l.test.confirmation().equals(confirmation));
                             l.recheck(user,proof);

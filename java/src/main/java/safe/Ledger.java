@@ -335,6 +335,7 @@ public class Ledger {
         if(person>=0)result.put("ramAccountId",TestRam.IDS.get(person));
         if(test.corporate){
             result.put("corporate",true);
+            result.put("approver",NAMES.get("ceo"));
             if(users.loadUserByUsername(id).getPassword().startsWith("pbkdf2:sha256:600000$initial-")){
                 result.put("initialPassword",true);
                 return result;
@@ -659,7 +660,17 @@ public class Ledger {
             }
             out.put("truncated",total>10000);
         }catch(Problem e){out.put("ecsError",e.getMessage());}
+        return ossMetrics(out,true);
+    }
+    @GetMapping("/api/cloud/oss-metrics")
+    ObjectNode ossMetrics(Principal p){
+        allow(live()&&p.getName().equals("cto"));
+        test.verifyOperator();
+        return ossMetrics(mapper.createObjectNode(),false);
+    }
+    private ObjectNode ossMetrics(ObjectNode out,boolean persist){
         long end=System.currentTimeMillis()/60000*60000;
+        out.put("through",end);
         for(String metric:List.of("UserInternetSend","UserIntranetSend")){
             try{
                 var dataPoints=test.call(TestRam.Op.DescribeMetricList,"Namespace","acs_oss_dashboard","MetricName",metric,
@@ -670,6 +681,7 @@ public class Ledger {
                     var v=point.hasNonNull("Sum")?point.path("Sum"):point.path("Value");
                     if(!v.isNumber())continue;
                     bytes+=v.asLong();count++;
+                    if(!persist)continue;
                     db.update("""
                       insert into usage_events(source,event_key,operation,network_type,byte_count,occurred_at)
                       values('NETWORK',?,?,?,?,?) on duplicate key update byte_count=values(byte_count)
@@ -790,6 +802,12 @@ public class Ledger {
         if(RamRename.ACTION.equals(action)||"renameCloudTeam".equals(action)){
             RamRename.command(this,actor,data,cmd.proof(),confirmation,action);
             return workspace(p);
+        }
+        if("syncTeam".equals(action)){
+            var result=Teams.syncPermissions(this,actor,data,cmd.proof(),confirmation);
+            var response=workspace(p);
+            response.put("syncResult",result);
+            return response;
         }
         if("resolveExecution".equals(action)){
             ExecutionLog.resolve(this,actor,data,cmd.proof());
@@ -974,7 +992,7 @@ public class Ledger {
             if(live()&&row.has("creator"))row.put("creatorLogin",PEOPLE.get(row.get("creator").asInt()));
             if(live()&&family.equals("grants")&&row.has("person"))row.put("targetAccount",TestRam.IDS.get(row.path("person").asInt()));
             if(live()&&!reviewer&&person>=0&&!row.has("applicant"))row.put("applicant",actor);
-            if(test.enabled&&family.equals("oss")&&!row.path("localOnly").asBoolean())check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
+            if(test.enabled&&family.equals("oss")&&(!live()||row.path("personal").asBoolean()))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
             if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
             if(live()&&(family.equals("personal")||action.equals("directRam"))&&row.has("approvedDocument")){

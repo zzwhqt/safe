@@ -45,6 +45,8 @@ class DeliveryGroupsTest {
             var result=json.createObjectNode();
             String name=args.length>1?args[1]:"";
             switch(op){
+                case DescribeMetricList -> result.put("Datapoints",args[3].equals("UserInternetSend")
+                    ?"[{\"Sum\":1200},{\"Value\":300}]":"[]");
                 case ListUsers -> {
                     boolean first=args.length==2;
                     result.put("IsTruncated",first);
@@ -553,6 +555,12 @@ class DeliveryGroupsTest {
             @Override void recheck(String user,String proof){allow("proof".equals(proof));}
         };
         l.mysql=true;
+        int beforeUsage=db.queryForObject("select count(*) from usage_events",Integer.class);
+        var metrics=l.ossMetrics(()->"cto");
+        assertEquals(1500,metrics.get("UserInternetSend").asLong());
+        assertEquals("暂无可计量数据",metrics.get("UserIntranetSend").asText());
+        assertEquals(beforeUsage,db.queryForObject("select count(*) from usage_events",Integer.class));
+        assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"wang"));
         db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,charges,observed_at) values(?,?,?,?,?,utc_timestamp())",
             java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",909,"[\"Project = X\",\"Env = prod\"]","{\"计算\":2.34,\"云盘\":0.56}");
         var summary=json.valueToTree(InstanceBilling.summary(l,909));
@@ -604,10 +612,17 @@ class DeliveryGroupsTest {
                 try {
                     assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval,"test-ram"));
                     assertEquals(1,ram.keys.size());
-                    send("ceo","flow",approval,"company-ram");
+                    assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval,"company-ram"));
+                    assertThrows(Ledger.Problem.class,()->send("wang","flow",create,"company-ram"));
+                    assertThrows(Ledger.Problem.class,()->send("cto","flow","{\"op\":\"assign\",\"period\":\"today\"}","company-ram"));
+                    assertEquals(1,ram.keys.size());
+                    var bound=json.createObjectNode();
+                    bound.putObject("sourceManifest").put("source","pipeline");
+                    new Delivery(l,"ceo",json.createObjectNode().put("op","delivery-approval")).requireBinding(bound);
                 } finally {
                     org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",false);
                 }
+                send("ceo","flow",approval);
             }
         }
         assertEquals(2,ram.keys.size());
@@ -745,6 +760,62 @@ class DeliveryGroupsTest {
         assertEquals(0,db.queryForObject("select count(*) from permission_members pm join members m on m.id=pm.member_id where m.login='wang'",Integer.class));
         assertEquals(0,db.queryForObject("select count(*) from java_requests where data like '%fixture-sensitive%'",Integer.class));
         ordinaryProject(ram,db,doc);
+        syncMembers(ram,db);
+    }
+    void syncMembers(Cloud ram,JdbcTemplate db){
+        send("fixture-new","team","{\"op\":\"create\",\"name\":\"同步验证\",\"purpose\":\"测试\"}");
+        int root=l.list("oss").getFirst().get("root").asInt();
+        String prefix="{\"root\":"+root+",\"base\":";
+        String policy="""
+            ,"purpose":"列举","policies":[],"notes":["列举"],"document":{"Version":"1","Statement":[{"Effect":"Allow","Action":"oss:ListBuckets","Resource":"*"}]}}
+            """;
+        send("cto","team",prefix+root+",\"op\":\"shared\""+policy);
+        var first=l.latest(root);
+        send("cto","sharedAk",prefix+first.get("id")+",\"op\":\"sharedAk\",\"prior\":0"+policy);
+        String group=TestRam.group(first),api=SharedKeys.group(SharedKeys.active(l).get(root));
+        assertTrue(ram.people.get(group).isEmpty());
+        assertTrue(ram.people.get(api).isEmpty());
+        send("fixture-link","team",prefix+first.get("id")+",\"op\":\"join\",\"purpose\":\"参与\"}");
+        int pending=l.list("oss").getFirst().get("id").asInt();
+        send("cto","ossReview","{\"id\":"+pending+",\"approve\":true}");
+        String sync=prefix+pending+"}";
+        assertThrows(Ledger.Problem.class,()->send("fixture-link","syncTeam",sync));
+        assertThrows(Ledger.Problem.class,()->send("cto","syncTeam",prefix+root+"}"));
+        assertThrows(Ledger.Problem.class,()->send("fixture-new","syncTeam",sync,"company-ram"));
+        send("fixture-new","syncTeam",sync);
+        assertTrue(ram.people.get(group).isEmpty());
+        db.update("insert into test_targets values('ram-user-fixture-new','safe-lab-late','uid-safe-lab-late',1,'[]')");
+        db.update("insert into console_logins(uid,active) values('uid-safe-lab-late',1)");
+        db.update("call sync_console('ram-user-fixture-new','uid-safe-lab-late','[]')");
+        send("cto","syncTeam",sync);
+        assertEquals(Set.of("safe-lab-late"),ram.people.get(group));
+        assertEquals(List.of("ram-user-fixture-new"),Teams.boundConsoles(l,l.latest(root)));
+        assertTrue(ram.people.get(api).isEmpty());
+        int key=DeliveryGroups.next(l);
+        String late="safe-lab-api-"+key;
+        db.update("insert into java_requests values(?,'program',?)",key,"{\"applicant\":\"fixture-link\",\"id\":"+key+",\"status\":\"已批准\"}");
+        db.update("insert into program_secrets values(?,'fixture-link',null,?,?,?,null,null,'Active')",key,late,"uid-"+late,"masked");
+        db.update("insert into principals(cloud_uid,external_id,kind,member_id) select ?,?,'PERSON_API',id from members where login='fixture-link'",ram.pin,"uid-"+late);
+        send("fixture-new","syncTeam",sync);
+        assertEquals(Set.of(late),ram.people.get(api));
+        assertEquals(Set.of("safe-lab-late"),ram.people.get(group));
+        send("cto","team",prefix+pending+",\"op\":\"members\",\"ids\":[\"ram-user-fixture-new\",\"ram-user-fixture-link\",\"ram-zhou-ming\"],\"owners\":[\"ram-user-fixture-new\"],\"purpose\":\"新增\"}");
+        var current=l.latest(root);
+        String latest=prefix+current.get("id")+"}";
+        assertEquals(2,ram.people.get(api).size());
+        ram.people.get(api).clear();
+        ram.people.get(group).clear();
+        send("fixture-new","syncTeam",latest);
+        assertEquals(2,ram.people.get(group).size());
+        assertEquals(2,ram.people.get(api).size());
+        send("cto","syncTeam",latest);
+        assertEquals(2,ram.people.get(group).size());
+        assertEquals(2,ram.people.get(api).size());
+        assertEquals("syncTeam",l.ctoEvents(()->"cto",Long.MAX_VALUE).getFirst().get("action").asText());
+        assertThrows(Ledger.Problem.class,()->Teams.syncPermissions(l,"fixture-new",l.parse(latest),"wrong","test-ram"));
+        ram.people.get(group).add("unknown");
+        assertThrows(Ledger.Problem.class,()->send("cto","syncTeam",latest));
+        assertTrue(ram.people.get(group).contains("unknown"));
     }
     void ordinaryProject(Cloud ram,JdbcTemplate db,String doc){
         send("wang","team","{\"op\":\"create\",\"name\":\"空组\",\"purpose\":\"测试\"}");
@@ -771,7 +842,7 @@ class DeliveryGroupsTest {
         send("cto","archiveRam",archive.toString());
         assertEquals("fixture-link",new RamArchive(l).imported().get("uid-fresh").path("member").asText());
         assertEquals(0,db.queryForObject("select count(*) from java_events where snapshot like '%fixture-temporary%'",Integer.class));
-        assertThrows(Ledger.Problem.class,()->send("fixture-new","team","{\"op\":\"create\",\"name\":\"限制\",\"purpose\":\"测试\"}"));
+        send("fixture-new","team","{\"op\":\"create\",\"name\":\"无云身份建组\",\"purpose\":\"测试\"}");
         String draft="\"notes\":[\"读取对象\"],\"policies\":[],\"document\":"+doc;
         send("wang","team","{\"op\":\"create\",\"purpose\":\"组管理\",\"name\":\"管理员验证\"}");
         int local=l.list("oss").getFirst().path("id").asInt();
@@ -780,7 +851,7 @@ class DeliveryGroupsTest {
         assertTrue(l.latest(local).path("direct").asBoolean());
         assertTrue(l.latest(local).has("cloudPolicy"));
         assertTrue(l.eligibility(()->"cto","ram-zhou-ming").eligible());
-        assertFalse(l.eligibility(()->"cto","ram-user-fixture-new").eligible());
+        assertTrue(l.eligibility(()->"cto","ram-user-fixture-new").eligible());
         assertTrue(l.eligibility(()->"wang","ram-zhou-ming").eligible());
         assertEquals(403,assertThrows(Ledger.Problem.class,()->l.eligibility(()->"ceo","ram-zhou-ming")).status);
         send("cto","team","{\"op\":\"members\",\"root\":"+local+",\"base\":"+l.latest(local).get("id")+

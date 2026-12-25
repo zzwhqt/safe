@@ -57,6 +57,9 @@ final class SharedKeys {
         return result;
     }
     static void reconcile(Ledger l,TestRam ram,ObjectNode r,List<String> ids,boolean change){
+        reconcile(l,ram,r,ids,change,false);
+    }
+    static int reconcile(Ledger l,TestRam ram,ObjectNode r,List<String> ids,boolean change,boolean repair){
         int root=r.get("root").asInt();
 
         ObjectNode last=change?active(l).get(root):r;
@@ -71,7 +74,7 @@ final class SharedKeys {
             join program_secrets k on p.external_id=k.uid join principals g on g.id=b.group_or_role_id
             where g.cloud_uid=? and g.external_id=? and b.target_kind='API_GROUP'
             """,String.class,ram.pin,g);
-        require(actual.equals(new HashSet<>(expected)),"共享 AK 组成员已变化，请核对");
+        require(repair?expected.containsAll(actual)&&desired.containsAll(expected):actual.equals(new HashSet<>(expected)),"共享 AK 组成员已变化，请核对");
         require(ram.names(ListPoliciesForGroup,"GroupName",g,"Policies","Policy").equals(old.isEmpty()?Set.of():Set.of("Custom/"+old)),"共享 AK 策略已变化");
         for(String n:desired)if(change||!actual.contains(n))OssGuard.apply(ram,n,r);
         if(change&&!next.isEmpty())ram.write(CreatePolicy,"PolicyName",next,"PolicyDocument",r.get("approvedDocument").toString());
@@ -83,6 +86,7 @@ final class SharedKeys {
             &&ram.names(ListPoliciesForGroup,"GroupName",g,"Policies","Policy").equals(next.isEmpty()?Set.of():Set.of("Custom/"+next)),"共享 AK 回读不一致");
         if(change)r.put("cloudPolicy",next).put("cloudTarget",g);
         l.db.update("delete b from principal_bindings b join principals g on b.group_or_role_id=g.id where g.cloud_uid=? and g.external_id=? and b.target_kind='API_GROUP'",ram.pin,g);
+        return desired.size();
     }
     static void record(Ledger l,ObjectNode r,boolean change){
         int root=r.get("root").asInt();

@@ -100,7 +100,7 @@ final class RamAudit {
     void addGroup(ObjectNode team,ObjectNode grant,boolean ak){
         var docs=new TreeMap<String,JsonNode>();
         addPolicy(docs,grant);
-        expected.put(ak?SharedKeys.group(team.get("root").asInt()):TestRam.group(team),new Source(team.get("name").asText(),docs));
+        expected.put(ak?SharedKeys.group(grant):TestRam.group(team),new Source(team.get("name").asText(),docs));
     }
     ObjectNode inspectUser(String user){
         inspect("",user,true,true);

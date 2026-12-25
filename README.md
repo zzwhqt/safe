@@ -22,7 +22,7 @@
 
 ### RAM 用户名升级
 
-现有 MySQL 库先备份并执行 `db/mysql/ram-names.sql`，确认 `program_secrets.masked` 可保存 64 个字符。旧版本可继续使用扩展后的字段，回退应用时保留扩展列。首次从上版正式环境升级还需核对 `db/mysql/pipeline-hours.sql` 和 `db/mysql/oss-meter.sql`。本次不改已有 RAM 用户名。详见[命名规则](成员职责开发设计.md#新建-ram-用户命名)。
+现有 MySQL 库先备份并执行 `db/mysql/ram-names.sql`，确认 `program_secrets.masked` 可保存 64 个字符。旧版本可继续使用扩展后的字段，回退应用时保留扩展列。首次从上版正式环境升级还需核对 `db/mysql/pipeline-hours.sql` 和 `db/mysql/oss-meter.sql`。现有身份不会自动改名。新建共享组使用 `safe-team-ram-项目拼音` 和 `safe-team-ak-项目拼音`。CTO 可在「云身份与绑定」登记归属或单独确认改名。详见[命名规则](成员职责开发设计.md#ram-用户和共享权限组命名)。
 
 ### 从开发到发布
 

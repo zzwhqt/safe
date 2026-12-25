@@ -429,6 +429,10 @@ dialog button.policy-loader{display:grid;place-items:center;width:100%;height:10
 .archive-row button{justify-self:end;min-height:36px;font-size:.9rem}
 .archive-row .archive-preview{padding:0;min-height:28px;color:var(--accent);font-size:1rem;font-weight:650;overflow-wrap:anywhere}
 .archive-row .archive-preview:hover{text-decoration:underline}
+.archive-actions{display:grid;gap:6px;justify-items:end}
+.archive-actions button{white-space:nowrap}
+.rule [data-new-team],.rule [data-new-member]{min-width:0;margin:0;border:0;padding:0}
+.rule fieldset[hidden]{display:none}
 .account-keys>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}
 .account-keys strong{font-variant-numeric:tabular-nums;letter-spacing:.02em}
 .account-keys small{margin-inline-start:auto}
@@ -445,7 +449,7 @@ dialog button.policy-loader{display:grid;place-items:center;width:100%;height:10
 @media(max-width:760px){
  .archive-row{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding-inline:0}
  .archive-row.archive-labels{display:none}
- .archive-row>button{grid-area:1/2}.archive-row .archive-keys{grid-column:1/-1}
+ .archive-row>button,.archive-actions{grid-area:1/2}.archive-row .archive-keys{grid-column:1/-1}
  .archive-cell-label{display:inline;color:var(--muted)}.archive-tools input{flex:1 1 100%}
 }
 dialog .dialog-content{font-size:1.0625rem}
@@ -585,8 +589,8 @@ function access(){
  if(state.role==='developer')return developerAccess();
  const p=people[state.person];
  const tab=ramTest&&state.accessTab||'people',archive=tab==='inventory';
- const views={people:'人员权限',groups:'全部组',inventory:'未归档权限',events:'CTO 操作记录'};
- const tabs=ramTest?'<div class="archive-tabs" role="group" aria-label="权限视图">'+Object.entries(views).map(([id,label])=>'<button data-archive-tab="'+id+'" aria-pressed="'+(tab===id)+'">'+label+'</button>').join('')+'<button data-create-member>新建成员账号</button></div>':'';
+ const views={people:'人员权限',groups:'全部组',inventory:'云身份与绑定',events:'CTO 操作记录'};
+ const tabs=ramTest?'<div class="archive-tabs" role="group" aria-label="权限视图">'+Object.entries(views).map(([id,label])=>'<button data-archive-tab="'+id+'" aria-pressed="'+(tab===id)+'">'+label+'</button>').join('')+'<button data-create-member>新建成员账号</button><button data-create-team>新建项目组</button></div>':'';
  const header=intro('权限与密钥',archive?'按 RAM 用户核对归属，名下所有 AK 一并归档。':'查看人员所属组、管理全公司组权限及核对 CTO 操作。','<button class="primary" data-page="permission-review">查看权限审批</button>')+tabs;
  if(tab==='groups')return header+rightsBoard(true);
  if(tab==='events')return header+'<section class="panel" data-cto-events><h2>CTO 操作记录</h2><div data-entries></div><p role="status"></p><button class="secondary" hidden>加载更多</button></section>';

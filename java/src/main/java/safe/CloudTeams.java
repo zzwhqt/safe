@@ -1,0 +1,120 @@
+package safe;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.Instant;
+import java.util.*;
+import static safe.Ledger.*;
+import static safe.TestRam.require;
+import static safe.TestRam.Op.*;
+
+// Imported groups only record their purpose. They never participate in membership sync or deletion.
+final class CloudTeams {
+    static Map<String,ObjectNode> linked(Ledger l){
+        var result=new LinkedHashMap<String,ObjectNode>();
+        l.db.query("""
+            select e.snapshot from java_events e join permission_projects p on p.root_request=e.snapshot->>'$.root'
+            where e.action='bindCloudTeam' and e.target like ? and p.archived_at is null order by e.seq
+            """,rs->{
+            var item=l.parse(rs.getString(1));
+            result.put(item.get("uid").asText(),item);
+        },l.test.pin+"/%");
+        return result;
+    }
+    static Map<String,ObjectNode> managed(Ledger l){
+        var result=new HashMap<String,ObjectNode>();
+        l.db.query("""
+            select q.external_id,q.kind,p.root_request,p.name from principals q join permission_projects p on q.scope_id=p.id
+            where q.cloud_uid=? and q.kind in ('CONSOLE_GROUP','API_GROUP') and q.disabled_at is null and p.archived_at is null
+            """,rs->{
+            String name=rs.getString(1);
+            result.put(name,l.mapper.createObjectNode().put("name",name).put("usage",rs.getString(2).equals("API_GROUP")?"sharedAk":"shared")
+                .put("root",rs.getInt(3)).put("owner",rs.getString(4)).put("managed",true));
+        },l.test.pin);
+        return result;
+    }
+    static void overlay(Ledger l,List<ObjectNode> rows,boolean ak){
+        var names=new HashMap<Integer,String>();
+        l.db.query("""
+            select p.root_request,q.external_id from principals q join permission_projects p on q.scope_id=p.id
+            where q.cloud_uid=? and q.kind=? and q.disabled_at is null and p.archived_at is null
+            """,rs->{names.put(rs.getInt(1),rs.getString(2));},l.test.pin,ak?"API_GROUP":"CONSOLE_GROUP");
+        for(var row:rows)if(row.has("cloudTarget")&&!row.path("personal").asBoolean()){
+            String name=names.get(row.path("root").asInt());
+            if(name!=null)row.put("cloudTarget",name);
+        }
+    }
+    static List<ObjectNode> inventory(Ledger l,String actor){
+        allow(l.live()&&"cto".equals(actor));
+        var ram=l.test;
+        ram.verifyOperator();
+        var managed=managed(l);
+        var linked=linked(l);
+        var result=new ArrayList<ObjectNode>();
+        var markers=new HashSet<String>();
+        var seen=new HashSet<String>();
+        String marker="";
+        do{
+            require(markers.add(marker),"云用户组分页重复");
+            var page=marker.isEmpty()?ram.call(ListGroups,"MaxItems","1000"):ram.call(ListGroups,"MaxItems","1000","Marker",marker);
+            var list=page.at("/Groups/Group");
+            require(list.isArray()&&page.hasNonNull("IsTruncated"),"云用户组清单不完整");
+            for(var entry:list){
+                String uid=entry.path("GroupId").asText(),name=entry.path("GroupName").asText();
+                require(!uid.isBlank()&&!name.isBlank()&&seen.add(uid),"云用户组身份不完整");
+                var known=managed.getOrDefault(name,linked.get(uid));
+                var item=known==null?l.mapper.createObjectNode():known.deepCopy();
+                if(known!=null&&!name.equals(known.path("name").asText()))item.put("warning","云组已更名，请核对");
+                result.add(item.put("uid",uid).put("name",name));
+            }
+            if(!page.path("IsTruncated").asBoolean())break;
+            marker=page.path("Marker").asText();require(!marker.isBlank(),"云用户组缺少分页标记");
+        }while(true);
+        return result;
+    }
+    static void verify(TestRam ram,String name,String uid){
+        var group=ram.call(GetGroup,"GroupName",name).path("Group");
+        require(!uid.isBlank()&&uid.equals(group.path("GroupId").asText())&&name.equals(group.path("GroupName").asText()),"云用户组身份变化，请刷新");
+    }
+    static void save(Ledger l,ObjectNode row){
+        l.db.update("insert into java_events(actor,action,target,at,snapshot) values('cto','bindCloudTeam',?,?,?)",
+            l.test.pin+"/"+row.get("uid").asText(),Instant.now().toString(),row.toString());
+    }
+    static void bind(Ledger l,String actor,ObjectNode d,String proof){
+        allow(l.live()&&"cto".equals(actor));
+        l.recheck(actor,proof);
+        fields(d,"uid name root usage");
+        String name=text(d,"name",64),uid=text(d,"uid",80);
+        check(d.path("root").isInt()&&Set.of("shared","sharedAk").contains(d.path("usage").asText()));
+        var team=l.latest(d.get("root").asInt());
+        allow(!team.path("personal").asBoolean());
+        l.test.verifyOperator();
+        verify(l.test,name,uid);
+        require(!managed(l).containsKey(name)&&!linked(l).containsKey(uid),"云用户组已有归属");
+        save(l,d.deepCopy().put("owner",team.get("name").asText()).put("at",time()));
+    }
+    static void rename(Ledger l,ObjectNode row){
+        String old=row.get("name").asText(),uid=row.get("uid").asText(),next=row.get("newName").asText();
+        verify(l.test,old,uid);
+        require(l.list(EcsGroups.FAMILY).stream().noneMatch(x->uid.equals(x.path("uid").asText())&&"待审批".equals(x.path("status").asText())),
+            "请先处理该用户组待审批的资源组变更");
+        var taken=managed(l);
+        var item=taken.get(old);
+        var imported=linked(l).get(uid);
+        require((item==null)!=(imported==null),"请先核对云用户组归属");
+        require(l.db.queryForObject("select count(*) from principals where cloud_uid=? and external_id=?",Integer.class,l.test.pin,next)==0,"新组名已占用");
+        try{
+            l.test.call(GetGroup,"GroupName",next);
+            throw TestRam.blocked("云端已有同名用户组");
+        }catch(Problem e){if(!"GetGroup · EntityNotExist.Group".equals(e.getMessage()))throw e;}
+        if(item!=null){
+            String prefix="shared".equals(item.get("usage").asText())?"safe-team-ram-":"safe-team-ak-";
+            require(next.startsWith(prefix)&&next.substring(prefix.length()).matches("[a-z0-9]+(-[a-z0-9]+)*"),"请保留 "+prefix+" 前缀");
+            current(l.db.update("update principals set external_id=? where cloud_uid=? and external_id=? and disabled_at is null and kind in ('CONSOLE_GROUP','API_GROUP')",next,l.test.pin,old)==1);
+        }else{
+            current(old.equals(imported.get("name").asText()));
+            save(l,imported.put("name",next).put("at",time()));
+        }
+        l.test.write(UpdateGroup,"GroupName",old,"NewGroupName",next);
+        verify(l.test,next,uid);
+    }
+}

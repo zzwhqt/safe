@@ -71,6 +71,27 @@ final class Teams {
             DeliveryGroups.guardRoles(l,r);
         }
     }
+    static int createByCto(Ledger l,String actor,ObjectNode data,String proof){
+        allow(l.live()&&"cto".equals(actor));
+        l.recheck(actor,proof);
+        fields(data,"name purpose owner");
+        String login=text(data,"owner",64);
+        int person=PEOPLE.indexOf(login);
+        requireEligible(l,person);
+        int id=DeliveryGroups.next(l);
+        var row=l.mapper.createObjectNode().put("id",id).put("created",time()).put("direct",true)
+            .put("creatorLogin",login).put("by",CTO).put("decisionOrder",l.version()+1);
+        submit(l,person,data.deepCopy().retain("name","purpose").put("op","create"),row);
+        checkEntry(l,row);
+        l.db.update("insert into java_requests values(?,'oss',?)",id,row.toString());
+        sync(l,row);
+        l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"createTeam",""+id,java.time.Instant.now().toString(),row.toString());
+        return id;
+    }
+    private static void requireEligible(Ledger l,int person){
+        TestRam.require(person>=0&&eligible(l).contains(TestRam.IDS.get(person)),"请选择已有个人 RAM 和启用中个人 AK 的组负责人");
+    }
     static void submit(Ledger l,int person,ObjectNode d,ObjectNode r){
         allow(l.live()&&person>=0);
         String self=TestRam.IDS.get(person);

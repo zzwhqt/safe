@@ -116,6 +116,14 @@ final class RamArchive {
         var users=result.putArray("users");
         var archived=imported();
         var managed=managed();
+        var types=new HashMap<String,String>();
+        if(company==null)l.db.query("""
+            select external_id,kind from principals where cloud_uid=? and disabled_at is null
+            and kind in ('PERSON_CONSOLE','PERSON_API','PROJECT_CONSOLE','PROJECT_API')
+            """,rs->{
+                String kind=rs.getString(2);
+                types.put(rs.getString(1),(kind.startsWith("PERSON")?"member":"project")+(kind.endsWith("API")?"Ak":"Ram"));
+            },ram.pin);
         var seen=new HashSet<String>();
         var pages=new HashSet<String>();
         String marker="";
@@ -130,9 +138,13 @@ final class RamArchive {
                 var item=users.addObject().put("uid",uid).put("name",name).put("display",row.path("DisplayName").asText());
                 if(company!=null)item.put("company",true);
                 if(protectedOperator(name))item.put("owner",company==null?"系统控制账号":"公司查询账号").put("protected",true);
-                else if(managed.containsKey(uid))item.put("owner",managed.get(uid)).put("managed",true);
+                else if(managed.containsKey(uid)){
+                    item.put("owner",managed.get(uid)).put("managed",true);
+                    if(types.containsKey(uid))item.put("usage",types.get(uid));
+                }
                 else if(archived.containsKey(uid)){
                     var old=archived.get(uid);
+                    if(old.has("usage"))item.set("usage",old.get("usage"));
                     item.put("owner",old.get("owner").asText()).put("imported",true).put("root",old.path("root").asInt());
                     if(!name.equals(old.get("name").asText()))item.put("warning","账号已更名，请核对");
                 }
@@ -145,7 +157,7 @@ final class RamArchive {
     }
     void bind(String actor,ObjectNode data,String proof){
         allow(l.live()&&actor.equals("cto"));
-        fields(data,"name uid keySet member root");
+        fields(data,"name uid keySet member root usage");
         l.recheck(actor,proof);
         String uid=text(data,"uid",80),name=text(data,"name",64);
         identify();
@@ -156,6 +168,13 @@ final class RamArchive {
         keys(item);
         require(item.path("keySet").equals(data.path("keySet")),"AK 名单已变化，请重新核对");
         check(data.has("member")!=data.has("root"));
+        item.put("ownershipOnly",true);
+        if(data.has("usage")){
+            String usage=text(data,"usage",24);
+            check((data.has("member")?Set.of("memberRam","memberAk"):Set.of("projectRam","projectAk")).contains(usage));
+            require(!usage.endsWith("Ak")||!item.path("keys").isEmpty(),"该 RAM 用户名下没有 AK");
+            item.put("usage",usage);
+        }
         if(data.has("member")){
             String member=text(data,"member",64);
             check(!Set.of("ceo","cto").contains(member));

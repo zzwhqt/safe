@@ -151,6 +151,23 @@ public class Ledger {
             where j.family=? and p.archived_at is null order by j.id desc
             """:"select data from java_requests where family=? order by id desc";
         var rows=db.query(sql,(rs,i)->parse(rs.getString(1)),family);
+        if(live()&&(family.equals("oss")||family.equals(SharedKeys.FAMILY)))CloudTeams.overlay(this,rows,family.equals(SharedKeys.FAMILY));
+        if(live()&&family.equals("program")){
+            // Preserve signed-off snapshots. Show the current name only on the original managed identity.
+            var names=new HashMap<Integer,String>();
+            db.query("""
+                select s.request_id,s.username from program_secrets s join java_events e on e.target=s.uid
+                where e.action='renameRam' and e.snapshot->>'$.programId'=s.request_id
+                  and e.snapshot->>'$.newName'=s.username
+                """,rs->{names.put(rs.getInt(1),rs.getString(2));});
+            for(var r:rows){
+                String name=names.get(r.path("id").asInt());
+                if(name==null||r.has("targetKey"))continue;
+                r.put("name",name);
+                if(r.path("console").asBoolean())r.put("masked",name);
+            }
+        }
+        if(live()&&family.equals(EcsGroups.FAMILY)&&!rows.isEmpty())RamRename.resources(this,rows);
         if(family.equals("oss"))rows.sort(Comparator.comparingLong((ObjectNode r)->
             r.path("decisionOrder").asLong(r.path("submitOrder").asLong())).reversed());
         return rows;
@@ -416,6 +433,7 @@ public class Ledger {
                 if(entry!=null&&x.path("membership").asBoolean())entry.put("pending",true);
             }
             result.put("groupDirectory",groups.values());
+            if(cto)result.put("linkedGroups",CloudTeams.linked(this).values());
             result.put("programKeys",ProgramKeys.visible(this,id));
             result.put("ecsGroups",list(EcsGroups.FAMILY).stream().filter(r->cto||id.equals(r.path("applicant").asText()))
                 .map(r->{r.remove(List.of("uid","receipts"));return r;}).toList());
@@ -533,6 +551,8 @@ public class Ledger {
         TestRam.require(reader!=null,"公司读取凭证未连接");
         return new RamArchive(this,reader);
     }
+    @GetMapping("/api/ram/groups")
+    List<ObjectNode> cloudTeams(Principal p){return CloudTeams.inventory(this,p.getName());}
     @GetMapping("/api/ram/inventory")
     ObjectNode inventory(Principal p,@RequestParam(defaultValue="test") String source){
         allow(live()&&p.getName().equals("cto"));
@@ -766,6 +786,10 @@ public class Ledger {
         ObjectNode data=cmd.data();
         check(action!=null&&data!=null&&data.toString().length()<=32000);
         if(!CommandGuard.enter(this,actor,key,cmd))return workspace(p);
+        if(RamRename.ACTION.equals(action)||"renameCloudTeam".equals(action)){
+            RamRename.command(this,actor,data,cmd.proof(),confirmation,action);
+            return workspace(p);
+        }
         if("resolveExecution".equals(action)){
             ExecutionLog.resolve(this,actor,data,cmd.proof());
             return workspace(p);
@@ -776,6 +800,17 @@ public class Ledger {
         }
         boolean reviewer="cto".equals(actor);
         int person=PEOPLE.indexOf(actor);
+        if("createTeam".equals(action)||data.has("newTeam")){
+            allow(reviewer&&Set.of("createTeam","archiveRam","archiveCompanyRam","bindCloudTeam").contains(action));
+            check(data.path("newTeam").isObject()&&!data.has("member")&&!data.has("root")&&!data.has("newMember"));
+            int root=Teams.createByCto(this,actor,(ObjectNode)data.remove("newTeam"),cmd.proof());
+            if(action.equals("createTeam"))return workspace(p);
+            data.put("root",root);
+        }
+        if("bindCloudTeam".equals(action)){
+            CloudTeams.bind(this,actor,data,cmd.proof());
+            return workspace(p);
+        }
         if("createMember".equals(action)||data.has("newMember")){
             allow(reviewer);
             check(Set.of("createMember","archiveRam","archiveCompanyRam").contains(action)&&data.path("newMember").isObject());

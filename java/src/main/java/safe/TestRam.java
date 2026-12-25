@@ -21,9 +21,9 @@ import static safe.Ledger.*;
 @Component
 class TestRam {
     enum Op {
-        ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
+        ListGroups,UpdateGroup,ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
         DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
-        CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,SearchResources,DescribeInstanceBill,
+        UpdateUser,CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,SearchResources,DescribeInstanceBill,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
@@ -364,7 +364,7 @@ class TestRam {
         else require(t.get("uid").asText().equals(uid),"目标账号已被替换");
         return name;
     }
-    static String group(ObjectNode row){return "safe-lab-g-"+row.get("root").asInt();}
+    static String group(ObjectNode row){return row.path("cloudTarget").asText("safe-lab-g-"+row.get("root").asInt());}
     static String policy(ObjectNode row){return "safe-lab-p-"+row.get("id").asInt();}
     static Map<String,JsonNode> groupDocs(ObjectNode row){
         if(row==null||row.path("cloudPolicy").asText().isBlank())return Map.of();
@@ -381,7 +381,7 @@ class TestRam {
         for(String id:new HashSet<>(java.util.stream.Stream.concat(ids.stream(),oldIds.stream()).toList()))
             users.put(id,checkUser(ledger,id));
         boolean personal=row.get("personal").asBoolean(),membership=row.path("membership").asBoolean();
-        String target=personal?users.get(ids.getFirst()):group(row);
+        String target=personal?users.get(ids.getFirst()):before==null?RamNames.team(ledger,this,row.get("name").asText(),true):group(before);
         String kind=personal?"UserName":"GroupName";
         String previous=before==null?"":before.path("cloudPolicy").asText();
         var doc=row.has("approvedDocument")?row.get("approvedDocument"):document(row.get("final"));
@@ -519,7 +519,7 @@ class TestRam {
             if(action.equals("close")){
                 var attached=direct(name);
                 boolean basic=attached.size()==1&&attached.equals(before)&&ledger.list("grants").stream().anyMatch(g->
-                    g.path("basic").asBoolean()&&name.equals(g.path("cloudTarget").asText())&&
+                    g.path("basic").asBoolean()&&(id.equals(g.path("targetAccount").asText())||name.equals(g.path("cloudTarget").asText()))&&
                     attached.contains("Custom/safe-lab-json-"+g.path("id").asInt()));
                 require(t.get("created").asBoolean()&&(attached.isEmpty()||basic)&&
                     names(Op.ListGroupsForUser,"UserName",name,"Groups","Group").isEmpty(),"只能注销本系统创建且无策略、无组的测试用户");
@@ -685,6 +685,8 @@ class TestRam {
                 if(row.path("root").asInt()==0&&!row.has("targetKey")&&!row.path("operation").asText().equals("delete"))
                     SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
             }
+            else if(family.equals("renameCloudTeam"))CloudTeams.rename(ledger,row);
+            else if(family.equals(RamRename.ACTION))RamRename.apply(ledger,row);
             else if(family.equals(RamArchive.FAMILY))new RamArchive(ledger).apply(row);
             else if(family.equals(EcsGroups.FAMILY))EcsGroups.sync(this,ledger,row);
             else if(family.equals(SharedKeys.FAMILY))SharedKeys.reconcile(ledger,this,row,strings(row.get("ids")),true);

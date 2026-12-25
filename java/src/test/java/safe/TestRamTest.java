@@ -58,6 +58,13 @@ class TestRamTest {
             }
         };
     }
+    @Test void incompleteRoleSessionNeverFallsBackToStaticCredentials(){
+        assertThrows(Ledger.Problem.class,()->TestRam.Session.temporary("id","sample",null));
+        assertThrows(Ledger.Problem.class,()->TestRam.Session.temporary("id","sample"," "));
+        assertThrows(Ledger.Problem.class,()->TestRam.Session.temporary("id","","token"));
+        assertThrows(Ledger.Problem.class,()->TestRam.Session.temporary(null,"sample","token"));
+        assertEquals("token",TestRam.Session.temporary("id","sample","token").token);
+    }
     @Test void companyRoleChecksAccountTypeAndRoleAcrossSessions() throws Exception {
         var id=json.createObjectNode().put("AccountId","123").put("IdentityType","AssumedRoleUser");
         String pin=RamArchive.hash("123");

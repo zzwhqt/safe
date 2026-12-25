@@ -40,7 +40,12 @@ class TestRam {
     private volatile String verifiedKey;
     static final class Session {
         final String id,secret,token;
-        Session(String id,String secret,String token){this.id=id;this.secret=secret;this.token=token;}
+        private Session(String id,String secret,String token){this.id=id;this.secret=secret;this.token=token;}
+        static Session temporary(String id,String secret,String token){
+            require(id!=null&&!id.isBlank()&&secret!=null&&!secret.isBlank()&&
+                token!=null&&!token.isBlank(),"实例角色临时凭据不完整");
+            return new Session(id,secret,token);
+        }
     }
     static String rolePrincipal(JsonNode identity,String pin,String role){
         String uid=identity.path("AccountId").asText();
@@ -63,9 +68,7 @@ class TestRam {
         require(roleProvider!=null,"请配置公司 ECS 实例角色");
         try{
             var c=roleProvider.getCredential();
-            var s=new Session(c.getAccessKeyId(),c.getAccessKeySecret(),c.getSecurityToken());
-            require(s.id!=null&&!s.id.isBlank()&&s.secret!=null&&!s.secret.isBlank()&&
-                s.token!=null&&!s.token.isBlank(),"实例角色临时凭据不完整");
+            var s=Session.temporary(c.getAccessKeyId(),c.getAccessKeySecret(),c.getSecurityToken());
             // Check each renewed session before using that same snapshot for any cloud operation.
             if(verify||!s.id.equals(verifiedKey)){
                 operatorArn=rolePrincipal(rpc(s,Op.GetCallerIdentity),pin,instanceRole);

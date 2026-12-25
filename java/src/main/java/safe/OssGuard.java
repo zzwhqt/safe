@@ -169,6 +169,7 @@ final class OssGuard {
         }
         Document request(Scope s,String query,byte[] body)throws Exception{
             var req=signedRequest(s,query,body,ram.session(),Instant.now());
+            String method=req.method();
             if(body!=null){require(ram.writing,"未进入审批");ram.writeStep("OSS "+method+" "+query,s.bucket(),"");ram.mutationAttempted=true;}
             var res=ram.http.send(req,HttpResponse.BodyHandlers.ofByteArray());
             String receipt=res.headers().firstValue("x-oss-request-id").orElse("");

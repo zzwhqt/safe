@@ -79,7 +79,7 @@ final class ProgramKeys {
             var target=d.has("targetKey")?l.find("program",selected):null;
             int group=target==null?d.path("root").asInt():target.path("root").asInt();
             if(d.has("member"))allow(direct&&group==0&&target==null);
-            String owner=!direct?actor:group>0?DeliveryGroups.login(Teams.owners(l,l.latest(group)).getFirst()):target==null?PersonalIdentity.member(l,d):target.path("applicant").asText();
+            String owner=!direct?actor:group>0?DeliveryGroups.login(Teams.firstOwner(l,l.latest(group))):target==null?PersonalIdentity.member(l,d):target.path("applicant").asText();
             var base=target==null?null:active(l,selected,owner);
             int root=base==null?d.path("root").asInt():base.path("root").asInt();
             if(root==0){

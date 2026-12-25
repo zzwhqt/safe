@@ -71,23 +71,45 @@ final class Teams {
             DeliveryGroups.guardRoles(l,r);
         }
     }
-    static int createByCto(Ledger l,String actor,ObjectNode data,String proof){
+    static String firstOwner(Ledger l,ObjectNode team){
+        var leaders=owners(l,team);
+        TestRam.require(!leaders.isEmpty(),"请先在项目成员中指定负责人");
+        return leaders.getFirst();
+    }
+    static int createByCto(Ledger l,String actor,ObjectNode data,String proof,boolean binding){
         allow(l.live()&&"cto".equals(actor));
         l.recheck(actor,proof);
         fields(data,"name purpose owner");
-        String login=text(data,"owner",64);
+        boolean deferred=binding&&(!data.hasNonNull("owner")||data.path("owner").isTextual()&&data.get("owner").asText().isBlank());
+        String login=deferred?actor:text(data,"owner",64);
         int person=PEOPLE.indexOf(login);
-        requireEligible(l,person);
+        if(!deferred)requireEligible(l,person);
         int id=DeliveryGroups.next(l);
         var row=l.mapper.createObjectNode().put("id",id).put("created",time()).put("direct",true)
             .put("creatorLogin",login).put("by",CTO).put("decisionOrder",l.version()+1);
-        submit(l,person,data.deepCopy().retain("name","purpose").put("op","create"),row);
-        checkEntry(l,row);
+        var request=data.deepCopy().retain("name","purpose").put("op","create");
+        if(deferred){
+            row.put("root",id).put("name",newName(l,request)).put("purpose",text(request,"purpose",500))
+                .put("owner","待指定").put("personal",false).put("teamOp","create").put("submitOrder",l.version()+1);
+            row.putArray("ids");row.putArray("owners");row.putArray("rules");
+            localTeam(row);
+        }else{
+            submit(l,person,request,row);
+            checkEntry(l,row);
+        }
         l.db.update("insert into java_requests values(?,'oss',?)",id,row.toString());
         sync(l,row);
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"createTeam",""+id,java.time.Instant.now().toString(),row.toString());
         return id;
+    }
+    private static String newName(Ledger l,ObjectNode d){
+        String name=text(d,"name",64);
+        for(var x:l.list("oss"))current(x.path("personal").asBoolean()||Set.of("已撤回","已驳回").contains(x.path("status").asText())||!name.equalsIgnoreCase(x.path("name").asText()));
+        return name;
+    }
+    private static void localTeam(ObjectNode r){
+        r.put("localOnly",true).put("status","已批准").put("at",time()).putArray("final");
     }
     private static void requireEligible(Ledger l,int person){
         TestRam.require(person>=0&&eligible(l).contains(TestRam.IDS.get(person)),"请选择已有个人 RAM 和启用中个人 AK 的组负责人");
@@ -103,8 +125,8 @@ final class Teams {
         String name;
         if(base==null){
             check(op.equals("create"));
-            name=text(d,"name",64);
-            for(var x:l.list("oss"))current(x.path("personal").asBoolean()||Set.of("已撤回","已驳回").contains(x.path("status").asText())||!name.equalsIgnoreCase(x.path("name").asText()));
+            name=newName(l,d);
+
             root=r.get("id").asInt();
             ids.add(self);leaders.add(self);
         }else{
@@ -119,7 +141,7 @@ final class Teams {
             switch(op){
                 case "join"->{check(!ids.contains(self));ids.add(self);}
                 case "members"->{
-                    allow(leaders.contains(self));
+                    allow(leaders.contains(self)||r.path("direct").asBoolean()&&leaders.isEmpty()&&ids.isEmpty()&&base.path("localOnly").asBoolean());
                     var next=strings(d.path("ids"));var owners=strings(d.path("owners"));
                     check(!new HashSet<>(ids).equals(new HashSet<>(next))||!new HashSet<>(leaders).equals(new HashSet<>(owners)));
                     ids.clear();ids.addAll(next);leaders.clear();leaders.addAll(owners);
@@ -135,7 +157,7 @@ final class Teams {
         r.putArray("rules");
         if(op.equals("create")&&!d.has("document")){
             fields(d,"op name purpose");
-            r.put("localOnly",true).put("status","已批准").put("at",time()).putArray("final");
+            localTeam(r);
         }else if(op.equals("join")||op.equals("members")){
             r.put("membership",true).set("rules",base.get("final"));
             r.set("priorIds",base.get("ids"));

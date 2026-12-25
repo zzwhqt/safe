@@ -426,6 +426,7 @@ public class Ledger {
             var directoryRows=list("oss");
             for(var g:directoryRows)if(!g.path("personal").asBoolean()&&"已批准".equals(g.path("status").asText())){
                 int root=g.get("root").asInt();
+                if(!cto&&g.path("owners").isArray()&&g.path("owners").isEmpty())continue;
                 groups.putIfAbsent(root,mapper.createObjectNode().put("root",root).put("base",g.get("id").asInt()).put("name",g.get("name").asText()));
             }
             for(var x:directoryRows)if("待审批".equals(x.path("status").asText())){
@@ -803,7 +804,7 @@ public class Ledger {
         if("createTeam".equals(action)||data.has("newTeam")){
             allow(reviewer&&Set.of("createTeam","archiveRam","archiveCompanyRam","bindCloudTeam").contains(action));
             check(data.path("newTeam").isObject()&&!data.has("member")&&!data.has("root")&&!data.has("newMember"));
-            int root=Teams.createByCto(this,actor,(ObjectNode)data.remove("newTeam"),cmd.proof());
+            int root=Teams.createByCto(this,actor,(ObjectNode)data.remove("newTeam"),cmd.proof(),!action.equals("createTeam"));
             if(action.equals("createTeam"))return workspace(p);
             data.put("root",root);
         }
@@ -896,7 +897,13 @@ public class Ledger {
             boolean manage=live()&&reviewer&&Set.of("team","sharedAk","imported","workload").contains(action);
             if(manage&&Set.of("team","sharedAk").contains(action)){
                 check(Set.of("shared","sharedAk","members").contains(data.path("op").asText()));
-                person=RAM.get(Teams.owners(this,latest(data.path("root").asInt())).getFirst());
+                var team=latest(data.path("root").asInt());
+                if("team".equals(action)&&"members".equals(data.path("op").asText())&&Teams.owners(this,team).isEmpty()){
+                    var proposed=strings(data.path("owners"));
+                    check(!proposed.isEmpty()&&RAM.containsKey(proposed.getFirst()));
+                    person=RAM.get(proposed.getFirst());
+                    row.put("direct",true);
+                }else person=RAM.get(Teams.firstOwner(this,team));
             }
             switch(family){
                 case RamArchive.FAMILY->new RamArchive(this).request(actor,data,row);

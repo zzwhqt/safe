@@ -104,7 +104,7 @@ final class ProjectRoles {
                 if(!buckets.isEmpty())statement(doc,List.of("oss:ListObjects","oss:ListMultipartUploads"),"*",until)
                     .set("Resource",doc.arrayNode().addAll(buckets.stream().map(TextNode::valueOf).toList()));
             }else for(String bucket:buckets)statement(doc,List.of("oss:ListMultipartUploads"),bucket,until);
-            PolicyDraft.parts(doc,false,upload);
+            PolicyDraft.parts(doc,false);
         }
         return doc;
     }
@@ -188,13 +188,22 @@ final class ProjectRoles {
         require(role.startsWith("safe-")&&RamNames.personal(name)&&arn.equals(r.path("arn").asText()),"角色与测试账号不符");
         var report=l.mapper.createObjectNode().put("role",role).put("user",name).put("account",base.split(":")[3]);
         var bindings=ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy");
-        String access="Custom/"+role+"-access",switcher="Custom/"+role+"-switch";
-        report.put("roleBinding",bindings.equals(Set.of(access))).put("bindingCount",bindings.size());
+        String switcher="Custom/"+role+"-switch";
+        require(r.hasNonNull("policy"),"角色策略正文未取得");
+        var parts=PolicyDraft.named(role+"-access",r.get("policy"));
+        report.put("roleBinding",bindings.equals(parts.keySet())).put("bindingCount",bindings.size());
         var reader=new RamAudit(l);
-        var live=reader.version(access);
-        require(live.has("document")&&r.hasNonNull("policy"),"角色策略正文未取得");
-        report.put("version",live.path("version").asText()).put("rules",live.at("/document/Statement").size())
-            .put("accessMatches",RamAudit.equivalent(r.get("policy"),live.get("document")));
+        var versions=new StringJoiner(" / ");
+        boolean matches=true;
+        int count=0;
+        for(var entry:parts.entrySet()){
+            var live=reader.version(entry.getKey());
+            require(live.has("document"),"角色策略正文未取得");
+            matches&=RamAudit.equivalent(entry.getValue(),live.get("document"));
+            count+=live.at("/document/Statement").size();
+            versions.add(live.path("version").asText());
+        }
+        report.put("version",versions.toString()).put("rules",count).put("accessMatches",matches);
         var assume=l.mapper.createObjectNode().put("Version","1");
         statement(assume,List.of("sts:AssumeRole"),arn,r.path("until").asLong());
         var sw=reader.version(switcher);
@@ -229,14 +238,10 @@ final class ProjectRoles {
         String role=r.get("role").asText(),access=role+"-access",switcher=role+"-switch";
         String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
         String arn=base+":role/"+role;
-        if(r.path("editRole").asBoolean()){
-            ram.write(CreatePolicyVersion,"PolicyName",access,"PolicyDocument",policy(r).toString(),"SetAsDefault","true");
-            require(new ProjectRoles(l).audit(r).path("accessMatches").asBoolean(),"角色权限回读不一致");
-            return;
-        }
+        var parts=PolicyDraft.named(access,r.hasNonNull("policy")?r.get("policy"):policy(r));
         if(r.path("revoke").asBoolean()){
             if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
-            ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",access);
+            for(String key:parts.keySet())ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",key.substring(7));
             ram.write(DetachPolicyFromUser,"UserName",name,"PolicyType","Custom","PolicyName",switcher);
             require(!ram.direct(name).contains("Custom/"+switcher)&&
                 ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").isEmpty(),"撤销结果待核对");
@@ -244,22 +249,38 @@ final class ProjectRoles {
         }
         var assume=l.mapper.createObjectNode().put("Version","1");
         statement(assume,List.of("sts:AssumeRole"),arn,r.path("until").asLong());
-        if(r.path("renew").asBoolean()){
-            if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
-            ram.write(CreatePolicyVersion,"PolicyName",switcher,"PolicyDocument",assume.toString(),"SetAsDefault","true");
-            ram.write(CreatePolicyVersion,"PolicyName",access,"PolicyDocument",policy(r).toString(),"SetAsDefault","true");
-            require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access)),"角色权限回读失败");
+        if(r.path("renew").asBoolean()||r.path("editRole").asBoolean()){
+            var previous=l.find(FAMILY,r.get("id").asInt());
+            var prior=PolicyDraft.named(access,previous.get("policy"));
+            require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(prior.keySet()),"角色绑定已变化");
+            if(r.path("renew").asBoolean()){
+                if(r.has("programId"))DeliveryGroups.updateKey(ram,l,r);
+                ram.write(CreatePolicyVersion,"PolicyName",switcher,"PolicyDocument",assume.toString(),"SetAsDefault","true");
+            }
+            int created=previous.path("accessParts").asInt(prior.size()),index=0;
+            for(var entry:parts.entrySet()){
+                String namePart=entry.getKey().substring(7),body=entry.getValue().toString();
+                if(++index<=created)ram.write(CreatePolicyVersion,"PolicyName",namePart,"PolicyDocument",body,"SetAsDefault","true");
+                else ram.write(CreatePolicy,"PolicyName",namePart,"PolicyDocument",body);
+            }
+            for(String key:prior.keySet())if(!parts.containsKey(key))
+                ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",key.substring(7));
+            for(String key:PolicyDraft.attachmentOrder(parts))if(!prior.containsKey(key))
+                ram.write(AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",key.substring(7));
+            r.put("accessParts",Math.max(created,parts.size()));
+            require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(parts.keySet()),"角色权限回读失败");
+            if(r.path("editRole").asBoolean())require(new ProjectRoles(l).audit(r).path("accessMatches").asBoolean(),"角色权限回读不一致");
             return;
         }
         var principals=principals(base,name,ram.operatorArn,r.has("batch")&&!r.has("programId"));
         if(PACKAGING.equals(r.path("ossAccess").asText()))
             ram.protectDelivery(r,"arn:sts::"+r.get("cloudAccount").asText()+":assumed-role/"+role+"/*");
         ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",principals.toString());
-        ram.write(CreatePolicy,"PolicyName",access,"PolicyDocument",policy(r).toString());
+        ram.createPolicies(parts);
         ram.write(CreatePolicy,"PolicyName",switcher,"PolicyDocument",assume.toString());
-        ram.write(AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",access);
+        for(String key:PolicyDraft.attachmentOrder(parts))ram.write(AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",key.substring(7));
         ram.write(AttachPolicyToUser,"UserName",name,"PolicyType","Custom","PolicyName",switcher);
-        require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+access))
+        require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(parts.keySet())
             &&ram.direct(name).contains("Custom/"+switcher),"角色或切换权限回读失败");
         r.put("arn",arn);
         if(r.has("programId"))DeliveryGroups.provision(ram,l,r);

@@ -168,9 +168,9 @@ final class ProgramKeys {
             actor,"program-"+action,row.get("id").asText(),Instant.now().toString(),row.toString());
     }
     static void recordParts(Ledger l,ObjectNode row){
-        if(!row.path("sharedDelivery").asBoolean()||row.path("bindings").size()<2)return;
+        if(row.path("bindings").size()<2)return;
         int id=row.get("id").asInt();
-        PolicyDraft.named("safe-lab-json-"+id,row.get("approvedDocument"),true).forEach((key,doc)->
+        PolicyDraft.named("safe-lab-json-"+id,row.get("approvedDocument")).forEach((key,doc)->
             current(l.db.update("""
                 update policy_grants g join approvals a on a.id=g.approval_id set g.document=?
                 where a.request_id=? and g.policy_name=? and g.revoked_at is null

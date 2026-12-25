@@ -235,7 +235,7 @@ final class Teams {
             if(team.has("approvedGuards"))OssGuard.preflight(ram,team);
         }
         if(ak){
-            verify(audit,"Custom/"+grant.get("cloudPolicy").asText(),grant.get("approvedDocument"));
+            TestRam.groupDocs(grant).forEach((key,doc)->verify(audit,key,doc));
             if(grant.has("approvedGuards"))OssGuard.preflight(ram,grant);
         }
         var summary=new ArrayList<String>();
@@ -266,14 +266,17 @@ final class Teams {
         if(!r.path("membership").asBoolean()&&r.has("approvedDocument")){
             var parts=TestRam.groupDocs(r);
             if(parts.isEmpty())return;
-            var docs=parts.values().iterator();
+            var docs=parts.entrySet().iterator();
             l.db.update("update policy_grants g join approvals a on g.approval_id=a.id set g.document=? where a.request_id=?",
-                docs.next().toString(),r.get("id").asInt());
-            if(docs.hasNext())current(l.db.update("""
+                docs.next().getValue().toString(),r.get("id").asInt());
+            while(docs.hasNext()){
+                var part=docs.next();
+                current(l.db.update("""
                 insert into policy_grants(principal_id,approval_id,policy_name,policy_version,document,valid_from)
-                select g.principal_id,g.approval_id,concat(g.policy_name,'-2'),g.policy_version,?,g.valid_from
+                select g.principal_id,g.approval_id,?,g.policy_version,?,g.valid_from
                 from policy_grants g join approvals a on g.approval_id=a.id where a.request_id=? and g.policy_name=?
-                """,docs.next().toString(),r.get("id").asInt(),r.get("cloudPolicy").asText())==1);
+                """,part.getKey().substring(7),part.getValue().toString(),r.get("id").asInt(),r.get("cloudPolicy").asText())==1);
+            }
         }
     }
 }

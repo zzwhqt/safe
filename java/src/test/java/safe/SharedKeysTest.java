@@ -57,16 +57,19 @@ class SharedKeysTest {
         List<ObjectNode> list(String f){return history;}
     };
     var r=json.createObjectNode().put("name","视频水印").put("root",2).put("id",9).put("status","已批准");
-    r.putObject("approvedDocument").putArray("Statement").addObject().put("Effect","Allow");
+    var rules=r.putObject("approvedDocument").put("Version","1").putArray("Statement");
+    for(int i=0;i<40;i++)rules.addObject().put("Effect","Allow").put("Action","oss:GetObject")
+        .put("Resource","acs:oss:*:*:sample/"+"a".repeat(360)+i+"/*");
     SharedKeys.reconcile(l,ram,r,List.of("ram-zhao-yu"),true);
     assertEquals(Set.of("safe-lab-api-3"),users);
+    assertTrue(policies.contains("safe-lab-ak-p-9-3"));
     assertEquals("safe-team-ak-shipinshuiyin",r.get("cloudTarget").asText());
     expected.addAll(users);history.add(r);
     SharedKeys.reconcile(l,ram,r,List.of("ram-lin-xiao"),false);
     assertEquals(Set.of("safe-lab-api-4"),users);
     expected.clear();expected.addAll(users);
     var clear=r.deepCopy().put("id",10);
-    clear.putObject("approvedDocument").putArray("Statement");
+    clear.putObject("approvedDocument").put("Version","1").putArray("Statement");
     SharedKeys.reconcile(l,ram,clear,List.of("ram-lin-xiao"),true);
     assertTrue(users.isEmpty()&&policies.isEmpty());
  }

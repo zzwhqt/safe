@@ -1493,12 +1493,13 @@ const reviewBridge=(()=>{
    if(data.groupBase){
     // The editor already contains the complete grant. Match its rows to approved parts, not cloud order.
     audit.bindGroup=policies=>{
-     const key=data.groupKey,first=policies.find(p=>p.key===key),second=policies.find(p=>p.key===key+'-2');
-     const parts=[first,second];
-     const split=parts.every(p=>p&&!p.resourceGroup&&p.status!=='extra'&&Array.isArray(p.approved?.Statement)&&p.approved.Statement.length)&&
-      statementKey(parts.flatMap(p=>p.approved.Statement))===statementKey(old);
-     old.forEach((row,i)=>origin.set(row,split&&i>=first.approved.Statement.length?second.key:key));
-     audit.keys=new Set(origin.values());
+     const key=data.groupKey;
+     const parts=policyParts(policies,key).filter(p=>p.status!=='extra'&&p.approved?.Statement?.length);
+     const matches=parts.length&&statementKey(parts.flatMap(p=>p.approved.Statement))===statementKey(old);
+     const keys=parts.map(p=>p.key);
+     const mapped=matches?parts.flatMap(p=>p.approved.Statement.map(()=>p.key)):[];
+     audit.keys=new Set(keys.length?keys:old.length?[key]:[]);
+     old.forEach((row,i)=>origin.set(row,mapped[i]||[...audit.keys]));
     };
     audit.bindGroup([]);
    }else{
@@ -1507,7 +1508,7 @@ const reviewBridge=(()=>{
    }
    audit.updateCards=()=>{
     for(const badge of box.querySelectorAll('[data-policy-status]')){
-     const keys=[...new Set(cards[badge.dataset.policyStatus].rows.map(row=>origin.get(row)))];
+     const keys=[...new Set(cards[badge.dataset.policyStatus].rows.flatMap(row=>origin.get(row)))];
      const statuses=keys.map(key=>audit.bindings?.get(key)?.status||'unknown');
      badge.innerHTML=[...new Set(statuses)].map(auditMark).join(' ');
      badge.title=keys.map(key=>key+' '+(audit.bindings?.get(key)?.version||'')).join(' / ');
@@ -1683,7 +1684,7 @@ const reviewBridge=(()=>{
   function compare(d){
    const bound=audit?.bindings;
    const verified=bound&&audit.keys.size===bound.size&&[...bound.values()].every(p=>p.status==='missing'||p.document);
-   const baseline=verified?[...audit.keys].flatMap(k=>values(bound.get(k).document?.Statement)):old;
+   const baseline=verified&&[...bound.values()].some(p=>p.status!=='normal')?[...audit.keys].flatMap(k=>values(bound.get(k).document?.Statement)):old;
    policyDiff(diff,{Version:'1',Statement:baseline},d,area.value);
    displayJson();
   }
@@ -1694,28 +1695,14 @@ const reviewBridge=(()=>{
    if(d?.Version!=='1'||!Array.isArray(d.Statement))throw Error('请保留 Version "1" 和 Statement 数组');
    return d;
   }
-  function checkPolicySize(d){
-   const size=doc=>new TextEncoder().encode(JSON.stringify(doc)).length;
-   if(size(d)<=6144)return;
-   if(!f.sharedDelivery)throw Error('超过单份策略长度，请精简 JSON。');
-   let part={Version:'1',Statement:[]},split=false;
-   for(const rule of d.Statement){
-    part.Statement.push(rule);
-    if(size(part)<=6144)continue;
-    part.Statement=[rule];
-    if(split||size(part)>6144)throw Error('单条规则超过 6144 字节或交付授权超过两份策略，请缩小范围。');
-    split=true;
-   }
-  }
   function validate(){
    button.disabled=true;
    const count=panel.querySelector('[data-count]');
    try{
     if(notice.dataset.error)throw Error(notice.textContent);
     const tags=f.applicationTags();
-    const d=parse(),bytes=new TextEncoder().encode(JSON.stringify(d)).length;
-    count.textContent=d.Statement.length+' 条语句，'+bytes+' 字节'+(f.sharedDelivery&&bytes>6144?'，分两份策略下发':'');
-    checkPolicySize(d);
+    const d=parse();
+    count.textContent=d.Statement.length+' 条语句';
     if(!d.Statement.length&&!allowEmpty)throw Error('请从列表添加权限，或填写授权 JSON。');
     for(const s of d.Statement){
      if(retained.has(statementKey(s)))continue;
@@ -1744,9 +1731,6 @@ const reviewBridge=(()=>{
     if(busy||(!validate()&&parse().Statement.length))return;
     ecsBuilder((...grants)=>{
      const pending=grants.filter(c=>!cards.some(x=>!x.removed&&id(x.rows)===id(c.rows)));
-     const d=parse();d.Statement.push(...pending.flatMap(c=>c.rows));
-     checkPolicySize(d);
-
      if(!pending.length)throw Error('已有相同权限。');
      for(const c of pending)append(c);
     },audit?.dataset.subject,f.instanceTag,f.applicationTags);
@@ -3311,10 +3295,17 @@ const reviewBridge=(()=>{
  const auditLabels={normal:'正常',cloud:'云端授权',binding:'绑定一致',extra:'额外授权',unknown:'未核实',missing:'授权异常 · 云端缺失',changed:'授权异常 · 正文不同'};
  const auditMark=code=>'<span class="audit-tone '+code+'">'+auditLabels[code]+'</span>';
  // Selection history guides display only. The cloud document remains authoritative.
+ function policyBase(key){
+  return /^(Custom\/safe-lab-(?:json|p|ak-p)-\d+)(?:-\d+)?$/.exec(key)?.[1]||key;
+ }
+ function policyParts(policies,base){
+  return policies.filter(p=>!p.resourceGroup&&policyBase(p.key)===base)
+   .sort((a,b)=>a.key.localeCompare(b.key,'en',{numeric:true}));
+ }
  function policyRecord(key){
-  const id=key.match(/^Custom\/safe-lab-json-(\d+)(?:-2)?$/)?.[1];
+  const base=policyBase(key),id=base.match(/^Custom\/safe-lab-json-(\d+)$/)?.[1];
   return id?[...personalChanges,...state.grants,...state.programKeys].find(x=>String(x.id)===id):
-   [...state.sharedAk,...ossRequests].find(x=>x.cloudPolicy&&['Custom/'+x.cloudPolicy,'Custom/'+x.cloudPolicy+'-2'].includes(key));
+   [...state.sharedAk,...ossRequests].find(x=>x.cloudPolicy&&'Custom/'+x.cloudPolicy===base);
  }
  function policyHints(key){
   const r=policyRecord(key);
@@ -3376,14 +3367,7 @@ const reviewBridge=(()=>{
  }
  function auditCards(sources){
   const tiles=sources.flatMap(s=>{
-   const ordered=[...s.policies];
-   for(const p of s.policies){
-    if(!/^Custom\/safe-lab-(json|p|ak-p)-\d+$/.test(p.key))continue;
-    const second=ordered.findIndex(item=>item.key===p.key+'-2');
-    if(second<0)continue;
-    const [part]=ordered.splice(second,1);
-    ordered.splice(ordered.indexOf(p)+1,0,part);
-   }
+   const ordered=[...s.policies].sort((a,b)=>a.key.localeCompare(b.key,'en',{numeric:true}));
    return ordered.map(p=>auditTiles(p,s.group?'继承自 '+(s.label||s.group):'直接授权'));
   }).join('');
   return tiles?'<div class="grant-grid">'+tiles+'</div>':'';
@@ -3392,23 +3376,20 @@ const reviewBridge=(()=>{
   const esc=escapeHtml;
   const title=src.group?esc(src.label)+(src.group===src.label?'':' · '+esc(src.group)):'直接授权';
   const head='<div class="audit-title"><strong>'+title+'</strong>'+(src.membership==='normal'?'':auditMark(src.membership))+'</div>';
-  // Only reassemble the two named parts of one grant within this source.
-  const byKey=new Map(src.policies.map(p=>[p.key,p]));
   const seen=new Set();
   const readable=p=>p&&!p.resourceGroup&&['normal','changed'].includes(p.status)&&
    p.document?.Version==='1'&&Array.isArray(p.document.Statement)&&p.document.Statement.length;
   const label=p=>esc(p.key)+' '+esc(p.version||'');
   return head+(src.policies.map(p=>{
    if(seen.has(p.key))return '';
-   const base=/^(Custom\/safe-lab-(?:json|p|ak-p)-\d+)(?:-2)?$/.exec(p.key)?.[1];
-   const parts=base&&[byKey.get(base),byKey.get(base+'-2')];
-   if(parts&&parts.every(readable)){
+   const base=policyBase(p.key),parts=policyParts(src.policies,base);
+   if(!p.resourceGroup&&parts.length>1&&parts.every((part,i)=>readable(part)&&part.key===base+(i?'-'+(i+1):''))){
     const doc={Version:'1',Statement:parts.flatMap(part=>part.document.Statement)};
     parts.forEach(part=>seen.add(part.key));
-    return '<section class="combined-policy"><div class="audit-title"><small>2 份云端策略，合计 '+doc.Statement.length+' 条规则</small>'+
+    return '<section class="combined-policy"><div class="audit-title"><small>'+parts.length+' 份云端策略，合计 '+doc.Statement.length+' 条规则</small>'+
      '<button type="button" class="secondary" data-copy-policy>复制合并 JSON</button></div>'+
      policySummary(doc,'查看合并 JSON')+parts.map(auditDifference).join('')+
-     '<details><summary>云端原始策略（2 份）</summary>'+parts.map(part=>policySummary(part.document,label(part))).join('')+'</details></section>';
+     '<details><summary>云端原始策略（'+parts.length+' 份）</summary>'+parts.map(part=>policySummary(part.document,label(part))).join('')+'</details></section>';
    }
    return '<div class="audit-title"><small>'+label(p)+'</small>'+
     (p.status==='binding'?'<small>按策略名核对</small>':'')+'</div>'+

@@ -373,11 +373,11 @@ final class RamArchive {
         check(expected.containsAll(remove));
         var doc=row.get("approvedDocument");
         OssGuard.apply(ram,name,row);
-        if(!doc.path("Statement").isEmpty()){
-            String policy="safe-lab-json-"+row.get("id").asInt();
-            ram.write(CreatePolicy,"PolicyName",policy,"PolicyDocument",doc.toString());
-            ram.write(AttachPolicyToUser,"UserName",name,"PolicyType","Custom","PolicyName",policy);
-            expected.add("Custom/"+policy);
+        var planned=PolicyDraft.named("safe-lab-json-"+row.get("id").asInt(),doc);
+        ram.createPolicies(planned);
+        for(String key:PolicyDraft.attachmentOrder(planned)){
+            ram.write(AttachPolicyToUser,"UserName",name,"PolicyType","Custom","PolicyName",key.substring(7));
+            expected.add(key);
         }
         for(String key:remove){
             detach(name,key);

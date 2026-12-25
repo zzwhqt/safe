@@ -66,6 +66,8 @@ final class SharedKeys {
         String g=last==null?RamNames.team(l,ram,r.get("name").asText(),false):group(last);
         String old=last==null?"":last.path("cloudPolicy").asText();
         String next=change?(r.at("/approvedDocument/Statement").isEmpty()?"":"safe-lab-ak-p-"+r.get("id").asInt()):old;
+        var prior=TestRam.groupDocs(last);
+        var planned=change?PolicyDraft.named(next,r.get("approvedDocument")):prior;
         Set<String> desired=next.isEmpty()?Set.of():desired(l,ids,ram);
         if(last==null)ram.write(CreateGroup,"GroupName",g);
         var actual=ram.names(ListUsersForGroup,"GroupName",g,"Users","User");
@@ -75,15 +77,15 @@ final class SharedKeys {
             where g.cloud_uid=? and g.external_id=? and b.target_kind='API_GROUP'
             """,String.class,ram.pin,g);
         require(repair?expected.containsAll(actual)&&desired.containsAll(expected):actual.equals(new HashSet<>(expected)),"共享 AK 组成员已变化，请核对");
-        require(ram.names(ListPoliciesForGroup,"GroupName",g,"Policies","Policy").equals(old.isEmpty()?Set.of():Set.of("Custom/"+old)),"共享 AK 策略已变化");
+        require(ram.names(ListPoliciesForGroup,"GroupName",g,"Policies","Policy").equals(prior.keySet()),"共享 AK 策略已变化");
         for(String n:desired)if(change||!actual.contains(n))OssGuard.apply(ram,n,r);
-        if(change&&!next.isEmpty())ram.write(CreatePolicy,"PolicyName",next,"PolicyDocument",r.get("approvedDocument").toString());
+        if(change)ram.createPolicies(planned);
         for(String n:actual)if(!desired.contains(n))ram.write(RemoveUserFromGroup,"GroupName",g,"UserName",n);
-        if(change&&!old.isEmpty())ram.write(DetachPolicyFromGroup,"GroupName",g,"PolicyType","Custom","PolicyName",old);
+        if(change)for(String key:prior.keySet())ram.write(DetachPolicyFromGroup,"GroupName",g,"PolicyType","Custom","PolicyName",key.substring(7));
         for(String n:desired)if(!actual.contains(n))ram.write(AddUserToGroup,"GroupName",g,"UserName",n);
-        if(change&&!next.isEmpty())ram.write(AttachPolicyToGroup,"GroupName",g,"PolicyType","Custom","PolicyName",next);
+        if(change)for(String key:PolicyDraft.attachmentOrder(planned))ram.write(AttachPolicyToGroup,"GroupName",g,"PolicyType","Custom","PolicyName",key.substring(7));
         require(ram.names(ListUsersForGroup,"GroupName",g,"Users","User").equals(desired)
-            &&ram.names(ListPoliciesForGroup,"GroupName",g,"Policies","Policy").equals(next.isEmpty()?Set.of():Set.of("Custom/"+next)),"共享 AK 回读不一致");
+            &&ram.names(ListPoliciesForGroup,"GroupName",g,"Policies","Policy").equals(planned.keySet()),"共享 AK 回读不一致");
         if(change)r.put("cloudPolicy",next).put("cloudTarget",g);
         l.db.update("delete b from principal_bindings b join principals g on b.group_or_role_id=g.id where g.cloud_uid=? and g.external_id=? and b.target_kind='API_GROUP'",ram.pin,g);
         return desired.size();
@@ -97,7 +99,7 @@ final class SharedKeys {
         long pid=l.db.queryForObject("select id from principals where cloud_uid=? and external_id=? and scope_id=? and kind='API_GROUP'",Long.class,pin,g,scope);
         if(change)l.db.update("update policy_grants set revoked_at=utc_timestamp(6) where principal_id=? and revoked_at is null",pid);
         if(r.path("cloudPolicy").asText().isEmpty())return;
-        if(change)l.db.update("insert into policy_grants(principal_id,approval_id,policy_name,policy_version,document,valid_from) values(?,?,?,'Custom',?,utc_timestamp(6))",pid,aid,r.get("cloudPolicy").asText(),r.get("approvedDocument").toString());
+        if(change)TestRam.groupDocs(r).forEach((key,doc)->l.db.update("insert into policy_grants(principal_id,approval_id,policy_name,policy_version,document,valid_from) values(?,?,?,'Custom',?,utc_timestamp(6))",pid,aid,key.substring(7),doc.toString()));
         l.db.update("""
             insert into principal_bindings(scope_id,group_or_role_id,account_id,approval_id,member_id,cloud_uid,target_kind,account_kind)
             select ?,?,p.id,?,p.member_id,p.cloud_uid,'API_GROUP','PERSON_API'

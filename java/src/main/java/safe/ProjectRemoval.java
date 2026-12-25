@@ -165,7 +165,7 @@ final class ProjectRemoval {
             require(role.matches("safe-project-"+root+"-[a-f0-9]{8}")&&!r.has("programId"),"项目角色归属异常");
             String user=ram.checkUser(l,r.get("target").asText());
             require(ram.direct(user).contains("Custom/"+role+"-switch")&&
-                ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+role+"-access")),"项目角色绑定已变化");
+                ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(PolicyDraft.named(role+"-access",r.get("policy")).keySet()),"项目角色绑定已变化");
             actions.add(()->{
                 ProjectRoles.sync(ram,l,r.put("revoke",true));
                 ram.write(DeleteRole,"RoleName",role);
@@ -177,10 +177,12 @@ final class ProjectRemoval {
             """,scope);
         for(var session:sessions){
             String role=session.get("role").toString(),policy=session.get("policy").toString();
+            var grant=l.list("oss").stream().filter(r->policy.equals(r.path("cloudPolicy").asText())).findFirst().orElseThrow();
+            var parts=TestRam.groupDocs(grant).keySet();
             require(role.startsWith("safe-lab-sts-")&&ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy")
-                .equals(Set.of("Custom/"+policy)),"临时授权角色已变化");
+                .equals(parts),"临时授权角色已变化");
             actions.add(()->{
-                ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",policy);
+                for(String key:parts)ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",key.substring(7));
                 ram.write(DeleteRole,"RoleName",role);
                 l.db.update("delete from session_roles where policy=?",policy);
             });
@@ -190,14 +192,14 @@ final class ProjectRemoval {
 
     static void group(Ledger l,List<Runnable> actions,ObjectNode grant,String name,String target,Set<String> users){
         var ram=l.test;
-        String policy=grant.path("cloudPolicy").asText();
+        var parts=TestRam.groupDocs(grant).keySet();
         require(name.equals(grant.path("cloudTarget").asText())&&
             ram.names(ListUsersForGroup,"GroupName",name,"Users","User").equals(users)&&
-            ram.names(ListPoliciesForGroup,"GroupName",name,"Policies","Policy").equals(policy.isEmpty()?Set.of():Set.of("Custom/"+policy)),
+            ram.names(ListPoliciesForGroup,"GroupName",name,"Policies","Policy").equals(parts),
             "项目组的成员或授权已变化，请先核对");
         resources(l,actions,target,name,true);
         actions.add(()->{
-            if(!policy.isEmpty())ram.write(DetachPolicyFromGroup,"GroupName",name,"PolicyType","Custom","PolicyName",policy);
+            for(String key:parts)ram.write(DetachPolicyFromGroup,"GroupName",name,"PolicyType","Custom","PolicyName",key.substring(7));
             for(String user:users)ram.write(RemoveUserFromGroup,"GroupName",name,"UserName",user);
             require(ram.names(ListUsersForGroup,"GroupName",name,"Users","User").isEmpty()&&
                 ram.names(ListPoliciesForGroup,"GroupName",name,"Policies","Policy").isEmpty(),"项目组回收结果不一致");

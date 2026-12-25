@@ -198,8 +198,8 @@ class TestRam {
             });
         }
     }
-    ObjectNode document(JsonNode rules){
-        var doc=json.createObjectNode().put("Version","1");
+    static ObjectNode document(JsonNode rules){
+        var doc=JsonNodeFactory.instance.objectNode().put("Version","1");
         var list=doc.putArray("Statement");
         for(var rule:Ledger.rules(rules,true)){
             String arn="acs:oss:*:*:"+rule.get("bucket").asText(),path=rule.get("path").asText();
@@ -218,7 +218,6 @@ class TestRam {
                 stmt.putArray("Resource").add(arn+"/"+path+"*");
             }
         }
-        require(doc.toString().getBytes(UTF_8).length<=6144,"策略过长，请缩小范围");
         return doc;
     }
     Set<String> names(Op op,String key,String value,String collection,String element){
@@ -369,8 +368,14 @@ class TestRam {
     static Map<String,JsonNode> groupDocs(ObjectNode row){
         if(row==null||row.path("cloudPolicy").asText().isBlank())return Map.of();
         String name=row.get("cloudPolicy").asText();
-        if(!row.hasNonNull("approvedDocument"))return Map.of("Custom/"+name,NullNode.instance);
-        return PolicyDraft.named(name,row.get("approvedDocument"),row.path("sharedDelivery").asBoolean());
+        if(!row.hasNonNull("approvedDocument")&&!row.hasNonNull("final"))return Map.of("Custom/"+name,NullNode.instance);
+        return PolicyDraft.named(name,row.hasNonNull("approvedDocument")?row.get("approvedDocument"):document(row.get("final")));
+    }
+    void createPolicies(Map<String,JsonNode> planned){
+        for(var entry:planned.entrySet()){
+            write(Op.CreatePolicy,"PolicyName",entry.getKey().substring(7),"PolicyDocument",entry.getValue().toString());
+            catalogUntil=0;
+        }
     }
     void syncOss(Ledger ledger,ObjectNode row){
         syncOss(ledger,row,false);
@@ -396,7 +401,7 @@ class TestRam {
         var doc=row.has("approvedDocument")?row.get("approvedDocument"):document(row.get("final"));
         String next=membership?previous:doc.path("Statement").isEmpty()?"":policy(row);
         var prior=groupDocs(before);
-        var planned=membership?prior:PolicyDraft.named(next,doc,row.path("sharedDelivery").asBoolean());
+        var planned=membership?prior:PolicyDraft.named(next,doc);
         if(!personal){
             if(before==null)write(Op.CreateGroup,"GroupName",target);
             var actual=names(Op.ListUsersForGroup,kind,target,"Users","User");
@@ -410,7 +415,7 @@ class TestRam {
         var query=personal?Op.ListPoliciesForUser:Op.ListPoliciesForGroup;
         var expected=names(query,kind,target,"Policies","Policy");
         if(!personal)require(expected.equals(prior.keySet()),"项目策略已变动");
-        if(!previous.isEmpty())require(expected.contains("Custom/"+previous),"原策略不存在");
+        if(!previous.isEmpty())require(expected.containsAll(prior.keySet()),"原策略不存在");
         if(row.path("sharedDelivery").asBoolean()&&row.path("deliveryActive").asBoolean()
             &&doc.path("Statement").valueStream().anyMatch(s->s.path("Action").toString().contains("\"oss:PutObject\"")))
             for(String id:ids)if(!membership||!oldIds.contains(id))
@@ -418,13 +423,12 @@ class TestRam {
         if(!personal&&row.has("approvedGuards"))for(String id:ids)
             if(!membership||!oldIds.contains(id))OssGuard.apply(this,users.get(id),row);
         if(!membership){
-            for(var entry:planned.entrySet())
-                write(Op.CreatePolicy,"PolicyName",entry.getKey().substring(7),"PolicyDocument",entry.getValue().toString());
+            createPolicies(planned);
             for(String key:prior.keySet()){
                 write(personal?Op.DetachPolicyFromUser:Op.DetachPolicyFromGroup,kind,target,"PolicyType","Custom","PolicyName",key.substring(7));
                 expected.remove(key);
             }
-            for(String key:planned.keySet()){
+            for(String key:PolicyDraft.attachmentOrder(planned)){
                 write(personal?Op.AttachPolicyToUser:Op.AttachPolicyToGroup,kind,target,"PolicyType","Custom","PolicyName",key.substring(7));
                 expected.add(key);
             }
@@ -498,23 +502,20 @@ class TestRam {
         var doc=row.path("approvedDocument");
         if(before.isEmpty())require(!doc.path("Statement").isEmpty(),"申请权限不能为空");
         String policy="safe-lab-json-"+row.get("id").asInt();
-        var planned=PolicyDraft.named(policy,doc,api&&row.path("sharedDelivery").asBoolean());
+        var planned=PolicyDraft.named(policy,doc);
         var expected=new HashSet<>(direct(name));
         var owned=new HashSet<String>();
         for(var key:before)owned.add(binding(key));
         require(expected.containsAll(owned)&&(!api||expected.equals(owned)),"原授权已变化，请刷新核对");
         OssGuard.apply(this,name,row);
-        for(var entry:planned.entrySet()){
-            require(!expected.contains(entry.getKey()),"策略名称冲突");
-            write(Op.CreatePolicy,"PolicyName",entry.getKey().substring(7),"PolicyDocument",entry.getValue().toString());
-            catalogUntil=0;
-        }
+        require(Collections.disjoint(expected,planned.keySet()),"策略名称冲突");
+        createPolicies(planned);
         for(var key:owned){
             var pair=key.split("/",2);
             write(Op.DetachPolicyFromUser,"UserName",name,"PolicyType",pair[0],"PolicyName",pair[1]);
             expected.remove(key);
         }
-        for(String key:planned.keySet()){
+        for(String key:PolicyDraft.attachmentOrder(planned)){
             write(Op.AttachPolicyToUser,"UserName",name,"PolicyType","Custom","PolicyName",key.substring(7));
             expected.add(key);
         }
@@ -618,9 +619,8 @@ class TestRam {
         sessionPolicy(grant);
         require(strings(grant.get("ids")).contains(id),"不属于该授权范围");
         String name=checkUser(ledger,id);
-        String policy="Custom/"+grant.get("cloudPolicy").asText();
         if(grant.get("personal").asBoolean()){
-            require(direct(name).contains(policy),"账号已解绑该策略");
+            require(direct(name).containsAll(groupDocs(grant).keySet()),"账号已解绑该策略");
         }else{
             String g=group(grant);
             require(names(Op.ListUsersForGroup,"GroupName",g,"Users","User").contains(name)
@@ -646,7 +646,7 @@ class TestRam {
         if(roles.isEmpty()){
             role="safe-lab-sts-"+UUID.randomUUID().toString().substring(0,12);
             write(Op.CreateRole,"RoleName",role,"AssumeRolePolicyDocument",trust().toString());
-            for(String part:groupDocs(g).keySet())
+            for(String part:PolicyDraft.attachmentOrder(groupDocs(g)))
                 write(Op.AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",part.substring(7));
             db.update("insert into session_roles values(?,?)",policy,role);
         }else role=roles.getFirst();

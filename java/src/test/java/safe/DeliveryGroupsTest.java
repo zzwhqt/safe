@@ -283,12 +283,13 @@ class DeliveryGroupsTest {
         var upload=role.deepCopy().put("uploadNetwork",true).put("until",1900000000123L)
             .put("readSource","oss://egoscale-v3/\noss://egoscale-v4/\noss://egoscale-v5/\noss://egoscale-v6/\noss://egoscale-deliver/\noss://egoscale-tasks/raw/\noss://egoscale-tasks/undistort_raw/");
         var full=ProjectRoles.policy(upload);
-        var parts=PolicyDraft.parts(full,false,true);
+        var parts=PolicyDraft.parts(full,false);
         assertEquals(2,parts.size());
-        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(full,false));
+        assertTrue(full.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>6144);
         var combined=json.createArrayNode();
         for(var part:parts){
             PolicyDraft.validate(part,false);
+            assertTrue(part.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=6144);
             part.get("Statement").forEach(combined::add);
         }
         assertEquals(full.get("Statement"),combined);
@@ -820,6 +821,44 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->send("cto","syncTeam",latest));
         assertTrue(ram.people.get(group).contains("unknown"));
     }
+    void multipart(Cloud ram,JdbcTemplate db){
+        send("wang","team","{\"op\":\"create\",\"name\":\"多段权限\",\"purpose\":\"测试\"}");
+        int root=l.list("oss").getFirst().path("root").asInt();
+        var data=json.createObjectNode().put("purpose","分段验证").put("root",root).put("base",root).put("op","shared");
+        data.putArray("policies");
+        var notes=data.putArray("notes");
+        var doc=data.putObject("document").put("Version","1");
+        var rules=doc.putArray("Statement");
+        for(int i=0;i<36;i++){
+            rules.addObject().put("Action","oss:GetObject").put("Effect","Allow").put("Resource","acs:oss:*:*:sample/"+"a".repeat(390)+i+"/*");
+            notes.add("读取"+i);
+        }
+        send("cto","team",data.toString());
+        var team=l.latest(root);
+        send("cto","sharedAk",data.put("op","sharedAk").put("prior",0).put("base",team.path("id").asInt()).toString());
+        for(var grant:List.of(team,SharedKeys.active(l).get(root))){
+            var parts=TestRam.groupDocs(grant);
+            assertTrue(parts.size()>=3);
+            assertEquals(parts.keySet(),ram.bindings.get(grant.path("cloudTarget").asText()));
+            assertEquals(parts.size(),db.queryForObject("""
+                select count(*) from policy_grants g join approvals a on a.id=g.approval_id
+                where a.request_id=? and json_length(g.document,'$.Statement') between 1 and 35
+                """,Integer.class,grant.get("id").asInt()));
+        }
+        for(boolean console:List.of(true,false)){
+            send("cto","program","""
+                {"operation":"request","root":%d,"console":%s,"reason":"分段授权","requestedPolicies":[],"document":%s}
+                """.formatted(root,console,doc));
+            var key=l.list("program").getFirst();
+            assertTrue(key.path("bindings").size()>=3);
+            assertEquals(key.path("bindings").size(),db.queryForObject("""
+                select count(*) from policy_grants g join approvals a on a.id=g.approval_id
+                where a.request_id=? and json_length(g.document,'$.Statement') between 1 and 35
+                """,Integer.class,key.path("id").asInt()));
+        }
+        send("cto","deleteTeam","{\"root\":"+root+",\"base\":"+team.get("id")+"}");
+        assertTrue(ram.bindings.get(TestRam.group(team)).isEmpty());
+    }
     void ordinaryProject(Cloud ram,JdbcTemplate db,String doc){
         send("wang","team","{\"op\":\"create\",\"name\":\"空组\",\"purpose\":\"测试\"}");
         int empty=l.list("oss").getFirst().path("id").asInt();
@@ -1139,6 +1178,7 @@ class DeliveryGroupsTest {
             }else assertTrue(ConsoleLogin.reveal(l,"ram-xiaoyang").get("login").asText().startsWith(login+"-renamed@"));
         }
         ram.failDelete=false;
+        multipart(ram,db);
         for(boolean console:List.of(true,false)){
             send("cto","program","""
                 {"operation":"request","root":%d,"console":%s,"reason":"仅创建","requestedPolicies":[],"document":{"Version":"1","Statement":[]}}

@@ -15,6 +15,7 @@ class TestRamTest {
     final ObjectMapper json=new ObjectMapper();
     final Set<String> policies=new TreeSet<>();
     final List<TestRam.Op> writes=new ArrayList<>();
+    int failCreation;
     TestRam fake(String identity) throws Exception {
         Path path=Files.createDirectories(folder.resolve("ram-test"));
         Files.writeString(path.resolve("account.sha256"),HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest("123".getBytes())));
@@ -37,7 +38,12 @@ class TestRamTest {
                         policies.forEach(p->items.addObject().put("PolicyType",p.startsWith("Custom/")?"Custom":"System").put("PolicyName",p.replaceFirst("^Custom/","")));
                     }
                     case AttachPolicyToUser -> {writes.add(op);policies.add((args[3].equals("Custom")?"Custom/":"")+args[5]);}
-                    case CreatePolicy -> {writes.add(op);assertTrue(args[3].contains("ecs:DescribeInstances"));}
+                    case CreatePolicy -> {
+                        writes.add(op);
+                        assertTrue(args[3].contains("ecs:DescribeInstances"));
+                        assertTrue(args[3].getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=6144);
+                        if(writes.size()==failCreation)throw blocked("模拟分段创建失败");
+                    }
                     case DetachPolicyFromUser -> {writes.add(op);policies.remove((args[3].equals("Custom")?"Custom/":"")+args[5]);}
                     case AssumeRole -> {
                         assertEquals("acs:ram::123:role/safe-lab-sts-a",args[1]);
@@ -102,6 +108,60 @@ class TestRamTest {
         assertFalse(writes.contains(TestRam.Op.CreateAccessKey));
         ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
         assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+    }
+    @Test void multipartPolicyPreservesConditionsAndReplacesAllBindings() throws Exception {
+        var ram=fake("123:user/ceshi");
+        ram.writing=true;
+        var doc=json.createObjectNode().put("Version","1");
+        var rule=doc.putArray("Statement").addObject().put("Effect","Deny").put("Action","ecs:DescribeInstances");
+        rule.putObject("Condition").putObject("StringNotEquals").putArray("acs:ResourceTag/Env").add("dev").add("prod");
+        var resources=rule.putArray("Resource");
+        for(int i=0;i<330;i++)resources.add("acs:ecs:*:*:instance/测试实例目录".repeat(2)+i);
+        var parts=PolicyDraft.named("safe-lab-json-101",doc);
+        assertTrue(parts.containsKey("Custom/safe-lab-json-101-3"));
+        var combined=json.createArrayNode();
+        for(var part:parts.values()){
+            assertTrue(part.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=6144);
+            for(var item:part.get("Statement")){
+                assertEquals(rule.get("Effect"),item.get("Effect"));
+                assertEquals(rule.get("Condition"),item.get("Condition"));
+                item.get("Resource").forEach(combined::add);
+            }
+        }
+        assertEquals(resources,combined);
+        var row=json.createObjectNode().put("id",101);
+        row.set("approvedDocument",doc);
+        failCreation=2;
+        policies.add("Custom/prior");
+        assertThrows(Ledger.Problem.class,()->ram.replaceDocument("safe-lab-api-2",Set.copyOf(policies),row,true));
+        assertEquals(Set.of("Custom/prior"),policies);
+        assertEquals(List.of(TestRam.Op.CreatePolicy,TestRam.Op.CreatePolicy),writes);
+        assertFalse(row.has("bindings"));
+        failCreation=0;
+        policies.clear();
+        writes.clear();
+        var keys=ram.replaceDocument("safe-lab-api-2",Set.of(),row,true);
+        assertEquals(parts.keySet(),keys);
+        assertEquals(keys,policies);
+        assertEquals(parts.size(),writes.indexOf(TestRam.Op.AttachPolicyToUser));
+        rule.put("Resource","*");
+        ram.replaceDocument("safe-lab-api-2",keys,row.put("id",102),true);
+        assertEquals(Set.of("Custom/safe-lab-json-102"),policies);
+        writes.clear();
+        rule.withObject("/Condition/StringNotEquals").putArray("acs:ResourceTag/Env").add("a".repeat(4000)).add("b".repeat(4000));
+        assertThrows(Ledger.Problem.class,()->ram.replaceDocument("safe-lab-api-2",policies,row.put("id",103),true));
+        assertTrue(writes.isEmpty());
+    }
+    @Test void exactLimitAndMixedRulesKeepNamesAndAttachDenyFirst(){
+        var doc=json.createObjectNode().put("Version","1");
+        var statements=doc.putArray("Statement");
+        var allow=statements.addObject().put("Effect","Allow").put("Action","oss:GetObject").put("Resource","");
+        allow.put("Resource","x".repeat(6144-doc.toString().length()));
+        assertEquals(1,PolicyDraft.parts(doc,false).size());
+        statements.addObject().put("Effect","Deny").put("Action","oss:GetObject").put("Resource","*");
+        var planned=PolicyDraft.named("example",doc);
+        assertEquals(List.of("Custom/example","Custom/example-2"),List.copyOf(planned.keySet()));
+        assertEquals(List.of("Custom/example-2","Custom/example"),PolicyDraft.attachmentOrder(planned));
     }
     @Test void additionalTestOperatorIsPinnedAndProtected() throws Exception {
         var home=fake("123:user/ceshi").home;

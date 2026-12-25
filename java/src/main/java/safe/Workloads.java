@@ -72,22 +72,23 @@ final class Workloads {
             require(remove||allowed.contains(InstanceTags.resourceValue(instance)),"目标实例不属于本项目已批准的标签范围");
         }
         require(expected.isEmpty(),"实例已变化，请重新选择");
+        var planned=PolicyDraft.named(policy,r.get(remove?"requestedDocument":"approvedDocument"));
         verify(ram,r,remove);
         if(!remove){
             var trust=l.mapper.createObjectNode().put("Version","1");
             trust.putArray("Statement").addObject().put("Effect","Allow").put("Action","sts:AssumeRole")
                 .putObject("Principal").putArray("Service").add("ecs.aliyuncs.com");
             ram.write(CreateRole,"RoleName",role,"AssumeRolePolicyDocument",trust.toString());
-            ram.write(CreatePolicy,"PolicyName",policy,"PolicyDocument",r.get("approvedDocument").toString());
-            ram.write(AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",policy);
+            ram.createPolicies(planned);
+            for(String key:PolicyDraft.attachmentOrder(planned))ram.write(AttachPolicyToRole,"RoleName",role,"PolicyType","Custom","PolicyName",key.substring(7));
         }
-        require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(Set.of("Custom/"+policy)),"服务角色策略不一致");
+        require(ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy").equals(planned.keySet()),"服务角色策略不一致");
         ram.write(remove?DetachInstanceRamRole:AttachInstanceRamRole,"RegionId",region,"RamRoleName",role,"InstanceIds",ids);
         verify(ram,r,!remove);
         if(remove){
-            ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",policy);
+            for(String key:planned.keySet())ram.write(DetachPolicyFromRole,"RoleName",role,"PolicyType","Custom","PolicyName",key.substring(7));
             ram.write(DeleteRole,"RoleName",role);
-            ram.write(DeletePolicy,"PolicyName",policy);
+            for(String key:planned.keySet())ram.write(DeletePolicy,"PolicyName",key.substring(7));
             var old=l.find(FAMILY,r.get("revoke").asInt());
             old.put("revokedBy",r.get("id").asInt());
             l.db.update("update java_requests set data=? where id=?",old.toString(),old.get("id").asInt());

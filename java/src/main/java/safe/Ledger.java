@@ -1022,6 +1022,8 @@ public class Ledger {
             TestRam.require(target!=null,"未查到新成员的 RAM 绑定");
             db.update("call sync_console(?,?,?)",account,target.path("uid").asText(),target.get("policies").toString());
         }
+        if(live()&&"已批准".equals(row.path("status").asText())&&row.has("approvedDocument")&&
+            (family.equals("personal")||family.equals("grants")))ProgramKeys.recordParts(this,row);
         if(live()&&family.equals("oss"))Teams.sync(this,row);
         if(live()&&"已批准".equals(row.path("status").asText())){
             if(family.equals(SharedKeys.FAMILY))SharedKeys.record(this,row,true);

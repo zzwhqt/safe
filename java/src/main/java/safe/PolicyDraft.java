@@ -32,7 +32,7 @@ final class PolicyDraft {
             row.set(key,tags);
         }
         if(row.has(key))InstanceTags.validateScope(doc,row.get(key));
-        parts(doc,empty,prior!=null);
+        parts(doc,empty);
         for(var rule:doc.path("Statement")){
             if(prior!=null&&prior.path("Statement").valueStream().anyMatch(rule::equals))continue;
             var actions=rule.path("Action");
@@ -57,44 +57,77 @@ final class PolicyDraft {
         if(guards.isArray())row.set(approved?"approvedGuards":"requestedGuards",guards.deepCopy());
         row.set(approved?"approvedDocument":"requestedDocument",doc.deepCopy());
     }
-    // Keep each statement and its conditions intact. A single approved document may span two delivery policies.
-    static List<JsonNode> parts(JsonNode doc,boolean empty,boolean delivery){
-        if(!delivery||doc.toString().getBytes(UTF_8).length<=6144){
-            validate(doc,empty);
-            return doc.path("Statement").isEmpty()?List.of():List.of(doc);
-        }
-        fields(doc,"Version Statement");
-        check("1".equals(doc.path("Version").textValue())&&doc.path("Statement").isArray());
+    private static final int LIMIT=6144;
+    private static int bytes(JsonNode doc){return doc.toString().getBytes(UTF_8).length;}
+    static List<JsonNode> parts(JsonNode doc,boolean empty){
+        validate(doc,empty);
+        if(doc.path("Statement").isEmpty())return List.of();
+        if(bytes(doc)<=LIMIT)return List.of(doc);
         var result=new ArrayList<JsonNode>();
-        var part=com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("Version","1");
-        var rows=part.putArray("Statement");
-        for(var rule:doc.path("Statement")){
-            rows.add(rule);
-            if(part.toString().getBytes(UTF_8).length>6144){
-                rows.remove(rows.size()-1);
-                if(rows.isEmpty()||!result.isEmpty())throw new Problem(422,"单条规则超过 6144 字节或交付授权超过两份策略，请缩小范围");
-                validate(part,false);
-                result.add(part);
-                part=part.objectNode().put("Version","1");
-                rows=part.putArray("Statement").add(rule);
+        var blank=((ObjectNode)doc).objectNode().put("Version","1");
+        blank.putArray("Statement");
+        int overhead=bytes(blank);
+        class Packer {
+            ObjectNode part=blank.deepCopy();
+            int used=overhead;
+            void add(ObjectNode rule){
+                int size=bytes(rule);
+                if(used>overhead&&used+1+size>LIMIT){
+                    result.add(part);
+                    // Ledger binding lists hold at most 100 names.
+                    if(result.size()>=100)throw new Problem(422,"策略分段无法完整登记，请按业务用途分别申请");
+                    part=blank.deepCopy();
+                    used=overhead;
+                }
+                used+=size+(used==overhead?0:1);
+                part.withArray("Statement").add(rule);
             }
         }
-        validate(part,false);
-        result.add(part);
+        var packer=new Packer();
+        for(var rule:doc.path("Statement"))expand((ObjectNode)rule,overhead,packer::add);
+        result.add(packer.part);
         return result;
     }
-    static Map<String,JsonNode> named(String name,JsonNode doc,boolean delivery){
+    // Only split alternatives. Keep every other condition, especially negative conditions, intact.
+    private static void expand(ObjectNode rule,int overhead,java.util.function.Consumer<ObjectNode> out){
+        if(bytes(rule)+overhead<=LIMIT){
+            out.accept(rule);
+            return;
+        }
+        String path=null;
+        int largest=0;
+        for(String candidate:List.of("/Resource","/Action","/Condition/StringLike/oss:Prefix","/Condition/StringEquals/oss:Prefix")){
+            var values=rule.at(candidate);
+            if(values.isArray()&&values.size()>1&&bytes(values)>largest){
+                largest=bytes(values);
+                path=candidate;
+            }
+        }
+        if(path==null)throw new Problem(422,"该规则无法安全拆分，请检查单个操作、资源或条件");
+        var list=rule.at(path);
+        int mid=list.size()/2;
+        for(int half=0;half<2;half++){
+            var copy=rule.deepCopy();
+            var slice=copy.withArray(path).removeAll();
+            for(int i=half==0?0:mid;i<(half==0?mid:list.size());i++)slice.add(list.get(i));
+            expand(copy,overhead,out);
+        }
+    }
+    static Map<String,JsonNode> named(String name,JsonNode doc){
         var named=new LinkedHashMap<String,JsonNode>();
-        for(var part:parts(doc,true,delivery))
-            named.put("Custom/"+name+(named.isEmpty()?"":"-2"),part);
+        for(var part:parts(doc,true))
+            named.put("Custom/"+name+(named.isEmpty()?"":"-"+(named.size()+1)),part);
         return named;
+    }
+    static List<String> attachmentOrder(Map<String,JsonNode> parts){
+        return parts.keySet().stream().sorted(Comparator.comparing(key->
+            parts.get(key).path("Statement").valueStream().noneMatch(s->"Deny".equals(s.path("Effect").asText())))).toList();
     }
     static void validate(JsonNode doc,boolean empty){
         fields(doc,"Version Statement");
         if(!"1".equals(doc.path("Version").textValue())||!doc.path("Statement").isArray()
                 ||(!empty&&doc.path("Statement").isEmpty()))
             throw new Problem(422,"请提供 Version 为字符串 1 的策略及有效 Statement 列表");
-        if(doc.toString().getBytes(UTF_8).length>6144)throw new Problem(422,"策略为 "+doc.toString().getBytes(UTF_8).length+" 字节，超出 6144 字节，请缩小范围");
         for(var s:doc.path("Statement")){
             fields(s,"Effect Action Resource Condition");
             check(java.util.Set.of("Allow","Deny").contains(s.path("Effect").asText()));

@@ -38,7 +38,7 @@ def check_ram_archive(page):
         assert not page.locator('[data-archive-tab]').count()
         page.evaluate("""()=>{
           window.restoreArchive={role:state.role,page:state.page,archivedRam:state.archivedRam,importedChanges:state.importedChanges,
-            groupDirectory:state.groupDirectory,accessTab:state.accessTab,connected:state.connected};
+            groupDirectory:state.groupDirectory,linkedGroups:state.linkedGroups,accessTab:state.accessTab,connected:state.connected};
           state.role='cto';state.accessTab='people';state.connected=true;
           state.groupDirectory=[{root:888888,name:'测试项目'}];setDemoRoute('access');
         }""")
@@ -153,6 +153,34 @@ def check_ram_archive(page):
                 assert 'ABCD****5678' in detail.inner_text()
                 user['keys'].reverse()
             page.evaluate("closeDialog()")
+        page.evaluate("""()=>{
+          state.linkedGroups=[{uid:'team-id',root:888888,name:'existing-team',owner:'测试项目',usage:'sharedAk'}];
+          reviewBridge.teamDetail({id:888888,root:888888,name:'测试项目',owners:['ram-zhao-yu'],
+            ids:['ram-zhao-yu'],final:[],purpose:'验收',created:'2026-12-16 08:00:00'});
+        }""")
+        group=dict(account=dict(name='existing-team'),stamp='linked',memberCount=2,canApply=True,warnings=[],
+                   sources=[dict(group='existing-team',label='测试项目',membership='normal',policies=[policy])])
+        info.update(group)
+        page.locator('[data-team-menu=sharedAk]').click()
+        page.locator('[data-bound] .policy-tile').first.wait_for()
+        assert not page.locator('[data-vault-op]').count()
+        page.locator('[data-import-change="group:team-id"]').click()
+        page.locator('[data-detach]').click()
+        assert '全部 2 名云端成员' in page.locator('[data-bound]').inner_text()
+        page.locator('#imported-account [name=reason]').fill('变更组策略')
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#imported-account button.primary').click()
+        page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
+        assert requests[-1]['action']=='imported' and requests[-1]['data']['uid']=='group:team-id'
+        assert requests[-1]['data']['stamp']=='linked'
+        info.clear()
+        info.update(account=user,stamp='fixture',warnings=[],sources=[dict(group='',policies=[policy]),
+                    dict(group='mock-team',label='测试项目',membership='normal',policies=[policy])])
+        page.evaluate("closeDialog()")
+        page.locator('[data-import-view="mock-archive"]').click()
+        page.locator('[data-bound] [data-direct]').wait_for()
+        assert '继承自 测试项目' in page.locator('[data-bound]').inner_text()
+        page.evaluate("closeDialog()")
         page.locator('[data-import-change="mock-archive"]').click()
         assert '个人 AK' in page.locator('#dialog-title').inner_text()
         page.locator('[data-detach]').click()

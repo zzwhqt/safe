@@ -235,13 +235,15 @@ final class RamArchive {
         allow(l.live()&&(actor.equals("cto")||PEOPLE.contains(actor)));
         var item=account(uid,actor,false);
         loginState(item);
-        var result=readPermissions(item);
+        var result=readPermissions(item,actor);
         if(company==null)BoundCredentials.describe(l,actor,item,result);
         return result;
     }
-    ObjectNode readPermissions(ObjectNode item){
+    ObjectNode readPermissions(ObjectNode item){return readPermissions(item,null);}
+    ObjectNode readPermissions(ObjectNode item,String actor){
         var audit=new RamAudit(l,company);
         var result=audit.inspectUser(item.get("name").asText());
+        if(actor!=null)audit.labelLinked(actor);
         for(var src:result.path("sources")){
             ((ObjectNode)src).put("membership","normal");
             for(var p:src.path("policies"))((ObjectNode)p).put("status",p.has("document")?"cloud":"unknown");
@@ -264,6 +266,14 @@ final class RamArchive {
         return hash(item.get("revision").asText()+"|"+item.get("keySet").asText()+"|"+versions);
     }
     ObjectNode snapshot(String actor,String uid,String stamp){
+        if(uid.startsWith("group:")){
+            var report=CloudTeams.details(l,actor,uid,true);
+            require(report.path("warnings").isEmpty()&&stamp.equals(report.path("stamp").asText()),
+                "云组、成员或授权有变化，请重新核对后申请");
+            var group=(ObjectNode)report.get("account");
+            group.set("policies",report.at("/sources/0/policies"));
+            return group;
+        }
         var item=account(uid,actor,true);
         var audit=new RamAudit(l);
         audit.inspect("",item.get("name").asText(),true,true);
@@ -278,6 +288,8 @@ final class RamArchive {
         var remove=strings(data.path("remove"));
         var before=strings(row.get("before"));
         check(before.containsAll(remove));
+        if(row.path("linkedGroup").asBoolean())
+            require(data.path("guards").isEmpty(),"云组仅变更 RAM 策略，请勿同时修改 OSS 桶配置");
         PolicyDraft.save(data,row,approve,true);
         if(row.has("root"))InstanceTags.validate(l,l.latest(row.get("root").asInt()),row,approve);
         require(!remove.isEmpty()||!data.at("/document/Statement").isEmpty(),"请选择移除的策略或添加权限");
@@ -296,7 +308,8 @@ final class RamArchive {
         row.put("applicant",actor).put("uid",uid).put("stamp",stamp).put("reason",text(data,"reason",500))
             .put("name",item.get("name").asText()).put("assignedTo",item.get("owner").asText());
         if(item.has("root"))row.set("root",item.get("root"));
-        row.set("keys",item.get("keys"));
+        if(uid.startsWith("group:"))row.put("linkedGroup",true).put("usage",item.path("usage").asText());
+        else row.set("keys",item.get("keys"));
         row.set("original",item.get("policies"));
         var before=row.putArray("before");
         item.get("policies").forEach(p->before.add(p.get("key").asText()));
@@ -368,22 +381,30 @@ final class RamArchive {
         String name=item.get("name").asText();
         current(name.equals(row.get("name").asText()));
         var expected=new TreeSet<>(strings(row.get("before")));
-        current(expected.equals(ram.direct(name)));
+        boolean group=row.path("linkedGroup").asBoolean();
+        current(group==row.path("uid").asText().startsWith("group:"));
+        String target=group?"GroupName":"UserName";
+        current(expected.equals(group?ram.names(ListPoliciesForGroup,target,name,"Policies","Policy"):ram.direct(name)));
         var remove=strings(row.get("remove"));
         check(expected.containsAll(remove));
         var doc=row.get("approvedDocument");
-        OssGuard.apply(ram,name,row);
+        if(!group)OssGuard.apply(ram,name,row);
         var planned=PolicyDraft.named("safe-lab-json-"+row.get("id").asInt(),doc);
         ram.createPolicies(planned);
+        if(group)snapshot(row.get("applicant").asText(),row.get("uid").asText(),row.get("stamp").asText());
         for(String key:PolicyDraft.attachmentOrder(planned)){
-            ram.write(AttachPolicyToUser,"UserName",name,"PolicyType","Custom","PolicyName",key.substring(7));
+            ram.write(group?AttachPolicyToGroup:AttachPolicyToUser,target,name,"PolicyType","Custom","PolicyName",key.substring(7));
             expected.add(key);
         }
         for(String key:remove){
-            detach(name,key);
+            if(group){
+                var pair=key.split("/",2);
+                ram.write(DetachPolicyFromGroup,target,name,"PolicyType",pair[0],"PolicyName",pair[1]);
+            }else detach(name,key);
             expected.remove(key);
         }
-        require(expected.equals(ram.direct(name)),"归档账号直接授权回读不一致");
+        if(group)CloudTeams.verify(ram,name,item.get("uid").asText());
+        require(expected.equals(group?ram.names(ListPoliciesForGroup,target,name,"Policies","Policy"):ram.direct(name)),"授权回读不一致");
         row.set("bindings",l.mapper.valueToTree(expected));
     }
 }

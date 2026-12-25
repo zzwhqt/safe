@@ -8,7 +8,7 @@ import static safe.TestRam.Op.*;
 
 final class SharedKeys {
     static final String FAMILY="sharedAk";
-    static String group(int root){return "safe-lab-ak-g-"+root;}
+    static String group(ObjectNode r){return r.path("cloudTarget").asText("safe-lab-ak-g-"+r.get("root").asInt());}
     static Map<Integer,ObjectNode> active(Ledger l){
         var map=new TreeMap<Integer,ObjectNode>();
         for(var r:l.list(FAMILY))if("已批准".equals(r.path("status").asText()))
@@ -58,8 +58,9 @@ final class SharedKeys {
     }
     static void reconcile(Ledger l,TestRam ram,ObjectNode r,List<String> ids,boolean change){
         int root=r.get("root").asInt();
-        String g=group(root);
+
         ObjectNode last=change?active(l).get(root):r;
+        String g=last==null?RamNames.team(l,ram,r.get("name").asText(),false):group(last);
         String old=last==null?"":last.path("cloudPolicy").asText();
         String next=change?(r.at("/approvedDocument/Statement").isEmpty()?"":"safe-lab-ak-p-"+r.get("id").asInt()):old;
         Set<String> desired=next.isEmpty()?Set.of():desired(l,ids,ram);
@@ -85,7 +86,7 @@ final class SharedKeys {
     }
     static void record(Ledger l,ObjectNode r,boolean change){
         int root=r.get("root").asInt();
-        String g=group(root),pin=l.test.pin;
+        String g=group(r),pin=l.test.pin;
         long scope=l.db.queryForObject("select id from permission_projects where root_request=?",Long.class,root);
         long aid=l.db.queryForObject("select id from approvals where request_id=? and decision='APPROVED'",Long.class,r.get("id").asInt());
         if(change)l.db.update("insert into principals(cloud_uid,external_id,kind,scope_id) values(?,?,'API_GROUP',?) on duplicate key update disabled_at=null",pin,g,scope);

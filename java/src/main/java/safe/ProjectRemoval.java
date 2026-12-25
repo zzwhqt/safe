@@ -113,7 +113,7 @@ final class ProjectRemoval {
         var team=l.latest(root);
         var users=new HashSet<String>();
         var archive=new RamArchive(l);
-        for(var item:archive.imported().values())if(item.path("root").asInt()==root)
+        for(var item:archive.imported().values())if(item.path("root").asInt()==root&&!item.path("ownershipOnly").asBoolean())
             archive.planRemoval(item,actions);
         if(!team.path("localOnly").asBoolean())for(String id:strings(team.get("ids")))users.add(ram.checkUser(l,id));
         if(!team.path("localOnly").asBoolean())group(l,actions,team,TestRam.group(team),"group-"+root,users);
@@ -123,7 +123,7 @@ final class ProjectRemoval {
                 select k.username from principal_bindings b join principals p on p.id=b.account_id
                 join program_secrets k on k.uid=p.external_id where b.scope_id=? and b.target_kind='API_GROUP'
                 """,String.class,scope);
-            group(l,actions,shared,SharedKeys.group(root),"sharedAk-"+root,new HashSet<>(keys));
+            group(l,actions,shared,SharedKeys.group(shared),"sharedAk-"+root,new HashSet<>(keys));
         }
         var secrets=l.db.queryForList("select * from program_secrets where scope_id=? for update",scope);
         var issued=new HashSet<Integer>();

@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RamNamesTest {
     @Test void examples(){
+        assertEquals("safe-team-ram-shipinshuiyin",RamNames.base("team",true,"视频水印"));
+        assertEquals("safe-team-ak-shipinshuiyin",RamNames.base("team",false,"视频水印"));
         assertEquals("safe-member-ram-zhaojiajun",RamNames.base(false,true,"赵佳俊"));
         assertEquals("safe-member-ak-zhaojiajun",RamNames.base(false,false,"赵佳俊"));
         assertEquals("safe-project-ram-shipinshuiyin",RamNames.base(true,true,"视频水印"));
@@ -24,6 +26,11 @@ class RamNamesTest {
         assertEquals(64,first.length());
         assertEquals(first.substring(0,62)+"-2",second);
         assertTrue(RamNames.program(second));
+        var group=JsonNodeFactory.instance.objectNode().put("root",4);
+        assertEquals("safe-lab-g-4",TestRam.group(group));
+        assertEquals("safe-lab-ak-g-4",SharedKeys.group(group));
+        assertEquals("safe-team-ram-new",TestRam.group(group.put("cloudTarget","safe-team-ram-new")));
+        assertEquals("safe-team-ak-new",SharedKeys.group(group.put("cloudTarget","safe-team-ak-new")));
         assertFalse(RamNames.personal(second));
         assertTrue(RamNames.personal("safe-lab-zhao"));
         assertFalse(RamNames.personal("safe-lab-api-3"));

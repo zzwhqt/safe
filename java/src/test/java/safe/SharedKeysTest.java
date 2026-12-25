@@ -21,6 +21,7 @@ class SharedKeysTest {
             var out=json.createObjectNode();
             switch(op){
                 case GetUser -> out.putObject("User").put("UserId",args[1]);
+                case GetGroup -> throw blocked("GetGroup · EntityNotExist.Group");
                 case CreateGroup,CreatePolicy -> {}
                 case AttachPolicyToGroup -> policies.add(args[5]);
                 case DetachPolicyFromGroup -> policies.remove(args[5]);
@@ -55,10 +56,11 @@ class SharedKeysTest {
     var l=new Ledger(db,json,null,null,ram){
         List<ObjectNode> list(String f){return history;}
     };
-    var r=json.createObjectNode().put("root",2).put("id",9).put("status","已批准");
+    var r=json.createObjectNode().put("name","视频水印").put("root",2).put("id",9).put("status","已批准");
     r.putObject("approvedDocument").putArray("Statement").addObject().put("Effect","Allow");
     SharedKeys.reconcile(l,ram,r,List.of("ram-zhao-yu"),true);
     assertEquals(Set.of("safe-lab-api-3"),users);
+    assertEquals("safe-team-ak-shipinshuiyin",r.get("cloudTarget").asText());
     expected.addAll(users);history.add(r);
     SharedKeys.reconcile(l,ram,r,List.of("ram-lin-xiao"),false);
     assertEquals(Set.of("safe-lab-api-4"),users);

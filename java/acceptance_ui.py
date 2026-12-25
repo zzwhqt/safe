@@ -27,6 +27,7 @@ def check_ram_archive(page):
         requests.append(route.request.post_data_json)
         route.fulfill(status=409,json={'message':'已拦截归档验收请求'})
     paths={
+        '**/api/ram/groups':lambda r:r.fulfill(json=[dict(uid='team-id',name='existing-team')]),
         '**/api/ram/inventory':lambda r:r.fulfill(json=dict(users=[user,dict(uid='managed',name='internal',keys=[],owner='已托管')],at='2026-12-17 10:00')),
         '**/api/workspace/commands':intercept,
         '**/api/ram/archived?*':lambda r:r.fulfill(json=info),
@@ -67,6 +68,7 @@ def check_ram_archive(page):
         page.locator('#ram-archive [name=owner]').select_option('wang')
         page.locator('#ram-archive [name=kind]').select_option('new')
         assert page.locator('#ram-archive [name=owner]').is_disabled()
+        page.locator('#ram-archive [name=usage]').select_option('memberAk')
         page.locator('#ram-archive [name=login]').fill('newmember')
         page.locator('#ram-archive [name=displayName]').fill('新增成员')
         page.locator('#ram-archive [name=initial]').fill('fixture-only')
@@ -78,11 +80,24 @@ def check_ram_archive(page):
         page.locator('#ram-archive .form-result').evaluate("x=>x.textContent=''")
         page.locator('#ram-archive [name=kind]').select_option('root')
         page.locator('#ram-archive [name=owner]').select_option('888888')
-        assert page.locator('[data-retire]').is_visible()
+        page.locator('#ram-archive [name=usage]').select_option('projectRam')
         page.locator('#ram-archive [data-proof]').fill('dummy')
         page.locator('#ram-archive button.primary').click()
         page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
         assert requests[-1]['action']=='archiveRam' and requests[-1]['data']['root']==888888
+        assert requests[-1]['data']['usage']=='projectRam'
+        page.keyboard.press('Escape')
+        page.get_by_role('button',name='云用户组',exact=True).click()
+        page.get_by_text('existing-team',exact=True).wait_for()
+        page.locator('[data-bind-index]').click()
+        assert page.locator('#ram-archive [name=kind] option').count()==2
+        page.locator('#ram-archive [name=owner]').select_option('888888')
+        page.locator('#ram-archive [name=usage]').select_option('sharedAk')
+        page.locator('#ram-archive [data-proof]').fill('dummy')
+        page.locator('#ram-archive button.primary').click()
+        page.get_by_text('已拦截归档验收请求',exact=True).wait_for()
+        assert requests[-1]['action']=='bindCloudTeam'
+        assert requests[-1]['data']==dict(name='existing-team',uid='team-id',usage='sharedAk',root=888888)
         page.evaluate("""u=>{
             closeDialog();state.role='developer';state.accessTab='people';
             state.archivedRam=[{...u,member:'wang',owner:'王熠明',canApply:true}];setDemoRoute('access');

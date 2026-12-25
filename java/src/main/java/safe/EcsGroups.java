@@ -26,7 +26,7 @@ final class EcsGroups {
                 var grant=SharedKeys.active(l).get(root);
                 require(grant!=null&&!grant.path("cloudPolicy").asText().isBlank(),"请先开通项目共享 AK 权限");
             }
-            name=ak?SharedKeys.group(root):TestRam.group(team);
+            name=ak?SharedKeys.group(SharedKeys.active(l).get(root)):TestRam.group(team);
             uid=ram.call(GetGroup,"GroupName",name).at("/Group/GroupId").asText();
         }else if(target.matches("program-[1-9][0-9]{0,8}")){
             int id=Integer.parseInt(target.substring(8));

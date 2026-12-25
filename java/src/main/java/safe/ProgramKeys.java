@@ -309,7 +309,12 @@ final class ProgramKeys {
         var key=decrypt(l,rec);
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"查看程序密钥",target,Instant.now().toString(),"{}");
-        if(row.path("console").asBoolean())return l.mapper.createObjectNode().put("id",key.get("login").asText()).put("secret",key.get("password").asText()).put("version",l.version());
+        if(row.path("console").asBoolean()){
+            String login=key.get("login").asText();
+            current(login.indexOf('@')>0);
+            return l.mapper.createObjectNode().put("id",rec.get("username")+login.substring(login.indexOf('@')))
+                .put("secret",key.get("password").asText()).put("version",l.version());
+        }
         return l.mapper.createObjectNode().put("id",key.get("AccessKeyId").asText()).put("secret",key.get("AccessKeySecret").asText()).put("version",l.version());
     }
 }

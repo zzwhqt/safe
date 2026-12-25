@@ -10,9 +10,12 @@ import static safe.TestRam.require;
 
 final class RamNames {
     static String base(boolean project,boolean console,String label){
+        return base(project?"project":"member",console,label);
+    }
+    static String base(String type,boolean console,String label){
         String slug=PinyinHelper.toPinyin(label,PinyinStyleEnum.INPUT,"").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");
         require(!slug.isEmpty(),"姓名或项目名需包含可转为拼音的汉字、字母或数字");
-        return (project?"safe-project-":"safe-member-")+(console?"ram-":"ak-")+slug;
+        return "safe-"+type+"-"+(console?"ram-":"ak-")+slug;
     }
 
     static String available(String base,Predicate<String> taken){
@@ -21,6 +24,21 @@ final class RamNames {
             String name=base.substring(0,Math.min(base.length(),64-suffix.length()))+suffix;
             if(!taken.test(name))return name;
         }
+    }
+
+    static String team(Ledger l,TestRam ram,String label,boolean console){
+        String base=base("team",console,label);
+        return available(base,name->{
+            if(l.live()&&l.db.queryForObject("select count(*) from principals where cloud_uid=? and external_id=?",Integer.class,ram.pin,name)>0)return true;
+            try{
+                var g=ram.call(TestRam.Op.GetGroup,"GroupName",name).path("Group");
+                require(!g.path("GroupId").asText().isBlank()&&name.equalsIgnoreCase(g.path("GroupName").asText()),"无法核实云用户组");
+                return true;
+            }catch(Problem e){
+                if("GetGroup · EntityNotExist.Group".equals(e.getMessage()))return false;
+                throw e;
+            }
+        });
     }
 
     static String allocate(Ledger l,boolean project,boolean console,String label){
@@ -61,11 +79,11 @@ final class RamNames {
 
     static boolean personal(String name){
         return name.matches("safe-lab-(?!api-)[a-z0-9-]{1,32}")||
-            name.length()<=64&&name.matches("safe-member-ram-[a-z0-9]+(-[1-9][0-9]*)?");
+            name.length()<=64&&name.matches("safe-member-ram-[a-z0-9]+(-[a-z0-9]+)*");
     }
     static boolean program(String name){
         return name.matches("safe-lab-api-[1-9][0-9]*")||
-            name.length()<=64&&name.matches("safe-(member-ak|project-(ram|ak))-[a-z0-9]+(-[1-9][0-9]*)?");
+            name.length()<=64&&name.matches("safe-(member-ak|project-(ram|ak))-[a-z0-9]+(-[a-z0-9]+)*");
     }
     static String recorded(ObjectNode row){
         int id=row.get("id").asInt();

@@ -2178,7 +2178,7 @@ function openAccountReview(index){
  if(state.role!=='cto'||request?.status!=='待 CTO 审批')return;
  if(ramTest&&request.operation==='create')return reviewBridge.ramApply(request);
  const options=ownedRamAccounts(request).map(account=>'<option value="'+escapeHtml(account.id)+'">'+escapeHtml(account.name)+'</option>').join('');
- const accountField=request.operation==='create'?'<label>新 RAM 用户名<input name="newName" maxlength="64" required placeholder="'+(ramTest?'safe-lab- 开头，如 safe-lab-zhao':'例如 zhao-yu-project')+'" ></label>':
+ const accountField=request.operation==='create'?(ramTest?'<p class="muted">系统按成员姓名拼音生成 RAM 用户名，重名时自动加序号。</p>':'<label>新 RAM 用户名<input name="newName" maxlength="64" required placeholder="例如 zhao-yu-project"></label>'):
   '<label>目标 RAM 子账号<select name="account" required><option value="">请选择本人名下的子账号</option>'+options+'</select></label>';
  const direction=request.operation==='change'?'<label>变更方式<select name="direction"><option value="attach">绑定权限策略</option><option value="detach">解除策略绑定</option></select></label>':'';
  const policyFields=request.operation==='close'?'<p class="warning">注销前请确认该账号的密钥和业务依赖已完成交接。</p>':
@@ -2191,10 +2191,6 @@ function openAccountReview(index){
   '<label>处理意见<textarea name="note" rows="2" maxlength="400" required></textarea></label>'+
   '<p class="form-result" role="status"></p><button class="primary">确认处理</button></form>');
  const form=dialog.querySelector('form');
- if(ramTest&&form.elements.newName){
-  form.elements.newName.value='safe-lab-'+['zhao','wang','zhou','xiaoyang','lihong'][request.person];
-  form.elements.newName.pattern='safe-lab-[a-z0-9\\-]{1,32}';
- }
  renderRamReviewPolicies(form,request);
 }
 function submitAccountReview(form,record){

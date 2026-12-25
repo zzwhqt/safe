@@ -23,7 +23,7 @@ class DeliveryGroupsTest {
     class Cloud extends TestRam {
         final Map<String,Set<String>> bindings=new HashMap<>(),people=new HashMap<>();
         final Map<String,String> keys=new HashMap<>();
-        final Set<String> deleted=new HashSet<>();
+        final Set<String> deleted=new HashSet<>(),createdUsers=new HashSet<>();
         String resourcePolicy;
         String instanceRole="";
         String issuedPolicy;
@@ -89,9 +89,10 @@ class DeliveryGroupsTest {
                 case AttachInstanceRamRole -> instanceRole=args[3];
                 case DetachInstanceRamRole -> instanceRole="";
                 case DeletePolicy -> assertTrue(name.startsWith("safe-lab-svc-"));
-                case CreateUser,CreateGroup,CreatePolicy,CreatePolicyVersion -> {}
+                case CreateUser -> assertTrue(createdUsers.add(name));
+                case CreateGroup,CreatePolicy,CreatePolicyVersion -> {}
                 case GetUser -> {
-                    if(deleted.contains(name))throw blocked("GetUser · EntityNotExist.User");
+                    if(deleted.contains(name)||(name.startsWith("safe-member-")||name.startsWith("safe-project-"))&&!createdUsers.contains(name))throw blocked("GetUser · EntityNotExist.User");
                     result.putObject("User").put("UserName",name).put("UserId","uid-"+name);
                 }
                 case AttachPolicyToGroup,AttachPolicyToRole,AttachPolicyToUser -> bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
@@ -612,7 +613,7 @@ class DeliveryGroupsTest {
             assertEquals(r.get("policy"),key.get("approvedDocument"));
             assertTrue(key.get("approvedDocument").toString().contains("vpc:ReleaseEipAddress"));
             assertEquals(TestRam.groupDocs(l.latest(r.get("root").asInt())).keySet(),ram.bindings.get(TestRam.group(r)));
-            assertEquals(new HashSet<>(Ledger.strings(key.get("bindings"))),ram.bindings.get("safe-lab-api-"+id));
+            assertEquals(new HashSet<>(Ledger.strings(key.get("bindings"))),ram.bindings.get(key.get("name").asText()));
             assertEquals(r.get("tag"),key.get("instanceTag"));
             assertEquals(r.get("tag"),l.latest(r.get("root").asInt()).get("instanceTag"));
             assertFalse(key.toString().contains("fixture-sensitive"));
@@ -697,7 +698,7 @@ class DeliveryGroupsTest {
         assertEquals("Active",ram.keys.get(login));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"wang",""+key));
         send("zhou","flow",flow+"completion\",\"reason\":\"提前交付\"}");
-        assertEquals("Inactive",ram.keys.get("safe-lab-api-"+key));
+        assertEquals("Inactive",ram.keys.get(login));
         assertTrue(ram.bindings.get(TestRam.group(r)).isEmpty());
         assertFalse(ram.bindings.get(TestRam.group(roles.getFirst())).isEmpty());
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
@@ -822,12 +823,15 @@ class DeliveryGroupsTest {
         int shared=l.list(SharedKeys.FAMILY).getFirst().get("id").asInt();
         send("cto","sharedAkReview","{\"id\":"+shared+",\"approve\":true,"+draft+"}");
         var users=new HashSet<String>();
-        for(boolean console:List.of(true,false)){
+        for(boolean console:List.of(true,false,true,false)){
             send(console?"cto":"wang","program","{\"operation\":\"request\",\"console\":"+console+",\"root\":"+root+
                 ",\"reason\":\"项目凭证\",\"requestedPolicies\":[],\"document\":"+doc+"}");
             String id=l.list("program").getFirst().get("id").asText();
             if(!console)send("cto","program","{\"operation\":\"approve\",\"id\":"+id+","+draft+"}");
-            users.add("safe-lab-api-"+id);
+            String actual=l.find("program",Integer.parseInt(id)).get("name").asText();
+            String baseName=RamNames.base(true,console,l.latest(root).get("name").asText());
+            assertEquals(users.contains(baseName)?baseName+"-2":baseName,actual);
+            assertTrue(users.add(actual));
         }
         send("cto","projectRole","{\"operation\":\"request\",\"root\":"+root+",\"target\":\"ram-zhao-yu\",\"purpose\":\"测试角色\",\"permissions\":[\"view\"]}");
         String role=l.list(ProjectRoles.FAMILY).getFirst().path("role").asText();
@@ -917,12 +921,14 @@ class DeliveryGroupsTest {
         String direct="{\"member\":\"xiaoyang\",\"reason\":\"个人授权\",\"newName\":\"safe-lab-xiaoyang\",\"policies\":[],\"document\":"+doc+"}";
         assertThrows(Ledger.Problem.class,()->send("wang","directRam",direct));
         send("cto","directRam",direct);
+        assertTrue(ram.createdUsers.contains("safe-member-ram-xiaoyang"));
         assertTrue(l.list("grants").getFirst().path("approvedDocument").toString().contains("ram:CreateAccessKey"));
         assertThrows(Ledger.Problem.class,()->send("cto","directRam",direct));
         assertEquals(1,db.queryForObject("select count(*) from policy_grants g join approvals a on a.id=g.approval_id where a.request_id=? and a.decision='APPROVED' and g.document->>'$.Statement[0].Action'='oss:GetObject'",Integer.class,l.list("grants").getFirst().path("id").asInt()));
         String apiGrant="{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[],\"member\":\"xiaoyang\",\"reason\":\"独立程序\",\"document\":"+doc+"}";
         assertThrows(Ledger.Problem.class,()->send("wang","program",apiGrant));
         send("cto","program",apiGrant);
+        assertTrue(ram.createdUsers.contains("safe-member-ak-xiaoyang"));
         assertEquals("xiaoyang",l.list("program").getFirst().path("applicant").asText());
         assertThrows(Ledger.Problem.class,()->send("cto","program",apiGrant));
         assertDoesNotThrow(()->versionAndConcurrency(db));

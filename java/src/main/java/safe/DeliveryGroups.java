@@ -204,7 +204,7 @@ final class DeliveryGroups {
         int id=role.get("programId").asInt();
         String owner=login(Teams.owners(l,group).getFirst());
         var key=l.mapper.createObjectNode().put("id",id).put("applicant",owner).put("root",root)
-            .put("project",group.get("name").asText()).put("name","safe-lab-api-"+id)
+            .put("project",group.get("name").asText()).put("name",role.get("programName").asText())
             .put("purpose","交付自动下发 · "+role.get("batch").asText()).put("batch",role.get("batch").asText())
             .put("until",role.get("until").asLong()).put("created",time()).put("at",time())
             .put("status","已批准").put("operation","approve").put("by",role.get("by").asText()).put("console",false);

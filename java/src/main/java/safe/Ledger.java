@@ -565,7 +565,7 @@ public class Ledger {
             current(!base.has("targetKey")&&"Active".equals(base.path("keyState").asText()));
             var last=ProgramKeys.latest(this,base);
             var local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
-            String name="safe-lab-api-"+id;
+            String name=RamNames.recorded(base);
             String uid=db.queryForObject("select uid from program_secrets where request_id=? and username=? and state='Active'",String.class,id,name);
             test.verifyOperator();
             current(uid!=null&&uid.equals(test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
@@ -582,7 +582,7 @@ public class Ledger {
         current(target!=null&&target.path("created").asBoolean()&&!target.path("uid").asText().isBlank());
         test.verifyOperator();
         String name=target.path("name").asText();
-        current(name.startsWith("safe-lab-")&&target.path("uid").asText().equals(
+        current(RamNames.personal(name)&&target.path("uid").asText().equals(
             test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
         var actual=test.direct(name);
         var local=strings(target.get("policies"));
@@ -1108,7 +1108,9 @@ public class Ledger {
                     if(live()&&operation.equals("change"))throw new Problem(422,"请申请组授权");
                     if(live()&&operation.equals("create")&&!r.path("direct").asBoolean())PersonalIdentity.baseline(d,r,true);
                     else if(test.enabled&&operation.equals("create"))PolicyDraft.save(d,r,true,false);
-                    String account=text(d,operation.equals("create")?"newName":"account",64);
+                    String account=operation.equals("create")&&test.enabled?
+                        RamNames.base(false,true,NAMES.get(PEOPLE.get(r.get("person").asInt()))):
+                        text(d,operation.equals("create")?"newName":"account",64);
                     if(operation.equals("create"))check(account.matches("[A-Za-z0-9_.@-]+"));
                     else allow(RAM.getOrDefault(account,-1)==r.get("person").asInt());
                     String direction=d.path("direction").asText("attach");

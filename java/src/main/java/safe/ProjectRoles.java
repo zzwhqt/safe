@@ -185,7 +185,7 @@ final class ProjectRoles {
         String name=r.path("username").asText(),role=r.path("role").asText();
         String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
         String arn=base+":role/"+role;
-        require(role.startsWith("safe-")&&name.startsWith("safe-lab-")&&arn.equals(r.path("arn").asText()),"角色与测试账号不符");
+        require(role.startsWith("safe-")&&RamNames.personal(name)&&arn.equals(r.path("arn").asText()),"角色与测试账号不符");
         var report=l.mapper.createObjectNode().put("role",role).put("user",name).put("account",base.split(":")[3]);
         var bindings=ram.names(ListPoliciesForRole,"RoleName",role,"Policies","Policy");
         String access="Custom/"+role+"-access",switcher="Custom/"+role+"-switch";

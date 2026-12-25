@@ -50,7 +50,7 @@ final class SharedKeys {
             int i=PEOPLE.indexOf(rec.get("owner_login"));
             if(i<0||!ids.contains(IDS.get(i)))continue;
             String name=rec.get("username").toString();
-            require(name.equals("safe-lab-api-"+rec.get("request_id"))&&rec.get("uid").equals(
+            require((name.equals("safe-lab-api-"+rec.get("request_id"))||name.startsWith("safe-member-ak-")&&RamNames.program(name))&&rec.get("uid").equals(
                 ram.call(GetUser,"UserName",name).at("/User/UserId").asText()),"个人 AK 身份已变化");
             result.add(name);
         }

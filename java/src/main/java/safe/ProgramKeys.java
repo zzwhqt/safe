@@ -97,7 +97,7 @@ final class ProgramKeys {
             var requested=strings(d.path("requestedPolicies"));
             int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
             row=l.mapper.createObjectNode().put("id",id).put("applicant",owner).put("purpose",purpose)
-                .put("status","待审批").put("created",time()).put("root",root).put("name","safe-lab-api-"+id);
+                .put("status","待审批").put("created",time()).put("root",root);
             row.put("console",console);
             if(base!=null){
                 var last=latest(l,base);
@@ -115,6 +115,7 @@ final class ProgramKeys {
             if(base!=null)DeliveryGroups.checkExpiry(base,row);
             row.set("requestedPolicies",d.get("requestedPolicies"));
             if(root>0)row.put("project",l.latest(root).path("name").asText());
+            if(base==null)row.put("name",RamNames.base(root>0,console,root>0?row.get("project").asText():NAMES.get(owner)));
             if(direct)row.put("direct",true).put("actor",CTO);
             l.db.update("insert into java_requests values(?,?,?)",id,"program",row.toString());
             if(direct){
@@ -222,9 +223,9 @@ final class ProgramKeys {
             int target=row.get("targetKey").asInt();
             var base=active(l,target,owner);
             current(latest(l,base).path("id").asInt()==row.path("previousGrant").asInt());
-            current(name.equals("safe-lab-api-"+target));
+            current(name.equals(RamNames.recorded(base)));
             var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",target);
-            current("Active".equals(rec.get("state"))&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
+            current(name.equals(rec.get("username"))&&"Active".equals(rec.get("state"))&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
             if(base.path("console").asBoolean())ram.call(GetLoginProfile,"UserName",name);
             else current("Active".equals(status(ram,name,decrypt(l,rec).path("AccessKeyId").asText())));
             if(base.path("sharedDelivery").asBoolean()){
@@ -234,7 +235,7 @@ final class ProgramKeys {
             ram.replaceDocument(name,new TreeSet<>(strings(row.path("before"))),row,true);
             return;
         }
-        require(name.equals("safe-lab-api-"+id),"程序身份不匹配");
+        current(name.equals(RamNames.recorded(row)));
         if(row.get("operation").asText().equals("approve")){
             Long scope=root==0?null:owned(l,root,owner);
             var policies=new TreeSet<>(strings(row.path("policies")));
@@ -279,7 +280,7 @@ final class ProgramKeys {
         }else{
             var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",id);
             String uid=rec.get("uid").toString();
-            require(uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()),"云身份发生变化");
+            require(name.equals(rec.get("username"))&&uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()),"云身份发生变化");
             String kid=decrypt(l,rec).path("AccessKeyId").asText();
             boolean delete=row.path("operation").asText().equals("delete");
             require(status(ram,name,kid).equals(delete?"Inactive":"Active"),"云端状态发生变化");

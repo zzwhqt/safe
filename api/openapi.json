@@ -5,25 +5,6 @@
     "version": "1.0.0-draft"
   },
   "paths": {
-    "/api/deliveries/{batch}/oss-traffic": {
-      "get": {
-        "summary": "查询可见交付的项目 AK 累计 OSS 内网拉取流量",
-        "operationId": "deliveryOssTraffic",
-        "parameters": [{"name":"batch","in":"path","required":true,"schema":{"type":"string"}}],
-        "responses": {
-          "200": {
-            "description": "后台最近一次读数。未接入、尚未签发或尚无有效读数时省略 bytes。",
-            "content": {"application/json":{"schema":{"type":"object","required":["batch","status"],"properties":{
-              "batch":{"type":"string"},"status":{"type":"string"},
-              "bytes":{"type":"integer","minimum":0,"description":"内网拉取字节数，含补发前的累计值"},
-              "since":{"type":"integer","description":"统计起点，Unix 毫秒"},
-              "through":{"type":"integer","description":"统计截止时间，Unix 毫秒"}
-            }}}}
-          },
-          "404":{"description":"交付不存在或不可见"}
-        }
-      }
-    },
     "/api/session": {
       "get": {
         "summary": "当前身份与服务端时间",
@@ -128,6 +109,82 @@
         "responses": {
           "204": {
             "description": "注销并销毁待用复验票据",
+            "headers": {
+              "X-Request-Id": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "^[^\\s]+$"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/deliveries/{batch}/oss-traffic": {
+      "get": {
+        "summary": "查询可见交付的项目 AK 累计 OSS 内网拉取流量",
+        "description": "可操作主体：可查看该交付的登录用户",
+        "operationId": "deliveryOssTraffic",
+        "tags": [
+          "deliveries"
+        ],
+        "x-audience": "可查看该交付的登录用户",
+        "x-phase": "implemented",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[^\\s]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询可见交付的项目 AK 累计 OSS 内网拉取流量",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryOssTraffic"
+                }
+              }
+            },
             "headers": {
               "X-Request-Id": {
                 "schema": {
@@ -7538,6 +7595,46 @@
           "menus",
           "csrf",
           "serverTime"
+        ],
+        "additionalProperties": false
+      },
+      "DeliveryOssTraffic": {
+        "type": "object",
+        "properties": {
+          "batch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\s]+$"
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "\\S"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "内网拉取字节数，含补发前的累计值。未接入、尚未签发或尚无有效读数时省略。"
+          },
+          "since": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "统计起点，Unix 毫秒"
+          },
+          "through": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "统计截止时间，Unix 毫秒"
+          }
+        },
+        "required": [
+          "batch",
+          "status"
         ],
         "additionalProperties": false
       },

@@ -20,6 +20,10 @@
 
 真实联调用单独的 MySQL 交付验收库和空白数据，设置 `SAFE_DELIVERY_TEST_PASSWORD`，让 `SAFE_PIPELINE_FIXTURE` 指向仓库外的受限目录。该目录包含测试配置和一份只用于核对的 `sample.json`，仅含已知批次编号数组 `ids`。独立运行 `DeliveryGroupsTest#pipelineBinding`，与常规测试分库或每轮重建隔离库。仅提交待审申请并回读进度，不触发审批及云端写入。
 
+### RAM 用户名升级
+
+现有 MySQL 库先备份并执行 `db/mysql/ram-names.sql`，确认 `program_secrets.masked` 可保存 64 个字符。旧版本可继续使用扩展后的字段，回退应用时保留扩展列。首次从上版正式环境升级还需核对 `db/mysql/pipeline-hours.sql` 和 `db/mysql/oss-meter.sql`。本次不改已有 RAM 用户名。详见[命名规则](成员职责开发设计.md#新建-ram-用户命名)。
+
 ### 从开发到发布
 
 1. 在 dev 开发，在隔离数据上运行回归。只更新测试部署文件，只迁移测试库并重启 safe-lab。检查测试入口、身份范围及接口，记录验收提交和产物摘要。核对正式服务未受影响。

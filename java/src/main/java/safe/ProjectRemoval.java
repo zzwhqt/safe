@@ -183,7 +183,7 @@ final class ProjectRemoval {
         var ram=l.test;
         int id=((Number)rec.get("request_id")).intValue();
         var key=l.find("program",id);
-        String name="safe-lab-api-"+id;
+        String name=RamNames.recorded(key);
         require(key.path("root").asInt()==root&&!key.has("targetKey")&&name.equals(rec.get("username"))&&
             !name.equalsIgnoreCase(ram.operator)&&rec.get("uid").equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()),
             "项目账号归属已变化");

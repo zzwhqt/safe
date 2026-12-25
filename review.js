@@ -2359,6 +2359,7 @@ const reviewBridge=(()=>{
  function teamDetail(r){
   const root=ossRequests.find(x=>x.id===r.root)||r;
   const admin=state.role==='cto',request=!admin&&!r.emptyTeam;
+  const needsOwner=owners(r).length===0;
   const awaiting=state.removals.find(x=>x.root===r.root&&x.status==='待审批');
   const canDelete=(admin||isOwner(r))&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
   const menu=[['shared','给成员个人 RAM 设置继承共享权限'],['sharedAk','为成员个人 AK 继承共享权限'],['console','项目专用 RAM 账号'],['api','项目专用 AK'],['service','项目服务角色'],['sts','项目 STS']];
@@ -2369,9 +2370,10 @@ const reviewBridge=(()=>{
   ].map(([title,help],i)=>'<section><h3 class="scope-title">'+title+hint(help)+'</h3><div class="team-menu">'+
    menu.slice(i*2,i*2+2).map(([op,label])=>'<button type="button" class="secondary" data-team-menu="'+op+'">'+label+'</button>').join('')+'</div>'+
    (i===2?groupRoles(r):'')+'</section>').join('');
-  openDialog(escapeHtml(r.name),'<div class="group-overview">'+facts([['项目负责人',escapeHtml(memberText(owners(r)))],['项目内容',escapeHtml(root.purpose)],['创建时间',escapeHtml(root.created)],['成员人数',r.ids.length+' 人']])+
+  openDialog(escapeHtml(r.name),'<div class="group-overview">'+facts([['项目负责人',needsOwner?'待指定':escapeHtml(memberText(owners(r)))],['项目内容',escapeHtml(root.purpose)],['创建时间',escapeHtml(root.created)],['成员人数',r.ids.length+' 人']])+
+   (needsOwner?'<p class="muted">请先添加一位已有个人 RAM 和启用中个人 AK 的成员作为负责人，再配置项目权限。</p>':'')+
    '<div data-group-members></div><div class="tag-request-row">'+
-   state.tagRequests.filter(x=>x.root===r.root).map(x=>'<button class="rights-link" data-tag-record="'+x.id+'">标签申请 #'+x.id+' · '+escapeHtml(x.status)+'</button>').join('')+'</div><div class="team-sections">'+sections+'</div>'+
+   state.tagRequests.filter(x=>x.root===r.root).map(x=>'<button class="rights-link" data-tag-record="'+x.id+'">标签申请 #'+x.id+' · '+escapeHtml(x.status)+'</button>').join('')+'</div><div class="team-sections">'+(needsOwner?'':sections)+'</div>'+
    [...ossRequests,...state.sharedAk].filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':x.teamOp==='sharedAk'?'共享 AK 权限变更':'共享 RAM 权限变更')+'待 CTO 审批</p>').join('')+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
   dialog.querySelectorAll('[data-tag-record]').forEach(b=>b.onclick=()=>tagForm(r,state.tagRequests.find(x=>x.id===Number(b.dataset.tagRecord))));
   teamForm('members',r,null,dialog.querySelector('[data-group-members]'));
@@ -2532,7 +2534,7 @@ const reviewBridge=(()=>{
    const currentOwners=keys.filter(id=>draft.get(id)==='owner');
    const tiles=keys.map(id=>{
     const role=draft.get(id),prior=original.get(id),removed=role==='none';
-    const sole=role==='owner'&&(currentOwners.length===1||owners(base).length===1&&prior==='owner');
+    const sole=role==='owner'&&original.size>0&&(currentOwners.length===1||owners(base).length===1&&prior==='owner');
     const status=removed?'待移除':!prior?'新增':prior!==role?'身份变更':'';
     const edit=base.lockedIds?.includes(id)?'<small>'+(role==='owner'?'项目负责人':'项目成员')+' · 角色绑定中，不能变更</small>':writable&&sole?
      '<small>项目负责人</small><small>需先有另一位已获批的负责人，才能移除或降级。</small>':writable?'<select aria-label="'+escapeHtml(peopleName(id))+' 的身份" data-team-person="'+id+'" '+(removed?'disabled':'')+'>'+
@@ -2573,7 +2575,7 @@ const reviewBridge=(()=>{
       const missing=[!c.console&&'个人 RAM 控制台账号',!c.ak&&'启用中的个人 AK'].filter(Boolean);
       if(missing.length)return warn(c.name+' 缺少'+missing.join('和')+'，请先开通后再添加。');
       if(!c.supported||c.id!==addPerson||!teamIds.includes(c.id))return warn('该人员尚未绑定个人云身份。');
-      draft.set(addPerson,'member');
+      draft.set(addPerson,!original.size&&!draft.size?'owner':'member');
      }catch(err){if(b.isConnected&&dialog.open)warn(err.message);return}
      finally{b.disabled=false}
     }
@@ -2811,12 +2813,12 @@ const reviewBridge=(()=>{
    send(item.group?'renameCloudTeam':'renameRam',{uid,name,keySet,newName:form.elements.next.value.trim()},form);
   };
  }
- function newTeamFields(){
+ function newTeamFields(binding=false){
   const owners=state.teamDirectory.filter(m=>m.supported&&state.eligible.includes(m.id));
   return '<fieldset class="rule" data-new-team><label>项目组名称<input name="teamName" required maxlength="64"></label>'+
-   '<label>项目负责人<select name="leader" required><option value="">'+(owners.length?'请选择负责人':'暂无符合条件的负责人')+'</option>'+
+   '<label>项目负责人'+(binding?'（可选）':'')+'<select name="leader"'+(binding?'':' required')+'><option value="">'+(binding?'暂不指定':owners.length?'请选择负责人':'暂无符合条件的负责人')+'</option>'+
    owners.map(m=>'<option value="'+escapeHtml(m.login)+'">'+escapeHtml(m.name+' ('+m.login+')')+'</option>').join('')+'</select></label>'+
-   '<small>负责人需已有个人 RAM 和启用中的个人 AK。</small><label>项目用途<textarea name="purpose" required rows="2" maxlength="500"></textarea></label></fieldset>';
+   '<small>'+(binding?'可稍后在「全部组」中指定负责人。':'负责人需已有个人 RAM 和启用中的个人 AK。')+'</small><label>项目用途<textarea name="purpose" required rows="2" maxlength="500"></textarea></label></fieldset>';
  }
  function teamInput(f){
   return {name:f.elements.teamName.value.trim(),owner:f.elements.leader.value,purpose:f.elements.purpose.value.trim()};
@@ -2852,7 +2854,7 @@ const reviewBridge=(()=>{
    (item.group?'':keyList(item.keys))+'<p class="muted">仅登记归属和用途。保留原权限与成员，不补发口令或 AK，不自动授权。</p>'+
    '<label>归属类型<select name="kind">'+(item.group?'':'<option value="member">已有成员</option><option value="new">新建成员</option>')+
    '<option value="root">已有项目组</option><option value="newTeam">新建项目组</option></select></label>'+
-   '<label><span data-owner-label></span><select name="owner" required></select></label>'+(item.group?'':newMemberFields())+newTeamFields()+
+   '<label><span data-owner-label></span><select name="owner" required></select></label>'+(item.group?'':newMemberFields())+newTeamFields(true)+
    '<label>绑定用途<select name="usage" required></select></label>'+
    roleProof()+'<p class="form-result" role="alert"></p>'+accessActions('<button class="primary">确认绑定</button>')+'</form>');
   const f=dialog.querySelector('#ram-archive');

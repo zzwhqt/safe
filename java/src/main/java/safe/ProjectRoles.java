@@ -335,7 +335,8 @@ final class ProjectRoles {
             // CTO requests are verified above and activated in this transaction.
             int root=d.path("root").asInt();
             var project=l.latest(root);
-            int owner=l.find("oss",root).get("creator").asInt();
+            var original=l.find("oss",root);
+            int owner=original.has("creator")?original.get("creator").asInt():RAM.get(Teams.firstOwner(l,project));
             allow(!project.path("personal").asBoolean()&&(cto||Teams.owners(l,project).contains(TestRam.IDS.get(PEOPLE.indexOf(actor)))));
             String target=text(d,"target",64);
             check(strings(project.get("ids")).contains(target));

@@ -14,7 +14,8 @@ final class Workloads {
     static void request(Ledger l,String actor,ObjectNode d,ObjectNode r){
         allow(l.live()&&(PEOPLE.contains(actor)||actor.equals("cto")));
         int root=d.path("root").asInt();
-        if(!actor.equals("cto"))ProgramKeys.owned(l,root,actor);
+        if(actor.equals("cto"))Teams.firstOwner(l,l.latest(root));
+        else ProgramKeys.owned(l,root,actor);
         r.put("root",root).put("project",l.latest(root).get("name").asText())
             .put("applicant",actor).put("reason",text(d,"reason",500));
         if(d.has("revoke")){

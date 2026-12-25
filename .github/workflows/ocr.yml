@@ -30,7 +30,11 @@ jobs:
           set -eu
           test -n "$TOKEN" || { echo "::error::测试环境缺少 OCR_LLM_TOKEN"; exit 1; }
           test -n "$MODEL" || { echo "::error::测试环境缺少 OCR_LLM_MODEL"; exit 1; }
-          [[ "$ENDPOINT" == 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' ]] || { echo "::error::审查地址不在已确认的方舟接口范围内"; exit 1; }
+          if [[ "$ENDPOINT" != 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' &&
+                "$ENDPOINT" != 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions' ]]; then
+            echo "::error::OCR_LLM_URL 仅允许北京火山方舟或阿里云百炼的指定聊天接口"
+            exit 1
+          fi
       - name: 审查变更并发布中文意见
         id: ocr
         uses: alibaba/open-code-review@67f613e11083bd87d4382a7fecb8d349bb03d592
@@ -50,7 +54,7 @@ jobs:
           incremental: 'false'
           background: 重点审查跨项目权限边界、审批幂等、凭证保护、交付数据一致性与数据库约束。
       - name: 确认报告发布和文件覆盖
-        if: always()
+        if: always() && steps.ocr.outcome != 'skipped'
         env:
           REPORT: ${{ steps.ocr.outputs.summary_comment_url }}
           GH_TOKEN: ${{ github.token }}

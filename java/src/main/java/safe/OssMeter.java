@@ -186,8 +186,12 @@ final class OssMeter {
                 var totals=new HashMap<String,Counts>();
                 String sql=query(keys,next);
                 for(var source:sources){
-                    var client=clients.computeIfAbsent(source.region,region->new Client(
-                        "https://"+region+".log.aliyuncs.com",l.test.key,new String(l.test.secret)));
+                    var session=l.test.session();
+                    var client=clients.computeIfAbsent(source.region+"/"+session.id,k->{
+                        var logs=new Client("https://"+source.region+".log.aliyuncs.com",session.id,session.secret);
+                        if(session.token!=null)logs.setSecurityToken(session.token);
+                        return logs;
+                    });
                     var values=read(client,source,Math.toIntExact(from),Math.toIntExact(until),sql);
                     require(keys.stream().map(Key::hash).toList().containsAll(values.keySet()),"OSS 计量标识不匹配");
                     values.forEach((hash,counts)->totals.merge(hash,counts,Counts::plus));

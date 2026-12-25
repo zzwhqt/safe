@@ -79,6 +79,7 @@ final class ConsoleLogin {
                         try{
                             String command=in.readLine();
                             if("connect".equals(command)){
+                                require(!ram.corporate,"公司环境仅允许 ECS 实例角色");
                                 require(ram.operator==null,"控制账号已连接");
                                 require(ram.pin!=null,"请先核验并固定云账号身份");
                                 ram.key=in.readLine();ram.secret=in.readLine().toCharArray();

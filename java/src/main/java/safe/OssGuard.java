@@ -154,13 +154,18 @@ final class OssGuard {
                 headers="content-md5:"+md5+"\ncontent-type:application/xml\n";
             }
             headers+="x-oss-content-sha256:UNSIGNED-PAYLOAD\nx-oss-date:"+now+"\n";
+            var session=ram.session();
+            if(session.token!=null){
+                req.header("x-oss-security-token",session.token);
+                headers+="x-oss-security-token:"+session.token+"\n";
+            }
             String canonical=method+"\n/"+(s.bucket().isEmpty()?"":s.bucket()+"/")+"\n"+query+"\n"+headers+"\n\nUNSIGNED-PAYLOAD";
             var hex=HexFormat.of();
             String sign="OSS4-HMAC-SHA256\n"+now+"\n"+scope+"\n"+hex.formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(UTF_8)));
-            byte[] k=("aliyun_v4"+new String(ram.secret)).getBytes(UTF_8);
+            byte[] k=("aliyun_v4"+session.secret).getBytes(UTF_8);
             for(String part:scope.split("/"))k=mac(k,part);
             req.header("x-oss-date",now).header("x-oss-content-sha256","UNSIGNED-PAYLOAD")
-               .header("Authorization","OSS4-HMAC-SHA256 Credential="+ram.key+"/"+scope+",Signature="+hex.formatHex(mac(k,sign)));
+               .header("Authorization","OSS4-HMAC-SHA256 Credential="+session.id+"/"+scope+",Signature="+hex.formatHex(mac(k,sign)));
             if(body!=null){require(ram.writing,"未进入审批");ram.writeStep("OSS "+method+" "+query,s.bucket(),"");ram.mutationAttempted=true;}
             var res=ram.http.send(req.build(),HttpResponse.BodyHandlers.ofByteArray());
             String receipt=res.headers().firstValue("x-oss-request-id").orElse("");

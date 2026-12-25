@@ -35,7 +35,56 @@ class TestRam {
     final boolean enabled;
     final Path home;
     final boolean corporate;
-    String operatorPin;
+    private String instanceRole;
+    private com.aliyun.credentials.Client roleProvider;
+    private volatile String verifiedKey;
+    static final class Session {
+        final String id,secret,token;
+        Session(String id,String secret,String token){this.id=id;this.secret=secret;this.token=token;}
+    }
+    static String rolePrincipal(JsonNode identity,String pin,String role){
+        String uid=identity.path("AccountId").asText();
+        String base="acs:ram::"+uid+":";
+        String[] parts=identity.path("Arn").asText().split("/",-1);
+        require(uid.matches("[0-9]+")&&RamArchive.hash(uid).equals(pin)&&
+            "AssumedRoleUser".equals(identity.path("IdentityType").asText())&&
+            parts.length==3&&parts[0].equals(base+"assumed-role")&&
+            parts[1].equalsIgnoreCase(role)&&!parts[2].isBlank(),"公司云账号或实例角色不匹配");
+        return base+"role/"+parts[1].toLowerCase(Locale.ROOT);
+    }
+    Session session(){
+        if(!corporate){
+            require(enabled&&key!=null&&secret!=null,"未连接测试控制用户。请先核对测试环境配置。");
+            return new Session(key,new String(secret),null);
+        }
+        return roleSession(false);
+    }
+    private synchronized Session roleSession(boolean verify){
+        require(roleProvider!=null,"请配置公司 ECS 实例角色");
+        try{
+            var c=roleProvider.getCredential();
+            var s=new Session(c.getAccessKeyId(),c.getAccessKeySecret(),c.getSecurityToken());
+            require(s.id!=null&&!s.id.isBlank()&&s.secret!=null&&!s.secret.isBlank()&&
+                s.token!=null&&!s.token.isBlank(),"实例角色临时凭据不完整");
+            // Check each renewed session before using that same snapshot for any cloud operation.
+            if(verify||!s.id.equals(verifiedKey)){
+                operatorArn=rolePrincipal(rpc(s,Op.GetCallerIdentity),pin,instanceRole);
+                verifiedKey=s.id;
+                operator="role/"+instanceRole;
+            }
+            return s;
+        }catch(Exception e){
+            verifiedKey=null;
+            operator=null;
+            if(e instanceof Problem p)throw p;
+            throw blocked("公司实例角色暂不可用");
+        }
+    }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=1000,fixedDelay=60000)
+    void refreshRole(){
+        if(roleProvider!=null)try{roleSession(false);}catch(Problem ignored){/* status reports disconnected */}
+    }
+    String accountArn(){return "acs:ram::"+operatorArn.split(":")[3];}
     private String extraTestName,extraTestPin;
     boolean protectedOperator(String name){
         return name.equalsIgnoreCase(operator)||(!corporate&&
@@ -67,16 +116,21 @@ class TestRam {
         if(!(port==18780&&home.getFileName().toString().equals("ram-test")) &&
            !(port==18783&&(corporate||home.equals(Path.of("/var/lib/safe-live")))&&Boolean.getBoolean("safe.operatorSocket")))
             throw new IllegalStateException("测试环境必须使用独立端口及目录");
-        if(corporate){
-            if(!Files.exists(home.resolve("account.sha256")))return;
-            operatorPin=Files.readString(home.resolve("operator.sha256")).strip();
-            require(operatorPin.matches("[0-9a-f]{64}"),"未固定公司控制身份");
-        }
+        if(corporate&&!Files.exists(home.resolve("account.sha256")))return;
         pin=Files.readString(home.resolve("account.sha256")).trim();
         if(corporate)require(!pin.equals(Files.readString(home.getParent().resolve("account.sha256")).strip()),"公司账号与测试账号不能相同");
         if(!pin.matches("[0-9a-f]{64}"))throw new IllegalStateException("未固定测试账号");
+        if(corporate){
+            Path file=home.resolve("instance-role");
+            if(!Files.exists(file))return;
+            instanceRole=Files.readString(file).strip();
+            require(instanceRole.matches("[a-zA-Z0-9.@_-]{1,64}"),"公司实例角色名无效");
+            roleProvider=new com.aliyun.credentials.Client(new com.aliyun.credentials.models.Config()
+                .setType("ecs_ram_role").setRoleName(instanceRole).setDisableIMDSv1(true));
+            return;
+        }
         Path extra=home.resolve("test-operator");
-        if(!corporate&&Files.exists(extra)){
+        if(Files.exists(extra)){
             String[] fields=Files.readString(extra).strip().split(" ");
             require(fields.length==2&&fields[0].matches("[a-zA-Z0-9@._-]{1,64}")&&
                 !fields[0].toLowerCase(Locale.ROOT).matches("safe-(lab|member|project)-.*")&&fields[1].matches("[0-9a-f]{64}"),
@@ -99,7 +153,9 @@ class TestRam {
     JsonNode call(Op op,String... args) {
         if(corporate&&op!=Op.SearchResources&&op!=Op.LookupEvents&&!op.name().matches("(Get|List|Describe).*|AssumeRole"))
             require(writing&&receiptOwner==Thread.currentThread(),"公司云写入只能在审批执行中进行");
-        require(enabled&&secret!=null,"未连接测试控制用户。请先核对测试环境配置。");
+        return rpc(session(),op,args);
+    }
+    private JsonNode rpc(Session session,Op op,String... args){
         boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
         var p=new TreeMap<String,String>();
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
@@ -110,13 +166,14 @@ class TestRam {
         boolean ecs=op.name().startsWith("Describe")&&!bill&&!cms&&!vpc||op==Op.AttachInstanceRamRole||op==Op.DetachInstanceRamRole;
         boolean rm=Set.of(Op.ListResourceGroups,Op.ListPolicyAttachments,Op.AttachPolicy,Op.DetachPolicy).contains(op);
         p.putAll(Map.of("Version",bill?"2017-12-14":search?"2022-12-01":trail?"2020-07-06":rm?"2020-03-31":ecs?"2014-05-26":vpc?"2016-04-28":cms?"2019-01-01":sts?"2015-04-01":"2015-05-01","Action",op.name(),"Format","JSON",
-            "AccessKeyId",key,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
+            "AccessKeyId",session.id,"Timestamp",Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
             "SignatureVersion","1.0","SignatureMethod","HMAC-SHA1","SignatureNonce",UUID.randomUUID().toString()));
+        if(session.token!=null)p.put("SecurityToken",session.token);
         var q=new StringJoiner("&");
         p.forEach((k,v)->q.add(RamReader.enc(k)+"="+RamReader.enc(v)));
         try{
             var mac=Mac.getInstance("HmacSHA1");
-            mac.init(new SecretKeySpec((new String(secret)+"&").getBytes(UTF_8),"HmacSHA1"));
+            mac.init(new SecretKeySpec((session.secret+"&").getBytes(UTF_8),"HmacSHA1"));
             String sig=Base64.getEncoder().encodeToString(mac.doFinal(("POST&%2F&"+RamReader.enc(q.toString())).getBytes(UTF_8)));
             var req=HttpRequest.newBuilder(URI.create(bill?"https://business.aliyuncs.com/":search?"https://resourcecenter.aliyuncs.com/":trail?"https://actiontrail."+auditRegion+".aliyuncs.com/":rm?"https://resourcemanager.aliyuncs.com/":ecs?"https://ecs.aliyuncs.com/":vpc?"https://vpc.aliyuncs.com/":cms?"https://metrics.cn-hangzhou.aliyuncs.com/":sts?"https://sts.aliyuncs.com/":"https://ram.aliyuncs.com/"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type","application/x-www-form-urlencoded")
@@ -140,6 +197,7 @@ class TestRam {
         }catch(Problem e){throw e;}catch(Exception e){throw blocked(op.name()+" 未取得有效回执");}
     }
     void verifyOperator(){
+        if(corporate){roleSession(true);return;}
         var identity=call(Op.GetCallerIdentity);
         try{
             String uid=identity.path("AccountId").asText();
@@ -148,7 +206,7 @@ class TestRam {
             require(hash.equals(pin)&&arn.startsWith(prefix)&&identity.path("IdentityType").asText().equals("RAMUser"),"控制用户不属于已核实的云账号");
             String name=arn.substring(prefix.length());
             String userId=identity.path("UserId").asText("");
-            boolean allowed=corporate?RamArchive.hash(arn).equals(operatorPin):
+            boolean allowed=
                 name.equals("ceshi")||(name.equals(extraTestName)&&!userId.isBlank()&&
                     RamArchive.hash(arn+"|"+userId).equals(extraTestPin));
             require(allowed,"仅允许指定的控制身份");
@@ -182,6 +240,7 @@ class TestRam {
     }
     private String status(boolean pending){
         if(pending)return pendingOwner!=null?"云端变更正在执行，请稍后刷新":"上次执行结果需人工核对，已暂停写入";
+        if(corporate)return operator==null?"公司实例角色未连接，暂不能下发":"已连接实例角色 "+instanceRole;
         return operator==null?"未连接控制用户，暂不能下发":"已连接控制账号 "+operator;
     }
     private void reportStatus(Map<String,Object> result){
@@ -658,7 +717,7 @@ class TestRam {
         ticket.put("role",role).put("deadline",until);
     }
     ObjectNode assume(String role,String actor,ObjectNode grant,String ticket){
-        String arn=operatorArn.substring(0,operatorArn.indexOf(":user/"))+":role/"+role;
+        String arn=accountArn()+":role/"+role;
         var result=call(Op.AssumeRole,"RoleArn",arn,"RoleSessionName","safe-"+actor+"-"+ticket.substring(0,12),
                         "DurationSeconds","900","Policy",sessionPolicy(grant));
         var creds=result.path("Credentials");
@@ -667,7 +726,7 @@ class TestRam {
             require(!creds.path(field).asText().isBlank(),"STS 返回不完整");
             out.put(field,creds.get(field).asText());
         }
-        require(!out.get("AccessKeyId").asText().equals(key),"异常凭证");
+        require(!out.get("AccessKeyId").asText().equals(corporate?verifiedKey:key),"异常凭证");
         return out;
     }
 

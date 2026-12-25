@@ -58,6 +58,26 @@ class TestRamTest {
             }
         };
     }
+    @Test void companyRoleChecksAccountTypeAndRoleAcrossSessions() throws Exception {
+        var id=json.createObjectNode().put("AccountId","123").put("IdentityType","AssumedRoleUser");
+        String pin=RamArchive.hash("123");
+        for(String session:List.of("first","renewed")){
+            id.put("Arn","acs:ram::123:assumed-role/workbench/"+session);
+            assertEquals("acs:ram::123:role/workbench",TestRam.rolePrincipal(id,pin,"Workbench"));
+            assertThrows(Ledger.Problem.class,()->TestRam.rolePrincipal(id,pin,"other"));
+            assertThrows(Ledger.Problem.class,()->TestRam.rolePrincipal(id,RamArchive.hash("456"),"workbench"));
+        }
+        id.put("Arn","acs:ram::456:assumed-role/workbench/session");
+        assertThrows(Ledger.Problem.class,()->TestRam.rolePrincipal(id,pin,"workbench"));
+        id.put("IdentityType","RAMUser").put("Arn","acs:ram::123:user/workbench");
+        assertThrows(Ledger.Problem.class,()->TestRam.rolePrincipal(id,pin,"workbench"));
+        var test=fake("123:user/ceshi");
+        assertThrows(Ledger.Problem.class,test::session);
+        test.verifyOperator();
+        assertEquals("acs:ram::123",test.accountArn());
+        test.operatorArn="acs:ram::123:role/workbench";
+        assertEquals("acs:ram::123",test.accountArn());
+    }
     @Test void consoleCatalogHandlesPagesAndSources() throws Exception {
         var ram=fake("123:user/ceshi");
         var catalog=ram.catalog(true);

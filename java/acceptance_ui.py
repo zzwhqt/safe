@@ -126,17 +126,32 @@ def check_ram_archive(page):
             page.evaluate("""()=>reviewBridge.teamDetail({id:888888,root:888888,name:'测试项目',
               owners:[],ids:['ram-zhao-yu'],final:[],purpose:'验收',created:'2026-12-16 08:00:00'})""")
             assert '归档账号' not in page.locator('#dialog').inner_text()
-            page.locator(f'[data-team-menu="{op}"]').click()
-            tile=page.locator('[data-team-keys] .account-tile[data-import-view]')
-            assert tile.count()==1 and tile.get_attribute('data-import-view')==uid
+            menu=page.locator(f'[data-team-menu="{op}"]')
             if op=='api':
-                assert tile.locator('strong').inner_text()=='ABCD****1234'
-                assert tile.locator('small').first.inner_text()=='使用中'
+                assert menu.count()==1 and '2 把' in menu.inner_text()
+            menu.click()
+            tiles=page.locator('[data-team-keys] .account-tile[data-import-view]')
+            assert tiles.count()==(2 if op=='api' else 1)
+            assert all(t.get_attribute('data-import-view')==uid for t in tiles.all())
+            tile=tiles.last
+            if op=='api':
+                assert tiles.locator('strong').all_inner_texts()==['ABCD****1234','ABCD****5678']
+                assert tiles.first.locator('small').first.inner_text()=='使用中'
+                assert tile.locator('small').first.inner_text()=='已停用'
             assert not page.locator('[data-team-keys] .account-add').count()
             assert '暂无你可查看' not in page.locator('#dialog').inner_text()
             tile.click()
             page.locator('#imported-account [data-direct]').wait_for()
             assert page.locator('#dialog-title').inner_text()==title
+            if op=='api':
+                detail=page.locator('#imported-account [data-bound]')
+                assert 'ABCD****5678' in detail.inner_text() and '已停用' in detail.inner_text()
+                assert detail.locator('[data-ram-actions]').count()==1
+                user['keys'].reverse()
+                detail.locator('[data-recheck]').click()
+                detail.locator('[data-direct] [data-recheck]').wait_for()
+                assert 'ABCD****5678' in detail.inner_text()
+                user['keys'].reverse()
             page.evaluate("closeDialog()")
         page.locator('[data-import-change="mock-archive"]').click()
         assert '个人 AK' in page.locator('#dialog-title').inner_text()

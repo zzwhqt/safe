@@ -2426,7 +2426,9 @@ const reviewBridge=(()=>{
   const programAccounts=op=>state.programKeys.filter(k=>k.root===r.root&&(k.console?'console':'api')===op&&!['已驳回','已撤回','已删除'].includes(k.status)&&k.keyState!=='Deleted');
   const awaiting=state.removals.find(x=>x.root===r.root&&x.status==='待审批');
   const canDelete=(admin||isOwner(r))&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
-  const menu=[['shared','给成员个人 RAM 设置继承共享权限'],['sharedAk','为成员个人 AK 继承共享权限'],['console','项目专用 RAM 账号'],['api','项目专用 AK'],['service','项目服务角色'],['sts','项目 STS']];
+  const akCount=boundAccounts('api').reduce((n,x)=>n+(x.keys?.length||0),0)+
+   programAccounts('api').filter(k=>!k.targetKey&&k.masked).length;
+  const menu=[['shared','给成员个人 RAM 设置继承共享权限'],['sharedAk','为成员个人 AK 继承共享权限'],['console','项目专用 RAM 账号'],['api',akCount>1?'项目专用 AK（'+akCount+' 把）':'项目专用 AK'],['service','项目服务角色'],['sts','项目 STS']];
   const sections=[
    ['共享权限','成员按已开通的个人身份分别继承共享权限。后续开通账号后，可通过权限同步补齐。'],
    ['组权限','在这里创建项目专用独立账号，分别管理权限和凭据下载范围。'],
@@ -2494,7 +2496,7 @@ const reviewBridge=(()=>{
     const add=readOnly?'':'<button type="button" class="account-add" data-program="request" aria-label="申请'+title+'">＋</button>';
     openDialog(title,'<h3>'+escapeHtml(r.name)+'</h3><div data-team-keys class="grant-grid account-grid">'+
      accounts.map(k=>accountTile(k,'data-account-id="'+k.id+'"')).join('')+
-     linked.map(x=>accountTile(boundIdentity(x),'data-import-view="'+escapeHtml(archiveRef(x))+'"')).join('')+
+     linked.map(boundProjectTiles).join('')+
      add+'</div>'+(!accounts.length&&!linked.length&&readOnly?'<p>暂无你可查看的'+title+'。可联系项目负责人确认可见范围。</p>':''),{wide:true});
     dialog.querySelector('[data-team-keys]').onclick=e=>{
      const button=e.target.closest('button');
@@ -2740,9 +2742,14 @@ const reviewBridge=(()=>{
  const archiveRef=x=>(x.company?'company:':'')+x.uid;
  const importByUid=uid=>state.archivedRam.find(x=>archiveRef(x)===uid);
  const importPending=uid=>state.importedChanges.some(x=>x.uid===uid&&x.status==='待审批');
- function boundIdentity(x){
+ function boundProjectTiles(x){
+  const attr='data-import-view="'+escapeHtml(archiveRef(x))+'"';
+  if(x.usage!=='projectAk'||!x.keys?.length)return accountTile(boundIdentity(x),attr);
+  return x.keys.map((key,i)=>accountTile(boundIdentity(x,key),attr+' data-key-index="'+i+'"')).join('');
+ }
+ function boundIdentity(x,selected){
   const console=x.usage!=='memberAk'&&x.usage!=='projectAk',keys=x.keys||[];
-  const key=keys.find(k=>k.status==='Active')||keys[0];
+  const key=selected||keys.find(k=>k.status==='Active')||keys[0];
   return {name:x.name,console,masked:console?x.name:key?.masked?.replaceAll('•','*'),
    purpose:console?'控制台登录':x.name, keyState:console?null:key?.status,
    status:console?(x.consoleEnabled==null?'待核实':x.consoleEnabled?'使用中':'未开通登录'):'未找到 AK'};
@@ -2978,7 +2985,7 @@ const reviewBridge=(()=>{
   const r=state.importedChanges.find(x=>x.id===Number(b.dataset.importReview));
   const item=importByUid(r?.uid||b.dataset.importView||b.dataset.importChange);
   if(r&&r.status!=='待审批')return viewApplication(permissionItem(r,'imported'));
-  if(item)importedDetail(item,!!b.dataset.importChange||!!r,r);
+  if(item)importedDetail(item,!!b.dataset.importChange||!!r,r,false,item.keys?.[b.dataset.keyIndex]);
   else notify('归属已变化，请刷新页面');
  }
  app.addEventListener('click',e=>{
@@ -3033,7 +3040,7 @@ const reviewBridge=(()=>{
    finally{submit.disabled=false}
   };
  }
- async function importedDetail(item,edit,review,replace=false){
+ async function importedDetail(item,edit,review,replace=false,selected){
   const esc=escapeHtml;
   const title=item.root?(item.usage==='projectAk'?'项目专用 AK':'项目专用 RAM 账号'):(item.usage==='memberAk'?'个人 AK':'个人 RAM');
   openDialog(edit?(review?'审批':'')+title+'权限变更':title,
@@ -3066,21 +3073,28 @@ const reviewBridge=(()=>{
    if(review)direct.policies=review.original;
    await prepareAuditCards(data.sources,item.company);
    if(!edit){
-    const current=boundIdentity({...item,...data.account});
+    const keys=data.account.keys;
+    const matches=selected?keys.filter(k=>k.masked===selected.masked&&k.created===selected.created):[];
+    const multi=item.usage==='projectAk'&&(keys.length>1||item.keys?.length>1);
+    const current=boundIdentity({...item,...data.account},matches[0]);
+    const changed=selected&&matches.length!==1;
     const change=item.canApply&&!importPending(item.uid)?'<button type="button" class="secondary" data-import-change="'+esc(item.uid)+'">'+(state.role==='cto'?'编辑权限':'申请权限变更')+'</button>':'';
-    area.innerHTML=identitySummary(current,title)+
+    area.innerHTML=(changed?'<p class="warning">无法唯一核对所选 AK，请核对所属 RAM 的最新密钥清单。</p>'+keyList(keys):identitySummary(current,title))+
+     (multi?'<p class="muted">这些 AK 共用 '+esc(item.name)+' 的权限。删除该 RAM 账号会一并删除名下所有 AK。</p>'+
+      '<details data-ram-actions><summary>管理所属 RAM 账号</summary><p>该账号只托管一份凭据。下载的是已托管的 AK，可能与所选 AK 不同。</p>':'')+
      '<div class="oss-buttons">'+change+
      (!item.company&&state.role==='cto'?'<button type="button" class="secondary" data-vault-op="store">'+(data.stored?'重新导入凭据':'导入已有凭据')+'</button>':'')+
      (data.reader?'<button class="secondary" type="button" data-vault-op="download" '+(data.stored?'':'disabled')+'>验密下载</button>':'')+
      (data.manager&&data.stored?'<button class="secondary" type="button" data-vault-op="visibility">设置可见成员</button>':'')+
      (item.company?'':removeIdentityButton('bound',item.uid,item.name))+'</div>'+
      (item.company?'<p class="muted">公司只读</p>':data.stored?'<small>凭据已托管</small>':'<small>尚未托管，请联系 CTO 导入已有凭据。</small>')+
-     (data.account.keys.length?'<details><summary>关联 AK（'+data.account.keys.length+'）</summary>'+keyList(data.account.keys)+'</details>':'')+
+     (multi?'</details>':'')+
+     (!changed&&keys.length?'<details><summary>关联 AK（'+keys.length+'）</summary>'+keyList(keys)+'</details>':'')+
      '<section class="ram-audit" data-direct></section>';
     area.querySelectorAll('[data-vault-op]').forEach(b=>b.onclick=()=>boundCredential(item,data,b.dataset.vaultOp));
     const box=area.querySelector('[data-direct]');
     renderAudit(box,{...data,external:true},false);
-    box.querySelector('[data-recheck]').onclick=()=>importedDetail(item,false,null,true);
+    box.querySelector('[data-recheck]').onclick=()=>importedDetail(item,false,null,true,selected);
     return;
    }
    const editable=!stale&&!data.warnings.length;

@@ -115,7 +115,7 @@ final class ProjectRemoval {
         var archive=new RamArchive(l);
         for(var item:archive.imported().values())if(item.path("root").asInt()==root&&!item.path("ownershipOnly").asBoolean())
             archive.planRemoval(item,actions);
-        if(!team.path("localOnly").asBoolean())for(String id:strings(team.get("ids")))users.add(ram.checkUser(l,id));
+        if(!team.path("localOnly").asBoolean())for(String id:Teams.boundConsoles(l,team))users.add(ram.checkUser(l,id));
         if(!team.path("localOnly").asBoolean())group(l,actions,team,TestRam.group(team),"group-"+root,users);
         var shared=SharedKeys.active(l).get(root);
         if(shared!=null){

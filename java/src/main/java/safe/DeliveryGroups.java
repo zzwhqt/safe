@@ -9,7 +9,7 @@ import static safe.TestRam.require;
 /** One ordinary permission group per approved delivery. Only the roster spans deliveries. */
 final class DeliveryGroups {
     static String account(String login){
-        if(!PEOPLE.contains(login))throw new Problem(422,"订单人员须绑定可加入组的个人 RAM 与 AK，请核对 "+NAMES.get(login));
+        if(!PEOPLE.contains(login))throw new Problem(422,"请选择可加入交付组的工作台成员，请核对 "+NAMES.get(login));
         return TestRam.IDS.get(PEOPLE.indexOf(login));
     }
     static String login(String account){return PEOPLE.get(RAM.get(account));}
@@ -26,7 +26,7 @@ final class DeliveryGroups {
         for(String m:strings(project.at("/spec/memberIds")))ids.add(account(m));
         var leaders=project.has("ownerIds")?strings(project.get("ownerIds")).stream().map(DeliveryGroups::account).toList():List.of(account(owner));
         var available=Teams.eligible(l);
-        for(String id:ids)require(available.contains(id),NAMES.get(login(id))+" 需先开通个人 RAM 控制台账号并启用个人 AK，才可加入交付组");
+        for(String id:ids)require(available.contains(id),NAMES.get(login(id))+" 不是可加入交付组的启用成员");
         var group=l.mapper.createObjectNode().put("id",root).put("root",root).put("teamOp","create")
             .put("deliveryProject",b.get("projectId").asText()).put("deliveryBatch",batch)
             .put("name",b.get("title").asText()+" · "+batch).put("purpose",project.at("/spec/name").asText()+" · "+b.get("title").asText())

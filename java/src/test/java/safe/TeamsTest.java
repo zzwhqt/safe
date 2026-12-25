@@ -34,7 +34,9 @@ class TeamsTest {
    assertThrows(Ledger.Problem.class,()->Teams.align(l,policy.deepCopy(),policy));
    assertThrows(Ledger.Problem.class,()->Teams.align(l,policy.deepCopy().put("creator",2),roster));
  }
- @Test void requireBothCredentialsForEveryNewMember(){
+ @Test void validateEnabledMembersWithoutCredentials(){
+   assertTrue(new Teams.Candidate("id","name","user",false,false,true).eligible());
+   assertFalse(new Teams.Candidate("id","name","user",true,true,false).eligible());
    String a=TestRam.IDS.get(0),b=TestRam.IDS.get(1);
    var both=List.of(a,b);
    assertThrows(Ledger.Problem.class,()->Teams.validate(both,List.of(a),List.of(a),List.of(a)));

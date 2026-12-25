@@ -35,7 +35,7 @@ final class Teams {
         if(prev!=last.get("id").asInt())request.put("submittedAgainst",prev).put("previous",last.get("id").asInt());
     }
     record Candidate(String id,String name,String login,boolean console,boolean ak,boolean supported){
-        boolean eligible(){return supported&&console&&ak;}
+        boolean eligible(){return supported;}
     }
     static List<Candidate> directory(Ledger l){
         var logins=l.db.queryForList("""
@@ -59,7 +59,7 @@ final class Teams {
     static void validate(List<String> ids,List<String> owners,List<String> old,List<String> eligible){
         check(!owners.isEmpty()&&ids.containsAll(owners)&&TestRam.IDS.containsAll(ids));
         for(String id:ids)if(!old.contains(id)&&!eligible.contains(id))
-            throw new Problem(422,"成员需先开通个人 RAM 控制台账号及启用个人 AK");
+            throw new Problem(422,"请选择已启用的工作台成员");
     }
     static void checkEntry(Ledger l,ObjectNode r){
         var old=r.has("previous")?strings(l.find("oss",r.get("previous").asInt()).get("ids")):List.<String>of();
@@ -112,7 +112,7 @@ final class Teams {
         r.put("localOnly",true).put("status","已批准").put("at",time()).putArray("final");
     }
     private static void requireEligible(Ledger l,int person){
-        TestRam.require(person>=0&&eligible(l).contains(TestRam.IDS.get(person)),"请选择已有个人 RAM 和启用中个人 AK 的组负责人");
+        TestRam.require(person>=0&&eligible(l).contains(TestRam.IDS.get(person)),"请选择已启用的工作台成员作为组负责人");
     }
     static void submit(Ledger l,int person,ObjectNode d,ObjectNode r){
         allow(l.live()&&person>=0);
@@ -180,6 +180,67 @@ final class Teams {
             r.set("requestedPolicies",d.get("policies"));
             InstanceTags.validate(l,r,r,false);
         }
+    }
+    // The approved roster may contain members who did not yet have a console login.
+    static List<String> boundConsoles(Ledger l,ObjectNode team){
+        return l.db.queryForList("""
+            select t.id from principal_bindings b join principals g on g.id=b.group_or_role_id
+            join principals p on p.id=b.account_id join test_targets t on t.uid=p.external_id
+            join permission_projects s on s.id=b.scope_id
+            where b.target_kind='CONSOLE_GROUP' and g.cloud_uid=? and g.external_id=? and s.root_request=?
+            """,String.class,l.test.pin,TestRam.group(team),team.get("root").asInt());
+    }
+    static String syncPermissions(Ledger l,String actor,ObjectNode data,String proof,String confirmation){
+        allow(l.live()&&l.test.confirmation().equals(confirmation));
+        fields(data,"root base");
+        int root=data.path("root").asInt();
+        var team=l.latest(root);
+        int person=PEOPLE.indexOf(actor);
+        allow(!team.path("personal").asBoolean()&&("cto".equals(actor)||person>=0&&
+            l.owns(team,person)&&owners(l,team).contains(TestRam.IDS.get(person))));
+        current(team.path("id").equals(data.path("base")));
+        l.recheck(actor,proof);
+        var event=l.mapper.createObjectNode().put("root",root).put("name",team.get("name").asText())
+            .put("status","已批准").put("base",team.get("id").asInt());
+        l.test.apply(l,"syncTeam",event);
+        l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"syncTeam",""+root,java.time.Instant.now().toString(),event.toString());
+        return event.get("note").asText();
+    }
+    static void applySync(Ledger l,ObjectNode event){
+        var ram=l.test;
+        int root=event.get("root").asInt();
+        var team=l.latest(root);
+        var ids=strings(team.get("ids"));
+        TestRam.require(eligible(l).containsAll(ids),"组内有已停用或无效成员，请先核对名单");
+        var grant=SharedKeys.active(l).get(root);
+        boolean console=!team.path("localOnly").asBoolean()&&!team.path("cloudPolicy").asText().isBlank();
+        boolean ak=grant!=null&&!grant.path("cloudPolicy").asText().isBlank();
+        TestRam.require(console||ak,"本组暂无已批准的共享权限");
+        var audit=new RamAudit(l);
+        if(console){
+            TestRam.groupDocs(team).forEach((key,doc)->verify(audit,key,doc));
+            if(team.has("approvedGuards"))OssGuard.preflight(ram,team);
+        }
+        if(ak){
+            verify(audit,"Custom/"+grant.get("cloudPolicy").asText(),grant.get("approvedDocument"));
+            if(grant.has("approvedGuards"))OssGuard.preflight(ram,grant);
+        }
+        var summary=new ArrayList<String>();
+        if(console){
+            int count=ram.syncOss(l,team.deepCopy(),true);
+            summary.add("个人 RAM "+count+"/"+ids.size());
+        }
+        if(ak){
+            int count=SharedKeys.reconcile(l,ram,grant,ids,false,true);
+            SharedKeys.record(l,grant,false);
+            summary.add("个人 AK "+count+"/"+ids.size());
+        }
+        event.put("note","已同步 "+String.join("，",summary)+"，未开通的身份已跳过");
+    }
+    private static void verify(RamAudit audit,String key,com.fasterxml.jackson.databind.JsonNode expected){
+        var actual=audit.version(key).get("document");
+        TestRam.require(expected!=null&&actual!=null&&RamAudit.equivalent(expected,actual),"云端策略与已批准内容无法核对，请联系 CTO");
     }
     static void sync(Ledger l,ObjectNode r){
         if(!r.has("owners")||!"已批准".equals(r.path("status").asText()))return;

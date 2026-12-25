@@ -498,7 +498,7 @@ dialog .form-result:not(:empty){display:none}
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control" hidden><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
-<script src="ink.js?v=3"></script>
+<script src="ink.js?v=4"></script>
 <script src="workspace-ui.js?v=7"></script>
 <script src="policy-index.js?v=2"></script>
 <script>
@@ -825,7 +825,7 @@ function developerHome(){
 }
 function permissionItem(r,family=r.family){
  const type={
-  removeTeam:'删除组',instanceTags:'实例归属标签申请',workload:r.revoke?'撤销项目服务角色':'创建项目服务角色',imported:'归档 RAM 权限变更',
+  removeTeam:'删除组',instanceTags:'实例归属标签申请',workload:r.revoke?'撤销项目服务角色':'创建项目服务角色',imported:'归档账号权限变更',
   grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
   program:r.batch?(r.targetKey?'交付 AK 延期':'交付 AK 自动下发'):(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
   ecsGroup:'动态资源组授权',projectRole:r.batch?'交付角色自动配置':'项目角色申请',sharedAk:'共享 AK 权限变更',
@@ -3490,7 +3490,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=company-live-1';
+ bridge.src='/review.js?v=team-sync-2';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

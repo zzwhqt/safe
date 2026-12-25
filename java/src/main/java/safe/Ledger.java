@@ -803,6 +803,12 @@ public class Ledger {
             RamRename.command(this,actor,data,cmd.proof(),confirmation,action);
             return workspace(p);
         }
+        if("syncTeam".equals(action)){
+            var result=Teams.syncPermissions(this,actor,data,cmd.proof(),confirmation);
+            var response=workspace(p);
+            response.put("syncResult",result);
+            return response;
+        }
         if("resolveExecution".equals(action)){
             ExecutionLog.resolve(this,actor,data,cmd.proof());
             return workspace(p);
@@ -986,7 +992,7 @@ public class Ledger {
             if(live()&&row.has("creator"))row.put("creatorLogin",PEOPLE.get(row.get("creator").asInt()));
             if(live()&&family.equals("grants")&&row.has("person"))row.put("targetAccount",TestRam.IDS.get(row.path("person").asInt()));
             if(live()&&!reviewer&&person>=0&&!row.has("applicant"))row.put("applicant",actor);
-            if(test.enabled&&family.equals("oss")&&!row.path("localOnly").asBoolean())check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
+            if(test.enabled&&family.equals("oss")&&(!live()||row.path("personal").asBoolean()))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
             if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
             if(live()&&(family.equals("personal")||action.equals("directRam"))&&row.has("approvedDocument")){

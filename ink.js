@@ -87,7 +87,7 @@
   title.append(make('span','ink-provider','阿里云'))
   for(const entry of all('.access-card',keys)){
    const type=one('.access-icon',entry)
-   type.innerHTML=svg(entry.hasAttribute('data-personal-key')?'key':'user')
+   type.innerHTML=svg(entry.matches('[data-personal-key],[data-archive-ak]')?'key':'user')
    one('.access-chevron',entry).innerHTML=svg('more')
   }
   temp.classList.add('ink-temp')

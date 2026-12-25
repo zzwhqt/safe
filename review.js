@@ -86,7 +86,7 @@ const reviewBridge=(()=>{
   state.companyAvailable=!!data.companyAvailable;
   state.importedChanges=data.importedChanges||[];
   state.workloads=data.workloads||[];state.sharedAk=data.sharedAk||[];state.ecsGroups=data.ecsGroups||[];
-  state.eligible=data.eligible||[];
+
   state.teamDirectory=data.teamDirectory||[];
   state.groupDirectory=data.groupDirectory||[];
   state.linkedGroups=data.linkedGroups||[];
@@ -285,7 +285,7 @@ const reviewBridge=(()=>{
   const binding=form.dataset.localOnly==='true'||['createTeam','bindCloudTeam','createMember','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
   const cloud=ramTest&&field&&data.approve!==false&&!binding;
   const localMembership=form.dataset.localOnly==='true'&&data.approve!==false;
-  if(cloud&&!['deleteTeam','removeTeamReview'].includes(action)){
+  if(cloud&&!['deleteTeam','removeTeamReview','syncTeam'].includes(action)){
    if(!state.connected&&action!=='projectRole'){
     busy=false;
     form.querySelector('.form-result').textContent=state.cloudState;
@@ -322,7 +322,7 @@ const reviewBridge=(()=>{
     const saved=data.name&&memberProjects.find(x=>x.stored&&x.name===data.name);
     if(saved&&unchanged)openProjectDetail(saved.id);
    }else render();
-   notify(successMessage(action,data,cloud),'good');
+   notify(result.syncResult||successMessage(action,data,cloud),'good');
    if(unchanged)form.afterCreate?.();
   }catch(err){
    notify(err.message,'bad');
@@ -2373,6 +2373,21 @@ const reviewBridge=(()=>{
  function hint(text){
   return '<button type="button" class="scope-hint" aria-label="'+escapeHtml(text)+'">!</button>';
  }
+ function syncTeam(r){
+  const members=state.teamDirectory.filter(m=>r.ids.includes(m.id));
+  const summary=[];
+  if(r.cloudPolicy)summary.push(['个人 RAM',members.filter(m=>m.console).length+' / '+r.ids.length+' 人已开通']);
+  if(akGrant(r.root)?.cloudPolicy)summary.push(['个人 AK',members.filter(m=>m.ak).length+' / '+r.ids.length+' 人已启用']);
+  if(!summary.length)return openDialog('权限同步','<p>本组暂无已批准的共享权限。</p>');
+  openDialog('权限同步','<form class="rule" data-sync-form><strong>'+escapeHtml(r.name)+'</strong>'+facts(summary)+
+   '<p>按已批准的成员名单和共享权限同步到'+cloudLabel()+'。缺少的个人身份会跳过，不创建账号或密钥。</p>'+
+   roleProof()+'<p class="form-result" role="alert"></p>'+accessActions('<button class="primary">确认同步</button>')+'</form>');
+  const form=dialog.querySelector('[data-sync-form]');
+  form.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   send('syncTeam',{root:r.root,base:r.id},form);
+  };
+ }
  function teamDetail(r){
   const root=ossRequests.find(x=>x.id===r.root)||r;
   const admin=state.role==='cto',request=!admin&&!r.emptyTeam;
@@ -2381,18 +2396,21 @@ const reviewBridge=(()=>{
   const canDelete=(admin||isOwner(r))&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
   const menu=[['shared','给成员个人 RAM 设置继承共享权限'],['sharedAk','为成员个人 AK 继承共享权限'],['console','项目专用 RAM 账号'],['api','项目专用 AK'],['service','项目服务角色'],['sts','项目 STS']];
   const sections=[
-   ['共享权限','在这里配置全成员共享的权限，该权限会直接赋予成员个人账号。'],
+   ['共享权限','成员按已开通的个人身份分别继承共享权限。后续开通账号后，可通过权限同步补齐。'],
    ['组权限','在这里创建项目专用独立账号，分别管理权限和凭据下载范围。'],
    ['其他','管理项目服务角色、临时凭证和成员可切换的项目角色。']
-  ].map(([title,help],i)=>'<section><h3 class="scope-title">'+title+hint(help)+'</h3><div class="team-menu">'+
+  ].map(([title,help],i)=>'<section><div class="between"><h3 class="scope-title">'+title+hint(help)+'</h3>'+
+   (i===0&&(admin||isOwner(r))?'<button type="button" class="secondary" data-sync-team>权限同步</button>':'')+'</div><div class="team-menu">'+
    menu.slice(i*2,i*2+2).map(([op,label])=>'<button type="button" class="secondary" data-team-menu="'+op+'">'+label+'</button>').join('')+'</div>'+
    (i===2?groupRoles(r):'')+'</section>').join('');
   openDialog(escapeHtml(r.name),'<div class="group-overview">'+facts([['项目负责人',needsOwner?'待指定':escapeHtml(memberText(owners(r)))],['项目内容',escapeHtml(root.purpose)],['创建时间',escapeHtml(root.created)],['成员人数',r.ids.length+' 人']])+
-   (needsOwner?'<p class="muted">请先添加一位已有个人 RAM 和启用中个人 AK 的成员作为负责人，再配置项目权限。</p>':'')+
+   (needsOwner?'<p class="muted">请先指定一位项目负责人，再配置项目权限。</p>':'')+
    '<div data-group-members></div><div class="tag-request-row">'+
    state.tagRequests.filter(x=>x.root===r.root).map(x=>'<button class="rights-link" data-tag-record="'+x.id+'">标签申请 #'+x.id+' · '+escapeHtml(x.status)+'</button>').join('')+'</div><div class="team-sections">'+(needsOwner?'':sections)+'</div>'+
    [...ossRequests,...state.sharedAk].filter(x=>x.root===r.root&&x.status==='待审批').map(x=>'<p class="muted">第 '+x.id+' 号 · '+(x.membership?'人员变更':x.teamOp==='sharedAk'?'共享 AK 权限变更':'共享 RAM 权限变更')+'待 CTO 审批</p>').join('')+timelineMarkup('操作时间线',projectPermissionEvents(r))+'</div>',{wide:true});
   dialog.querySelectorAll('[data-tag-record]').forEach(b=>b.onclick=()=>tagForm(r,state.tagRequests.find(x=>x.id===Number(b.dataset.tagRecord))));
+  const sync=dialog.querySelector('[data-sync-team]');
+  if(sync)sync.onclick=()=>syncTeam(r);
   teamForm('members',r,null,dialog.querySelector('[data-group-members]'));
   const fleet=document.createElement('details');
   fleet.className='group-fleet';
@@ -2407,7 +2425,7 @@ const reviewBridge=(()=>{
   const removed=state.archivedRam.filter(x=>x.root===r.root&&!x.ownershipOnly);
   const linkedGroups=state.linkedGroups.filter(x=>x.root===r.root);
   if(linkedGroups.length)dialog.querySelector('.team-sections').insertAdjacentHTML('afterend','<section><h3>已绑定云用户组</h3>'+linkedGroups.map(x=>'<p>'+usageLabels[x.usage]+' · '+escapeHtml(x.name)+'（仅登记归属）</p>').join('')+'</section>');
-  if(external.length)dialog.querySelector('.team-sections').insertAdjacentHTML('afterend','<section><h3>归档 RAM 账号</h3><div class="access-grid">'+external.join('')+'</div></section>');
+  if(external.length)dialog.querySelector('.team-sections').insertAdjacentHTML('afterend','<section><h3>归档账号</h3><div class="access-grid">'+external.join('')+'</div></section>');
   if(canDelete&&state.archivedRam.some(x=>x.root===r.root&&x.company)){
    dialog.querySelector('.group-overview').insertAdjacentHTML('beforeend','<p class="muted">关联了公司只读账号，不能从测试环境删除此项目。</p>');
   }else if(canDelete){
@@ -2589,9 +2607,7 @@ const reviewBridge=(()=>{
      try{
       const c=await api('/api/team/eligibility?id='+encodeURIComponent(addPerson));
       if(!b.isConnected||!dialog.open)return;
-      const missing=[!c.console&&'个人 RAM 控制台账号',!c.ak&&'启用中的个人 AK'].filter(Boolean);
-      if(missing.length)return warn(c.name+' 缺少'+missing.join('和')+'，请先开通后再添加。');
-      if(!c.supported||c.id!==addPerson||!teamIds.includes(c.id))return warn('该人员尚未绑定个人云身份。');
+      if(!c.supported||c.id!==addPerson||!teamIds.includes(c.id))return warn('请选择已启用的工作台成员。');
       draft.set(addPerson,!original.size&&!draft.size?'owner':'member');
      }catch(err){if(b.isConnected&&dialog.open)warn(err.message);return}
      finally{b.disabled=false}
@@ -2617,7 +2633,7 @@ const reviewBridge=(()=>{
   const join=op==='join',create=op==='create',dir=state.groupDirectory.filter(g=>!currentProjects().some(x=>x.root===g.root));
   const ak=op==='sharedAk',source=ak?akGrant(base.root):base;
   const title=({sharedAk:'为成员个人 AK 继承共享权限',members:'项目人员编辑',join:'申请加入组',create:'创建组',shared:'给成员个人 RAM 设置继承共享权限'})[op];
-  if(!review&&(join||create)&&!state.eligible.includes(self))return openDialog(title,'<p>请先开通个人 RAM 控制台账号，并确保至少一把个人 AK 处于启用状态。</p>');
+
   if(create&&!review){
    openDialog('创建组','<form class="rule" id="team-form"><label>组名<input name="title" required maxlength="64"></label><label>组内容<textarea name="purpose" rows="3" required maxlength="500"></textarea></label><small>你将成为负责人。创建后可分别申请共享 RAM、共享 AK 或其他授权。</small><p class="form-result" role="alert"></p>'+accessActions('<button class="primary">创建组</button>')+'</form>');
    const form=dialog.querySelector('#team-form');
@@ -2693,9 +2709,10 @@ const reviewBridge=(()=>{
  function archivedCards(root=0){
   const member=state.teamDirectory.find(m=>m.id===teamIds[audience()])?.login;
   return state.archivedRam.filter(x=>root?x.root===root:x.member===member).map(x=>{
-   const open='data-import-view="'+escapeHtml(archiveRef(x))+'"',change=x.canApply&&!importPending(x.uid);
-   return rightsCard('RAM','blue',x.name,(x.company?'公司只读　':'')+(usageLabels[x.usage]||'归档账号')+' · '+x.keys.length+' 把 AK'+(!x.company&&importPending(x.uid)?' · 待审批':''),open,
-    change?'data-import-change="'+escapeHtml(x.uid)+'"':open,change?'RAM 权限变更':'查看权限');
+   const key=x.usage==='memberAk'||x.usage==='projectAk';
+   const open='data-import-view="'+escapeHtml(archiveRef(x))+'"'+(key?' data-archive-ak':''),change=x.canApply&&!importPending(x.uid);
+   return rightsCard(key?'AK':'RAM',key?'green':'blue',x.name,(x.company?'公司只读　':'')+(usageLabels[x.usage]||'归档账号')+' · '+x.keys.length+' 把 AK'+(!x.company&&importPending(x.uid)?' · 待审批':''),open,
+    change?'data-import-change="'+escapeHtml(x.uid)+'"':open,change?(key?'AK 权限变更':'RAM 权限变更'):'查看权限');
   });
  }
  function inventoryView(box){
@@ -2831,11 +2848,11 @@ const reviewBridge=(()=>{
   };
  }
  function newTeamFields(binding=false){
-  const owners=state.teamDirectory.filter(m=>m.supported&&state.eligible.includes(m.id));
+  const owners=state.teamDirectory.filter(m=>m.supported);
   return '<fieldset class="rule" data-new-team><label>项目组名称<input name="teamName" required maxlength="64"></label>'+
    '<label>项目负责人'+(binding?'（可选）':'')+'<select name="leader"'+(binding?'':' required')+'><option value="">'+(binding?'暂不指定':owners.length?'请选择负责人':'暂无符合条件的负责人')+'</option>'+
    owners.map(m=>'<option value="'+escapeHtml(m.login)+'">'+escapeHtml(m.name+' ('+m.login+')')+'</option>').join('')+'</select></label>'+
-   '<small>'+(binding?'可稍后在「全部组」中指定负责人。':'负责人需已有个人 RAM 和启用中的个人 AK。')+'</small><label>项目用途<textarea name="purpose" required rows="2" maxlength="500"></textarea></label></fieldset>';
+   '<small>'+(binding?'可稍后在「全部组」中指定负责人。':'负责人可在入组后开通个人 RAM 或 AK。')+'</small><label>项目用途<textarea name="purpose" required rows="2" maxlength="500"></textarea></label></fieldset>';
  }
  function teamInput(f){
   return {name:f.elements.teamName.value.trim(),owner:f.elements.leader.value,purpose:f.elements.purpose.value.trim()};
@@ -2923,7 +2940,8 @@ const reviewBridge=(()=>{
  dialog.addEventListener('click',importedClick);
  async function importedDetail(item,edit,review){
   const esc=escapeHtml;
-  openDialog(edit?(review?'审批归档 RAM 权限变更':'归档 RAM 权限变更'):'归档 RAM 账号',
+  const title='归档'+(usageLabels[item.usage]||'账号');
+  openDialog(edit?(review?'审批':'')+title+'权限变更':title,
    '<form class="rule" id="imported-account"><h3>'+esc(item.name)+'</h3><small>UID '+esc(item.uid)+'　归属 '+esc(item.owner||'未绑定')+'</small>'+
    (review?'<p>申请人　'+esc(nameOf(review.applicant))+'</p><p>申请原因　'+esc(review.reason)+'</p>':'')+
    '<div data-bound></div><div data-additions></div>'+(edit?ramFooter(review,state.role==='cto'):'')+'</form>',{wide:true});
@@ -2986,7 +3004,7 @@ const reviewBridge=(()=>{
  }
  function ctoLog(box){
   const button=box.querySelector('button'),status=box.querySelector('[role=status]');
-  const actions={createTeam:'创建项目组',bindCloudTeam:'绑定云用户组',renameCloudTeam:'修改云用户组名称',renameRam:'修改 RAM 登录名',createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
+  const actions={syncTeam:'权限同步',createTeam:'创建项目组',bindCloudTeam:'绑定云用户组',renameCloudTeam:'修改云用户组名称',renameRam:'修改 RAM 登录名',createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
   function row(e){
    const label=e.membership?'组人员变更':e.action==='program-approve'?(e.targetKey?'变更':'创建')+(e.root?'项目':'个人')+(e.console?'账号':' AK'):actions[e.action]||e.action;
    const target=[...new Set([e.project,e.displayName,e.ramName||e.name||e.account,e.member||e.applicant,e.target].filter(Boolean))].join(' · ');

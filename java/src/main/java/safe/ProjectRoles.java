@@ -183,7 +183,7 @@ final class ProjectRoles {
     ObjectNode audit(ObjectNode r){
         var ram=l.test;
         String name=r.path("username").asText(),role=r.path("role").asText();
-        String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
+        String base=ram.accountArn();
         String arn=base+":role/"+role;
         require(role.startsWith("safe-")&&RamNames.personal(name)&&arn.equals(r.path("arn").asText()),"角色与测试账号不符");
         var report=l.mapper.createObjectNode().put("role",role).put("user",name).put("account",base.split(":")[3]);
@@ -236,7 +236,7 @@ final class ProjectRoles {
         require(!r.has("uid")||uid.equals(r.get("uid").asText()),"云账号绑定已变化，请重新申请");
         r.put("uid",uid).put("username",name);
         String role=r.get("role").asText(),access=role+"-access",switcher=role+"-switch";
-        String base=ram.operatorArn.substring(0,ram.operatorArn.indexOf(":user/"));
+        String base=ram.accountArn();
         String arn=base+":role/"+role;
         var parts=PolicyDraft.named(access,r.hasNonNull("policy")?r.get("policy"):policy(r));
         if(r.path("revoke").asBoolean()){
@@ -444,7 +444,7 @@ final class ProjectRoles {
             r.put("readSource",b.path("readSource").asText());
             if(b.has("ossAccess"))r.set("ossAccess",b.get("ossAccess"));
             if(PACKAGING.equals(r.path("ossAccess").asText()))
-                r.put("cloudAccount",l.test.enabled&&l.test.operatorArn!=null?l.test.operatorArn.split(":")[3]:"0");
+                r.put("cloudAccount",l.test.enabled&&l.test.operatorArn!=null?l.test.accountId():"0");
             r.set("permissions",l.mapper.valueToTree(TEMPLATE));
             if(l.live()){
                 int root=b.get("groupRoot").asInt();

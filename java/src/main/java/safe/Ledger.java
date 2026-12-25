@@ -405,7 +405,11 @@ public class Ledger {
                 .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
             if(live())result.put("sharedAk",list(SharedKeys.FAMILY).stream()
                 .filter(r->cto||visible.contains(r.path("root").asInt())).toList());
-            if(live())new RamArchive(this).workspace(result,id,visible);
+            if(live()){
+                new RamArchive(this).workspace(result,id,visible);
+                result.put("linkedGroups",CloudTeams.linked(this).values().stream()
+                    .filter(x->cto||visible.contains(x.path("root").asInt())).toList());
+            }
             for(String family:List.of("personal","grants"))
                 result.put(family,list(family).stream().filter(r->cto||person==r.path("person").asInt()).map(r->{
                     r.remove("targetUid");return r;
@@ -438,7 +442,6 @@ public class Ledger {
                 if(entry!=null&&x.path("membership").asBoolean())entry.put("pending",true);
             }
             result.put("groupDirectory",groups.values());
-            if(cto)result.put("linkedGroups",CloudTeams.linked(this).values());
             result.put("programKeys",ProgramKeys.visible(this,id));
             result.put("ecsGroups",list(EcsGroups.FAMILY).stream().filter(r->cto||id.equals(r.path("applicant").asText()))
                 .map(r->{r.remove(List.of("uid","receipts"));return r;}).toList());
@@ -572,6 +575,10 @@ public class Ledger {
     ObjectNode archived(Principal p,@RequestParam String uid,@RequestParam(defaultValue="") String name,
                         @RequestParam(defaultValue="test") String source){
         var archive=archive(source);
+        if(uid.startsWith("group:")){
+            allow(name.isBlank()&&archive.company==null);
+            return CloudTeams.details(this,p.getName(),uid,false);
+        }
         if(name.isBlank())return archive.details(p.getName(),uid);
         return archive.preview(p.getName(),uid,name);
     }

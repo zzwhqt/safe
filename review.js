@@ -296,7 +296,7 @@ const reviewBridge=(()=>{
    const group=action==='ecsGroupReview'&&state.ecsGroups.find(r=>r.id===data.id);
    const creating=action==='accountReview'&&state.grants.find(r=>r.id===data.id&&r.operation==='create');
    const memberLabel=action==='directRam'?nameOf(data.member):creating?people[creating.person]?.name:'';
-   const target=data.name&&data.newName?data.name+' → '+data.newName:group?group.principal+' / '+group.resourceGroup+' / '+groupActions(data.permissions):action==='program'?data.member||state.programKeys.find(k=>k.id===(data.targetKey||data.id))?.name:memberLabel||accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
+   const target=action==='imported'&&data.uid?.startsWith('group:')?importByUid(data.uid)?.name:data.name&&data.newName?data.name+' → '+data.newName:group?group.principal+' / '+group.resourceGroup+' / '+groupActions(data.permissions):action==='program'?data.member||state.programKeys.find(k=>k.id===(data.targetKey||data.id))?.name:memberLabel||accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
    const list=data.document?'\n将以此 JSON 替换本次管理的授权：\n'+JSON.stringify(data.document,null,2):Array.isArray(data.policies)?'\n策略：'+(data.policies.join('、')||'无'):'';
    const guards=(data.guards||[]).map(g=>'\n禁止覆盖：'+g.bucket+'/'+g.prefix+' · '+g.region).join('');
    const imported=action==='importedReview'&&state.importedChanges.find(x=>x.id===data.id);
@@ -2428,13 +2428,14 @@ const reviewBridge=(()=>{
   const canDelete=(admin||isOwner(r))&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
   const akCount=boundAccounts('api').reduce((n,x)=>n+(x.keys?.length||0),0)+
    programAccounts('api').filter(k=>!k.targetKey&&k.masked).length;
+  const linkedGroups=state.linkedGroups.filter(x=>x.root===r.root);
   const menu=[['shared','给成员个人 RAM 设置继承共享权限'],['sharedAk','为成员个人 AK 继承共享权限'],['console','项目专用 RAM 账号'],['api',akCount>1?'项目专用 AK（'+akCount+' 把）':'项目专用 AK'],['service','项目服务角色'],['sts','项目 STS']];
   const sections=[
    ['共享权限','成员按已开通的个人身份分别继承共享权限。后续开通账号后，可通过权限同步补齐。'],
    ['组权限','在这里创建项目专用独立账号，分别管理权限和凭据下载范围。'],
    ['其他','管理项目服务角色、临时凭证和成员可切换的项目角色。']
   ].map(([title,help],i)=>{
-   const options=menu.slice(i*2,i*2+2).filter(([op])=>!needsOwner||boundAccounts(op).length||programAccounts(op).some(k=>!k.targetKey));
+   const options=menu.slice(i*2,i*2+2).filter(([op])=>!needsOwner||linkedGroups.some(x=>x.usage===op)||boundAccounts(op).length||programAccounts(op).some(k=>!k.targetKey));
    if(!options.length)return '';
    return '<section><div class="between"><h3 class="scope-title">'+title+hint(help)+'</h3>'+
    (i===0&&(admin||isOwner(r))?'<button type="button" class="secondary" data-sync-team>权限同步</button>':'')+'</div><div class="team-menu">'+
@@ -2459,9 +2460,8 @@ const reviewBridge=(()=>{
    fleet.ontoggle=null;
    groupMachines(r.root,fleet.querySelector('div'));
   };
-  const linkedGroups=state.linkedGroups.filter(x=>x.root===r.root);
   const removed=[...bound.filter(x=>!x.company),...linkedGroups,...state.programKeys.filter(k=>k.root===r.root&&k.keyState&&k.keyState!=='Deleted'&&!k.targetKey)];
-  if(linkedGroups.length)dialog.querySelector('.team-sections').insertAdjacentHTML('afterend','<section><h3>已绑定云用户组</h3>'+linkedGroups.map(x=>'<p>'+usageLabels[x.usage]+' · '+escapeHtml(x.name)+'（删组时一并回收）</p>').join('')+'</section>');
+
   if(canDelete&&bound.some(x=>x.company)){
    dialog.querySelector('.group-overview').insertAdjacentHTML('beforeend','<p class="muted">关联了公司只读账号，不能从测试环境删除此项目。</p>');
   }else if(canDelete){
@@ -2521,7 +2521,17 @@ const reviewBridge=(()=>{
       detail.append(history);
      }
     };
-   }else teamForm(op,r);
+   }else{
+    const links=linkedGroups.filter(x=>x.usage===op);
+    if(!links.length)return teamForm(op,r);
+    const managed=op==='sharedAk'?akGrant(r.root):r;
+    if(links.length===1&&!managed?.cloudTarget)return importedDetail(groupItem(links[0]),false);
+    openDialog(usageLabels[op]+'权限','<h3>'+escapeHtml(r.name)+'</h3><div class="team-menu">'+
+     links.map(x=>'<button type="button" class="secondary" data-import-view="group:'+escapeHtml(x.uid)+'">'+escapeHtml(x.name)+'</button>').join('')+
+     (managed?.cloudTarget?'<button type="button" class="secondary" data-managed-group>'+escapeHtml(managed.cloudTarget)+'</button>':'')+'</div>');
+    const system=dialog.querySelector('[data-managed-group]');
+    if(system)system.onclick=()=>teamForm(op,r);
+   }
   });
  }
  function rosterLines(r){
@@ -2740,7 +2750,8 @@ const reviewBridge=(()=>{
  }
  const keyList=keys=>'<div class="archive-keys">'+(keys?.map(k=>'<span>'+escapeHtml(k.masked)+'　<small>'+(k.status==='Active'?'启用':'停用')+'</small></span>').join('')||'<small>'+(keys?'无 AK':'未核实')+'</small>')+'</div>';
  const archiveRef=x=>(x.company?'company:':'')+x.uid;
- const importByUid=uid=>state.archivedRam.find(x=>archiveRef(x)===uid);
+ const groupItem=x=>x&&({...x,linkedGroup:true,uid:'group:'+x.uid});
+ const importByUid=uid=>uid?.startsWith('group:')?groupItem(state.linkedGroups.find(x=>x.uid===uid.slice(6))):state.archivedRam.find(x=>archiveRef(x)===uid);
  const importPending=uid=>state.importedChanges.some(x=>x.uid===uid&&x.status==='待审批');
  function boundProjectTiles(x){
   const attr='data-import-view="'+escapeHtml(archiveRef(x))+'"';
@@ -2833,9 +2844,11 @@ const reviewBridge=(()=>{
     const action=r.warning?'<small class="archive-pending">'+esc(r.warning)+'</small>':!r.owner?'<button class="primary" data-bind-index="'+i+'">绑定归属</button>':
       r.imported?'<button class="secondary" data-preview-index="'+i+'">查看权限</button>':'<small>'+(r.protected?'连接身份':'已托管')+'</small>';
     const rename=!company&&!r.warning&&r.owner&&!r.protected;
+    const viewGroup=groups&&rename&&state.linkedGroups.some(g=>g.uid===r.uid)?
+     '<button type="button" class="secondary" data-import-view="group:'+esc(r.uid)+'">查看权限</button>':'';
     const title=groups?esc(r.name):'<button type="button" aria-haspopup="dialog" class="archive-preview" data-preview-index="'+i+'" aria-label="查看 '+esc(r.name)+' 的权限和 AK">'+esc(r.name)+'</button>';
     return '<article class="archive-row"><div>'+title+'<small>UID '+esc(r.uid)+'</small></div>'+(groups?'<div>'+(usageLabels[r.usage]||'尚未指定')+'</div>':keyList(r.keys))+
-     '<div><span class="archive-cell-label">归属　</span>'+(r.owner?esc(r.owner):'<span class="archive-pending">待绑定</span>')+(groups||!r.usage?'':'<small>'+usageLabels[r.usage]+'</small>')+'</div><div class="archive-actions">'+(rename?'<button class="secondary" data-rename-index="'+i+'">'+(groups?'改组名':'改登录名')+'</button>':action)+'</div></article>';
+     '<div><span class="archive-cell-label">归属　</span>'+(r.owner?esc(r.owner):'<span class="archive-pending">待绑定</span>')+(groups||!r.usage?'':'<small>'+usageLabels[r.usage]+'</small>')+'</div><div class="archive-actions">'+viewGroup+(rename?'<button class="secondary" data-rename-index="'+i+'">'+(groups?'改组名':'改登录名')+'</button>':action)+'</div></article>';
    }).join('')||'<p class="archive-empty muted">'+(q?'没有匹配的云身份':mode==='todo'?'当前没有待绑定的云身份':'暂无云身份')+'</p>';
   }
   search.oninput=draw;
@@ -3042,9 +3055,10 @@ const reviewBridge=(()=>{
  }
  async function importedDetail(item,edit,review,replace=false,selected){
   const esc=escapeHtml;
-  const title=item.root?(item.usage==='projectAk'?'项目专用 AK':'项目专用 RAM 账号'):(item.usage==='memberAk'?'个人 AK':'个人 RAM');
+  const linked=item.linkedGroup;
+  const title=linked?usageLabels[item.usage]+'权限':item.root?(item.usage==='projectAk'?'项目专用 AK':'项目专用 RAM 账号'):(item.usage==='memberAk'?'个人 AK':'个人 RAM');
   openDialog(edit?(review?'审批':'')+title+'权限变更':title,
-   '<form class="rule" id="imported-account">'+(edit?'<h3>'+esc(item.name)+'</h3><small>UID '+esc(item.uid)+'　归属 '+esc(item.owner||'未绑定')+'</small>':'')+
+   '<form class="rule" id="imported-account">'+(edit?'<h3>'+esc(item.name)+'</h3><small>UID '+esc(linked?item.uid.slice(6):item.uid)+'　归属 '+esc(item.owner||'未绑定')+'</small>':'')+
    (review?'<p>申请人　'+esc(nameOf(review.applicant))+'</p><p>申请原因　'+esc(review.reason)+'</p>':'')+
    '<div data-bound></div><div data-additions></div>'+(edit?ramFooter(review,state.role==='cto'):'')+'</form>',{wide:true,replace});
   const f=dialog.querySelector('#imported-account'),area=f.querySelector('[data-bound]'),finish=loadingPolicies();
@@ -3061,6 +3075,7 @@ const reviewBridge=(()=>{
    const document=read();
    if(!document)return;
    if(!removed.size&&!document.Statement.length)return result.textContent='请选择移除的策略或添加权限。';
+   if(linked&&!confirm('确认变更云用户组「'+item.name+'」的权限？所有云端成员都会受影响，包括未在工作台登记的成员。成员名单保持不变。'))return;
    const payload={document,remove:[...removed],policies:new FormData(f).getAll('policy')};
    if(review)return send('importedReview',{...payload,id:review.id,approve:true,note:reason},f);
    send('imported',{...payload,uid:item.uid,reason,stamp},f);
@@ -3072,6 +3087,17 @@ const reviewBridge=(()=>{
    const [direct,...groups]=data.sources;
    if(review)direct.policies=review.original;
    await prepareAuditCards(data.sources,item.company);
+   const impact=linked?'<p class="warning">权限变更影响该组全部 '+Number(data.memberCount)+' 名云端成员，包括平台外成员。不会增删成员。</p>':'';
+   if(linked&&!edit){
+    const pending=importPending(item.uid);
+    area.innerHTML='<h3>'+esc(item.name)+'</h3><p>'+esc(item.owner)+'　云端成员 '+Number(data.memberCount)+' 人</p>'+
+     (pending?'<p>权限变更待审批</p>':data.canApply&&!data.warnings.length?'<button class="secondary" type="button" data-import-change="'+esc(item.uid)+'">'+(state.role==='cto'?'编辑权限':'申请权限变更')+'</button>':'')+
+     '<section class="ram-audit" data-direct></section>';
+    const box=area.querySelector('[data-direct]');
+    renderAudit(box,{...data,external:true,linkedGroup:true},false);
+    box.querySelector('[data-recheck]').onclick=()=>importedDetail(item,false,null,true);
+    return;
+   }
    if(!edit){
     const keys=data.account.keys;
     const matches=selected?keys.filter(k=>k.masked===selected.masked&&k.created===selected.created):[];
@@ -3097,12 +3123,12 @@ const reviewBridge=(()=>{
     box.querySelector('[data-recheck]').onclick=()=>importedDetail(item,false,null,true,selected);
     return;
    }
-   const editable=!stale&&!data.warnings.length;
-   area.innerHTML='<h3>关联 AK</h3>'+keyList(review?.keys||data.account.keys)+
-    (item.company?'<p class="muted">公司阿里云 · 只读</p>':'<p class="muted">权限变更影响该 RAM 用户及所有 AK。移除只解除该用户的策略绑定。</p>')+
-    (stale?'<p class="warning">云端授权或 AK 已变化，请驳回后重新申请。以下为申请时的直接授权。</p>':'')+
+   const editable=!stale&&!data.warnings.length&&(!linked||data.canApply);
+   area.innerHTML=(linked?impact:'<h3>关联 AK</h3>'+keyList(review?.keys||data.account.keys)+
+    (item.company?'<p class="muted">公司阿里云 · 只读</p>':'<p class="muted">权限变更影响该 RAM 用户及所有 AK。移除只解除该用户的策略绑定。</p>'))+
+    (stale?'<p class="warning">云端授权、成员或 AK 已变化，请驳回后重新申请。以下为申请时的直接授权。</p>':'')+
     data.warnings.map(w=>'<p role="alert">'+esc(w)+'</p>').join('')+
-    '<h3>账号权限</h3><div data-direct></div>'+
+    '<h3>'+(linked?'云组权限':'账号权限')+'</h3><div data-direct></div>'+
     (groups.length?'<details><summary>用户组授权来源（只读）</summary>'+groups.map(auditSource).join('')+'</details>':'');
    const list=area.querySelector('[data-direct]');
    function draw(){
@@ -3123,6 +3149,7 @@ const reviewBridge=(()=>{
     additions.innerHTML='<h3>新增权限</h3><div data-picker></div>';
     catalog.groupBase={Version:'1',Statement:[]};
     read=await cardForm(f,additions.querySelector('[data-picker]'),catalog,review?{...review,before:[]}:null,'policy');
+    if(linked)f.querySelector('[data-no-overwrite]').closest('label').hidden=true;
    }
   }catch(err){area.textContent=err.message}finally{finish()}
  }
@@ -3489,9 +3516,11 @@ const reviewBridge=(()=>{
   const rest=sources.map(s=>({...s,policies:s.policies.filter(p=>!bound.includes(p))}));
   const displayed=rest.filter(s=>s.policies.length||s.membership!=='normal');
   box.innerHTML='<div class="audit-head"><div><strong class="audit-tone '+(count||flagged?'changed':partial?'unknown':'normal')+'">'+summary+'</strong>'+
-   '<br><small>'+(groupOnly?'RAM 用户组策略':'RAM 直接授权与用户组')+' · '+escapeHtml(data.at)+'（北京时间）</small></div><button type="button" data-recheck class="secondary">重新核对</button></div>'+
+   '<br><small>'+(groupOnly||data.linkedGroup?'RAM 用户组策略':'RAM 直接授权与用户组')+' · '+escapeHtml(data.at)+'（北京时间）</small></div><button type="button" data-recheck class="secondary">重新核对</button></div>'+
    (sources.some(s=>s.policies.some(p=>p.incomplete))?'<p class="muted">系统策略库尚未完整加载，名称识别可能不完整。对账仍依据原始策略。</p>':'')+
    (data.issues||[]).map(w=>'<p class="decision-rejected-text">'+escapeHtml(w)+'</p>').join('')+
+   (!data.linkedGroup&&!groupOnly?sources.filter(s=>s.group&&s.membership==='normal'&&s.policies.some(p=>p.document)).map(s=>
+    '<p class="muted">继承自 '+escapeHtml(s.label||s.group)+(s.label&&s.label!==s.group?'（'+escapeHtml(s.group)+'）':'')+'</p>').join(''):'')+
    data.warnings.map(w=>'<p class="audit-tone unknown">'+escapeHtml(w)+'</p>').join('')+
    (groupOnly?sources.flatMap(s=>s.policies):bound).map(auditDifference).join('')+
    (auditCards(displayed)||(box.keys?'':'<p class="muted">'+(partial?'授权未完全核实':'暂无授权策略')+'</p>'))+

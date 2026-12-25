@@ -27,7 +27,8 @@ class DeliveryGroupsTest {
         String resourcePolicy;
         String instanceRole="";
         String issuedPolicy;
-        boolean failDelete,failKeyList,loginCreated;
+        boolean failDelete,failKeyList,loginCreated,changeLinkedMembers;
+        final Map<String,JsonNode> linkedDocuments=new HashMap<>();
         Cloud(Path path) throws Exception{
             super(DeliveryGroupsTest.this.json,true,path.toString(),18780,false);
             operator="ceshi";operatorArn="acs:ram::123:user/ceshi";
@@ -55,15 +56,27 @@ class DeliveryGroupsTest {
                     for(String n:first?List.of("ceshi","safe-lab-wang"):List.of("external","outside"))
                         users.addObject().put("UserName",n).put("UserId","uid-"+n);
                 }
-                case ListPoliciesForUser -> {
+                case ListUsersForGroup -> {
+                    var users=result.putObject("Users").putArray("User");
+                    for(String user:people.get(name))users.addObject().put("UserName",user).put("UserId","uid-"+user);
+                }
+                case ListPoliciesForGroup,ListPoliciesForUser -> {
                     var ps=result.putObject("Policies").putArray("Policy");
                     for(String p:bindings.getOrDefault(name,Set.of()))
                         ps.addObject().put("PolicyType",p.split("/")[0]).put("PolicyName",p.split("/")[1]);
                 }
                 case GetPolicy -> result.putObject("Policy").put("DefaultVersion","v1");
-                case GetPolicyVersion -> result.putObject("PolicyVersion").putObject("PolicyDocument").put("Version","1")
-                    .putArray("Statement").addObject().put("Action","oss:ListBuckets").put("Effect","Allow").put("Resource","*");
-                case ListGroupsForUser -> result.putObject("Groups").putArray("Group");
+                case GetPolicyVersion -> {
+                    var version=result.putObject("PolicyVersion");
+                    if(linkedDocuments.containsKey(args[3]))version.set("PolicyDocument",linkedDocuments.get(args[3]));
+                    else version.putObject("PolicyDocument").put("Version","1")
+                        .putArray("Statement").addObject().put("Action","oss:ListBuckets").put("Effect","Allow").put("Resource","*");
+                }
+                case ListGroupsForUser -> {
+                    var groups=result.putObject("Groups").putArray("Group");
+                    if(name.equals("old-user")&&people.containsKey("old-team"))
+                        groups.addObject().put("GroupName","old-team").put("GroupId","fixture-legacy");
+                }
                 case GetAccountAlias -> result.put("AccountAlias","fixture");
                 case ListGroups -> {
                     result.put("IsTruncated",false).putObject("Groups").putArray("Group")
@@ -112,12 +125,17 @@ class DeliveryGroupsTest {
                 case DeletePolicy -> assertTrue(name.startsWith("safe-lab-svc-"));
                 case CreateUser -> assertTrue(createdUsers.add(name));
                 case CreateGroup -> assertNull(people.put(name,new HashSet<>()));
-                case CreatePolicy,CreatePolicyVersion -> {}
+                case CreatePolicy,CreatePolicyVersion -> {
+                    if(name.startsWith("safe-lab-json-"))linkedDocuments.put(name,l.parse(args[3]));
+                }
                 case GetUser -> {
                     if(deleted.contains(name)||(name.startsWith("safe-member-")||name.startsWith("safe-project-"))&&!createdUsers.contains(name))throw blocked("GetUser · EntityNotExist.User");
                     result.putObject("User").put("UserName",name).put("UserId","uid-"+originalNames.getOrDefault(name,name));
                 }
-                case AttachPolicyToGroup,AttachPolicyToRole,AttachPolicyToUser -> bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
+                case AttachPolicyToGroup,AttachPolicyToRole,AttachPolicyToUser -> {
+                    bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
+                    if(changeLinkedMembers&&name.equals("old-team"))people.get(name).add("concurrent");
+                }
                 case DetachPolicyFromGroup,DetachPolicyFromRole,DetachPolicyFromUser -> assertTrue(bindings.get(name).remove("Custom/"+args[5]));
                 case AddUserToGroup -> people.computeIfAbsent(name,x->new HashSet<>()).add(args[3]);
                 case RemoveUserFromGroup -> assertTrue(people.get(name).remove(args[3]));
@@ -821,6 +839,61 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->send("cto","syncTeam",latest));
         assertTrue(ram.people.get(group).contains("unknown"));
     }
+    void linkedPolicies(Cloud ram,String doc){
+        String ref="group:fixture-legacy",name="old-team";
+        ram.bindings.put(name,new HashSet<>(Set.of("Custom/legacy","System/keep")));
+        assertThrows(Ledger.Problem.class,()->CloudTeams.details(l,"zhou",ref,false));
+        ram.people.get(name).add("ceshi");
+        assertFalse(CloudTeams.details(l,"cto",ref,false).path("canApply").asBoolean());
+        assertThrows(Ledger.Problem.class,()->CloudTeams.details(l,"cto",ref,true));
+        ram.people.get(name).remove("ceshi");
+        var report=CloudTeams.details(l,"wang",ref,false);
+        assertEquals(1,report.path("memberCount").asInt());
+        assertEquals(2,report.at("/sources/0/policies").size());
+        var audit=new RamAudit(l);
+        audit.inspectUser("old-user");
+        audit.labelLinked("wang");
+        assertEquals("视频水印",audit.result.at("/sources/1/label").asText());
+        var data=json.createObjectNode().put("uid",ref).put("reason","替换旧策略").put("stamp",report.path("stamp").asText());
+        data.putArray("policies");
+        data.putArray("remove").add("Custom/legacy");
+        data.set("document",l.parse(doc));
+        assertThrows(Ledger.Problem.class,()->send("zhou","imported",data.toString()));
+        ram.bindings.get(name).add("Custom/late");
+        assertThrows(Ledger.Problem.class,()->send("cto","imported",data.toString()));
+        ram.bindings.get(name).remove("Custom/late");
+        send("wang","imported",data.toString());
+        int id=l.list("imported").getFirst().get("id").asInt();
+        var approve=data.deepCopy().put("approve",true).put("id",id);
+        approve.remove(List.of("uid","reason","stamp"));
+        ram.people.get(name).add("late");
+        assertThrows(Ledger.Problem.class,()->send("cto","importedReview",approve.toString()));
+        assertTrue(ram.bindings.get(name).contains("Custom/legacy"));
+        ram.people.get(name).remove("late");
+        ram.changeLinkedMembers=true;
+        assertThrows(Ledger.Problem.class,()->send("cto","importedReview",approve.toString()));
+        String added="Custom/safe-lab-json-"+id;
+        assertEquals(Set.of("System/keep","Custom/legacy",added),ram.bindings.get(name));
+        assertTrue(ram.people.get(name).contains("concurrent"));
+        var failure=ExecutionLog.recent(l).getFirst();
+        assertEquals("需核对",failure.path("state").asText());
+        assertTrue(failure.path("steps").toString().contains(added));
+        assertTrue(Files.exists(ram.home.resolve("pending.json")));
+        ram.changeLinkedMembers=false;
+        ram.people.get(name).remove("concurrent");
+        ram.bindings.get(name).remove(added);
+        ram.linkedDocuments.remove(added.substring(7));
+        send("cto","resolveExecution",json.createObjectNode().put("task",failure.get("task").asText())
+            .put("evidence","已恢复原云组授权及成员").put("restored",true).toString());
+        send("cto","importedReview",approve.toString());
+        assertEquals(Set.of("System/keep","Custom/safe-lab-json-"+id),ram.bindings.get(name));
+        data.put("stamp",CloudTeams.details(l,"cto",ref,false).path("stamp").asText());
+        data.putArray("remove").add("Custom/safe-lab-json-"+id);
+        ((ObjectNode)data.get("document")).putArray("Statement");
+        send("cto","imported",data.toString());
+        assertEquals(Set.of("System/keep"),ram.bindings.get(name));
+        assertEquals(Set.of("old-user"),ram.people.get(name));
+    }
     void multipart(Cloud ram,JdbcTemplate db){
         send("wang","team","{\"op\":\"create\",\"name\":\"多段权限\",\"purpose\":\"测试\"}");
         int root=l.list("oss").getFirst().path("root").asInt();
@@ -1116,6 +1189,7 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->send("cto","bindCloudTeam",bind.toString()));
         assertEquals(Set.of("old-user"),ram.people.get("old-team"));
         assertEquals("old-team",CloudTeams.linked(l).get("fixture-legacy").path("name").asText());
+        linkedPolicies(ram,doc);
         send("cto","renameCloudTeam",json.createObjectNode().put("uid","fixture-legacy")
             .put("name","old-team").put("newName","old-team-renamed").toString());
         assertEquals(Set.of("old-user"),ram.people.get("old-team-renamed"));

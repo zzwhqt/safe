@@ -75,6 +75,58 @@ final class CloudTeams {
         var group=ram.call(GetGroup,"GroupName",name).path("Group");
         require(!uid.isBlank()&&uid.equals(group.path("GroupId").asText())&&name.equals(group.path("GroupName").asText()),"云用户组身份变化，请刷新");
     }
+    static ObjectNode details(Ledger l,String actor,String ref,boolean write){
+        allow(l.live()&&("cto".equals(actor)||PEOPLE.contains(actor)));
+        var group=linked(l).get(ref.substring("group:".length()));
+        allow(group!=null);
+        var team=l.latest(group.get("root").asInt());
+        var archive=new RamArchive(l);
+        boolean editor=archive.canApply(group,actor)&&!Teams.owners(l,team).isEmpty();
+        allow(editor||!write&&("cto".equals(actor)||l.owns(team,PEOPLE.indexOf(actor))));
+        String name=group.get("name").asText(),uid=group.get("uid").asText();
+        var ram=l.test;
+        ram.verifyOperator();
+        verify(ram,name,uid);
+        require(!managed(l).containsKey(name),"该组已由平台管理，请重新核对");
+        var users=new TreeMap<String,String>();
+        var pages=new HashSet<String>();
+        String marker="";
+        do{
+            require(pages.add(marker),"云组成员分页重复");
+            var page=marker.isEmpty()?ram.call(ListUsersForGroup,"GroupName",name):
+                ram.call(ListUsersForGroup,"GroupName",name,"Marker",marker);
+            var rows=page.at("/Users/User");
+            require(rows.isArray(),"无法核对云组成员");
+            for(var user:rows){
+                String id=user.path("UserId").asText(),login=user.path("UserName").asText();
+                require(!id.isBlank()&&!login.isBlank()&&users.put(id,login)==null,"云组成员信息不完整");
+            }
+            marker=page.path("Marker").asText();
+            if(!page.path("IsTruncated").asBoolean()){
+                require(page.hasNonNull("IsTruncated")||marker.isBlank(),"云组成员分页不完整");
+                break;
+            }
+            require(!marker.isBlank(),"云组成员分页缺失");
+        }while(true);
+        boolean protectedGroup=users.values().stream().anyMatch(ram::protectedOperator);
+        if(write)require(!protectedGroup,"包含控制身份的云组不能变更授权");
+        var audit=new RamAudit(l);
+        audit.inspect(name,name,true,true);
+        var source=(ObjectNode)audit.sources.get(0);
+        source.put("membership","normal").put("label",team.get("name").asText());
+        for(var p:source.path("policies"))((ObjectNode)p).put("status",p.has("document")?"cloud":"unknown");
+        verify(ram,name,uid);
+        var context=l.mapper.createArrayNode().add(uid).add(name).add(group.get("root")).add(group.get("usage"));
+        context.add(group.get("at"));
+        context.add(l.mapper.valueToTree(users));
+        if(write)group.put("memberStamp",RamArchive.hash(context.toString()));
+        context.add(source.get("policies"));
+        var result=audit.result.put("at",time()).put("canApply",editor&&!protectedGroup)
+            .put("memberCount",users.size()).put("stamp",RamArchive.hash(context.toString()));
+        if(protectedGroup)audit.warnings.add("包含控制身份，仅可查看");
+        result.set("account",group);
+        return result;
+    }
     static void save(Ledger l,ObjectNode row){
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values('cto','bindCloudTeam',?,?,?)",
             l.test.pin+"/"+row.get("uid").asText(),Instant.now().toString(),row.toString());

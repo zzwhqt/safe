@@ -79,11 +79,12 @@ final class ConsoleLogin {
                         try{
                             String command=in.readLine();
                             if("connect".equals(command)){
+                                require(!ram.corporate,"公司环境仅允许 ECS 实例角色");
                                 require(ram.operator==null,"控制账号已连接");
                                 require(ram.pin!=null,"请先核验并固定云账号身份");
                                 ram.key=in.readLine();ram.secret=in.readLine().toCharArray();
                                 try{ram.verifyOperator();ram.direct(ram.operator);}
-                                catch(Exception e){ram.key=null;ram.secret=null;ram.operator=null;throw e;}
+                                catch(Exception e){ram.key=null;ram.secret=null;ram.operator=null;ram.operatorArn=null;throw e;}
                                 out.println(ram.status());
                             }else if("connect-company".equals(command)){
                                 require(!ram.corporate&&ledger.live()&&ledger.company==null,"公司读取凭证已配置或当前环境不支持");

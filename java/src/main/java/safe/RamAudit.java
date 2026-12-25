@@ -17,6 +17,7 @@ final class RamAudit {
     final ObjectNode result;
     final ArrayNode sources,warnings;
     final Map<String,ObjectNode> versions=new HashMap<>();
+    final Map<String,String> groupIds=new HashMap<>();
     final Map<String,Source> expected=new LinkedHashMap<>();
     record Source(String label,Map<String,JsonNode> policies){}
     RamAudit(Ledger l){this(l,null);}
@@ -91,6 +92,7 @@ final class RamAudit {
             else if(program&&ak.containsKey(root)&&!ak.get(root).path("cloudPolicy").asText().isBlank())addGroup(team,ak.get(root),true);
         }
         var report=inspectUser(name);
+        labelLinked(actor);
         if(!member.isEmpty()){
             if(!program)try{
                 if(!new RamArchive(ledger).keyIds(name,null).isEmpty())
@@ -134,6 +136,25 @@ final class RamAudit {
         for(String group:groups)inspect(group,group,actual.contains(group),complete);
         return result.put("at",time()).put("name",user);
     }
+    void labelLinked(String actor){
+        if(company!=null||!ledger.live()||groupIds.isEmpty())return;
+        var linked=CloudTeams.linked(ledger);
+        for(var node:sources){
+            String name=node.path("group").asText();
+            if(name.isBlank()||expected.containsKey(name))continue;
+            var uid=groupIds.get(name);
+            if(uid!=null&&uid.isBlank()&&linked.values().stream().anyMatch(g->name.equals(g.path("name").asText()))){
+                try{uid=ram.call(GetGroup,"GroupName",name).at("/Group/GroupId").asText();}
+                catch(Problem e){warnings.add("未核实云组归属　"+name);continue;}
+            }
+            var group=linked.get(uid);
+            if(group==null||!name.equals(group.path("name").asText()))continue;
+            var team=ledger.latest(group.get("root").asInt());
+            if(!"cto".equals(actor)&&!ledger.owns(team,PEOPLE.indexOf(actor)))continue;
+            ((ObjectNode)node).put("label",team.get("name").asText()).put("membership","normal");
+            for(var p:node.path("policies"))((ObjectNode)p).put("status",p.has("document")?"cloud":"unknown");
+        }
+    }
     boolean collect(TestRam.Op op,String key,String name,String item,Set<String> out){
         String marker="";
         var seen=new HashSet<String>();
@@ -152,6 +173,7 @@ final class RamAudit {
                         require(Set.of("System","Custom").contains(type),"类型缺失");
                         n=type+"/"+n;
                     }
+                    if(item.equals("Group"))groupIds.put(n,row.path("GroupId").asText());
                     out.add(n);
                 }
                 if(!page.path("IsTruncated").asBoolean()){

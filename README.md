@@ -10,7 +10,7 @@
 | 正式 | 443 | safe-live | 127.0.0.1:18783 | company.jar、company-ui/ | safe_company | SAFE_COMPANY |
 
 - Nginx 分端口代理，分别限速登录并只转发对应会话。Java 校验各自的公网 Origin。测试进程以独立系统用户运行，在自己的挂载命名空间内把宿主机的 `/var/lib/safe-lab` 映射为程序预期的 `/var/lib/safe-live`。正式进程继续使用 `/var/lib/safe-live/company`。不要启用旧的切换覆盖文件 `zz-test.conf.disabled`。
-- 云连接各自独立，重启后只通过对应环境的受控入口接入该环境的控制身份。未接通时可以登录，不能真实下发。禁止将公司 AK 接入测试服务。两个环境共享主机、Nginx 和 MySQL 实例，基础设施维护会影响两边。
+- 生产只用 ECS 实例角色。发布前将绑定的角色名称（单行，非 ARN）写入公司目录 `/var/lib/safe-live/company/instance-role`，保留 `account.sha256`，停止旧的生产控制 AK 注入。Credentials SDK 使用 IMDSv2 自动刷新，首次接入和换发时经 STS 核对账号与角色。缺配置或验证失败时禁止回退，配置文件变更后需重启。测试仍单独接入测试 RAM 用户。未接通时可以登录，不能真实下发。禁止将公司 AK 接入测试服务。两个环境共享主机、Nginx 和 MySQL 实例，基础设施维护会影响两边。上线前在主机侧限制测试进程访问实例元数据，确认生产角色连通并检查历史 STS 角色信任关系后，再由管理员收回原控制用户的额外权限。
 
 ### 测试与生产环境的 Pipeline 交付
 

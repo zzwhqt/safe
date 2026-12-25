@@ -375,6 +375,33 @@ final class RamArchive {
         String[] pair=key.split("/",2);
         ram.write(DetachPolicyFromUser,"UserName",name,"PolicyType",pair[0],"PolicyName",pair[1]);
     }
+    void verifyGroup(ObjectNode row,ObjectNode original,Set<String> expected,Map<String,JsonNode> planned){
+        var report=CloudTeams.details(l,row.get("applicant").asText(),row.get("uid").asText(),true);
+        require(report.path("warnings").isEmpty()&&original.get("memberStamp").equals(report.at("/account/memberStamp")),
+            "云组或成员已变化，已停止变更");
+        var remaining=new TreeSet<>(expected);
+        var previous=new HashMap<String,JsonNode>();
+        for(var policy:original.get("policies"))previous.put(policy.get("key").asText(),policy);
+        for(var policy:report.at("/sources/0/policies")){
+            String key=policy.get("key").asText();
+            require(remaining.remove(key)&&policy.has("document")&&(planned.containsKey(key)?
+                RamAudit.equivalent(planned.get(key),policy.get("document")):policy.equals(previous.get(key))),
+                "云组授权或策略正文与审批不一致，已停止变更");
+        }
+        require(remaining.isEmpty(),"云组授权回读缺失，已停止变更");
+    }
+    // Read only. A failed RPC can still have changed the cloud, including after this observation.
+    void recordGroupFailure(ObjectNode row){
+        String name=row.get("name").asText(),uid=row.get("uid").asText().substring("group:".length());
+        CloudTeams.verify(ram,name,uid);
+        var before=new TreeSet<>(strings(row.get("before")));
+        var now=new TreeSet<>(ram.names(ListPoliciesForGroup,"GroupName",name,"Policies","Policy"));
+        CloudTeams.verify(ram,name,uid);
+        var added=new TreeSet<>(now);
+        added.removeAll(before);
+        before.removeAll(now);
+        ram.writeStep("云组失败后回读",name,"相对审批前新增 "+added+"，缺少 "+before);
+    }
     void apply(ObjectNode row){
         allow(company==null&&!row.path("company").asBoolean());
         var item=snapshot(row.get("applicant").asText(),row.get("uid").asText(),row.get("stamp").asText());
@@ -396,6 +423,7 @@ final class RamArchive {
             ram.write(group?AttachPolicyToGroup:AttachPolicyToUser,target,name,"PolicyType","Custom","PolicyName",key.substring(7));
             expected.add(key);
         }
+        if(group&&!planned.isEmpty()&&!remove.isEmpty())verifyGroup(row,item,expected,planned);
         for(String key:remove){
             if(group){
                 var pair=key.split("/",2);
@@ -403,8 +431,8 @@ final class RamArchive {
             }else detach(name,key);
             expected.remove(key);
         }
-        if(group)CloudTeams.verify(ram,name,item.get("uid").asText());
-        require(expected.equals(group?ram.names(ListPoliciesForGroup,target,name,"Policies","Policy"):ram.direct(name)),"授权回读不一致");
+        if(group)verifyGroup(row,item,expected,planned);
+        else require(expected.equals(ram.direct(name)),"授权回读不一致");
         row.set("bindings",l.mapper.valueToTree(expected));
     }
 }

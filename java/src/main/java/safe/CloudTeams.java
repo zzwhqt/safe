@@ -119,6 +119,7 @@ final class CloudTeams {
         var context=l.mapper.createArrayNode().add(uid).add(name).add(group.get("root")).add(group.get("usage"));
         context.add(group.get("at"));
         context.add(l.mapper.valueToTree(users));
+        if(write)group.put("memberStamp",RamArchive.hash(context.toString()));
         context.add(source.get("policies"));
         var result=audit.result.put("at",time()).put("canApply",editor&&!protectedGroup)
             .put("memberCount",users.size()).put("stamp",RamArchive.hash(context.toString()));

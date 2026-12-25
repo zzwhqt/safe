@@ -80,6 +80,9 @@ class TestRamTest {
         assertThrows(Ledger.Problem.class,()->TestRam.rolePrincipal(id,pin,"workbench"));
         var test=fake("123:user/ceshi");
         assertThrows(Ledger.Problem.class,test::session);
+        assertThrows(Ledger.Problem.class,test::accountArn);
+        test.operatorArn="acs:ram::invalid:role/workbench";
+        assertThrows(Ledger.Problem.class,test::accountArn);
         test.verifyOperator();
         assertEquals("acs:ram::123",test.accountArn());
         test.operatorArn="acs:ram::123:role/workbench";

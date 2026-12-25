@@ -6,6 +6,21 @@ import static org.junit.jupiter.api.Assertions.*;
 class OssGuardTest {
     final Scope s=new Scope("example-bucket","images/","cn-hangzhou");
     final String uid="123456789012345678";
+    @Test void ossSessionTokenIsSentAndSignedForReadsAndWrites()throws Exception{
+        var time=java.time.Instant.parse("2026-01-02T03:04:05Z");
+        var first=TestRam.Session.temporary("fixture","sample","session-one");
+        var next=TestRam.Session.temporary("fixture","sample","session-two");
+        for(byte[] body:new byte[][]{null,"<OverwriteConfiguration/>".getBytes()}){
+            var request=Cloud.signedRequest(s,"overwriteConfig",body,first,time);
+            var refreshed=Cloud.signedRequest(s,"overwriteConfig",body,next,time);
+            assertEquals(body==null?"GET":"PUT",request.method());
+            assertEquals("session-one",request.headers().firstValue("x-oss-security-token").orElseThrow());
+            assertFalse(request.uri().toString().contains("session-one"));
+            var signature=request.headers().firstValue("Authorization").orElseThrow();
+            assertFalse(signature.contains("session-one"));
+            assertNotEquals(signature,refreshed.headers().firstValue("Authorization").orElseThrow());
+        }
+    }
     @Test void onlyMissingOverwriteRulesAreEmpty()throws Exception{
         for(String code:java.util.List.of("NoSuchBucketOverwriteConfig","NoSuchOverwriteConfiguration")){
             byte[] error=("<Error><Code>"+code+"</Code></Error>").getBytes();

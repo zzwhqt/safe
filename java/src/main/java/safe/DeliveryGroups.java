@@ -136,7 +136,7 @@ final class DeliveryGroups {
         if(start){
             require(group.path("approvedDocument").path("Statement").isEmpty(),"交付组已有其他共享权限，请核对后再批准");
             grant.put("deliveryTags",b.path("deliveryTags").asText(ProjectRoles.DEFAULT_TAGS)).put("ossAccess",ProjectRoles.PACKAGING).put("readSource",b.get("readSource").asText())
-                .put("cloudAccount",l.test.operatorArn.split(":")[3]);
+                .put("cloudAccount",l.test.accountId());
             if(SHARED.equals(b.path("ossAccess").asText()))grant.put("uploadNetwork",true);
             grant.set("permissions",l.mapper.valueToTree(ProjectRoles.TEMPLATE));
             grant.set("policy",ProjectRoles.policy(grant));

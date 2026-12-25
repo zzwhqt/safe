@@ -79,6 +79,7 @@ class TestRam {
         }catch(Exception e){
             verifiedKey=null;
             operator=null;
+            operatorArn=null;
             if(e instanceof Problem p)throw p;
             throw blocked("公司实例角色暂不可用");
         }
@@ -87,7 +88,12 @@ class TestRam {
     void refreshRole(){
         if(roleProvider!=null)try{roleSession(false);}catch(Problem ignored){/* status reports disconnected */}
     }
-    String accountArn(){return "acs:ram::"+operatorArn.split(":")[3];}
+    String accountId(){
+        String arn=operatorArn;
+        require(arn!=null&&arn.matches("acs:ram::[0-9]+:(user|role)/[^/]+"),"控制身份未核验，请检查云连接");
+        return arn.split(":")[3];
+    }
+    String accountArn(){return "acs:ram::"+accountId();}
     private String extraTestName,extraTestPin;
     boolean protectedOperator(String name){
         return name.equalsIgnoreCase(operator)||(!corporate&&
@@ -99,7 +105,7 @@ class TestRam {
     String key;
     char[] secret;
     volatile String operator;
-    String operatorArn;
+    volatile String operatorArn;
     String pin;
     boolean writing;
     private volatile Thread receiptOwner;
@@ -807,12 +813,18 @@ class TestRam {
             String detail=e instanceof Problem?e.getMessage():"执行异常";
             cleanup.reason=detail;
             boolean changed=mutationAttempted;
+            if(changed&&family.equals(RamArchive.FAMILY)&&row.path("linkedGroup").asBoolean()){
+                try{new RamArchive(ledger).recordGroupFailure(row);}
+                catch(RuntimeException unavailable){
+                    cleanup.reason=detail+"，云组回读不完整，请人工核对";
+                }
+            }
             try{
-                intent.put("failure",detail).set("receipts",json.valueToTree(receipts));
+                intent.put("failure",cleanup.reason).set("receipts",json.valueToTree(receipts));
                 Files.writeString(journal,intent.toString());
                 if(!changed)Files.delete(journal);
             }catch(Exception ignored){}
-            throw blocked(detail+(changed?"。可能部分生效，已暂停写入，请核对云端。":"。未执行写入。"));
+            throw blocked(cleanup.reason+(changed?"。可能部分生效，已暂停写入，请核对云端。":"。未执行写入。"));
         }finally{cleanup.changed=mutationAttempted;execution=null;receiptOwner=null;writing=false;mutationAttempted=false;}
     }
     boolean mutationAttempted;

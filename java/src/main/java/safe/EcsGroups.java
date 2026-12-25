@@ -56,7 +56,7 @@ final class EcsGroups {
         var d=l.mapper.createObjectNode().put("Version","1");
         d.putArray("Statement");
         if(!actions.isEmpty()){
-            var rule=ProjectRoles.statement(d,actions,"acs:ecs:*:"+l.test.operatorArn.split(":")[3]+":instance/*",until);
+            var rule=ProjectRoles.statement(d,actions,"acs:ecs:*:"+l.test.accountId()+":instance/*",until);
             if(!target.isEmpty()){
                 int id=Integer.parseInt(target.split("-")[1]);
                 int root=target.startsWith("program-")?l.find("program",id).get("root").asInt():id;

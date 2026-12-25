@@ -444,7 +444,7 @@ final class ProjectRoles {
             r.put("readSource",b.path("readSource").asText());
             if(b.has("ossAccess"))r.set("ossAccess",b.get("ossAccess"));
             if(PACKAGING.equals(r.path("ossAccess").asText()))
-                r.put("cloudAccount",l.test.enabled&&l.test.operatorArn!=null?l.test.operatorArn.split(":")[3]:"0");
+                r.put("cloudAccount",l.test.enabled&&l.test.operatorArn!=null?l.test.accountId():"0");
             r.set("permissions",l.mapper.valueToTree(TEMPLATE));
             if(l.live()){
                 int root=b.get("groupRoot").asInt();

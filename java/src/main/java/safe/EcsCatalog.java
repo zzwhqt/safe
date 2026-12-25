@@ -26,7 +26,7 @@ final class EcsCatalog {
         var ram=l.test;
         if(ram.corporate&&!actor.equals("cto"))Ledger.allow(Set.of("region","group","vpc","type","instance").contains(kind));
         ram.verifyOperator();
-        String account=ram.operatorArn.split(":")[3];
+        String account=ram.accountId();
         var result=new LinkedHashMap<String,ObjectNode>();
         var tokens=new HashSet<String>();
         String token="";

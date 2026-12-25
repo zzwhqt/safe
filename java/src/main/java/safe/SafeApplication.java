@@ -100,7 +100,8 @@ public class SafeApplication {
         }
         synchronized void clear(String name){byLogin.remove(name.strip().toLowerCase(Locale.ROOT));}
     }
-    @Bean SecurityFilterChain security(HttpSecurity http,UserDetailsService directory,@Value("${safe.public-origin:}") String origin) throws Exception {
+    @Bean SecurityFilterChain security(HttpSecurity http,UserDetailsService directory,TestRam test,@Value("${safe.public-origin:}") String origin) throws Exception {
+        if(test.corporate)http.authorizeHttpRequests(auth->auth.requestMatchers("/demo","/demo/**").denyAll());
         http.addFilterBefore(new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
                     throws ServletException,java.io.IOException {
@@ -151,7 +152,9 @@ public class SafeApplication {
           })).build();
     }
 
-    @GetMapping("/demo/") void demo(HttpServletRequest request,HttpServletResponse response) throws Exception {request.getRequestDispatcher("/index.html").forward(request,response);}
+    @GetMapping("/demo/") void demo(HttpServletRequest request,HttpServletResponse response) throws Exception {
+        request.getRequestDispatcher("/index.html").forward(request,response);
+    }
     @GetMapping("/api/csrf") Map<String,String> csrf(CsrfToken token){
         return Map.of("token",token.getToken());
     }
@@ -176,6 +179,12 @@ public class SafeApplication {
             db.execute("CREATE TABLE IF NOT EXISTS java_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,actor TEXT,action TEXT,target TEXT,at TEXT, snapshot TEXT)");
             db.execute("CREATE TABLE IF NOT EXISTS java_keys(actor TEXT,k TEXT,fp TEXT,PRIMARY KEY(actor,k))");
             Delivery.init(db);
+            }
+            if(test.corporate){
+                db.query("select id,name from users where id in ('cto','ceo')",
+                    (org.springframework.jdbc.core.RowCallbackHandler)rs->Ledger.NAMES.put(rs.getString(1),rs.getString(2)));
+                ledger.bootstrap();
+                return;
             }
             if(db.queryForObject("SELECT count(*) FROM users",Integer.class)==0){
                 Path file=Path.of(home,"本机登录.txt");

@@ -45,6 +45,8 @@ class DeliveryGroupsTest {
             var result=json.createObjectNode();
             String name=args.length>1?args[1]:"";
             switch(op){
+                case DescribeMetricList -> result.put("Datapoints",args[3].equals("UserInternetSend")
+                    ?"[{\"Sum\":1200},{\"Value\":300}]":"[]");
                 case ListUsers -> {
                     boolean first=args.length==2;
                     result.put("IsTruncated",first);
@@ -553,6 +555,12 @@ class DeliveryGroupsTest {
             @Override void recheck(String user,String proof){allow("proof".equals(proof));}
         };
         l.mysql=true;
+        int beforeUsage=db.queryForObject("select count(*) from usage_events",Integer.class);
+        var metrics=l.ossMetrics(()->"cto");
+        assertEquals(1500,metrics.get("UserInternetSend").asLong());
+        assertEquals("暂无可计量数据",metrics.get("UserIntranetSend").asText());
+        assertEquals(beforeUsage,db.queryForObject("select count(*) from usage_events",Integer.class));
+        assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"wang"));
         db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,charges,observed_at) values(?,?,?,?,?,utc_timestamp())",
             java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",909,"[\"Project = X\",\"Env = prod\"]","{\"计算\":2.34,\"云盘\":0.56}");
         var summary=json.valueToTree(InstanceBilling.summary(l,909));
@@ -604,10 +612,17 @@ class DeliveryGroupsTest {
                 try {
                     assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval,"test-ram"));
                     assertEquals(1,ram.keys.size());
-                    send("ceo","flow",approval,"company-ram");
+                    assertThrows(Ledger.Problem.class,()->send("ceo","flow",approval,"company-ram"));
+                    assertThrows(Ledger.Problem.class,()->send("wang","flow",create,"company-ram"));
+                    assertThrows(Ledger.Problem.class,()->send("cto","flow","{\"op\":\"assign\",\"period\":\"today\"}","company-ram"));
+                    assertEquals(1,ram.keys.size());
+                    var bound=json.createObjectNode();
+                    bound.putObject("sourceManifest").put("source","pipeline");
+                    new Delivery(l,"ceo",json.createObjectNode().put("op","delivery-approval")).requireBinding(bound);
                 } finally {
                     org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",false);
                 }
+                send("ceo","flow",approval);
             }
         }
         assertEquals(2,ram.keys.size());

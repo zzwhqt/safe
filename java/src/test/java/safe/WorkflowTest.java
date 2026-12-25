@@ -167,16 +167,17 @@ class WorkflowTest {
         send("cto",3,"accountReview","{\"id\":3,\"approve\":false,\"note\":\"驳回\"}",password("cto"),key(),200);
         send("wang",4,"withdraw",cancel.replace("2","3"),"",key(),409);
     }
-    @Test void companyCanSubmitReviseAndApproveDelivery(@Autowired TestRam ram) throws Exception {
+    @Test void companyRejectsSimulatedApproval(@Autowired TestRam ram) throws Exception {
+        withdrawAndResubmit();
         org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",true);
         try {
-            withdrawAndResubmit();
             String id=db.queryForObject("select id from projects where title='重新申请'",String.class);
             String approval="""
                 {"project":"%s","batch":"REQ-2","op":"delivery-approval","hours":"4","ossAccess":"delivery-shared-v4"}
                 """.formatted(id);
             send("zhao",4,"flow",approval,"",key(),403);
-            send("ceo",4,"flow",approval,"",key(),200);
+            send("ceo",4,"flow",approval,"",key(),409);
+            send("cto",4,"flow","{\"op\":\"assign\",\"period\":\"today\"}","",key(),409);
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(ram,"corporate",false);
         }

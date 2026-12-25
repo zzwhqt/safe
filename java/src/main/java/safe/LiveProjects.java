@@ -51,19 +51,20 @@ final class LiveProjects {
             long applicant=member(l,identity(b,"requesterId",LOGIN,"requesterAccount"));
             long sender=member(l,identity(b,"senderId",NAMES,"sender"));
             JsonNode manifest=b.get("sourceManifest"),finish=b.path("completion");
-            long bytes=manifest.get("bytes").asLong();
+            boolean hoursOnly=Pipeline.bound(b)&&manifest.path("hoursOnly").asBoolean();
+            long bytes=hoursOnly?0:manifest.get("bytes").asLong();
             int rev=b.path("revision").asInt();
             boolean completed=state.equals("COMPLETED");
             l.db.update("""
-                INSERT INTO deliveries(batch_code,project_id,title,applicant_id,sender_id,planned_at,deadline,target_bytes,revision,state,
+                INSERT INTO deliveries(batch_code,project_id,title,applicant_id,sender_id,planned_at,deadline,target_bytes,hours_only,revision,state,
                   completed_by,completed_at,final_sent_bytes,final_target_bytes,early_reason)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) AS incoming ON DUPLICATE KEY UPDATE
                   title=incoming.title,sender_id=incoming.sender_id,planned_at=incoming.planned_at,deadline=incoming.deadline,
-                  state=incoming.state,revision=incoming.revision,target_bytes=incoming.target_bytes,
+                  state=incoming.state,revision=incoming.revision,target_bytes=incoming.target_bytes,hours_only=incoming.hours_only,
                   completed_by=incoming.completed_by,completed_at=incoming.completed_at,final_sent_bytes=incoming.final_sent_bytes,
                   final_target_bytes=incoming.final_target_bytes,early_reason=incoming.early_reason,last_event_at=UTC_TIMESTAMP(6)
                 """,code,project,b.get("title").asText(),applicant,sender,utc(Delivery.stamp(b.get("plannedAt").asText())),
-                utc(Delivery.stamp(b.get("due").asText())),bytes,rev,state,
+                utc(Delivery.stamp(b.get("due").asText())),bytes,hoursOnly,rev,state,
                 completed?member(l,identity(finish,"actorId",NAMES,"actor")):null,completed?utc(finish.get("at").asLong()):null,
                 completed?finish.at("/metrics/sentBytes").asLong():null,completed?bytes:null,finish.path("reason").asText(null));
             long did=l.db.queryForObject("select id from deliveries where batch_code=? and project_id=?",Long.class,code,project);
@@ -75,7 +76,13 @@ final class LiveProjects {
                 l.db.update("insert into delivery_versions(delivery_id,revision,editor_id,form_snapshot,oss_prefixes,destinations) values(?,?,?,?,?,?)",
                     did,rev,member(l,actor),b.toString(),l.mapper.valueToTree(b.get("readSource").asText().split("\\R")).toString(),
                     l.mapper.valueToTree(b.get("target").asText().lines().toList()).toString());
-                l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,manifest.get("id").asText(),bytes,
+                if(Pipeline.bound(b)){
+                    for(var part:manifest.get("batches")){
+                        String ref="pipeline:"+part.get("id").asLong();
+                        l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,ref,
+                            hoursOnly?0:part.get("bytes").asLong(),Math.round(part.path("totalSeconds").asDouble()),ref);
+                    }
+                }else l.db.update("insert into delivery_batches values(?,?,?,?,?,?)",did,rev,manifest.get("id").asText(),bytes,
                     manifest.get("hours").asLong()*3600,manifest.get("key").asText());
                 l.db.update("insert into approvals(kind,applicant_id,delivery_id,revision,requested,request_key) values('DELIVERY',?,?,?,?,?)",
                     applicant,did,rev,b.toString(),code+"-"+rev);

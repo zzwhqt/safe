@@ -79,7 +79,7 @@ class TestRam {
         if(!corporate&&Files.exists(extra)){
             String[] fields=Files.readString(extra).strip().split(" ");
             require(fields.length==2&&fields[0].matches("[a-zA-Z0-9@._-]{1,64}")&&
-                !fields[0].toLowerCase(Locale.ROOT).startsWith("safe-lab-")&&fields[1].matches("[0-9a-f]{64}"),
+                !fields[0].toLowerCase(Locale.ROOT).matches("safe-(lab|member|project)-.*")&&fields[1].matches("[0-9a-f]{64}"),
                 "额外测试控制身份配置无效");
             extraTestName=fields[0];
             extraTestPin=fields[1];
@@ -278,11 +278,11 @@ class TestRam {
     }
     static String binding(String key){return key.startsWith("Custom/")?key:"System/"+key;}
     void changeConsole(String name,Set<String> before,Set<String> after){
-        require(name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")&&!name.equalsIgnoreCase(operator),"仅可修改受管控制台账号");
+        require(RamNames.personal(name)&&!name.equalsIgnoreCase(operator),"仅可修改受管控制台账号");
         changePolicies(name,before,after,false);
     }
     void attachProgramPolicies(String name,Set<String> after){
-        require(name.matches("safe-lab-api-[1-9][0-9]*")&&!name.equalsIgnoreCase(operator)&&!after.isEmpty(),"请核对程序身份及授权");
+        require(RamNames.program(name)&&!name.equalsIgnoreCase(operator)&&!after.isEmpty(),"请核对程序身份及授权");
         changePolicies(name,Set.of(),after,true);
     }
     private void changePolicies(String name,Set<String> before,Set<String> after,boolean newProgram){
@@ -312,7 +312,7 @@ class TestRam {
         call(op,args);
     }
     void changeSystem(String name,Set<String> before,Set<String> after){
-        require(name.startsWith("safe-lab-")&&!name.equalsIgnoreCase(operator),"不能修改控制用户");
+        require(RamNames.personal(name)&&!name.equalsIgnoreCase(operator),"不能修改控制用户");
         require(SYSTEM.containsAll(before)&&SYSTEM.containsAll(after),"仅支持测试白名单中的系统策略");
         var original=direct(name);
         var expected=new HashSet<>(original);
@@ -356,7 +356,7 @@ class TestRam {
         var t=targets(ledger.db).get(id);
         require(t!=null,"该成员还没有测试 RAM 账号");
         String name=t.get("name").asText();
-        require(t.get("created").asBoolean()&&name.startsWith("safe-lab-")&&!name.equalsIgnoreCase(operator),"只能修改系统创建的测试用户");
+        require(t.get("created").asBoolean()&&RamNames.personal(name)&&!name.equalsIgnoreCase(operator),"只能修改系统创建的测试用户");
         var user=call(Op.GetUser,"UserName",name).path("User");
         String uid=user.path("UserId").asText();
         require(!uid.isBlank()&&name.equals(user.path("UserName").asText()),"无法确认目标用户");
@@ -464,8 +464,8 @@ class TestRam {
         return scopes;
     }
     Set<String> replaceDocument(String name,Set<String> before,ObjectNode row,boolean api){
-        require(!name.equalsIgnoreCase(operator)&&(api?name.matches("safe-lab-api-[1-9][0-9]*"):
-            name.startsWith("safe-lab-")&&!name.startsWith("safe-lab-api-")),"授权目标不匹配");
+        require(!name.equalsIgnoreCase(operator)&&(api?RamNames.program(name):
+            RamNames.personal(name)),"授权目标不匹配");
         var doc=row.path("approvedDocument");
         if(before.isEmpty())require(!doc.path("Statement").isEmpty(),"申请权限不能为空");
         String policy="safe-lab-json-"+row.get("id").asInt();
@@ -506,7 +506,7 @@ class TestRam {
         if(action.equals("create")){
             require(t==null,"此成员已绑定一个测试用户");
             name=review.get("account").asText();
-            require(name.matches("safe-lab-[a-z0-9-]{1,32}")&&!name.startsWith("safe-lab-api-"),"控制台用户名以 safe-lab- 开头，api- 前缀为程序保留");
+            require(RamNames.personal(name)&&name.startsWith("safe-member-ram-"),"个人 RAM 用户名不匹配");
             after.addAll(strings(review.get("policies")));
             validateConsole(after);
             write(Op.CreateUser,"UserName",name);
@@ -646,6 +646,7 @@ class TestRam {
         Path journal=home.resolve("pending.json");
         require(!Files.exists(journal),status(true));
         require(TransactionSynchronizationManager.isSynchronizationActive(),"云端变更需要数据库事务");
+        RamNames.prepare(ledger,family,row);
         final var task=ledger.live()?new ExecutionLog(ledger,family,row):null;
         var intent=json.createObjectNode().put("operator",operator).put("family",family).put("time",Instant.now().toString());
         if(task!=null)intent.put("task",task.id);

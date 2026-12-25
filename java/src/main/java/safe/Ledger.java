@@ -29,6 +29,9 @@ public class Ledger {
     final UserDetailsService users;
     final TestRam test;
     volatile CompanyRam company;
+    OssMeter ossMeter=new OssMeter(this,"");
+    @org.springframework.beans.factory.annotation.Value("${safe.oss-logstores:}")
+    void configureOssMeter(String stores){ossMeter=new OssMeter(this,stores);}
     @org.springframework.beans.factory.annotation.Value("${safe.mysql:false}") boolean mysql;
     boolean usesMySql(){return mysql;}
     boolean live(){return mysql && test.enabled;}
@@ -243,13 +246,66 @@ public class Ledger {
         String id=p.getName();
         return Map.of("id",id,"name",NAMES.get(id),"account",LOGIN.get(id),"role",PEOPLE.contains(id)?"developer":id);
     }
+    final Pipeline pipeline=new Pipeline(this);
+    @PostMapping("/api/pipeline/batches")
+    ObjectNode pipelineBatches(Principal p,@RequestBody ObjectNode input){
+        String actor=p.getName(),pid=text(input,"project",64);
+        allow(pipeline.enabled()&&(PEOPLE.contains(actor)||"cto".equals(actor)));
+        allow(db.queryForObject("""
+            select count(*) from projects p join members m on m.id=p.owner_id
+            where p.public_id=? and p.deleted_at is null and (m.login=? or ?='cto' or exists
+            (select 1 from project_members pm join members x on x.id=pm.member_id where pm.project_id=p.id and x.login=?))
+            """,Integer.class,pid,actor,actor,actor)==1);
+        return input.has("ids")?pipeline.manifest(input):pipeline.catalog(input.path("refresh").asBoolean());
+    }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=5000,fixedDelay=540000)
+    public void warmPipeline(){
+        if(!pipeline.enabled())return;
+        try{
+            pipeline.catalog(true);
+            org.slf4j.LoggerFactory.getLogger(Pipeline.class).info("Pipeline 批次预加载完成");
+        }catch(Problem e){
+            org.slf4j.LoggerFactory.getLogger(Pipeline.class).warn("Pipeline 批次预加载未完成");
+        }
+    }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=15000,fixedDelay=60000)
+    public void refreshPipeline(){pipeline.sync();}
+
     @GetMapping("/api/workspace/version")
     Map<String,Object> workspaceVersion(Principal p){
-        if(live()&&"cto".equals(p.getName()))return Map.of("version",version(),"executionVersion",executionVersion());
-        return Map.of("version",version());
+        var result=new HashMap<String,Object>();
+        result.put("version",version());
+        if(live()&&"cto".equals(p.getName()))result.put("executionVersion",executionVersion());
+        if(live()&&ossMeter.enabled())result.put("meterVersion",ossMeter.snapshot.version());
+        if(pipeline.enabled())result.put("pipelineVersion",pipeline.version);
+        return result;
     }
     String executionVersion(){
         return db.queryForObject("select coalesce((select concat(task,':',state,':',json_length(steps)) from execution_log order by started desc,task desc limit 1),'')",String.class);
+    }
+
+    private List<ObjectNode> visibleOrders(String id,int person){
+        var projects=db.query(live()?"select p.public_id as id,m.login as owner,p.spec,p.version from projects p join members m on m.id=p.owner_id where p.deleted_at is null and (? in ('ceo','cto') or m.login=? or exists(select 1 from project_members pm join members x on x.id=pm.member_id where pm.project_id=p.id and x.login=?)) order by p.id":
+            "select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
+            ObjectNode record=parse(rs.getString("spec"));
+            if(live())record.put("orderVersion",rs.getInt("version"));
+            return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
+        },live()?new Object[]{id,id,id}:new Object[]{});
+        return projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
+                strings(x.path("spec").path("memberIds")).contains(id)).toList();
+    }
+    @Transactional(readOnly=true)
+    @GetMapping("/api/deliveries/{batch}/oss-traffic")
+    ObjectNode deliveryTraffic(Principal p,@PathVariable("batch") String batch){
+        String actor=p.getName();
+        allow(live()&&(PEOPLE.contains(actor)||"cto".equals(actor)||"ceo".equals(actor)));
+        for(var order:visibleOrders(actor,PEOPLE.indexOf(actor)))for(var b:order.path("deliveries")){
+            if(!batch.equals(b.path("batch").asText()))continue;
+            ossMeter.attach(List.of(order),ossMeter.snapshot);
+            var reading=b.has("ossMeter")?(ObjectNode)b.get("ossMeter"):mapper.createObjectNode().put("status","未签发项目 AK");
+            return reading.put("batch",batch);
+        }
+        throw new Problem(404,"未找到交付");
     }
 
     @Transactional(readOnly=true)
@@ -334,14 +390,17 @@ public class Ledger {
                     r.remove("targetUid");return r;
                 }).toList());
         }
-        var projects=db.query(live()?"select p.public_id as id,m.login as owner,p.spec,p.version from projects p join members m on m.id=p.owner_id where p.deleted_at is null and (? in ('ceo','cto') or m.login=? or exists(select 1 from project_members pm join members x on x.id=pm.member_id where pm.project_id=p.id and x.login=?)) order by p.id":
-            "select id,owner,spec from projects order by "+(mysql?"spec->>'$.createdAt',id":"rowid"),(rs,i)->{
-            ObjectNode record=parse(rs.getString("spec"));
-            if(live())record.put("orderVersion",rs.getInt("version"));
-            return record.put("id",rs.getString("id")).put("ownerId",rs.getString("owner"));
-        },live()?new Object[]{id,id,id}:new Object[]{});
-        result.put("projects",projects.stream().filter(x->person<0||x.path("ownerId").asText().equals(id)||
-                strings(x.path("spec").path("memberIds")).contains(id)).toList());
+        var visibleProjects=visibleOrders(id,person);
+        if(live()){
+            var snapshot=ossMeter.snapshot;
+            if(ossMeter.enabled())result.put("meterVersion",snapshot.version());
+            ossMeter.attach(visibleProjects,snapshot);
+        }
+        if(pipeline.enabled()){
+            result.put("pipelineVersion",pipeline.version);
+            for(var order:visibleProjects)for(var b:order.path("deliveries"))pipeline.attach((ObjectNode)b,false);
+        }
+        result.put("projects",visibleProjects);
         if(live()&&(cto||person>=0)){
             var directory=Teams.directory(this);
             result.put("teamDirectory",directory);
@@ -446,6 +505,8 @@ public class Ledger {
     public void syncInstanceBills(){
         if(live()&&test.operator!=null)InstanceBilling.sync(this);
     }
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=45000,fixedDelay=300000)
+    public void syncOssMeter(){ossMeter.sync();}
     @GetMapping("/api/ram/group-instances")
     Object groupInstances(Principal p,@RequestParam int root,@RequestParam(defaultValue="") String region,
                           @RequestParam(defaultValue="") String instance){
@@ -507,7 +568,7 @@ public class Ledger {
             current(!base.has("targetKey")&&"Active".equals(base.path("keyState").asText()));
             var last=ProgramKeys.latest(this,base);
             var local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
-            String name="safe-lab-api-"+id;
+            String name=RamNames.recorded(base);
             String uid=db.queryForObject("select uid from program_secrets where request_id=? and username=? and state='Active'",String.class,id,name);
             test.verifyOperator();
             current(uid!=null&&uid.equals(test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
@@ -524,7 +585,7 @@ public class Ledger {
         current(target!=null&&target.path("created").asBoolean()&&!target.path("uid").asText().isBlank());
         test.verifyOperator();
         String name=target.path("name").asText();
-        current(name.startsWith("safe-lab-")&&target.path("uid").asText().equals(
+        current(RamNames.personal(name)&&target.path("uid").asText().equals(
             test.call(TestRam.Op.GetUser,"UserName",name).at("/User/UserId").asText()));
         var actual=test.direct(name);
         var local=strings(target.get("policies"));
@@ -1050,7 +1111,9 @@ public class Ledger {
                     if(live()&&operation.equals("change"))throw new Problem(422,"请申请组授权");
                     if(live()&&operation.equals("create")&&!r.path("direct").asBoolean())PersonalIdentity.baseline(d,r,true);
                     else if(test.enabled&&operation.equals("create"))PolicyDraft.save(d,r,true,false);
-                    String account=text(d,operation.equals("create")?"newName":"account",64);
+                    String account=operation.equals("create")&&test.enabled?
+                        RamNames.base(false,true,NAMES.get(PEOPLE.get(r.get("person").asInt()))):
+                        text(d,operation.equals("create")?"newName":"account",64);
                     if(operation.equals("create"))check(account.matches("[A-Za-z0-9_.@-]+"));
                     else allow(RAM.getOrDefault(account,-1)==r.get("person").asInt());
                     String direction=d.path("direction").asText("attach");

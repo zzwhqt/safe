@@ -275,6 +275,11 @@ main#app>.warning{font-size:14px;line-height:1.6;margin:0 0 24px;border-radius:1
 .delivery-detail{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .delivery-progress{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
 .delivery-progress .card-progress{margin:0}
+.delivery-progress .oss-download,.delivery-progress .packaging{grid-column:1/-1;min-width:0}
+.oss-download .quantity-heading,.packaging .quantity-heading{flex-wrap:wrap;gap:4px 12px}
+.packaging .quantity-heading small,.oss-download .quantity-heading small{font-variant-numeric:tabular-nums;white-space:normal}
+.oss-download small{overflow-wrap:anywhere}
+.delivery-progress .card-progress:only-child{grid-column:1/-1}
 .delivery-info{padding:20px;border-radius:12px;background:var(--wash)}
 .delivery-detail .facts{gap:16px 24px;margin:16px 0 0}
 .delivery-detail>.branch{margin:0}
@@ -427,4 +432,24 @@ pre.access-json+[data-copy-json]{margin-block:4px 12px}
  .grant-grid:has(>.policy-tile){grid-template-columns:1fr}
  .account-grid .account-tile{flex-basis:calc(100% - 60px)}
  [data-account-detail] .row .oss-buttons{grid-template-columns:1fr}
+}
+
+.pipeline-picker{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px}
+.pipeline-picker button{white-space:nowrap}
+.pipeline-list{max-height:242px;overflow:auto;overscroll-behavior:contain}
+.pipeline-list label{display:flex;align-items:center;gap:12px;padding:10px 8px;border-bottom:1px solid var(--line);cursor:pointer}
+.pipeline-list label:has(:checked){background:var(--wash)}
+.pipeline-list input[type=checkbox]{flex:none;width:18px;height:18px;margin:0}
+.pipeline-list span{min-width:0;overflow-wrap:anywhere}
+.pipeline-list small{display:block;color:var(--muted);margin-top:3px}
+.pipeline-list:empty{display:none}
+.pipeline-rows{display:grid;max-height:320px;overflow:auto}
+.pipeline-rows>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:12px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.pipeline-rows>div>span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.pipeline-rows small{display:block;color:var(--muted);margin-top:4px}
+[data-preview] label{margin-top:12px}
+@media(max-width:560px){
+ .pipeline-rows>div{grid-template-columns:minmax(0,1fr);gap:4px}
+ .pipeline-rows>div>span:last-child{text-align:left}
+ .pipeline-picker{gap:8px}
 }

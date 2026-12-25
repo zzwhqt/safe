@@ -53,7 +53,7 @@ final class RamAudit {
             current(!base.has("targetKey")&&Set.of("Active","Inactive").contains(base.path("keyState").asText()));
             var last=ProgramKeys.latest(ledger,base);
             local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
-            name="safe-lab-api-"+id;
+            name=RamNames.recorded(base);
             uid=ledger.db.queryForObject("select uid from program_secrets where request_id=? and username=? and state=?",String.class,id,name,base.get("keyState").asText());
             member=base.path("root").asInt()==0&&"Active".equals(base.path("keyState").asText())?
                 TestRam.IDS.get(PEOPLE.indexOf(base.get("applicant").asText())):"";
@@ -64,7 +64,7 @@ final class RamAudit {
             name=t.path("name").asText();uid=t.path("uid").asText();member=account;
             local=strings(t.get("policies"));
         }
-        current(name.startsWith("safe-lab-")&&uid!=null&&!uid.isBlank());
+        current((program||RamNames.personal(name))&&uid!=null&&!uid.isBlank());
         ram.verifyOperator();
         current(uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
         var direct=new TreeMap<String,JsonNode>();

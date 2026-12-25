@@ -59,6 +59,10 @@ def require_if(field, value, *names):
 
 
 def constraints(models):
+    traffic = models['DeliveryOssTraffic']['properties']
+    traffic['bytes']['description'] = '内网拉取字节数，含补发前的累计值。未接入、尚未签发或尚无有效读数时省略。'
+    traffic['since']['description'] = '统计起点，Unix 毫秒'
+    traffic['through']['description'] = '统计截止时间，Unix 毫秒'
     for key in ['Decision', 'Approval']:
         models[key]['allOf'] = [require_if('decision', 'reject', 'note')]
     models['Approval']['allOf'] += [
@@ -142,6 +146,8 @@ def build():
         if method.lower() in paths.setdefault(path, {}):
             raise ValueError(route)
         paths[path][method.lower()] = op
+    traffic = paths['/api/deliveries/{batch}/oss-traffic']['get']
+    traffic.update(operationId='deliveryOssTraffic', **{'x-phase': 'implemented'})
     errors = {}
     for status, text in statuses.items():
         headers = trace.copy()

@@ -43,7 +43,7 @@ final class ConsoleLogin {
         var target=ram.targets(db).get(id);
         require(target!=null&&target.get("created").asBoolean(),"未找到授权目标");
         String name=target.get("name").asText(),uid=target.get("uid").asText();
-        require(name.startsWith("safe-lab-")&&!uid.isBlank()&&uid.equals(ram.call(Op.GetUser,"UserName",name).at("/User/UserId").asText()),"用户身份不匹配");
+        require(RamNames.personal(name)&&!uid.isBlank()&&uid.equals(ram.call(Op.GetUser,"UserName",name).at("/User/UserId").asText()),"用户身份不匹配");
         try{
             ram.call(Op.GetLoginProfile,"UserName",name);
             return "登录已存在，未做修改";

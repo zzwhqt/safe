@@ -11,6 +11,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class DeliveryGroupsTest {
     @TempDir Path temp;
@@ -21,7 +23,7 @@ class DeliveryGroupsTest {
     class Cloud extends TestRam {
         final Map<String,Set<String>> bindings=new HashMap<>(),people=new HashMap<>();
         final Map<String,String> keys=new HashMap<>();
-        final Set<String> deleted=new HashSet<>();
+        final Set<String> deleted=new HashSet<>(),createdUsers=new HashSet<>();
         String resourcePolicy;
         String instanceRole="";
         String issuedPolicy;
@@ -87,9 +89,10 @@ class DeliveryGroupsTest {
                 case AttachInstanceRamRole -> instanceRole=args[3];
                 case DetachInstanceRamRole -> instanceRole="";
                 case DeletePolicy -> assertTrue(name.startsWith("safe-lab-svc-"));
-                case CreateUser,CreateGroup,CreatePolicy,CreatePolicyVersion -> {}
+                case CreateUser -> assertTrue(createdUsers.add(name));
+                case CreateGroup,CreatePolicy,CreatePolicyVersion -> {}
                 case GetUser -> {
-                    if(deleted.contains(name))throw blocked("GetUser · EntityNotExist.User");
+                    if(deleted.contains(name)||(name.startsWith("safe-member-")||name.startsWith("safe-project-"))&&!createdUsers.contains(name))throw blocked("GetUser · EntityNotExist.User");
                     result.putObject("User").put("UserName",name).put("UserId","uid-"+name);
                 }
                 case AttachPolicyToGroup,AttachPolicyToRole,AttachPolicyToUser -> bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
@@ -132,6 +135,81 @@ class DeliveryGroupsTest {
         });
         assertEquals(true,response.get("connected"),action);
         assertEquals("已连接控制账号 ceshi",response.get("cloudState"),action);
+    }
+    @Test @EnabledIfEnvironmentVariable(named="SAFE_PIPELINE_FIXTURE",matches=".+")
+    void pipelineBinding() throws Exception{
+        var fixture=Path.of(System.getenv("SAFE_PIPELINE_FIXTURE"));
+        var source=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:33987/safe_delivery_test?connectionTimeZone=UTC","fixture",System.getenv("SAFE_DELIVERY_TEST_PASSWORD"));
+        var db=new JdbcTemplate(source);
+        tx=new TransactionTemplate(new DataSourceTransactionManager(source));
+        var path=Files.createDirectory(temp.resolve("ram-test"));
+        Files.writeString(path.resolve("account.sha256"),"0".repeat(64));
+        Files.createSymbolicLink(path.resolve("pipeline.json"),fixture.resolve("pipeline.json"));
+        var ram=new Cloud(path);
+        l=new Ledger(db,json,null,null,ram);
+        l.mysql=true;
+        db.update("insert into cloud_context values(1,?)",ram.pin);
+        Ledger.NAMES.forEach((login,n)->db.update("insert into members(login,display_name,password_hash) values(?,?,'fixture')",login,n));
+        send("wang","project","""
+            {"name":"独立绑定验证","customer":"验收","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
+            """);
+        var pid=db.queryForObject("select public_id from projects",String.class);
+        var input=(ObjectNode)json.readTree(fixture.resolve("sample.json").toFile());
+        var expected=input.get("ids");
+        input.remove(List.of("customer","projectId"));
+        input.put("project",pid);
+        assertThrows(Ledger.Problem.class,()->l.pipelineBatches(()->"zhou",input));
+        var list=l.pipelineBatches(()->"wang",json.createObjectNode().put("project",pid));
+        var available=new HashSet<Long>();
+        for(var row:list.path("batches"))assertTrue(available.add(row.get("id").asLong()));
+        for(var id:expected)assertTrue(available.contains(id.asLong()));
+        assertTrue(available.size()>expected.size());
+        var preview=l.pipelineBatches(()->"wang",input);
+        System.out.println("Pipeline list size="+available.size());
+        assertEquals(expected.size(),preview.get("batches").size());
+        var body=l.parse("""
+            {"op":"new-delivery","title":"绑定验证","sender":"赵佳俊","plannedAt":"2029-01-01T10:00","due":"2029-01-02T10:00",
+             "target":"","readSource":"oss://source/data1/","viewers":["*"]}
+            """).put("project",pid).put("manifest",preview.get("key").asText());
+        body.set("pipeline",input);
+        send("wang","flow",body.toString());
+        var links=db.queryForList("select board_batch_id from delivery_batches",String.class);
+        assertEquals(expected.size(),links.size());
+        for(var id:expected)assertTrue(links.contains("pipeline:"+id.asText()));
+        l.pipeline.sync();
+        var order=json.valueToTree(l.workspace(()->"wang")).at("/projects/0/deliveries/0");
+        assertEquals("待审批",order.path("status").asText());
+        assertEquals(expected.size(),order.path("pipelineProgress").size());
+        assertFalse(preview.has("bytes"));
+        assertEquals(1,db.queryForObject("select count(*) from deliveries where hours_only and target_bytes=0",Integer.class));
+        assertEquals(expected.size(),db.queryForObject("select count(*) from delivery_batches where total_bytes=0",Integer.class));
+        assertFalse(order.has("pipelineBytes"));
+        assertFalse(order.has("gb"));
+        assertFalse(order.has("pipelineHours"));
+        double seconds=0,packaged=0;
+        for(var part:order.path("pipelineProgress")){
+            assertFalse(part.has("stale"));
+            assertFalse(part.has("bytes"));
+            assertFalse(part.has("uploaded"));
+            assertTrue(part.path("packagedSeconds").isNumber());
+            assertTrue(part.path("totalSeconds").isNumber());
+            seconds+=part.get("totalSeconds").asDouble();
+            packaged+=part.get("packagedSeconds").asDouble();
+            assertEquals(Math.round(part.get("totalSeconds").asDouble()),db.queryForObject(
+                "select duration_seconds from delivery_batches where board_batch_id=?",Long.class,"pipeline:"+part.get("id")));
+        }
+        assertEquals(seconds/3600,preview.get("hours").asDouble(),1e-8);
+        assertEquals(packaged/3600,preview.get("packagedHours").asDouble(),1e-8);
+        assertEquals(packaged/3600,order.get("packagedHours").asDouble(),1e-8);
+        assertEquals(seconds/3600,order.get("totalHours").asDouble(),1e-8);
+        var legacy=(ObjectNode)order.deepCopy();
+        for(var part:legacy.at("/sourceManifest/batches"))((ObjectNode)part).remove(List.of("packagedSeconds","totalSeconds"));
+        legacy.remove(List.of("packagedHours","totalHours"));
+        l.pipeline.attach(legacy,false);
+        assertEquals(packaged/3600,legacy.get("packagedHours").asDouble(),1e-8);
+        assertEquals(seconds/3600,legacy.get("totalHours").asDouble(),1e-8);
+        assertTrue(ram.keys.isEmpty());
+        System.out.println("Pipeline verified batch count="+links.size()+", hours only, no RAM issuance");
     }
     @Test void loginFailureIsolation(){
         var window=new SafeApplication.LoginWindow();
@@ -475,6 +553,7 @@ class DeliveryGroupsTest {
             {"name":"交付验收","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
             """);
         String pid=db.queryForObject("select public_id from projects",String.class);
+        l.configureOssMeter("cn-beijing/fixture/oss-store");
         for(int i=0;i<2;i++){
             String viewers=i==0?"[\"*\"]":"[]";
             String create="""
@@ -515,6 +594,17 @@ class DeliveryGroupsTest {
             info.set("policy",group.get("approvedDocument"));
             return info;
         }).toList();
+        String firstBatch=roles.get(0).path("batch").asText();
+        assertEquals(2,db.queryForObject("select count(*) from oss_ak_meter",Integer.class));
+        assertEquals(1,db.update("update oss_ak_meter set recent_bytes=700,through_sec=since_sec+600 where request_id=?",
+            roles.get(0).get("programId").asInt()));
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(l).build();
+        String traffic="/api/deliveries/{batch}/oss-traffic";
+        mvc.perform(get(traffic,firstBatch).principal(()->"wang")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.bytes").value(700)).andExpect(jsonPath("$.batch").value(firstBatch))
+            .andExpect(jsonPath("$.key_hash").doesNotExist());
+        mvc.perform(get(traffic,firstBatch).principal(()->"zhou")).andExpect(status().isNotFound());
+        assertFalse(l.deliveryTraffic(()->"ceo",roles.get(1).get("batch").asText()).has("bytes"));
         assertNotEquals(roles.get(0).get("root"),roles.get(1).get("root"));
         assertNotEquals(roles.get(0).get("tag"),roles.get(1).get("tag"));
         for(var r:roles){
@@ -523,7 +613,7 @@ class DeliveryGroupsTest {
             assertEquals(r.get("policy"),key.get("approvedDocument"));
             assertTrue(key.get("approvedDocument").toString().contains("vpc:ReleaseEipAddress"));
             assertEquals(TestRam.groupDocs(l.latest(r.get("root").asInt())).keySet(),ram.bindings.get(TestRam.group(r)));
-            assertEquals(new HashSet<>(Ledger.strings(key.get("bindings"))),ram.bindings.get("safe-lab-api-"+id));
+            assertEquals(new HashSet<>(Ledger.strings(key.get("bindings"))),ram.bindings.get(key.get("name").asText()));
             assertEquals(r.get("tag"),key.get("instanceTag"));
             assertEquals(r.get("tag"),l.latest(r.get("root").asInt()).get("instanceTag"));
             assertFalse(key.toString().contains("fixture-sensitive"));
@@ -608,7 +698,7 @@ class DeliveryGroupsTest {
         assertEquals("Active",ram.keys.get(login));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"wang",""+key));
         send("zhou","flow",flow+"completion\",\"reason\":\"提前交付\"}");
-        assertEquals("Inactive",ram.keys.get("safe-lab-api-"+key));
+        assertEquals("Inactive",ram.keys.get(login));
         assertTrue(ram.bindings.get(TestRam.group(r)).isEmpty());
         assertFalse(ram.bindings.get(TestRam.group(roles.getFirst())).isEmpty());
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
@@ -733,12 +823,15 @@ class DeliveryGroupsTest {
         int shared=l.list(SharedKeys.FAMILY).getFirst().get("id").asInt();
         send("cto","sharedAkReview","{\"id\":"+shared+",\"approve\":true,"+draft+"}");
         var users=new HashSet<String>();
-        for(boolean console:List.of(true,false)){
+        for(boolean console:List.of(true,false,true,false)){
             send(console?"cto":"wang","program","{\"operation\":\"request\",\"console\":"+console+",\"root\":"+root+
                 ",\"reason\":\"项目凭证\",\"requestedPolicies\":[],\"document\":"+doc+"}");
             String id=l.list("program").getFirst().get("id").asText();
             if(!console)send("cto","program","{\"operation\":\"approve\",\"id\":"+id+","+draft+"}");
-            users.add("safe-lab-api-"+id);
+            String actual=l.find("program",Integer.parseInt(id)).get("name").asText();
+            String baseName=RamNames.base(true,console,l.latest(root).get("name").asText());
+            assertEquals(users.contains(baseName)?baseName+"-2":baseName,actual);
+            assertTrue(users.add(actual));
         }
         send("cto","projectRole","{\"operation\":\"request\",\"root\":"+root+",\"target\":\"ram-zhao-yu\",\"purpose\":\"测试角色\",\"permissions\":[\"view\"]}");
         String role=l.list(ProjectRoles.FAMILY).getFirst().path("role").asText();
@@ -828,12 +921,14 @@ class DeliveryGroupsTest {
         String direct="{\"member\":\"xiaoyang\",\"reason\":\"个人授权\",\"newName\":\"safe-lab-xiaoyang\",\"policies\":[],\"document\":"+doc+"}";
         assertThrows(Ledger.Problem.class,()->send("wang","directRam",direct));
         send("cto","directRam",direct);
+        assertTrue(ram.createdUsers.contains("safe-member-ram-xiaoyang"));
         assertTrue(l.list("grants").getFirst().path("approvedDocument").toString().contains("ram:CreateAccessKey"));
         assertThrows(Ledger.Problem.class,()->send("cto","directRam",direct));
         assertEquals(1,db.queryForObject("select count(*) from policy_grants g join approvals a on a.id=g.approval_id where a.request_id=? and a.decision='APPROVED' and g.document->>'$.Statement[0].Action'='oss:GetObject'",Integer.class,l.list("grants").getFirst().path("id").asInt()));
         String apiGrant="{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[],\"member\":\"xiaoyang\",\"reason\":\"独立程序\",\"document\":"+doc+"}";
         assertThrows(Ledger.Problem.class,()->send("wang","program",apiGrant));
         send("cto","program",apiGrant);
+        assertTrue(ram.createdUsers.contains("safe-member-ak-xiaoyang"));
         assertEquals("xiaoyang",l.list("program").getFirst().path("applicant").asText());
         assertThrows(Ledger.Problem.class,()->send("cto","program",apiGrant));
         assertDoesNotThrow(()->versionAndConcurrency(db));

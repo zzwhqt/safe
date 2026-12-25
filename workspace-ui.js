@@ -164,7 +164,7 @@ function workFilterResults(page){
    });
  }else{
   cards=visibleProjects().filter(({project:batch})=>statusMatches(deliveryFilterStatus(batch))&&
-   matchWorkQuery(query,[batch.title,batch.name,batch.batch,batch.manifest.source?.id,batch.manifest.source?.key,batch.sender,batch.owner,batch.requester,batch.customer,'袁日正',batch.status]))
+   matchWorkQuery(query,[batch.title,batch.name,batch.batch,batch.manifest.source?.id,batch.manifest.source?.key,batch.manifest.source?.batches?.map(b=>b.name+' '+b.id).join(' '),batch.sender,batch.owner,batch.requester,batch.customer,'袁日正',batch.status]))
    .sort((a,b)=>compare(a.project,b.project)).map(({project:batch,index})=>batchWorkCard(batch,index));
  }
  return '<div class="work-grid">'+(cards.join('')||'<p class="muted">没有符合当前筛选条件的'+(page==='projects'?'订单。':'交付批次。')+'</p>')+'</div>';
@@ -247,6 +247,7 @@ function rememberDelivery(form){
  const fields={};
  for(const key of ['title','sender','plannedAt','due','target','readSource','deliveryTags','requestedHours','manifest'])
   if(form.elements[key])fields[key]=form.elements[key].value;
+ fields.pipeline=boardFormSnapshots.get(form)?.pipeline;
  fields.viewerMode=form.querySelector('[data-viewer-mode]')?.value;
  fields.viewers=[...form.querySelectorAll('[data-viewer]:checked')].map(el=>el.value);
  deliveryDrafts.set(form.elements.project.value,fields);
@@ -258,21 +259,13 @@ async function restoreDelivery(form){
  const mode=form.querySelector('[data-viewer-mode]');
  if(mode&&draft.viewerMode)mode.value=draft.viewerMode;
  for(const el of form.querySelectorAll('[data-viewer]'))el.checked=draft.viewers.includes(el.value);
+ if(draft.pipeline&&state.pipelineVersion!=null){setupPipeline(form,getProject(key),draft.pipeline);return;}
  if(draft.manifest){
+  const box=form.querySelector('[data-pipeline]');
+  if(box){box.remove();boardSelect(form).closest('label').style.display='';}
   await loadBoardManifests(form);
   if(!form.isConnected||key!==form.elements.project.value)return;
   form.elements.manifest.value=draft.manifest;
   await showBoardManifestSummary(form);
  }
-}
-function planExcess(order,item,exclude){
- if(!order||!item)return '';
- let bytes=item.bytes,hours=item.hours;
- for(const b of projects)if(b.projectId===order.id&&b.batch!==exclude&&!['已拒绝','已撤回'].includes(b.status)){
-  bytes+=Number(b.sourceManifest?.bytes||0);hours+=Number(b.sourceManifest?.hours||0);
- }
- const over=[];
- if(bytes>order.planBytes)over.push('大小超出 '+formatGb(bytes-order.planBytes));
- if(hours>order.deliveryHours)over.push('工时超出 '+formatHours(hours-order.deliveryHours));
- return over.length?'<p class="decision-rejected-text" role="status">含本次申请，订单计划'+over.join('，')+'。仍可继续。</p>':'';
 }

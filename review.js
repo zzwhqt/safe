@@ -34,6 +34,8 @@ const reviewBridge=(()=>{
   savedNotices=data.prefs||{};
   state.executions=data.executions||[];
   state.executionVersion=data.executionVersion;
+  state.pipelineVersion=data.pipelineVersion;
+  state.meterVersion=data.meterVersion;
   state.removals=data.removals||[];
   for(const m of data.teamDirectory||[]){
    if(!m.supported||!m.id.startsWith('ram-user-')||teamIds.includes(m.id))continue;
@@ -115,7 +117,7 @@ const reviewBridge=(()=>{
     b.manifest=makeManifest(b,b.revision);
     if(b.authorization){
      Object.assign(b.authorization,{manifestId:b.manifest.id,source:b.readSource,target:b.target,scopes:deliveryWriteScopes(b.target),readScopes:deliveryReadScopes(b.readSource,b.ossAccess)});
-     recordApprovalEvidence(b);recordBatchTraffic(b,Math.round(b.gb*1e9));
+     recordApprovalEvidence(b);recordBatchTraffic(b,b.pipelineBytes??Math.round((b.gb??0)*1e9));
     }
     projects.push(b);project.batches.push(b.batch);
    }
@@ -133,6 +135,8 @@ const reviewBridge=(()=>{
     const ids=(getProject(project)?.participants||[]).filter(id=>nameOf(id)===record.sender);
     if(ids.length===1)data.senderId=ids[0];
    }
+   const binding=boardFormSnapshots.get(form)?.pipeline;
+   if(binding)data.pipeline=binding;
    data.viewers=readViewers(form);
    if(!data.viewers)return;
   }
@@ -263,7 +267,9 @@ const reviewBridge=(()=>{
    }
    const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
    const group=action==='ecsGroupReview'&&state.ecsGroups.find(r=>r.id===data.id);
-   const target=group?group.principal+' / '+group.resourceGroup+' / '+groupActions(data.permissions):action==='program'?data.member||state.programKeys.find(k=>k.id===(data.targetKey||data.id))?.name:accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
+   const creating=action==='accountReview'&&state.grants.find(r=>r.id===data.id&&r.operation==='create');
+   const memberLabel=action==='directRam'?nameOf(data.member):creating?people[creating.person]?.name:'';
+   const target=group?group.principal+' / '+group.resourceGroup+' / '+groupActions(data.permissions):action==='program'?data.member||state.programKeys.find(k=>k.id===(data.targetKey||data.id))?.name:memberLabel||accountById(data.target)?.name||data.newName||accountById(data.account||personalChanges.find(r=>r.id===data.id)?.account)?.name||names.join('、');
    const list=data.document?'\n将以此 JSON 替换本次管理的授权：\n'+JSON.stringify(data.document,null,2):Array.isArray(data.policies)?'\n策略：'+(data.policies.join('、')||'无'):'';
    const guards=(data.guards||[]).map(g=>'\n禁止覆盖：'+g.bucket+'/'+g.prefix+' · '+g.region).join('');
    const imported=action==='importedReview'&&state.importedChanges.find(x=>x.id===data.id);
@@ -334,11 +340,11 @@ const reviewBridge=(()=>{
    checking=true;
    try{
     const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
-    if(current.version===version&&current.executionVersion===state.executionVersion){status.textContent='自动同步中';return}
+    if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion&&current.meterVersion===state.meterVersion){status.textContent='自动同步中';return}
     if(blocked()){status.textContent='有更新，结束编辑后同步';return}
     const since=version;
     const data=await api('/api/workspace',{signal:AbortSignal.timeout(20000)});
-    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion)return;
+    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion&&data.pipelineVersion===state.pipelineVersion&&data.meterVersion===state.meterVersion)return;
     if(data.initialPassword||data.id!==identity){location.reload();return}
     const view=dialog.open?dialogView:null;
     const scroll=dialog.querySelector('.dialog-content')?.scrollTop;
@@ -2004,7 +2010,7 @@ const reviewBridge=(()=>{
 
   openDialog((review?'审批':'')+title,'<form class="rule" id="'+(project||item?'program-form':'personal-ak-form')+'">'+
    '<h3>'+escapeHtml(member?member.name+' ('+member.login+')':item?nameOf(item.applicant):state.role==='cto'?groups[0].name:people[demoDeveloper().person].name)+(consoleAccount?member?' · 个人控制台':' · 项目控制台':' · 阿里云程序访问')+'</h3>'+
-   (member&&consoleAccount?'<p>首次登录须绑定 MFA，禁止自行创建 AK。</p><label>RAM 用户名<input required name="newName" pattern="safe-lab-[a-z0-9\\-]{1,32}" value="safe-lab-'+escapeHtml(member.login)+'"></label>':consoleAccount?'<p>项目专用控制台账号，不创建 AK。默认仅项目负责人可验密下载，下发后负责人可设置可见成员。</p>':'<p class="muted">用于 SDK、程序或工具，不开通控制台，不继承个人 RAM 权限。'+(project?'仅用于项目生产。默认仅项目负责人可验密下载，下发后负责人可设置可见成员。':'默认长期有效。')+'</p>')+
+   (member&&consoleAccount?'<p>首次登录须绑定 MFA，禁止自行创建 AK。</p><p class="muted">系统按成员姓名拼音生成 RAM 用户名，重名时自动加序号。</p>':consoleAccount?'<p>项目专用控制台账号，不创建 AK。默认仅项目负责人可验密下载，下发后负责人可设置可见成员。</p>':'<p class="muted">用于 SDK、程序或工具，不开通控制台，不继承个人 RAM 权限。'+(project?'仅用于项目生产。默认仅项目负责人可验密下载，下发后负责人可设置可见成员。':'默认长期有效。')+'</p>')+
    (item?'<p>'+escapeHtml(item.project||'个人程序')+' · '+escapeHtml(item.masked||item.name)+' · '+escapeHtml(item.purpose)+'</p>'+(review?policySummary(review.requestedDocument,'查看申请原文'):'保留原凭证，只替换此身份的直接授权。'):
     project?'<label>生产项目<select name="root" required>'+groups.map(g=>'<option value="'+g.root+'">'+escapeHtml(g.name)+'</option>').join('')+'</select></label>':'')+
    '<div data-list>正在读取可选策略…</div>'+
@@ -2024,7 +2030,7 @@ const reviewBridge=(()=>{
    if(review)return send('program',{operation:'approve',id:review.id,policies,document,approve:true},f);
    const reason=fd.get('reason').trim();
    if(!reason)return result.textContent='请填写申请原因。';
-   if(member&&consoleAccount)return send('directRam',{member:member.login,newName:fd.get('newName'),policies,document,reason},f);
+   if(member&&consoleAccount)return send('directRam',{member:member.login,policies,document,reason},f);
    send('program',{operation:'request',member:member?.login,console:consoleAccount,root:Number(fd.get('root')||0),targetKey:target?.id,requestedPolicies:policies,document,reason},f);
   };
   try{
@@ -2058,14 +2064,14 @@ const reviewBridge=(()=>{
   }
   if(!review&&pending)return openDialog('RAM 申请','<p>申请 #'+pending.id+' 正在等待 CTO 审批。</p><p>'+escapeHtml(pending.content)+'</p>'+policySummary(pending.requestedDocument,'申请 JSON'));
   openDialog(review?'审批个人 RAM':'申请个人 RAM','<form class="rule" id="ram-create"><h3>'+escapeHtml(people[person].name)+' · 个人 RAM</h3><p>仅限控制台登录，首次登录须绑定 MFA。不可自行创建 AK，业务权限从所属组获取。</p>'+
-   (review?'<p>申请原因　'+escapeHtml(review.content)+'</p><label>RAM 用户名<input name="newName" required pattern="safe-lab-[a-z0-9\\-]{1,32}" value="safe-lab-'+state.teamDirectory.find(m=>m.id===teamIds[person])?.login+'"></label>':'')+
+   (review?'<p>申请原因　'+escapeHtml(review.content)+'</p><p class="muted">系统按成员姓名拼音生成 RAM 用户名，重名时自动加序号。</p>':'')+
    ramFooter(review,!!review).replace(' disabled','')+'</form>');
   const f=dialog.querySelector('#ram-create');
   f.onsubmit=e=>{
    e.preventDefault();e.stopPropagation();
    const fd=new FormData(f),content=fd.get('reason').trim(),approve=e.submitter?.value!=='reject';
    if(!content)return f.querySelector('.form-result').textContent='请填写说明。';
-   if(review)return send('accountReview',{id:review.id,approve,note:content,policies:[],newName:fd.get('newName').trim(),direction:'attach'},f);
+   if(review)return send('accountReview',{id:review.id,approve,note:content,policies:[],direction:'attach'},f);
    send('account',{operation:'create',requestedPolicies:[],content},f);
   };
  }
@@ -3372,6 +3378,6 @@ const reviewBridge=(()=>{
  function postLive(path,data){
   return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {directMember,permissionHistory,myHistory,keyDetails,personalKeys,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ return {pipeline:input=>postLive('/api/pipeline/batches',input),directMember,permissionHistory,myHistory,keyDetails,personalKeys,personalKeyCards,archivedCards,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

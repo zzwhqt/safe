@@ -64,6 +64,9 @@ final class Delivery {
         l.db.update("replace into preferences values(?,?)",user,p.toString());
         return p.put("id",user);
     }
+    private static String hoursLabel(JsonNode hours){
+        return hours.isNumber()?String.format(Locale.ROOT,"%.2f 小时",hours.asDouble()):"暂未回传";
+    }
     static long stamp(String date){
         try{return LocalDateTime.parse(date).atZone(ZONE).toInstant().toEpochMilli();}
         catch(Exception ex){throw new Problem(422,"日期格式错误");}
@@ -71,7 +74,8 @@ final class Delivery {
     ObjectNode event(ObjectNode b,String label,String note){
         return l.mapper.createObjectNode().put("actorId",user).put("actor",actor).put("at",now).put("source","服务器时间")
             .put("sequence",l.version()+1).put("title",b.path("title").asText()).put("label",label)
-            .put("binding",b.at("/sourceManifest/key").asText()).put("subject",b.path("batch").asText()).put("note",note);
+            .put("binding",Pipeline.bound(b)?b.at("/sourceManifest/name").asText():b.at("/sourceManifest/key").asText())
+            .put("subject",b.path("batch").asText()).put("note",note);
     }
     String scope(String key,boolean read){
         if(!read&&(!d.has(key)||d.path(key).isTextual()&&d.path(key).asText().isBlank()))return "";
@@ -98,24 +102,30 @@ final class Delivery {
     boolean manifest(ObjectNode b,ArrayNode rows,String pid,JsonNode spec,String proof){
         String base="OPS-"+pid.toUpperCase(Locale.ROOT),key=text(d,"manifest",160);
         boolean sample=key.equals("SHARED-SAMPLE-02@v1"),old=key.equals(base+"-PKG-01@v1");
-        check(sample||old||key.equals(base+"-PKG-01@v2"));
-        String id=key.split("@")[0];
+        boolean real=d.has("pipeline");
+        check(real||sample||old||key.equals(base+"-PKG-01@v2"));
+        var source=real?l.pipeline.manifest(d.path("pipeline")):l.mapper.createObjectNode()
+            .put("source","simulation").put("id",key.split("@")[0]).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
+            .put("name",sample?"验收样本包":"正式交付包").put("bytes",sample?12900000000L:old?238400000000L:245600000000L)
+            .put("hours",sample?60:old?960:1000).put("total",sample?60:old?1200:1240);
+        if(!key.equals(source.get("key").asText()))throw new Problem(409,"批次已变化，请重新加载并核对");
         boolean exception=stamp(b.get("due").asText())>Instant.parse(spec.get("deadline").asText()).toEpochMilli();
-        for(var item:rows)if(item!=b&&item.at("/sourceManifest/id").asText().equals(id))exception=true;
+        for(var item:rows)if(item!=b&&Pipeline.overlaps(item.path("sourceManifest"),source))exception=true;
         if(exception)l.recheck(user,proof);
-        long bytes=sample?12900000000L:old?238400000000L:245600000000L;
-        int total=sample?60:old?1200:1240;
+        long bytes=source.path("bytes").asLong();
+        int total=source.get("total").asInt();
+        check(real||bytes>0);
 
         String hours=d.path("requestedHours").asText(b.path("requestedHours").asText("cycle"));
         check(Set.of("cycle","completion","1","2","4","8","12").contains(hours));
         String tags=ProjectRoles.deliveryTags(d.path("deliveryTags").asText(b.path("deliveryTags").asText(ProjectRoles.DEFAULT_TAGS)));
         b.put("requestedHours",hours).put("deliveryTags",tags);
-        b.putObject("sourceManifest").put("source","simulation").put("id",id).put("key",key).put("projectKey",base).put("version",key.split("@")[1])
-            .put("name",sample?"验收样本包":"正式交付包").put("bytes",bytes).put("hours",sample?60:old?960:1000).put("total",total);
+        b.set("sourceManifest",source);
         b.put("revision",b.path("revision").asInt()+1).put("target",scope("target",false)).put("readSource",scope("readSource",true))
             .put("ossAccess",DeliveryGroups.SHARED)
             .put("total",total).put("sent",0).put("gb",0).put("failed",0).put("max",bytes/1e9).put("declared",bytes/1e9).put("status","待审批");
-        b.remove(List.of("authorization","receipt","stage","rejectionReason"));
+        if(real)b.remove(List.of("max","declared","gb"));
+        b.remove(List.of("authorization","receipt","stage","rejectionReason","pipelineBytes","pipelineProgress","pipelineHours","totalHours","packagedHours","pipelinePartial"));
         return exception;
     }
     ObjectNode run(String proof,String confirmation){
@@ -255,6 +265,7 @@ final class Delivery {
                     }
                 }
                 case "progress","finish-batch","reconcile-batch" -> {
+                    if(Pipeline.bound(b))throw new Problem(409,"Pipeline 批次由系统同步进度");
                     if(l.test.corporate)throw new Problem(409,"正式环境禁止使用模拟计量");
                     allow(sender||cto);current(active);
                     current(!auth.path("revoked").asBoolean()&&(!auth.hasNonNull("expiresAt")||auth.path("expiresAt").asLong()>now));
@@ -276,14 +287,24 @@ final class Delivery {
                 case "completion" -> {
                     allow(mine||sender);current(auth!=null&&(active||status.equals("已停止")));
                     l.recheck(user,proof);
-                    long bytes=Math.round(b.get("gb").asDouble()*1e9),target=b.at("/sourceManifest/bytes").asLong();
-                    String reason=bytes<target?text(d,"reason",400):"";
-                    label="确认交付完成";note=(stamp(b.get("due").asText())<now?"逾期完成 · ":"")+b.get("gb")+" / "+b.get("max")+" GB · "+reason;
+                    if(Pipeline.bound(b))l.pipeline.attach(b,true);
+                    long bytes=b.path("pipelineBytes").asLong(Math.round(b.path("gb").asDouble()*1e9)),target=b.at("/sourceManifest/bytes").asLong();
+                    String reason=bytes<target||b.path("pipelinePartial").asBoolean()?text(d,"reason",400):"";
+                    String amount=Pipeline.bound(b)?"打包成功 / 批次总时长 "+hoursLabel(b.get("packagedHours"))+" / "+hoursLabel(b.get("totalHours")):
+                        b.get("gb")+" / "+b.get("max")+" GB";
+                    label="确认交付完成";note=(stamp(b.get("due").asText())<now?"逾期完成 · ":"")+amount+" · "+reason;
                     auth.put("revoked",true);b.put("status","已完成");b.remove("stage");
                     b.set("completion",event(b,label,note).put("reason",reason));
-                    int hours=b.at("/sourceManifest/hours").asInt();
-                    b.withObject("/completion").putObject("metrics").put("sentBytes",bytes).put("targetBytes",target).put("sentHours",hours*(double)bytes/target)
-                        .put("targetHours",hours).put("sentFiles",b.get("sent").asInt()).put("targetFiles",b.get("total").asInt()).put("manifestId",key+" / v"+b.get("revision"));
+                    var metrics=b.withObject("/completion").putObject("metrics")
+                        .put("sentFiles",b.get("sent").asInt()).put("targetFiles",b.get("total").asInt()).put("manifestId",key+" / v"+b.get("revision"));
+                    if(target>0)metrics.put("sentBytes",bytes).put("targetBytes",target);
+                    if(Pipeline.bound(b)){
+                        metrics.set("packagedHours",b.get("packagedHours"));
+                        metrics.set("targetHours",b.get("totalHours"));
+                    }else{
+                        double hours=b.at("/sourceManifest/hours").asDouble();
+                        metrics.put("sentHours",hours*(double)bytes/target).put("targetHours",hours);
+                    }
                 }
                 default -> throw new Problem(422,"不支持的操作");
                 }

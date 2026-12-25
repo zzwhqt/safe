@@ -30,8 +30,8 @@ final class EcsGroups {
             uid=ram.call(GetGroup,"GroupName",name).at("/Group/GroupId").asText();
         }else if(target.matches("program-[1-9][0-9]{0,8}")){
             int id=Integer.parseInt(target.substring(8));
-            if(!actor.equals("cto"))ProgramKeys.active(l,id,actor);
-            name="safe-lab-api-"+id;
+            var base=actor.equals("cto")?l.find("program",id):ProgramKeys.active(l,id,actor);
+            name=RamNames.recorded(base);
             uid=l.db.queryForObject("select uid from program_secrets where request_id=? and username=? and state='Active'",String.class,id,name);
             current(uid!=null&&uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
         }else{
@@ -39,7 +39,7 @@ final class EcsGroups {
             var user=ram.targets(l.db).get(target);
             current(user!=null&&user.path("created").asBoolean());
             name=user.path("name").asText();uid=user.path("uid").asText();
-            current(name.startsWith("safe-lab-")&&uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
+            current(RamNames.personal(name)&&uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
         }
         current(!uid.isBlank());
         String alias=ram.call(GetAccountAlias).path("AccountAlias").asText();

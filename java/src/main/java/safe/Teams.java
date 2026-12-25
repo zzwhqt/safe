@@ -141,7 +141,7 @@ final class Teams {
             switch(op){
                 case "join"->{check(!ids.contains(self));ids.add(self);}
                 case "members"->{
-                    allow(leaders.contains(self)||r.path("direct").asBoolean()&&leaders.isEmpty()&&ids.isEmpty()&&base.path("localOnly").asBoolean());
+                    allow(leaders.contains(self)||r.path("direct").asBoolean()&&leaders.isEmpty());
                     var next=strings(d.path("ids"));var owners=strings(d.path("owners"));
                     check(!new HashSet<>(ids).equals(new HashSet<>(next))||!new HashSet<>(leaders).equals(new HashSet<>(owners)));
                     ids.clear();ids.addAll(next);leaders.clear();leaders.addAll(owners);
@@ -206,6 +206,18 @@ final class Teams {
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"syncTeam",""+root,java.time.Instant.now().toString(),event.toString());
         return event.get("note").asText();
+    }
+    static void inheritConsole(Ledger l,String id){
+        var seen=new HashSet<Integer>();
+        for(var team:l.list("oss")){
+            if(!"已批准".equals(team.path("status").asText())||team.path("personal").asBoolean()||
+               !seen.add(team.path("root").asInt())||team.path("localOnly").asBoolean()||
+               team.path("cloudPolicy").asText().isEmpty()||!strings(team.get("ids")).contains(id))continue;
+            var audit=new RamAudit(l);
+            TestRam.groupDocs(team).forEach((key,doc)->verify(audit,key,doc));
+            if(team.has("approvedGuards"))OssGuard.preflight(l.test,team);
+            l.test.syncOss(l,team,true);
+        }
     }
     static void applySync(Ledger l,ObjectNode event){
         var ram=l.test;

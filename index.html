@@ -609,7 +609,7 @@ function access(){
  const selected=people[state.person];
  return header+
  '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList(rows)+'</div></section>'+
- '<div><div class="head"><h2>'+escapeHtml(selected.name)+'</h2>'+(ramTest?(reviewBridge.directMember()?'<button class="primary" data-direct-grant>直接授权</button>':''):'<button class="secondary" data-activity>查看模拟活动</button>')+'</div>'+rightsBoard()+'</div></div>';
+ '<div><div class="head"><h2>'+escapeHtml(selected.name)+'</h2>'+(ramTest?(reviewBridge.directMember()?'<div class="oss-buttons"><button class="secondary decision-rejected-text" data-remove-member>删除人员</button><button class="primary" data-direct-grant>直接授权</button></div>':''):'<button class="secondary" data-activity>查看模拟活动</button>')+'</div>'+rightsBoard()+'</div></div>';
 }
 function openActivity(){
  if(state.role!=='cto')return;
@@ -1909,8 +1909,9 @@ function ramCard(account){
 }
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- const applyRam=currentCards().some(c=>c.service==='ram')?'':'<button class="secondary" data-action="grant">RAM 申请</button>';
- const applyAk=ramTest&&reviewBridge.personalKeys().length?'':'<button class="secondary" data-personal-ak>个人 AK 申请</button>';
+ const bound=ramTest?state.archivedRam.filter(x=>x.member===state.loginId&&!x.company):[];
+ const applyRam=bound.some(x=>x.usage!=='memberAk')||currentCards().some(c=>c.service==='ram')?'':'<button class="secondary" data-action="grant">RAM 申请</button>';
+ const applyAk=ramTest&&(reviewBridge.personalKeys().length||bound.some(x=>x.usage==='memberAk'))?'':'<button class="secondary" data-personal-ak>个人 AK 申请</button>';
  return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。',applyRam||applyAk?'<div class="oss-buttons">'+applyRam+applyAk+'</div>':'')+
  rightsBoard()+(javaMode?reviewBridge.myHistory():personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>');
@@ -2127,7 +2128,7 @@ function openAccessDetail(id){
   const card=currentCards().find(c=>c.id===id);
   if(!card)return;
   const fields=state.role==='developer'?ramLoginFields():null;
-  openDialog(escapeHtml(card.account)+' · 权限详情','<section data-ram-detail></section>'+
+  openDialog(escapeHtml(card.account)+' · 权限详情',reviewBridge.identitySummary({name:card.account,console:true,keyState:'Active'},'个人 RAM')+'<section data-ram-detail></section>'+(state.role==='cto'?reviewBridge.removeIdentityButton('console',id,card.account):'')+
    (fields?'<h3>控制台登录</h3>'+credentialGroup(fields)+'<small>仅本人验密下载。自行修改过的云端密码不会同步。</small><div class="oss-buttons"><button class="secondary decision-rejected-text" data-ram-close="true" data-action="grant">申请注销个人 RAM</button></div>':''),{wide:true,credentials:fields});
   if(fields)dialogView.account=id;
   return reviewBridge.keyDetails(dialog.querySelector('[data-ram-detail]'),card.identity,null);
@@ -3490,7 +3491,7 @@ if(!javaMode)synchronizeDemoClock();
 if(javaMode){
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=bound-accounts-1';
+ bridge.src='/review.js?v=identity-management-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

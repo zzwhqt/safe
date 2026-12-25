@@ -7,7 +7,7 @@ import static safe.Ledger.*;
 import static safe.TestRam.require;
 import static safe.TestRam.Op.*;
 
-// Imported groups only record their purpose. They never participate in membership sync or deletion.
+// Binding does not change membership. Explicit project removal reclaims the linked group.
 final class CloudTeams {
     static Map<String,ObjectNode> linked(Ledger l){
         var result=new LinkedHashMap<String,ObjectNode>();

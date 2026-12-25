@@ -109,7 +109,7 @@ final class ProgramKeys {
             row.put("fullSelection",true);
             if(root==0&&!direct)PersonalIdentity.baseline(d,row,false);
             else{
-                PolicyDraft.save(d,row,false,base!=null&&!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
+                PolicyDraft.save(d,row,false,base==null||!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
                 if(root>0)InstanceTags.validate(l,l.latest(root),row,false);
             }
             if(base!=null)DeliveryGroups.checkExpiry(base,row);
@@ -128,6 +128,7 @@ final class ProgramKeys {
             allow(actor.equals("cto"));
             l.recheck(actor,proof);
             row=l.find("program",d.path("id").asInt());
+            current(!"Deleted".equals(row.path("keyState").asText()));
             if(row.path("console").asBoolean())allow(action.equals("approve")||action.equals("reject"));
             int root=row.path("root").asInt();
             if(action.equals("reject")){
@@ -145,7 +146,7 @@ final class ProgramKeys {
                             PersonalIdentity.available(l,row.get("applicant").asText());
                             PersonalIdentity.baseline(d,row,true);
                         }else{
-                            PolicyDraft.save(d,row,true,row.has("targetKey")&&!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
+                            PolicyDraft.save(d,row,true,!row.has("targetKey")||!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
                             if(root>0)InstanceTags.validate(l,l.latest(root),row,true);
                         }
                         if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
@@ -245,7 +246,10 @@ final class ProgramKeys {
             require(!uid.isBlank(),"未取得云用户编号");
             if(ProjectRoles.PACKAGING.equals(row.path("ossAccess").asText()))
                 ram.protectUploads(row,uid);
-            ram.replaceDocument(name,Set.of(),row,true);
+            if(root>0&&!row.has("batch")&&row.at("/approvedDocument/Statement").isArray()&&row.at("/approvedDocument/Statement").isEmpty()){
+                require(policies.isEmpty()&&row.path("approvedGuards").isEmpty()&&ram.direct(name).isEmpty(),"仅创建账号时不能附加授权");
+                row.putArray("bindings");
+            }else ram.replaceDocument(name,Set.of(),row,true);
             if(row.path("console").asBoolean()){
                 String alias=ram.call(GetAccountAlias).path("AccountAlias").asText();
                 require(alias.matches("[a-zA-Z0-9-]+"),"账号别名不可用");

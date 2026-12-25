@@ -152,7 +152,10 @@ public class Ledger {
             """:"select data from java_requests where family=? order by id desc";
         var rows=db.query(sql,(rs,i)->parse(rs.getString(1)),family);
         if(live()&&(family.equals("oss")||family.equals(SharedKeys.FAMILY)))CloudTeams.overlay(this,rows,family.equals(SharedKeys.FAMILY));
+        if(live()&&family.equals("oss"))IdentityRemoval.filterRoster(this,rows);
         if(live()&&family.equals("program")){
+            var removed=new HashSet<>(db.queryForList("select request_id from program_secrets where state='Deleted'",Integer.class));
+            for(var r:rows)if(removed.contains(r.path("id").asInt()))r.put("keyState","Deleted");
             // Preserve signed-off snapshots. Show the current name only on the original managed identity.
             var names=new HashMap<Integer,String>();
             db.query("""
@@ -560,6 +563,11 @@ public class Ledger {
         allow(live()&&p.getName().equals("cto"));
         return archive(source).inventory(p.getName());
     }
+    @PostMapping("/api/ram/bound-credential")
+    @Transactional
+    ObjectNode boundCredential(Principal p,@RequestBody ObjectNode input){
+        return BoundCredentials.handle(this,p.getName(),input);
+    }
     @GetMapping("/api/ram/archived")
     ObjectNode archived(Principal p,@RequestParam String uid,@RequestParam(defaultValue="") String name,
                         @RequestParam(defaultValue="test") String source){
@@ -843,6 +851,10 @@ public class Ledger {
             allow(reviewer);
             archive(action.equals("archiveRam")?"test":"company").bind(actor,data,cmd.proof());
             return memberResponse(p);
+        }
+        if("deleteIdentity".equals(action)){
+            IdentityRemoval.command(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
         }
         if("removeTeamReview".equals(action)){
             ProjectRemoval.decide(this,actor,data,cmd.proof(),confirmation);

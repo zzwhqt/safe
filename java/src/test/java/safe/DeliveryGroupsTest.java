@@ -761,6 +761,9 @@ class DeliveryGroupsTest {
         assertEquals(0,db.queryForObject("select count(*) from java_requests where data like '%fixture-sensitive%'",Integer.class));
         ordinaryProject(ram,db,doc);
         syncMembers(ram,db);
+        send("cto","deleteIdentity","{\"kind\":\"memberOnly\",\"ref\":\"fixture-new\",\"confirm\":\"fixture-new\"}");
+        assertFalse(ram.deleted.contains("safe-lab-late"));
+        assertEquals(0,db.queryForObject("select count(*) from users where id='fixture-new'",Integer.class));
     }
     void syncMembers(Cloud ram,JdbcTemplate db){
         send("fixture-new","team","{\"op\":\"create\",\"name\":\"同步验证\",\"purpose\":\"测试\"}");
@@ -981,7 +984,8 @@ class DeliveryGroupsTest {
         ram.people.get(group).remove("unexpected");
         send("cto","removeTeamReview",accept);
         assertTrue(ram.deleted.containsAll(users));
-        assertFalse(ram.deleted.contains("outside"));
+        assertTrue(ram.deleted.contains("outside"));
+        assertEquals(0,db.queryForObject("select count(*) from bound_credentials where uid='uid-outside'",Integer.class));
         assertFalse(ram.deleted.contains("external"));
         assertEquals(Set.of("uid-external","uid-fresh"),new RamArchive(l).imported().keySet());
         assertNull(ram.resourcePolicy);
@@ -993,8 +997,8 @@ class DeliveryGroupsTest {
         assertTrue(ram.deleted.stream().anyMatch(s->s.startsWith("login/")));
         assertFalse(ram.deleted.contains("safe-lab-wang"));
         assertFalse(ram.deleted.contains("safe-lab-api-2"));
-        assertEquals("Active",ram.keys.get("outside"));
-        assertEquals(3,Collections.frequency(ram.keys.values(),"Active"));
+        assertFalse(ram.keys.containsKey("outside"));
+        assertEquals(2,Collections.frequency(ram.keys.values(),"Active"));
         assertThrows(Ledger.Problem.class,()->l.latest(root));
         assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam",remove));
         assertThrows(Ledger.Problem.class,()->send("cto","ossReview","{\"id\":"+pending+",\"approve\":true}"));
@@ -1084,11 +1088,13 @@ class DeliveryGroupsTest {
         nested.put("usage","shared").put("name","old-team-renamed").put("uid","fixture-legacy");
         assertThrows(Ledger.Problem.class,()->send("cto","bindCloudTeam",nested.toString()));
         assertEquals(0,db.queryForObject("select count(*) from permission_projects where name='新建并绑定'",Integer.class));
-        nested.put("usage","projectAk").put("name","outside").put("uid","uid-outside");
+        // A different cloud identity is used after the earlier project has been reclaimed.
+        ram.keys.put("newoutside","Active");
+        nested.put("usage","projectAk").put("name","newoutside").put("uid","uid-newoutside");
         new RamArchive(l).keys(nested);
         nested.remove("keys");
         send("cto","archiveRam",nested.toString());
-        var record=new RamArchive(l).imported().get("uid-outside");
+        var record=new RamArchive(l).imported().get("uid-newoutside");
         assertEquals("新建并绑定",record.path("owner").asText());
         int deferred=record.get("root").asInt();
         assertTrue(l.latest(deferred).path("localOnly").asBoolean());
@@ -1114,7 +1120,7 @@ class DeliveryGroupsTest {
         send("cto","bindCloudTeam",groupBind.toString());
         assertTrue(Teams.owners(l,l.latest(CloudTeams.linked(l).get("fixture-group").get("root").asInt())).isEmpty());
         assertEquals(Set.of("retained"),ram.people.get("pending-owner"));
-        assertEquals("Active",ram.keys.get("outside"));
+        assertEquals("Active",ram.keys.get("newoutside"));
         assertThrows(Ledger.Problem.class,()->send("cto","createTeam",createTeam));
         for(String type:List.of("ram","ak")){
             String login="safe-member-"+type+"-xiaoyang";
@@ -1132,6 +1138,27 @@ class DeliveryGroupsTest {
                 assertEquals(Set.of(login+"-renamed"),SharedKeys.desired(l,List.of("ram-xiaoyang"),ram));
             }else assertTrue(ConsoleLogin.reveal(l,"ram-xiaoyang").get("login").asText().startsWith(login+"-renamed@"));
         }
+        ram.failDelete=false;
+        for(boolean console:List.of(true,false)){
+            send("cto","program","""
+                {"operation":"request","root":%d,"console":%s,"reason":"仅创建","requestedPolicies":[],"document":{"Version":"1","Statement":[]}}
+                """.formatted(createdTeam.path("root").asInt(),console));
+            var k=l.list("program").getFirst();
+            assertTrue(k.path("bindings").isEmpty());
+            String payload=json.createObjectNode().put("kind","program").put("ref",k.path("id").asText())
+                .put("confirm",k.path("name").asText()).toString();
+            assertThrows(Ledger.Problem.class,()->send("wang","deleteIdentity",payload));
+            assertThrows(Ledger.Problem.class,()->send("cto","deleteIdentity",payload,"company-ram"));
+            send("cto","deleteIdentity",payload);
+            assertTrue(ram.deleted.contains(k.path("name").asText()));
+            assertEquals("Deleted",l.find("program",k.path("id").asInt()).path("keyState").asText());
+        }
+        send("xiaoyang","team","{\"op\":\"create\",\"name\":\"交接验证\",\"purpose\":\"删除人员\"}");
+        int held=l.list("oss").getFirst().path("root").asInt();
+        send("cto","deleteIdentity","{\"kind\":\"memberAll\",\"ref\":\"xiaoyang\",\"confirm\":\"xiaoyang\"}");
+        assertTrue(Teams.owners(l,l.latest(held)).isEmpty());
+        assertTrue(ram.deleted.containsAll(List.of("safe-member-ram-xiaoyang-renamed","safe-member-ak-xiaoyang-renamed")));
+        assertEquals(0,db.queryForObject("select count(*) from users where id='xiaoyang'",Integer.class));
     }
     void versionAndConcurrency(JdbcTemplate db) throws Exception {
         var key=UUID.randomUUID();
@@ -1252,6 +1279,19 @@ class DeliveryGroupsTest {
         assertEquals("projectAk",api.imported().get("uid-outside").path("usage").asText());
         assertTrue(api.canApply(api.imported().get("uid-outside"),"wang"));
         assertFalse(api.canApply(api.imported().get("uid-outside"),"zhou"));
+        var cred=json.createObjectNode().put("uid","uid-outside").put("proof","proof").put("op","store");
+        cred.set("revision",api.imported().get("uid-outside").get("revision"));
+        var save=cred.deepCopy().put("accessKeyId","fixture-outside").put("secret","dummy-private-value");
+        assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"wang",save)));
+        assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"cto",save.deepCopy().put("accessKeyId","other"))));
+        tx.execute(t->BoundCredentials.handle(l,"cto",save));
+        var read=cred.deepCopy().put("op","download");
+        assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"zhou",read)));
+        assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"cto",read)));
+        var revealed=tx.execute(t->BoundCredentials.handle(l,"wang",read));
+        assertEquals("dummy-private-value",revealed.get("secret").asText());
+        assertEquals(0,l.db.queryForObject("select count(*) from java_events where snapshot like '%dummy-private-value%'",Integer.class));
+        assertTrue(api.details("wang","uid-outside").path("stored").asBoolean());
         assertThrows(Ledger.Problem.class,()->api.details("zhou","uid-external"));
         var snapshot=api.details("wang","uid-external");
         String draft="\"policies\":[],\"remove\":[\"Custom/legacy\"],\"document\":"+doc;

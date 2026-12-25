@@ -120,11 +120,20 @@ def check_ram_archive(page):
               {...u,uid:'console',root:888888,usage:'projectRam'}];setDemoRoute('access');
         }""",user)
         assert page.locator('[data-import-view="mock-archive"][data-archive-ak]').count()==1
-        assert page.evaluate("""()=>{
-            const box=document.createElement('div');
-            box.innerHTML=reviewBridge.archivedCards(888888).join('');
-            return [...box.querySelectorAll('.access-icon')].map(el=>el.textContent);
-        }""")==['AK','RAM']
+        assert not page.locator('#app [data-import-view="other"]').count()
+        for op,uid,title in [('api','other','项目专用 AK'),('console','console','项目专用 RAM 账号')]:
+            page.evaluate("""()=>reviewBridge.teamDetail({id:888888,root:888888,name:'测试项目',
+              owners:[],ids:['ram-zhao-yu'],final:[],purpose:'验收',created:'2026-12-16 08:00:00'})""")
+            assert '归档账号' not in page.locator('#dialog').inner_text()
+            page.locator(f'[data-team-menu="{op}"]').click()
+            tile=page.locator('[data-team-keys] .account-tile[data-import-view]')
+            assert tile.count()==1 and tile.get_attribute('data-import-view')==uid
+            assert not page.locator('[data-team-keys] .account-add').count()
+            assert '暂无你可查看' not in page.locator('#dialog').inner_text()
+            tile.click()
+            page.locator('#imported-account [data-direct]').wait_for()
+            assert page.locator('#dialog-title').inner_text()==title
+            page.evaluate("closeDialog()")
         page.locator('[data-import-change="mock-archive"]').click()
         assert '个人 AK' in page.locator('#dialog-title').inner_text()
         page.locator('[data-detach]').click()

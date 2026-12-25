@@ -261,7 +261,10 @@ public class Ledger {
     @org.springframework.scheduling.annotation.Scheduled(initialDelay=5000,fixedDelay=540000)
     public void warmPipeline(){
         if(!pipeline.enabled())return;
-        try{pipeline.catalog(true);}catch(Problem e){
+        try{
+            pipeline.catalog(true);
+            org.slf4j.LoggerFactory.getLogger(Pipeline.class).info("Pipeline 批次预加载完成");
+        }catch(Problem e){
             org.slf4j.LoggerFactory.getLogger(Pipeline.class).warn("Pipeline 批次预加载未完成");
         }
     }

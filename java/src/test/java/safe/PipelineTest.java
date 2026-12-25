@@ -5,6 +5,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PipelineTest {
+    @Test void configIsLocalToEachService(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp)throws Exception{
+        var json=new ObjectMapper();
+        var home=java.nio.file.Files.createDirectory(temp.resolve("ram-test"));
+        java.nio.file.Files.writeString(home.resolve("account.sha256"),"0".repeat(64));
+        var ram=new TestRam(json,true,home.toString(),18780,false);
+        var l=new Ledger(null,json,null,null,ram);
+        l.mysql=true;
+        java.nio.file.Files.writeString(temp.resolve("pipeline.json"),"{}");
+        assertFalse(l.pipeline.enabled());
+        java.nio.file.Files.writeString(home.resolve("pipeline.json"),"{}");
+        assertTrue(l.pipeline.enabled());
+        l.mysql=false;
+        assertFalse(l.pipeline.enabled());
+    }
     @Test void packagingAndBatchTotalsAreIndependentOfTransfer(){
         var json=new ObjectMapper();
         var data=json.createObjectNode().put("batch_id",1).put("customer_id",7).put("total_duration",7200)

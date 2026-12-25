@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import static safe.Ledger.*;
 
-/** Read-only Pipeline connector for the isolated lab. No user-controlled URLs or forwarded credentials. */
+/** Read-only Pipeline connector. Each service reads only its own private configuration. */
 final class Pipeline {
     private static final String BASE="https://www.egoscale.com.cn/pipeline/api/v1";
     private final Ledger l;
@@ -21,7 +21,9 @@ final class Pipeline {
     volatile long version;
     Pipeline(Ledger ledger){l=ledger;}
     boolean enabled(){
-        return l.live()&&!l.test.corporate&&Files.isRegularFile(l.test.home.resolve("pipeline.json"));
+        var file=l.test.home.resolve("pipeline.json");
+        return l.live()&&Files.isRegularFile(file)&&Files.isReadable(file)&&
+            (!l.test.corporate||!Files.isSymbolicLink(file));
     }
     private synchronized String login(String expired)throws Exception{
         if(token!=null&&!token.equals(expired))return token;
@@ -33,7 +35,7 @@ final class Pipeline {
         var response=http.send(HttpRequest.newBuilder(URI.create(BASE+"/auth/login")).timeout(Duration.ofSeconds(8))
             .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofByteArray(l.mapper.writeValueAsBytes(login))).build(),
             HttpResponse.BodyHandlers.ofByteArray());
-        if(response.statusCode()!=200)throw new Problem(503,"Pipeline 登录失败，请检查测试服务配置");
+        if(response.statusCode()!=200)throw new Problem(503,"Pipeline 登录失败，请检查当前环境配置");
         var value=l.mapper.readTree(response.body()).path("access_token").asText("");
         if(value.isBlank())throw new Problem(502,"Pipeline 登录响应异常");
         return token=value;

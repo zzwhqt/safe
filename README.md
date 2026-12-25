@@ -12,11 +12,11 @@
 - Nginx 分端口代理，分别限速登录并只转发对应会话。Java 校验各自的公网 Origin。测试进程以独立系统用户运行，在自己的挂载命名空间内把宿主机的 `/var/lib/safe-lab` 映射为程序预期的 `/var/lib/safe-live`。正式进程继续使用 `/var/lib/safe-live/company`。不要启用旧的切换覆盖文件 `zz-test.conf.disabled`。
 - 云连接各自独立，重启后只通过对应环境的受控入口接入该环境的控制身份。未接通时可以登录，不能真实下发。禁止将公司 AK 接入测试服务。两个环境共享主机、Nginx 和 MySQL 实例，基础设施维护会影响两边。
 
-### 测试环境的 Pipeline 交付
+### 测试与生产环境的 Pipeline 交付
 
 订单在工作台创建，一个订单可多次交付。申请交付时直接从 Pipeline 批次列表按名称或编号搜索，勾选一个或多个批次。无需选择客户或项目。只有选中的批次计入该次交付。保留模拟批次入口用于测试。
 
-仅在测试服务的私有数据目录配置 `pipeline.json`，宿主机路径为 `/var/lib/safe-lab/pipeline.json`。配置只包含 `username` 和 `password` 两个字符串，权限 0600，仅服务用户读取，不进工作树、静态目录或打包产物。公司模式禁用连接。服务端仅登录并查询客户和批次，不向 Pipeline 提交变更。Pipeline 交付按打包成功时长与批次总时长显示打包进度。历史打包不计入本次上传。申请不填写 GB。升级已有 MySQL 库时先执行 `db/mysql/pipeline-hours.sql`，再更新服务。脚本只扩展 `deliveries` 的计量方式，既有行保留原字节计划。新库使用 `schema.sql`。
+测试与生产分别在服务私有目录配置 `pipeline.json`。测试宿主机路径为 `/var/lib/safe-lab/pipeline.json`，生产为 `/var/lib/safe-live/company/pipeline.json`。配置只包含 `username` 和 `password` 两个字符串，权限 0600，仅服务用户读取，不进工作树、静态目录或打包产物。生产配置须为独立文件，禁止软链接或复制测试配置。未配置时停用该环境的连接。服务端仅登录并查询客户和批次，不向 Pipeline 提交变更。Pipeline 交付按打包成功时长与批次总时长显示打包进度。历史打包不计入本次上传。申请不填写 GB。升级已有 MySQL 库时先执行 `db/mysql/pipeline-hours.sql`，再更新服务。脚本只扩展 `deliveries` 的计量方式，既有行保留原字节计划。新库使用 `schema.sql`。
 
 真实联调用单独的 MySQL 交付验收库和空白数据，设置 `SAFE_DELIVERY_TEST_PASSWORD`，让 `SAFE_PIPELINE_FIXTURE` 指向仓库外的受限目录。该目录包含测试配置和一份只用于核对的 `sample.json`，仅含已知批次编号数组 `ids`。独立运行 `DeliveryGroupsTest#pipelineBinding`，与常规测试分库或每轮重建隔离库。仅提交待审申请并回读进度，不触发审批及云端写入。
 

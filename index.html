@@ -585,9 +585,15 @@ async function loadLiveRam(){
   slot.firstChild.onclick=loadLiveRam;
  }
 }
+function directoryPeople(){
+ if(!ramTest)return people.map((p,i)=>({p,i}));
+ return state.teamDirectory.filter(m=>m.supported).flatMap(m=>{
+  const i=accountById(m.id)?.person;
+  return people[i]?[{i,p:people[i]}]:[];
+ });
+}
 function access(){
  if(state.role==='developer')return developerAccess();
- const p=people[state.person];
  const tab=ramTest&&state.accessTab||'people',archive=tab==='inventory';
  const views={people:'人员权限',groups:'全部组',inventory:'云身份与绑定',events:'CTO 操作记录'};
  const tabs=ramTest?'<div class="archive-tabs" role="group" aria-label="权限视图">'+Object.entries(views).map(([id,label])=>'<button data-archive-tab="'+id+'" aria-pressed="'+(tab===id)+'">'+label+'</button>').join('')+'<button data-create-member>新建成员账号</button><button data-create-team>新建项目组</button></div>':'';
@@ -595,9 +601,13 @@ function access(){
  if(tab==='groups')return header+rightsBoard(true);
  if(tab==='events')return header+'<section class="panel" data-cto-events><h2>CTO 操作记录</h2><div data-entries></div><p role="status"></p><button class="secondary" hidden>加载更多</button></section>';
  if(archive)return header+'<section class="panel" data-inventory aria-label="阿里云账号归属"></section>';
+ const rows=directoryPeople();
+ if(!rows.length)return header+'<section class="panel"><h2>暂无成员</h2><p class="muted">点击「新建成员账号」，或在「云身份与绑定」中创建成员并绑定已有账号。</p></section>';
+ if(!rows.some(({i})=>i===state.person))state.person=rows[0].i;
+ const selected=people[state.person];
  return header+
- '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList()+'</div></section>'+
- '<div><div class="head"><h2>'+p.name+'</h2>'+(ramTest?(reviewBridge.directMember()?'<button class="primary" data-direct-grant>直接授权</button>':''):'<button class="secondary" data-activity>查看模拟活动</button>')+'</div>'+rightsBoard()+'</div></div>';
+ '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList(rows)+'</div></section>'+
+ '<div><div class="head"><h2>'+escapeHtml(selected.name)+'</h2>'+(ramTest?(reviewBridge.directMember()?'<button class="primary" data-direct-grant>直接授权</button>':''):'<button class="secondary" data-activity>查看模拟活动</button>')+'</div>'+rightsBoard()+'</div></div>';
 }
 function openActivity(){
  if(state.role!=='cto')return;
@@ -606,9 +616,9 @@ function openActivity(){
  ['拉取权限','上传权限'].map((label,i)=>'<details class="branch" '+(i===0?'open':'')+'><summary><strong>'+label+'</strong>　<small>今日 '+(i?p.write:p.read)+' GB</small></summary><div class="branch-body">'+facts([['资源范围','<span class="mono">'+p.scope+'</span>'],['授权来源',i?'项目角色':'直接授权'],['最近请求',i?'14:16':'14:28'],['监控状态','模拟采集 · 14:30']])+'<button class="secondary" data-action="rule" data-scope="'+label+'">设置'+label.slice(0,2)+'告警</button></div></details>').join('')+
  state.grants.filter(request=>request.person===state.person).map(request=>renderAccountRequest(request,state.grants.indexOf(request))).join(''));
 }
-function peopleList(){
- const matches=people.map((p,i)=>({p,i})).filter(({p})=>[p.name,p.cloud,p.identity,p.key].join(' ').toLowerCase().includes(state.query.toLowerCase()));
- return matches.map(({p,i})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+p.name[0]+'</span><span><strong>'+p.name+'</strong><small>'+p.cloud+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
+function peopleList(rows=directoryPeople()){
+ const matches=rows.filter(({p})=>[p.name,p.cloud,p.identity,p.key].join(' ').toLowerCase().includes(state.query.toLowerCase()));
+ return matches.map(({p,i})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+escapeHtml(p.name[0])+'</span><span><strong>'+escapeHtml(p.name)+'</strong><small>'+escapeHtml(p.cloud)+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
 }
 function alerts(){
  return intro('告警与通知','配置阈值、负责人与通知渠道。','<button class="primary" data-action="rule">新增告警规则</button>')+
@@ -1037,7 +1047,8 @@ dialog.addEventListener('invalid',event=>{
 function openProjectForm(){
  if(!canCreateProject())return;
  const owner=members.find(member=>member.account===currentAccountId());
- const memberOptions=members.filter(member=>member.account!==owner.account&&(!javaMode||Object.values(reviewBridge.aliases).includes(member.account))).map(member=>
+ const candidates=ramTest?state.teamDirectory.filter(m=>m.supported||m.login==='cto').map(m=>({name:m.name,account:reviewBridge.aliases[m.login]})):members;
+ const memberOptions=candidates.filter(member=>member.account!==owner.account&&(!javaMode||Object.values(reviewBridge.aliases).includes(member.account))).map(member=>
   '<label class="permission-action"><input type="checkbox" name="projectMember" value="'+escapeHtml(member.account)+'"><span>'+
   escapeHtml(member.name)+' <small>'+escapeHtml(member.account)+'</small></span></label>').join('');
  openDialog('新建订单','<form class="rule" data-form="new-project"><label>订单名称<input name="name" maxlength="80" required></label>'+

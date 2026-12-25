@@ -38,7 +38,15 @@ const reviewBridge=(()=>{
   state.meterVersion=data.meterVersion;
   state.removals=data.removals||[];
   for(const m of data.teamDirectory||[]){
-   if(!m.supported||!m.id.startsWith('ram-user-')||teamIds.includes(m.id))continue;
+   if(!m.supported)continue;
+   const existing=teamIds.indexOf(m.id);
+   if(existing>=0){
+    people[existing].name=m.name;
+    const entry=members.find(member=>member.account===aliases[m.login]);
+    if(entry)entry.name=m.name;
+    continue;
+   }
+   if(!m.id.startsWith('ram-user-'))continue;
    const person=teamIds.length;
    teamIds.push(m.id);aliases[m.login]=m.login;
    people.splice(person,0,{login:m.login,name:m.name,team:'项目成员',cloud:'未绑定',identity:'未绑定',key:'',read:0,write:0});

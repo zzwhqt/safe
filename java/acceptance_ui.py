@@ -42,6 +42,21 @@ def check_ram_archive(page):
           state.role='cto';state.accessTab='people';state.connected=true;
           state.groupDirectory=[{root:888888,name:'测试项目'}];setDemoRoute('access');
         }""")
+        # The live directory can be empty after onboarding is reset. Keep legacy person indices intact.
+        page.evaluate("""()=>{
+          window.restoreArchive.teamDirectory=state.teamDirectory;
+          window.restoreArchive.person=state.person;
+          state.teamDirectory=[];render();
+        }""")
+        assert page.get_by_text('暂无成员',exact=True).is_visible()
+        assert page.locator('[data-create-member]').is_visible()
+        assert not page.locator('#people [data-person],[data-direct-grant]').count()
+        page.evaluate("""()=>{
+          state.teamDirectory=window.restoreArchive.teamDirectory.filter(m=>m.login==='wang');render();
+        }""")
+        assert page.locator('#people [data-person]').count()==1
+        assert page.evaluate("reviewBridge.directMember().login")=='wang'
+        page.evaluate("()=>{state.teamDirectory=window.restoreArchive.teamDirectory;render()}")
         page.locator('[data-archive-tab=inventory]').click()
         page.locator('[data-bind-index]').wait_for()
         assert page.locator('[data-results] article').count()==1
@@ -88,7 +103,7 @@ def check_ram_archive(page):
         assert requests[-1]['data']['usage']=='projectRam'
         page.keyboard.press('Escape')
         page.get_by_role('button',name='云用户组',exact=True).click()
-        page.get_by_text('existing-team',exact=True).wait_for()
+        page.locator('[data-results] article').filter(has_text='existing-team').wait_for()
         page.locator('[data-bind-index]').click()
         assert page.locator('#ram-archive [name=kind] option').count()==2
         page.locator('#ram-archive [name=owner]').select_option('888888')

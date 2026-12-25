@@ -584,6 +584,10 @@ class TestRam {
         if(action.equals("create"))ConsoleLogin.create(this,db,id);
         db.update("update test_targets set policies=? where id=?",json.valueToTree(after).toString(),id);
         row.put("cloudTarget",name);
+        if(ledger.live()&&action.equals("create")){
+            db.update("call sync_console(?,?,?)",id,targets(db).get(id).get("uid").asText(),json.valueToTree(after).toString());
+            Teams.inheritConsole(ledger,id);
+        }
     }
     String sessionPolicy(ObjectNode grant){
         String policy=grant.path("cloudPolicy").asText();
@@ -724,6 +728,7 @@ class TestRam {
             else if(family.equals(DeliveryGroups.SHARED))DeliveryGroups.syncShared(this,ledger,row);
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("deleteTeam"))ProjectRemoval.reclaim(ledger,row);
+            else if(family.equals("deleteIdentity"))IdentityRemoval.apply(ledger,row);
             else if(family.equals("session"))prepare(ledger,row);
             else if(family.equals("oss")){
                 if(!row.path("localOnly").asBoolean())syncOss(ledger,row);

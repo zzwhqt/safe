@@ -90,7 +90,33 @@ final class RamAudit {
             }else if(!program&&!team.path("localOnly").asBoolean())addGroup(team,team,false);
             else if(program&&ak.containsKey(root)&&!ak.get(root).path("cloudPolicy").asText().isBlank())addGroup(team,ak.get(root),true);
         }
-        return inspectUser(name);
+        var report=inspectUser(name);
+        if(!member.isEmpty()){
+            if(!program)try{
+                if(!new RamArchive(ledger).keyIds(name,null).isEmpty())
+                    report.withArray("issues").add("个人控制台 RAM 名下存在 AK");
+            }catch(Problem e){warnings.add("未核实个人 RAM 的 AK 清单");}
+            personalFindings(report);
+        }
+        return report;
+    }
+    static void personalFindings(ObjectNode report){
+        var issues=report.withArray("issues");
+        boolean direct=false,inherited=false,complete=report.path("warnings").isEmpty();
+        for(var src:report.path("sources")){
+            boolean group=!src.path("group").asText().isEmpty();
+            if(group&&"missing".equals(src.path("membership").asText()))
+                issues.add("未继承组权限　"+src.path("label").asText());
+            for(var policy:src.path("policies")){
+                if("missing".equals(policy.path("status").asText()))continue;
+                var rules=policy.at("/document/Statement");
+                boolean grants=rules.isArray()?rules.valueStream().anyMatch(r->"Allow".equals(r.path("Effect").asText())):
+                    "Allow".equals(rules.path("Effect").asText());
+                if(grants){if(group)inherited=true;else direct=true;}
+            }
+        }
+        if(direct)issues.add("个人身份存在未通过组继承的直接授权");
+        if(!inherited&&complete)issues.add("未发现通过用户组继承的业务权限");
     }
     void addPolicy(Map<String,JsonNode> target,ObjectNode grant){
         String key=grant.path("cloudPolicy").asText();

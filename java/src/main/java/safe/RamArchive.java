@@ -59,9 +59,10 @@ final class RamArchive {
         var projects=new HashMap<Integer,String>();
         l.db.query("select root_request,name from permission_projects where root_request is not null and archived_at is null",
             rs->{projects.put(rs.getInt(1),rs.getString(2));});
-        l.db.query("select seq,snapshot from java_events where action='archiveRam' and target like ? order by seq",
+        l.db.query("select seq,snapshot,action from java_events where action in ('archiveRam','unbindRam') and target like ? order by seq",
             rs->{
                 var item=l.parse(rs.getString(2)).put("revision",rs.getLong(1));
+                if("unbindRam".equals(rs.getString(3))){out.remove(item.path("uid").asText());return;}
                 int root=item.path("root").asInt();
                 if(root>0&&!projects.containsKey(root))return;
                 if(root>0)item.put("owner",projects.get(root));
@@ -75,13 +76,13 @@ final class RamArchive {
         l.db.query("""
             select p.external_id,coalesce(m.display_name,s.name,'系统托管') from principals p
             left join members m on m.id=p.member_id left join permission_projects s on s.id=p.scope_id
-            where p.cloud_uid=? and p.kind in ('PERSON_CONSOLE','PERSON_API','PROJECT_CONSOLE','PROJECT_API')
+            where p.cloud_uid=? and p.disabled_at is null and p.kind in ('PERSON_CONSOLE','PERSON_API','PROJECT_CONSOLE','PROJECT_API')
             """,rs->{owners.put(rs.getString(1),rs.getString(2));},ram.pin);
         ram.targets(l.db).forEach((id,t)->{
             String uid=t.path("uid").asText();
             if(!uid.isBlank())owners.putIfAbsent(uid,"系统托管");
         });
-        l.db.query("select uid from program_secrets",rs->{owners.putIfAbsent(rs.getString(1),"系统托管");});
+        l.db.query("select uid from program_secrets where state<>'Deleted'",rs->{owners.putIfAbsent(rs.getString(1),"系统托管");});
         return owners;
     }
     void checkUser(String name,String uid){
@@ -166,6 +167,7 @@ final class RamArchive {
         var item=l.mapper.createObjectNode().put("name",name).put("uid",uid).put("at",time()).put("by",actor);
         if(company!=null)item.put("company",true);
         keys(item);
+        loginState(item);
         require(item.path("keySet").equals(data.path("keySet")),"AK 名单已变化，请重新核对");
         check(data.has("member")!=data.has("root"));
         item.put("ownershipOnly",true);
@@ -220,9 +222,22 @@ final class RamArchive {
         keys(item);
         return item;
     }
+    void loginState(ObjectNode item){
+        try{
+            read(GetLoginProfile,"UserName",item.get("name").asText());
+            item.put("consoleEnabled",true);
+        }catch(Problem e){
+            item.remove("consoleEnabled");
+            if(e.getMessage().endsWith(".LoginProfile"))item.put("consoleEnabled",false);
+        }
+    }
     ObjectNode details(String actor,String uid){
         allow(l.live()&&(actor.equals("cto")||PEOPLE.contains(actor)));
-        return readPermissions(account(uid,actor,false));
+        var item=account(uid,actor,false);
+        loginState(item);
+        var result=readPermissions(item);
+        if(company==null)BoundCredentials.describe(l,actor,item,result);
+        return result;
     }
     ObjectNode readPermissions(ObjectNode item){
         var audit=new RamAudit(l,company);
@@ -232,6 +247,13 @@ final class RamArchive {
             for(var p:src.path("policies"))((ObjectNode)p).put("status",p.has("document")?"cloud":"unknown");
         }
         result.set("account",item);
+        if(item.has("member")){
+            if(!item.path("keys").isEmpty()){
+                if(!item.has("consoleEnabled"))result.withArray("warnings").add("未核实控制台登录状态");
+                if(item.path("consoleEnabled").asBoolean())result.withArray("issues").add("个人身份同时具有控制台登录和 AK");
+            }
+            RamAudit.personalFindings(result);
+        }
         // A read-only inventory preview has no binding revision and cannot supply a change stamp.
         if(item.has("revision"))result.put("stamp",stamp(item,result.at("/sources/0/policies")));
         return result;
@@ -284,6 +306,16 @@ final class RamArchive {
         allow(company==null&&!item.path("company").asBoolean());
         String uid=item.get("uid").asText(),name=item.get("name").asText();
         require(!managed().containsKey(uid),"归档账号同时存在托管记录，请核对");
+        if(item.has("keySet")){
+            var now=item.deepCopy();
+            checkUser(name,uid);
+            keys(now);
+            require(now.get("keySet").equals(item.get("keySet")),"绑定后的密钥清单发生变化，请先核对");
+        }
+        planUser(name,uid,actions);
+    }
+    void planUser(String name,String uid,List<Runnable> actions){
+        allow(company==null);
         checkUser(name,uid);
         var keys=keyIds(name,null);
         var direct=ram.direct(name);
@@ -303,9 +335,12 @@ final class RamArchive {
         boolean console=hasLogin;
         actions.add(()->{
             checkUser(name,uid);
+            require(keys.equals(keyIds(name,null)),"密钥清单已变化");
             if(console)ram.write(DeleteLoginProfile,"UserName",name);
             for(String id:keys)ram.write(DeleteAccessKey,"UserName",name,"UserAccessKeyId",id);
-            for(String group:groups)ram.write(RemoveUserFromGroup,"GroupName",group,"UserName",name);
+            var remaining=ram.names(ListGroupsForUser,"UserName",name,"Groups","Group");
+            require(groups.containsAll(remaining),"用户组成员关系已变化");
+            for(String group:remaining)ram.write(RemoveUserFromGroup,"GroupName",group,"UserName",name);
             bindings.forEach((rg,policies)->policies.forEach(key->{
                 var pair=key.split("/",2);
                 ram.write(DetachPolicy,"ResourceGroupId",rg,"PrincipalName",subject.name(),"PrincipalType",subject.type(),

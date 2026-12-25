@@ -120,6 +120,7 @@ def check_ram_archive(page):
               {...u,uid:'console',root:888888,usage:'projectRam'}];setDemoRoute('access');
         }""",user)
         assert page.locator('[data-import-view="mock-archive"][data-archive-ak]').count()==1
+        assert 'ABCD****1234' in page.locator('[data-import-view="mock-archive"]').inner_text()
         assert not page.locator('#app [data-import-view="other"]').count()
         for op,uid,title in [('api','other','项目专用 AK'),('console','console','项目专用 RAM 账号')]:
             page.evaluate("""()=>reviewBridge.teamDetail({id:888888,root:888888,name:'测试项目',
@@ -128,6 +129,9 @@ def check_ram_archive(page):
             page.locator(f'[data-team-menu="{op}"]').click()
             tile=page.locator('[data-team-keys] .account-tile[data-import-view]')
             assert tile.count()==1 and tile.get_attribute('data-import-view')==uid
+            if op=='api':
+                assert tile.locator('strong').inner_text()=='ABCD****1234'
+                assert tile.locator('small').first.inner_text()=='使用中'
             assert not page.locator('[data-team-keys] .account-add').count()
             assert '暂无你可查看' not in page.locator('#dialog').inner_text()
             tile.click()

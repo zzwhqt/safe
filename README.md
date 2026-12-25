@@ -24,6 +24,10 @@
 
 现有 MySQL 库先备份并执行 `db/mysql/ram-names.sql`，确认 `program_secrets.masked` 可保存 64 个字符。旧版本可继续使用扩展后的字段，回退应用时保留扩展列。首次从上版正式环境升级还需核对 `db/mysql/pipeline-hours.sql` 和 `db/mysql/oss-meter.sql`。现有身份不会自动改名。新建共享组使用 `safe-team-ram-项目拼音` 和 `safe-team-ak-项目拼音`。CTO 可在「云身份与绑定」登记归属或单独确认改名。详见[命名规则](成员职责开发设计.md#ram-用户和共享权限组命名)。
 
+### 手动绑定凭据升级
+
+现有 MySQL 库先备份，再单独执行 `db/mysql/keys.sql` 末尾的 `CREATE TABLE IF NOT EXISTS bound_credentials` 语句。其余建表语句仅供新库使用。回退应用时保留新增表和本环境的加密密钥。手动绑定不读取旧密码或 Secret，需由 CTO 在对应环境的账号详情中验密导入。详见[凭据托管与异常提示](成员职责开发设计.md#凭据托管与异常提示)。
+
 ### 从开发到发布
 
 1. 在 dev 开发，在隔离数据上运行回归。只更新测试部署文件，只迁移测试库并重启 safe-lab。检查测试入口、身份范围及接口，记录验收提交和产物摘要。核对正式服务未受影响。

@@ -10,7 +10,8 @@ import static safe.TestRam.require;
 final class ProjectRemoval {
     static boolean empty(Ledger l,ObjectNode team){
         int root=team.path("root").asInt();
-        if(!team.path("localOnly").asBoolean()||SharedKeys.active(l).containsKey(root))return false;
+        if(!team.path("localOnly").asBoolean()||SharedKeys.active(l).containsKey(root)
+            ||CloudTeams.linked(l).values().stream().anyMatch(x->x.path("root").asInt()==root))return false;
         return l.db.queryForObject("""
             select count(*) from permission_projects p where p.root_request=? and (
              exists(select 1 from principals q where q.scope_id=p.id and q.disabled_at is null)
@@ -91,6 +92,8 @@ final class ProjectRemoval {
             and not (coalesce(j.data->>'$.localOnly','false')='true' and j.data->>'$.teamOp'='create')
             and (a.scope_id is null or a.scope_id<>?)
             """,Integer.class,""+root,scope)==0,"项目审批归属不完整，请先核对");
+        for(var item:new RamArchive(l).imported().values())if(item.path("root").asInt()==root)
+            l.db.update("delete from bound_credentials where uid=?",item.get("uid").asText());
         if(!local)l.test.apply(l,"deleteTeam",event.put("by",CTO));
         l.db.update("update session_tickets t join approvals a on t.grant_id=a.request_id set t.used=1 where a.scope_id=?",scope);
         l.db.update("update program_secrets set state='Deleted',nonce=null,ciphertext=null where scope_id=?",scope);
@@ -113,7 +116,26 @@ final class ProjectRemoval {
         var team=l.latest(root);
         var users=new HashSet<String>();
         var archive=new RamArchive(l);
-        for(var item:archive.imported().values())if(item.path("root").asInt()==root&&!item.path("ownershipOnly").asBoolean())
+        for(var item:CloudTeams.linked(l).values())if(item.path("root").asInt()==root){
+            String group=item.get("name").asText(),uid=item.get("uid").asText();
+            CloudTeams.verify(ram,group,uid);
+            require(!CloudTeams.managed(l).containsKey(group),"绑定组归属异常");
+            var members=ram.names(ListUsersForGroup,"GroupName",group,"Users","User");
+            var policies=ram.names(ListPoliciesForGroup,"GroupName",group,"Policies","Policy");
+            require(members.stream().noneMatch(ram::protectedOperator),"用户组包含控制身份，请先核对");
+            actions.add(()->{
+                CloudTeams.verify(ram,group,uid);
+                for(var key:policies){
+                    var pair=key.split("/",2);
+                    ram.write(DetachPolicyFromGroup,"GroupName",group,"PolicyType",pair[0],"PolicyName",pair[1]);
+                }
+                for(var user:members)ram.write(RemoveUserFromGroup,"GroupName",group,"UserName",user);
+                require(ram.names(ListUsersForGroup,"GroupName",group,"Users","User").isEmpty()&&
+                    ram.names(ListPoliciesForGroup,"GroupName",group,"Policies","Policy").isEmpty(),"绑定组仍有授权或成员");
+                ram.write(DeleteGroup,"GroupName",group);
+            });
+        }
+        for(var item:archive.imported().values())if(item.path("root").asInt()==root)
             archive.planRemoval(item,actions);
         if(!team.path("localOnly").asBoolean())for(String id:Teams.boundConsoles(l,team))users.add(ram.checkUser(l,id));
         if(!team.path("localOnly").asBoolean())group(l,actions,team,TestRam.group(team),"group-"+root,users);
@@ -131,8 +153,12 @@ final class ProjectRemoval {
             issued.add(request.get("id").asInt());
         require(issued.size()==secrets.size()&&secrets.stream().allMatch(k->issued.contains(((Number)k.get("request_id")).intValue())),
             "项目凭证清单不完整，请先核对");
-        for(var rec:secrets)
+        for(var rec:secrets){
+            if("Deleted".equals(rec.get("state"))&&l.db.queryForObject("""
+                select count(*) from principals where cloud_uid=? and external_id=? and scope_id=? and disabled_at is not null
+                """,Integer.class,ram.pin,rec.get("uid"),scope)==1)continue;
             account(l,actions,rec,root);
+        }
         for(var r:l.list(ProjectRoles.FAMILY)){
             if(r.path("root").asInt()!=root||!r.has("arn")||!ProjectRoles.live(r))continue;
             String role=r.get("role").asText();

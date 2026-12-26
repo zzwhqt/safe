@@ -1,0 +1,24 @@
+# Loaded within the existing virtual host. Inherit its cookie filter and Host.
+location = /apple { return 302 /apple/; }
+location = /apple/login.html {
+    root @UI@;
+    default_type text/html;
+    charset utf-8;
+    expires -1;
+}
+location = /apple/login.js {
+    root @UI@;
+    default_type application/javascript;
+    charset utf-8;
+    expires -1;
+}
+location = /apple/ {
+    proxy_pass http://@BACKEND@/apple/index.html;
+    proxy_redirect http://127.0.0.1:18783/login.html /apple/login.html;
+    proxy_redirect /login.html /apple/login.html;
+}
+location ^~ /apple/ {
+    proxy_pass http://@BACKEND@;
+    proxy_redirect http://127.0.0.1:18783/login.html /apple/login.html;
+    proxy_redirect /login.html /apple/login.html;
+}

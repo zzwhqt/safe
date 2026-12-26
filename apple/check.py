@@ -1,0 +1,190 @@
+"""Offline acceptance. All requests, including login and cloud metrics, are intercepted."""
+from pathlib import Path
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+import os
+import sys
+
+base = 'https://isolated.invalid/apple/'
+dist = Path(sys.argv[1]).resolve()
+areas = {'cto':['overview','access','permission-review','projects','delivery','alerts'],
+         'ceo':['ceo-home'], 'developer':['developer-home','access','projects','delivery','notifications']}
+
+
+def fixture(role):
+    members = [dict(name=name, login=login, id=uid, supported=True, console=i!=2, ak=i==0)
+               for i,(name,login,uid) in enumerate([('林青','linqing','ram-user-linqing'),
+                   ('陈舟','chenzhou','ram-user-chenzhou'),('顾云','guyun','ram-user-guyun')])]
+    deliveries = []
+    for i,title in enumerate(['多视角采集数据','视频水印项目','室内场景数据']):
+        batch = dict(id=i+11, name=title, status='formal_packaging', tasks=1200,
+                     packagedSeconds=3600*(400-i*87), totalSeconds=3600*500)
+        deliveries.append(dict(title=title, projectId='order-1', sender='林青', requester='林青',
+            batch='REQ-'+str(121-i), status='待审批', totalHours=500, packagedHours=400-i*87,
+            total=1200, max=2000, due='2028-12-26T18:00', plannedAt='2027-05-20T00:00',
+            timeline=[dict(label='创建交付申请',at=1798156800000-i*1000,sequence=1,actor='林青',note='')],
+            revision=1, target='', sourceManifest=dict(source='pipeline',batches=[batch],total=1200)))
+    order = dict(id='order-1', ownerId='linqing', createdAt='2026-12-15T00:00:00Z',
+            spec=dict(memberIds=[], name='场景采集', customer='示例客户', deadline='2028-12-30T00:00:00Z',
+                      targetSeconds=3600*1500, targetBytes=6000000000000), deliveries=deliveries)
+    user = members[0] if role=='developer' else dict(name='林舟',login=role,id=role)
+    return dict(id=user['login'],name=user['name'],role=role,account=user['login'],ramAccountId=user['id'],
+                sandbox=True,corporate=True,version=1,pipelineVersion=0,connected=True,cloudState='隔离',
+                projects=[order],teamDirectory=members,programMode=True,targets=[],eligible=[m['id'] for m in members],
+                programKeys=[dict(id=80,root=1,project='场景采集',actor='林青',status='待审批',
+                                  requestedAt=1798156800000)] if role=='cto' else [])
+
+
+def login_flow(browser):
+    """Exercise the real login scripts against a local, synthetic HTTP contract."""
+    page=browser.new_page(viewport=dict(width=390,height=844),service_workers='block')
+    page.set_default_timeout(3500)
+    errors=[]
+    writes=[]
+    data=fixture('cto')
+    page.on('pageerror',lambda e:errors.append(e.stack))
+    def serve(route):
+        req=route.request
+        url=urlsplit(req.url)
+        path=url.path
+        if url.hostname=='isolated.invalid':
+            if path.startswith('/apple/'):
+                f=dist/(path[7:] or 'index.html')
+                if f.parent==dist and f.is_file():
+                    return route.fulfill(path=f)
+            if path in ('/api/login','/api/logout','/api/me/password') and req.method=='POST':
+                assert req.headers.get('x-csrf-token')=='fixture'
+                writes.append(path)
+                return route.fulfill(status=204)
+            if req.method=='GET' and path.startswith('/api/'):
+                if path=='/api/workspace' and not data:
+                    return route.fulfill(status=401)
+                return route.fulfill(json={'/api/csrf':dict(token='fixture'),'/api/workspace':data,
+                    '/api/workspace/version':dict(version=1,pipelineVersion=0)}.get(path,{}))
+        errors.append('unknown request '+path)
+        return route.abort()
+    page.route('**/*',serve)
+    L=page.locator
+    page.goto(base+'login.html')
+    if os.getenv('CAPTURE'):
+        page.screenshot(path='login.jpg',quality=88)
+    L('[name=username]').fill('fixture')
+    L('[name=password]').fill('demo-only')
+    L('form button').click()
+    L('.apple-ready').wait_for()
+    L('[aria-label="打开导航"]').click()
+    L('.ink-user summary').click()
+    L('#signout').click()
+    page.wait_for_url(base+'login.html')
+    data=dict(id='fixture',initialPassword=True)
+    page.goto(base)
+    L('#password-change').wait_for()
+    assert not L('nav').is_visible()
+    for field,value in [('currentPassword','mock-old'),('newPassword','mock-new'),('confirmation','mock-new')]:
+        L(f'[name={field}]').fill(value)
+    L('#password-change button').click()
+    page.get_by_text('工作台密码已更新', exact=False).wait_for()
+    assert page.url==base+'login.html',page.url
+    data={}
+    page.goto(base)
+    page.wait_for_url(base+'login.html')
+    assert writes==['/api/login','/api/logout','/api/me/password'],writes
+    assert not errors,errors
+    print('OK login, signout, first password, expired session (simulated)',flush=True)
+    page.close()
+
+
+def run(browser, role, width):
+    page=browser.new_page(viewport=dict(width=width,height=940),service_workers='block')
+    page.set_default_timeout(3200)
+    errors=[]
+    data=fixture(role)
+    page.on('pageerror',lambda e:errors.append(e.stack))
+    def serve(route):
+        req=route.request
+        url=urlsplit(req.url)
+        path=url.path
+        if url.hostname!='isolated.invalid':
+            errors.append('external request '+path)
+            return route.abort()
+        if path.startswith('/api/'):
+            if req.method!='GET':
+                errors.append('unexpected write '+path)
+                return route.abort()
+            return route.fulfill(json={
+                '/api/workspace':data,'/api/csrf':dict(token='fixture'),
+                '/api/workspace/version':dict(version=1,pipelineVersion=0),
+                '/api/cloud/oss-metrics':dict(UserInternetSend=37100000000,UserIntranetSend=95400000000,
+                                             through=1798156800000)
+            }.get(path,{}))
+        if path.startswith('/apple/'):
+            f=dist/(path[7:] or 'index.html')
+            if f.parent==dist and f.is_file():
+                return route.fulfill(path=f)
+        errors.append('unknown path '+path)
+        return route.abort()
+    page.route('**/*',serve)
+    L=page.locator
+    def capture(key):
+        if os.getenv('CAPTURE'):
+            page.screenshot(path=f'{role}-{width}-{key}.jpg',quality=85,animations='disabled')
+    def navigate(selector):
+        if width<=1080:
+            L('[aria-label="打开导航"]').click()
+        L('nav '+selector).first.click()
+    try:
+        page.goto(base)
+        L('.apple-ready').wait_for()
+        if role=='cto':
+            L('.apple-graph').wait_for()
+            assert L('.apple-queue [data-approval]').count()==1
+            assert L('.apple-deliveries .apple-progress strong').first.inner_text()=='80%'
+        allowed=L('nav button:not([hidden])').evaluate_all('(a)=>[...new Set(a.map(x=>x.dataset.page))]')
+        assert set(allowed)==set(areas[role]), allowed
+        for view in areas[role]:
+            if view!=areas[role][0]:
+                navigate('[data-page="'+view+'"]')
+            L('#app[data-view="'+view+'"]').wait_for()
+            capture(view)
+            overflowing=page.evaluate('''() => [...document.querySelectorAll('#app, #app > *, .toolbar')].filter(
+              n=>n.scrollWidth>n.clientWidth+3 && n.clientWidth>0).map(n=>[n.className,n.clientWidth,n.scrollWidth])''')
+            assert not overflowing, (role,width,view,overflowing)
+            assert not errors, errors
+        if role=='cto':
+            for tab in ('groups','events'):
+                navigate('[data-apple-tab="'+tab+'"]')
+                L('[data-archive-tab="'+tab+'"][aria-pressed=true]').wait_for()
+                capture(tab)
+            navigate('[data-page="access"]:not([data-apple-tab])')
+            L('[data-create-member]').click()
+            L('#dialog[open]').wait_for()
+            capture('create')
+            page.keyboard.press('Escape')
+            navigate('[data-page="overview"]')
+            L('.apple-item').first.click()
+            L('#dialog[open]').wait_for()
+            capture('detail')
+            page.keyboard.press('Escape')
+            L('[aria-label="切换至深色"]').click()
+            capture('dark')
+        page.keyboard.press('Control+k')
+        L('.apple-query input').fill('工作台' if role=='ceo' else '场景')
+        L('.apple-hits button').first.wait_for()
+        page.keyboard.press('Escape')
+        assert not errors,errors
+        print('OK', role, width, allowed, flush=True)
+    except Exception:
+        capture('failure')
+        print('Failed',role,width,errors,L('#app').inner_text()[:140],flush=True)
+        raise
+    finally:
+        page.close()
+
+
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path=os.environ.get('CHROME'),args=['--disable-gpu'])
+    login_flow(browser)
+    for role in areas:
+        for width in (1440,390,1024):
+            run(browser,role,width)
+    browser.close()

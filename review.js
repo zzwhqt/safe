@@ -259,6 +259,7 @@ const reviewBridge=(()=>{
   if(action==='program'&&data.operation==='visibility')return '已更新可见成员';
   if(data.approve===false||data.operation==='reject')return '申请已驳回';
   if(action==='createMember')return '工作台账号已创建';
+  if(action==='resetMemberPassword')return '工作台密码已重置，员工下次登录须改密';
   if(action==='tagReview')return '标签审批已记录，现有云端权限未更改';
   if(['archiveRam','archiveCompanyRam'].includes(action))return '已登记 RAM 用户及名下 AK 的归属和用途';
   if(action==='team'&&data.op==='create')return '组已创建，尚未授权';
@@ -283,7 +284,7 @@ const reviewBridge=(()=>{
   busy=true;
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
-  const binding=form.dataset.localOnly==='true'||['createTeam','bindCloudTeam','createMember','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
+  const binding=form.dataset.localOnly==='true'||['createTeam','bindCloudTeam','createMember','resetMemberPassword','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
   const cloud=ramTest&&field&&data.approve!==false&&!binding;
   const localMembership=form.dataset.localOnly==='true'&&data.approve!==false;
   if(cloud&&!['deleteTeam','removeTeamReview','syncTeam','deleteIdentity'].includes(action)){
@@ -329,15 +330,18 @@ const reviewBridge=(()=>{
    notify(err.message,'bad');
   }finally{busy=false;buttons.forEach(b=>b.disabled=false)}
  }
+ function newPasswordFields(){
+  return '<label>新密码<input type="password" name="newPassword" required autocomplete="new-password" minlength="8" maxlength="128"></label>'+
+   '<small>8–128 个字符，首尾不能有空白。建议使用一组容易记住的长词句。</small>'+
+   '<label>确认新密码<input type="password" name="confirmation" required autocomplete="new-password" maxlength="128"></label>';
+ }
  function changePassword(login,initial=false){
   openDialog('修改密码','<form id="password-change" class="rule">'+
    '<p>工作台账号　<strong>'+escapeHtml(login)+'</strong></p>'+
    (initial?'<p class="warning">首次登录须先修改工作台密码，保存后重新登录。</p>':'')+
    '<input hidden name="username" autocomplete="username" value="'+escapeHtml(login)+'">'+
    '<label>当前密码<input type="password" name="currentPassword" required autocomplete="current-password" maxlength="128"></label>'+
-   '<label>新密码<input type="password" name="newPassword" required autocomplete="new-password" minlength="8" maxlength="128"></label>'+
-   '<small>8–128 个字符，首尾不能有空白。建议使用一组容易记住的长词句。</small>'+
-   '<label>确认新密码<input type="password" name="confirmation" required autocomplete="new-password" maxlength="128"></label>'+
+   newPasswordFields()+
    '<p class="muted">保存后所有设备都需重新登录。审批和查看密钥时请用新密码。不会更改阿里云 RAM 密码或 AK。</p>'+
    '<p role="alert" class="form-result"></p><button class="primary">保存并重新登录</button></form>');
   const f=dialog.querySelector('#password-change'),message=f.querySelector('[role=alert]'),button=f.querySelector('button');
@@ -2055,6 +2059,27 @@ const reviewBridge=(()=>{
  function directMember(){
   return state.role==='cto'&&state.teamDirectory?.find(m=>m.supported&&m.id===teamIds[audience()]);
  }
+ function resetMemberPassword(){
+  const member=directMember();
+  if(!member||!app.querySelector('#people [aria-pressed=true]'))return;
+  openDialog('重置工作台密码','<form id="member-reset" class="rule">'+
+   '<p>员工　<strong>'+escapeHtml(member.name)+'</strong>（'+escapeHtml(member.login)+'）</p>'+
+   '<p class="muted">重置后，该员工的工作台会话将失效，下次登录须修改密码。RAM 密码和 AK 保持不变。</p>'+
+   '<label>复验 CTO 工作台密码<input type="password" data-proof required autocomplete="current-password" maxlength="128"></label>'+
+   newPasswordFields()+
+   '<p role="alert" class="form-result"></p><button class="primary">确认重置密码</button></form>');
+  const f=dialog.querySelector('#member-reset'),message=f.querySelector('[role=alert]');
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   if(busy)return;
+   const {newPassword,confirmation}=Object.fromEntries(new FormData(f));
+   if(newPassword!==confirmation){message.textContent='两次输入的新密码不一致。';return}
+   if(newPassword.trim()!==newPassword||[...newPassword].length<8){message.textContent='新密码需要 8–128 个字符，首尾不能有空白。';return}
+   message.textContent='';
+   f.elements.newPassword.value=f.elements.confirmation.value='';
+   send('resetMemberPassword',{member:member.login,newPassword,confirmation},f);
+  };
+ }
  function directGrant(){
   const member=directMember();
   if(!member)return;
@@ -3579,6 +3604,7 @@ const reviewBridge=(()=>{
   });
  }
  app.addEventListener('click',e=>{
+  if(e.target.closest('[data-reset-member]'))return resetMemberPassword();
   if(e.target.closest('[data-direct-grant]'))return directGrant();
   const b=e.target.closest('[data-personal-key],[data-key-change]');
   if(!b)return;

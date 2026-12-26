@@ -85,6 +85,30 @@ class WorkflowTest {
         }finally{db.update("update users set password=? where id='zhou'",before);}
     }
 
+    @Test void resetInvalidatesSessionsAndRequiresPasswordChange() throws Exception {
+        String before=db.queryForObject("select password from users where id='zhou'",String.class);
+        var existing=signin(password("zhou"),204);
+        String reset=key(),next=key();
+        try{
+            db.update("update users set password=? where id='zhou'",SafeApplication.initialPassword(reset));
+            mvc.perform(get("/api/workspace").session(existing).header("Host",HOST)).andExpect(status().isUnauthorized());
+            var restricted=signin(reset,204);
+            mvc.perform(get("/api/workspace").session(restricted).header("Host",HOST))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.initialPassword").value(true))
+                .andExpect(jsonPath("$.projects").doesNotExist());
+            mvc.perform(get("/api/workspace/version").session(restricted).header("Host",HOST))
+                .andExpect(status().isForbidden());
+            var body=new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                .put("currentPassword",reset).put("newPassword",next).put("confirmation",next);
+            mvc.perform(post("/api/me/password").session(restricted).header("Host",HOST).header("Origin","http://"+HOST)
+                .with(csrf()).contentType("application/json").content(body.toString())).andExpect(status().isOk());
+            assertTrue(restricted.isInvalid());
+            signin(reset,401);
+            mvc.perform(get("/api/workspace").session(signin(next,204)).header("Host",HOST))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.initialPassword").doesNotExist());
+        }finally{db.update("update users set password=? where id='zhou'",before);}
+    }
+
     @Test void loginAndBoundaries() throws Exception {
         mvc.perform(get("/api/workspace").header("Host",HOST)).andExpect(status().isUnauthorized());
         mvc.perform(post(PATH).header("Host",HOST).header("Origin","http://"+HOST).with(user("cto")))

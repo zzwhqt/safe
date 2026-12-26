@@ -561,6 +561,30 @@ class DeliveryGroupsTest {
         request.putArray("policies").add("AdministratorAccess");
         assertThrows(Ledger.Problem.class,()->PersonalIdentity.baseline(request,row,true));
     }
+    void checkPasswordReset(JdbcTemplate db,String before){
+        String action="resetMemberPassword";
+        var data=json.createObjectNode().put("member","fixture-new")
+            .put("newPassword","fixture-replacement").put("confirmation","fixture-replacement");
+        for(String actor:List.of("zhou","ceo","fixture-new"))
+            assertThrows(Ledger.Problem.class,()->send(actor,action,data.toString(),null));
+        for(String target:List.of("cto","ceo","missing"))
+            assertThrows(Ledger.Problem.class,()->send("cto",action,data.deepCopy().put("member",target).toString(),null));
+        assertThrows(Ledger.Problem.class,()->l.resetMemberPassword("cto",data,"incorrect"));
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.deepCopy().put("confirmation","mismatch").toString(),null));
+        db.update("update members set enabled=0 where login='fixture-new'");
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString(),null));
+        db.update("update members set enabled=1 where login='fixture-new'");
+        db.update("insert into member_roles select id,'CTO' from members where login='fixture-new'");
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString(),null));
+        db.update("delete from member_roles where role_code='CTO' and member_id=(select id from members where login='fixture-new')");
+        String sql="select password from users where id='fixture-new'";
+        assertEquals(before,db.queryForObject(sql,String.class));
+        send("cto",action,data.toString(),null);
+        String hash=db.queryForObject(sql,String.class);
+        assertTrue(hash.contains("$initial-"));
+        assertTrue(new SafeApplication().passwords().matches("fixture-replacement",hash));
+        assertEquals("{}",db.queryForObject("select snapshot from java_events where actor='cto' and action='重置员工工作台密码' and target='fixture-new'",String.class));
+    }
     @Test @EnabledIfEnvironmentVariable(named="SAFE_DELIVERY_TEST_PASSWORD",matches=".+")
     void twoDeliveries() throws Exception{
         var dbSource=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:33987/safe_delivery_test?connectionTimeZone=UTC","fixture",System.getenv("SAFE_DELIVERY_TEST_PASSWORD"));
@@ -951,6 +975,7 @@ class DeliveryGroupsTest {
         assertTrue(Ledger.PEOPLE.contains("fixture-new"));
         String encoded=db.queryForObject("select password from users where id='fixture-new'",String.class);
         assertTrue(new SafeApplication().passwords().matches("fixture-temporary",encoded));
+        checkPasswordReset(db,encoded);
         var archive=json.createObjectNode().put("keySet",RamArchive.hash("")).put("usage","memberRam").put("name","fresh").put("uid","uid-fresh");
         archive.set("newMember",member.path("newMember").deepCopy());
         ((ObjectNode)archive.path("newMember")).put("login","fixture-link").put("displayName","归属成员");

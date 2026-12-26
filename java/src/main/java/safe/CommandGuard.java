@@ -21,6 +21,7 @@ final class CommandGuard {
         else if(!newOrder&&!localFlow)l.lockCloud();
         var locked=order?l.db.queryForList("select version from projects where public_id=? for update",Integer.class,data.path("project").asText()):List.<Integer>of();
         var fingerprint=data.deepCopy();
+        if("resetMemberPassword".equals(action))fingerprint.remove(List.of("newPassword","confirmation"));
         if(fingerprint.path("newMember").isObject())((ObjectNode)fingerprint.get("newMember")).remove("password");
         String fp=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
              .digest((cmd.version()+":"+action+":"+fingerprint).getBytes(StandardCharsets.UTF_8)));

@@ -54,12 +54,49 @@ class FeishuLoginTest {
     ResultActions finish(MockHttpSession session,String state) throws Exception {
         return send(session,"finish",Map.of("code","fixture","state",state));
     }
-    MockHttpSession password(String login) throws Exception {
-        String pass=Files.readAllLines(home.resolve("本机登录.txt")).stream().map(s->s.split("  "))
+    String pass(String login) throws Exception {
+        return Files.readAllLines(home.resolve("本机登录.txt")).stream().map(s->s.split("  "))
             .filter(a->login.equals(a[2])).findFirst().orElseThrow()[3];
+    }
+    MockHttpSession password(String login) throws Exception {
         var res=mvc.perform(post("/api/login").header("Host",HOST).header("Origin",ORIGIN)
-            .with(csrf()).param("username",login).param("password",pass)).andExpect(status().isNoContent());
+            .with(csrf()).param("username",login).param("password",pass(login))).andExpect(status().isNoContent());
         return (MockHttpSession)res.andReturn().getRequest().getSession(false);
+    }
+    String ticket(MockHttpSession browser) throws Exception {
+        var reply=finish(browser,start(browser,"login")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.result").value("needsBinding")).andReturn().getResponse();
+        assertFalse(reply.getContentAsString().contains(identity));
+        return json.readTree(reply.getContentAsByteArray()).get("ticket").asText();
+    }
+    ResultActions link(MockHttpSession browser,String login,String password,String ticket) throws Exception {
+        return mvc.perform(post("/api/login").session(browser).header("Host",HOST).header("Origin",ORIGIN)
+            .with(csrf()).param("username",login).param("password",password).param("feishuBinding",ticket));
+    }
+    void verifyInlineBinding() throws Exception {
+        var first=new MockHttpSession();
+        var second=new MockHttpSession();
+        identity="ou_zhou";
+        String proof=ticket(first),racing=ticket(second);
+        link(new MockHttpSession(),"zhou",pass("zhou"),proof).andExpect(status().isConflict());
+        link(first,"zhou","wrong",proof).andExpect(status().isUnauthorized());
+        assertEquals(0,db.queryForObject("select count(*) from feishu_bindings",Integer.class));
+        var result=link(first,"zhou",pass("zhou"),proof).andExpect(status().isNoContent()).andReturn();
+        var signed=(MockHttpSession)result.getRequest().getSession(false);
+        mvc.perform(get("/api/session").session(signed).header("Host",HOST)).andExpect(jsonPath("$.id").value("zhou"));
+        mvc.perform(get(API+"status").session(signed).header("Host",HOST)).andExpect(jsonPath("$.bound").value(true));
+        link(second,"cto",pass("cto"),racing).andExpect(status().isConflict())
+            .andExpect(content().string("该飞书已绑定其他工作台账号，无法重复绑定。"));
+        mvc.perform(get("/api/session").session(second).header("Host",HOST)).andExpect(status().isUnauthorized());
+        link(second,"cto",pass("cto"),racing).andExpect(status().isConflict())
+            .andExpect(content().string("本次绑定已失效，请重新使用飞书登录。"));
+        identity="ou_different";
+        String replacement=ticket(second);
+        link(second,"zhou",pass("zhou"),replacement).andExpect(status().isConflict())
+            .andExpect(content().string("该工作台账号已绑定飞书，无法重复绑定。"));
+        mvc.perform(get("/api/session").session(second).header("Host",HOST)).andExpect(status().isUnauthorized());
+        assertEquals("ou_zhou",db.queryForObject("select open_id from feishu_bindings",String.class));
+        assertEquals(1,db.queryForObject("select count(*) from java_events where action='绑定飞书'",Integer.class));
     }
     @Test void companyIdentityBoundOnlyByPasswordAndCheckedAtEachLogin() throws Exception {
         db.execute("create table members(id integer primary key, login text unique, enabled int)");
@@ -85,8 +122,10 @@ class FeishuLoginTest {
         send(anonymous,"start",Map.of("action","bind")).andExpect(status().isForbidden());
         String unbound=start(anonymous,"login");
         finish(new MockHttpSession(),unbound).andExpect(status().isForbidden());
-        finish(anonymous,unbound).andExpect(status().isForbidden()).andExpect(jsonPath("$.message").exists());
-        for(String id:new String[]{"zhou","cto","ceo"}){
+        finish(anonymous,unbound).andExpect(status().isOk()).andExpect(jsonPath("$.result").value("needsBinding"));
+        finish(anonymous,unbound).andExpect(status().isForbidden());
+        verifyInlineBinding();
+        for(String id:new String[]{"cto","ceo"}){
             var member=password(id);
             identity="ou_"+id;
             String state=start(member,"bind");
@@ -100,7 +139,7 @@ class FeishuLoginTest {
         finish(other,start(other,"bind")).andExpect(status().isConflict());
         assertEquals(3,db.queryForObject("select count(*) from feishu_bindings",Integer.class));
         tenant="another";
-        finish(anonymous,start(anonymous,"login")).andExpect(status().isForbidden());
+        finish(anonymous,start(anonymous,"login")).andExpect(status().isForbidden()).andExpect(jsonPath("$.ticket").doesNotExist());
         tenant="company";
         db.update("update members set enabled=0 where id=1");
         finish(anonymous,start(anonymous,"login")).andExpect(status().isForbidden());
@@ -113,6 +152,11 @@ class FeishuLoginTest {
         send(signed,"start",Map.of("action","bind")).andExpect(status().isForbidden());
         db.update("update users set password=? where id='zhou'",SafeApplication.initialPassword("fixture-only"));
         mvc.perform(get("/api/session").session(signed).header("Host",HOST)).andExpect(status().isUnauthorized());
+        var initial=new MockHttpSession();
+        identity="ou_another";
+        link(initial,"zhou","fixture-only",ticket(initial)).andExpect(status().isConflict())
+            .andExpect(content().string("请先用账号密码登录并修改初始密码，再绑定飞书。"));
+        identity="ou_zhou";
         var next=new MockHttpSession();
         var first=finish(next,start(next,"login")).andExpect(status().isOk()).andReturn();
         var limited=(MockHttpSession)first.getRequest().getSession(false);

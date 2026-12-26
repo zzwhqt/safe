@@ -17,3 +17,6 @@ small{font-size:13px}
 }
 #feishu-login{color:var(--focus);background:var(--surface);border:1px solid var(--line);margin:0 0 16px}
 #feishu-return{color:var(--focus);font-size:14px;margin-right:8px}
+@media(prefers-color-scheme:dark){
+ #feishu-login,#feishu-return{color:var(--ink)}
+}

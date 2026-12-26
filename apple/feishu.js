@@ -27,6 +27,26 @@ async function appleFeishu(button,login=false){
     show('正在核对飞书身份…')
     try{
       const reply=await api('finish',{state:params.get('state'),code:params.get('error')?null:params.get('code')})
+      if(reply.result==='needsBinding'&&reply.ticket){
+        const form=password.form
+        const proof=document.createElement('input')
+        proof.type='hidden'
+        proof.name='feishuBinding'
+        proof.value=reply.ticket
+        form.append(proof)
+        document.querySelector('h1').textContent='绑定飞书'
+        const environment=document.querySelector('main > small')
+        environment.textContent=environment.textContent.split(' · ')[0]+' · 飞书身份已验证'
+        document.querySelector('main > small:last-child').textContent='此飞书尚未绑定，请在 5 分钟内绑定本人账号。'
+        password.textContent='绑定并登录'
+        password.disabled=false
+        button.textContent='返回登录页'
+        button.disabled=false
+        button.onclick=()=>location.replace('/apple/login.html')
+        show('')
+        form.elements.username.focus()
+        return
+      }
       if(!['bound','login'].includes(reply.result))throw Error('请重新发起飞书授权。')
       location.replace(reply.result==='bound'?'/apple/?feishu=bound':'/apple/')
       return
@@ -51,7 +71,7 @@ async function appleFeishu(button,login=false){
     button.textContent=login?'飞书登录暂未启用':'绑定飞书（未启用）'
     return
   }
-  if(login)document.querySelector('main > small:last-child').textContent='首次使用飞书登录，请先用账号密码登录，在个人菜单中绑定飞书。'
+  if(login)document.querySelector('main > small:last-child').textContent='首次使用飞书登录，可在验证后绑定已有工作台账号。'
   button.disabled=false
   button.onclick=async()=>{
     button.disabled=true

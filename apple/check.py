@@ -104,6 +104,7 @@ def feishu_flow(browser):
     data['name']='技术负责人'
     status=dict(enabled=True,canBind=True,bound=False)
     actions=[]
+    submissions=[]
     page.on('pageerror',lambda e:errors.append(e.stack))
     def serve(route):
         req=route.request
@@ -129,8 +130,21 @@ def feishu_flow(browser):
                     if not req.post_data_json['code']:
                         return route.fulfill(status=400,json=dict(message='未完成飞书授权。'))
                     assert req.post_data_json==dict(code='fixture',state='test')
+                    if actions[-1]=='login' and not status['bound']:
+                        return route.fulfill(json=dict(result='needsBinding',ticket='fixture-link'))
                     status.update(bound=True,canBind=actions[-1]=='bind')
                     return route.fulfill(json=dict(result='bound' if status['canBind'] else 'login'))
+                if path=='/api/login':
+                    fields=req.post_data_json
+                    assert fields['feishuBinding']=='fixture-link' and fields['username']=='linqing'
+                    submissions.append(path)
+                    if len(submissions)==1:
+                        return route.fulfill(status=401)
+                    if len(submissions)==2:
+                        return route.fulfill(status=409,content_type='text/plain;charset=UTF-8',
+                            body='该工作台账号已绑定飞书，无法重复绑定。')
+                    status.update(bound=True,canBind=True)
+                    return route.fulfill(status=204)
         errors.append('unknown request '+path)
         return route.abort()
     page.route('**/*',serve)
@@ -157,7 +171,38 @@ def feishu_flow(browser):
     page.goto(base+'login.html?error=access_denied&state=test')
     page.get_by_text('未完成飞书授权。').wait_for()
     assert L('form button').is_enabled() and page.url==base+'login.html'
-    assert actions==['bind','login'] and not errors,(actions,errors)
+    status['bound']=False
+    for i,(width,scheme) in enumerate([(320,'light'),(1280,'dark')]):
+        page.set_viewport_size(dict(width=width,height=820))
+        page.emulate_media(color_scheme=scheme)
+        L('#feishu-login:enabled').click()
+        page.get_by_role('button',name='绑定并登录').wait_for()
+        assert page.url==base+'login.html' and L('[name=username]').evaluate('e=>e===document.activeElement')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        if os.getenv('CAPTURE'):
+            page.screenshot(path=f'link-{width}.jpg',quality=88)
+        L('[name=username]').fill('linqing')
+        if i==0:
+            L('[name=password]').fill('wrong')
+            L('form button').click()
+            page.get_by_text('账号或密码不正确',exact=False).wait_for()
+            assert L('[name=password]').input_value()==''
+        L('[name=password]').fill('fixture')
+        L('form button').click()
+        if i==0:
+            page.get_by_text('该工作台账号已绑定飞书，无法重复绑定。').wait_for()
+            assert not L('input').count()
+            if os.getenv('CAPTURE'):
+                page.screenshot(path='link-conflict.jpg',quality=88)
+            page.get_by_role('button',name='返回登录页').click()
+            L('#feishu-login:enabled').wait_for()
+            assert not L('[name=feishuBinding]').count()
+        else:
+            L('.apple-ready').wait_for()
+            L('.ink-user summary').click()
+            L('#feishu-bind:disabled').wait_for()
+            assert L('#feishu-bind').inner_text()=='已绑定飞书'
+    assert actions==['bind','login','login','login'] and len(submissions)==3 and not errors,(actions,errors)
     print('OK Feishu binding, sign-in and cancellation (simulated)',flush=True)
     page.close()
 

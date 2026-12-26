@@ -100,7 +100,7 @@ public class SafeApplication {
         }
         synchronized void clear(String name){byLogin.remove(name.strip().toLowerCase(Locale.ROOT));}
     }
-    @Bean SecurityFilterChain security(HttpSecurity http,UserDetailsService directory,TestRam test,@Value("${safe.public-origin:}") String origin) throws Exception {
+    @Bean SecurityFilterChain security(HttpSecurity http,UserDetailsService directory,TestRam test,FeishuLogin feishu,@Value("${safe.public-origin:}") String origin) throws Exception {
         if(test.corporate)http.authorizeHttpRequests(auth->auth.requestMatchers("/demo","/demo/**").denyAll());
         http.addFilterBefore(new OncePerRequestFilter(){
             protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain)
@@ -140,6 +140,7 @@ public class SafeApplication {
             .requestMatchers("/api/feishu/status","/api/feishu/start","/api/feishu/finish").permitAll()
             .requestMatchers("/api/my-ram").hasRole("cto")
             .anyRequest().authenticated())
+          .sessionManagement(s->s.addSessionAuthenticationStrategy(feishu::bindOnLogin))
           .formLogin(f->f.loginPage("/login.html").loginProcessingUrl("/api/login")
             .successHandler((r,s,a)->{
                 failures.clear(a.getName());
@@ -147,6 +148,12 @@ public class SafeApplication {
                 s.setStatus(204);
             })
             .failureHandler((r,s,e)->{
+                if(e instanceof FeishuLogin.BindingFailure failure){
+                    s.setStatus(failure.status);
+                    s.setContentType("text/plain;charset=UTF-8");
+                    s.getWriter().write(failure.getMessage());
+                    return;
+                }
                 failures.blocked(r.getParameter("username"),System.currentTimeMillis(),true);
                 s.setStatus(401);
             }).permitAll())

@@ -125,6 +125,7 @@ def run(browser, role, width):
     page.set_default_timeout(3200)
     errors=[]
     data=fixture(role)
+    resets=[]
     page.on('pageerror',lambda e:errors.append(e.stack))
     def serve(route):
         req=route.request
@@ -133,6 +134,14 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if role=='cto' and path=='/api/workspace/commands' and req.method=='POST':
+            body=req.post_data_json
+            assert body['action']=='resetMemberPassword' and 'x-confirm-cloud' not in req.headers
+            assert body['data']==dict(member='chenzhou',newPassword='fixture-new',confirmation='fixture-new')
+            resets.append(body['data']['member'])
+            if body.get('proof')!='fixture-proof':
+                return route.fulfill(status=403,json=dict(message='工作台登录密码错误'))
+            return route.fulfill(json=data)
         if path.startswith('/api/'):
             if req.method!='GET':
                 errors.append('unexpected write '+path)
@@ -188,6 +197,34 @@ def run(browser, role, width):
                 navigate('[data-page="'+view+'"]')
             L('#app[data-view="'+view+'"]').wait_for()
             capture(view)
+            if role!='cto':
+                assert not L('[data-reset-member]').count()
+            elif view=='access':
+                L('#search').fill('no-such-employee')
+                assert not L('[data-reset-member]').is_visible()
+                L('#search').fill('')
+                L('#people .pick').filter(has_text='陈舟').click()
+                L('[data-reset-member]').click()
+                form=L('#member-reset')
+                assert 'chenzhou' in form.inner_text() and form.locator('[type=password]').count()==3
+                capture('reset')
+                form.locator('[data-proof]').fill('incorrect')
+                form.locator('[name=newPassword]').fill('fixture-new')
+                form.locator('[name=confirmation]').fill('fixture-other')
+                form.locator('button').click()
+                assert '不一致' in form.locator('[role=alert]').inner_text() and not resets
+                form.locator('[name=confirmation]').fill('fixture-new')
+                form.locator('button').click()
+                form.locator('button:enabled').wait_for()
+                assert resets==['chenzhou'] and form.is_visible()
+                assert form.locator('input').evaluate_all('(fields)=>fields.every(f=>!f.value)')
+                form.locator('[data-proof]').fill('fixture-proof')
+                form.locator('[name=newPassword]').fill('fixture-new')
+                form.locator('[name=confirmation]').fill('fixture-new')
+                form.locator('button').click()
+                form.wait_for(state='detached')
+                assert resets==['chenzhou','chenzhou']
+                L('#people .pick').first.click()
             overflowing=page.evaluate('''() => [...document.querySelectorAll('#app, #app > *, .toolbar')].filter(
               n=>n.scrollWidth>n.clientWidth+3 && n.clientWidth>0).map(n=>[n.className,n.clientWidth,n.scrollWidth])''')
             assert not overflowing, (role,width,view,overflowing)

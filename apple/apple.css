@@ -1,3 +1,4 @@
+.split:has(#people):not(:has(#people [aria-pressed=true])) [data-reset-member]{display:none}
 /* Apple workspace. The inherited component variables below also cover dynamically mounted sheets. */
 :root{
  --font-display:var(--font-body);--font-outlier:ui-monospace,"SFMono-Regular",monospace;

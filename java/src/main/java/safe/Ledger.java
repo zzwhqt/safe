@@ -339,10 +339,11 @@ public class Ledger {
         if(test.corporate){
             result.put("corporate",true);
             result.put("approver",NAMES.get("ceo"));
-            if(users.loadUserByUsername(id).getPassword().startsWith("pbkdf2:sha256:600000$initial-")){
-                result.put("initialPassword",true);
-                return result;
-            }
+        }
+        if(p instanceof org.springframework.security.core.Authentication auth &&
+                auth.getPrincipal() instanceof SafeApplication.WorkspaceUser signed && signed.marker.startsWith("initial-")){
+            result.put("initialPassword",true);
+            return result;
         }
         if(person>=0)result.put("myApplications",applications(id));
         result.put("version",version());
@@ -457,6 +458,30 @@ public class Ledger {
             });
         return result;
     }
+    static String confirmedPassword(ObjectNode input){
+        String next=input.path("newPassword").textValue();
+        if(next==null||next.length()>128||next.codePointCount(0,next.length())<8||
+            !next.equals(next.strip())||next.indexOf(0)>=0)
+            throw new Problem(422,"新密码需要 8–128 个字符，首尾不能有空白。");
+        if(!next.equals(input.path("confirmation").textValue()))throw new Problem(422,"两次输入的新密码不一致。");
+        return next;
+    }
+    void resetMemberPassword(String actor,ObjectNode data,String proof){
+        allow(live()&&"cto".equals(actor));
+        fields(data,"member newPassword confirmation");
+        String member=text(data,"member",128);
+        allow(!Set.of("cto","ceo").contains(member)&&PEOPLE.contains(member));
+        recheck(actor,proof);
+        String next=confirmedPassword(data);
+        if(next.equals(proof))throw new Problem(422,"员工密码不能与 CTO 密码相同。");
+        current(db.update("""
+            update members m set password_hash=? where m.login=? and m.enabled=1
+            and exists(select 1 from member_roles r where r.member_id=m.id and r.role_code='DEVELOPER')
+            and not exists(select 1 from member_roles r where r.member_id=m.id and r.role_code<>'DEVELOPER')
+            """,SafeApplication.initialPassword(next),member)==1);
+        db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+            actor,"重置员工工作台密码",member,Instant.now().toString(),"{}");
+    }
     record Reveal(String account,String proof){}
     @PostMapping("/api/me/password")
     @Transactional
@@ -464,11 +489,7 @@ public class Ledger {
             jakarta.servlet.http.HttpServletRequest request,jakarta.servlet.http.HttpServletResponse response){
         fields(input,"currentPassword newPassword confirmation");
         String actor=principal.getName();
-        String next=input.path("newPassword").textValue();
-        if(next==null||next.length()>128||next.codePointCount(0,next.length())<8||
-            !next.equals(next.strip())||next.indexOf(0)>=0)
-            throw new Problem(422,"新密码需要 8–128 个字符，首尾不能有空白。");
-        if(!next.equals(input.path("confirmation").asText()))throw new Problem(422,"两次输入的新密码不一致。");
+        String next=confirmedPassword(input);
         String old=users.loadUserByUsername(actor).getPassword();
         String proof=input.path("currentPassword").asText("");
         recheck(actor,proof);
@@ -814,6 +835,10 @@ public class Ledger {
         ObjectNode data=cmd.data();
         check(action!=null&&data!=null&&data.toString().length()<=32000);
         if(!CommandGuard.enter(this,actor,key,cmd))return workspace(p);
+        if("resetMemberPassword".equals(action)){
+            resetMemberPassword(actor,data,cmd.proof());
+            return workspace(p);
+        }
         if(RamRename.ACTION.equals(action)||"renameCloudTeam".equals(action)){
             RamRename.command(this,actor,data,cmd.proof(),confirmation,action);
             return workspace(p);

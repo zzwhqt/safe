@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.houbb.pinyin.constant.enums.PinyinStyleEnum;
 import com.github.houbb.pinyin.util.PinyinHelper;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Predicate;
 import static safe.Ledger.*;
 import static safe.TestRam.require;
@@ -27,8 +28,13 @@ final class RamNames {
     }
 
     static String team(Ledger l,TestRam ram,String label,boolean console){
+        return team(l,ram,label,console,"",Set.of());
+    }
+    static String team(Ledger l,TestRam ram,String label,boolean console,String current,Set<String> reserved){
         String base=base("team",console,label);
         return available(base,name->{
+            if(name.equals(current))return false;
+            if(reserved.contains(name))return true;
             if(l.live()&&l.db.queryForObject("select count(*) from principals where cloud_uid=? and external_id=?",Integer.class,ram.pin,name)>0)return true;
             try{
                 var g=ram.call(TestRam.Op.GetGroup,"GroupName",name).path("Group");

@@ -443,7 +443,12 @@ public class Ledger {
                 if(entry!=null&&x.path("membership").asBoolean())entry.put("pending",true);
             }
             result.put("groupDirectory",groups.values());
-            result.put("programKeys",ProgramKeys.visible(this,id));
+            var programs=ProgramKeys.visible(this,id);
+            for(var key:programs)if(key.has("project")&&!key.has("batch")){
+                var team=groups.get(key.path("root").asInt());
+                if(team!=null)key.set("project",team.get("name"));
+            }
+            result.put("programKeys",programs);
             result.put("ecsGroups",list(EcsGroups.FAMILY).stream().filter(r->cto||id.equals(r.path("applicant").asText()))
                 .map(r->{r.remove(List.of("uid","receipts"));return r;}).toList());
             result.put("programMode",true);
@@ -842,6 +847,10 @@ public class Ledger {
         if(!CommandGuard.enter(this,actor,key,cmd))return workspace(p);
         if("resetMemberPassword".equals(action)){
             resetMemberPassword(actor,data,cmd.proof());
+            return workspace(p);
+        }
+        if(TeamRename.ACTION.equals(action)){
+            TeamRename.command(this,actor,data,cmd.proof(),confirmation);
             return workspace(p);
         }
         if(RamRename.ACTION.equals(action)||"renameCloudTeam".equals(action)){

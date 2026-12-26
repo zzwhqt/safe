@@ -105,8 +105,13 @@ final class Teams {
     }
     private static String newName(Ledger l,ObjectNode d){
         String name=text(d,"name",64);
-        for(var x:l.list("oss"))current(x.path("personal").asBoolean()||Set.of("已撤回","已驳回").contains(x.path("status").asText())||!name.equalsIgnoreCase(x.path("name").asText()));
+        checkName(l,name,0);
         return name;
+    }
+    static void checkName(Ledger l,String name,int except){
+        for(var x:l.list("oss"))if(!x.path("personal").asBoolean()&&x.path("root").asInt()!=except&&
+            !Set.of("已撤回","已驳回").contains(x.path("status").asText())&&name.equalsIgnoreCase(x.path("name").asText()))
+            throw new Problem(409,"已有同名项目组，请更换名称");
     }
     private static void localTeam(ObjectNode r){
         r.put("localOnly",true).put("status","已批准").put("at",time()).putArray("final");

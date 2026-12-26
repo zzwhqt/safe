@@ -1355,6 +1355,24 @@ const reviewBridge=(()=>{
   const ms=Date.parse(dates[0]);
   return Number.isFinite(ms)?'到期 '+timelineTimeFormat.format(ms).slice(0,16):'到期时间见规则';
  }
+ function policyBrief(c,actions,guard){
+  const rows=c.rows,effects=new Set(rows.map(s=>s?.Effect));
+  const excluded=rows.some(s=>s?.NotAction);
+  const effect=effects.has('Deny')?(effects.size===1?'拒绝':'含拒绝规则'):effects.size===1&&effects.has('Allow')?'':'效果待核对';
+  const names=[...new Set(actions.map(a=>guard&&a==='oss:PutObject'?'上传':actionName(a)))];
+  const sample=effects.size===1&&!excluded?names.slice(0,3).join('、')+(names.length>3?'等':''):'';
+  const summary=[effect,excluded?'含排除操作':actions.length+' 项操作',sample].filter(Boolean).join(' · ');
+  const resources=[...new Set(rows.flatMap(s=>values(s?.Resource)))];
+  const limits=[...new Set(rows.flatMap(s=>conditions(s?.Condition)).filter(t=>!t.startsWith('有效期至 ')))];
+  const scope=rows.some(s=>s?.NotResource)?'含排除资源，详见规则':
+   c.resourceGroup?'资源组 '+c.resourceGroup:
+   c.path?'oss://'+c.path:
+   limits.length===1?(rows.length>1?'含条件 · ':'')+limits[0]:
+   limits.length>1?limits.length+' 项条件 · '+limits[0]:
+   resources.length===1?ecsResource(resources[0]):
+   resources.length?resources.length+' 项资源':'资源范围见规则';
+  return [summary,guard?guard+' · '+scope:scope];
+ }
  function policyTile(c,{key,description,heading,status='',tone='',control='',guard='',source='',extras=''}={}){
   const esc=escapeHtml,rows=c.rows;
   const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
@@ -1363,6 +1381,7 @@ const reviewBridge=(()=>{
    actions.length===1&&actions[0]==='oss:ListBuckets'?'OSS 全部桶名':c.path?'OSS · '+c.path+(rows.some(s=>values(s.Resource).includes('acs:oss:*:*:'+c.path+'*'))&&/^[^/]+\/$/.test(c.path)?'（整桶）':''):(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限');
   const deny=rows.some(s=>s?.Effect==='Deny'),limited=rows.some(s=>s?.Condition);
   const expiry=expiryLabel(rows);
+  const [summary,scope]=policyBrief(c,actions,guard);
   const detail='<div class="policy-fields">'+extras+'</div><div class="policy-notes">'+
    (source?'<small>'+esc(source)+'</small>':'')+
    (c.purpose?'<small>用途　'+esc(c.purpose)+'</small>':'')+
@@ -1390,8 +1409,9 @@ const reviewBridge=(()=>{
    ruleBreakdown(rows)+policySummary(c.document||rows,c.document?'查看策略 JSON':'查看规则 JSON');
   return '<article class="grant-tile policy-tile '+tone+'" data-key="'+esc(key||c.k||c.path||'custom')+'">'+
    '<div class="between"><small>'+(status||'预览')+'</small>'+control+'</div>'+
-   '<button type="button" class="tile-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则">'+
-   '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary">'+actions.length+' 项操作</small>'+
+   '<button type="button" class="tile-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则，'+esc(summary+'，'+scope+'，'+expiry)+'">'+
+   '<strong title="'+esc(title)+'">'+esc(title)+'</strong><small class="policy-summary" title="'+esc(summary)+'">'+esc(summary)+'</small>'+
+   '<small class="policy-scope" title="'+esc(scope)+'">'+esc(scope)+'</small>'+
    '<small>'+esc(expiry)+'</small></button>'+sheet(title,detail,'rule-sheet')+'</article>';
  }
  dialog.addEventListener('click',e=>{

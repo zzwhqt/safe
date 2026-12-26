@@ -256,6 +256,9 @@ main#app>.warning{font-size:14px;line-height:1.6;margin:0 0 24px;border-radius:1
 .grant-grid>.policy-tile:hover,.grant-grid>.account-tile:hover{border-color:var(--muted)}
 .grant-grid>.policy-tile:focus-within{outline:2px solid var(--color-focus)}
 .grant-grid>.policy-tile>.between{gap:4px}
+.grant-grid>.policy-tile{height:176px}
+.grant-grid>.policy-tile .tile-open{gap:4px}
+.grant-grid .tile-open .policy-summary{color:inherit}
 .account-tile,.policy-tile .tile-open{display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:8px;background:var(--wash)}
 .policy-tile .tile-open,.policy-tile .tile-open:hover{padding:0;background:transparent;color:inherit;text-align:left;flex:1}
 .policy-tile .tile-open:focus-visible{outline:none}

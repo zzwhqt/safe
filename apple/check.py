@@ -116,6 +116,20 @@ def run(browser, role, width):
             if body.get('proof')!='fixture-proof':
                 return route.fulfill(status=403,json=dict(message='工作台登录密码错误'))
             return route.fulfill(json=data)
+        if req.method=='GET' and path=='/api/ram/inventory':
+            return route.fulfill(json=dict(at='2026-12-26',users=[dict(name='pending',uid='800',keys=[])]))
+        if req.method=='GET' and path=='/api/ram/archived' and 'uid=800&' in url.query:
+            def policy(name,*rows):
+                return dict(key='Custom/'+name,document=dict(Statement=rows))
+            read=dict(Effect='Allow',Action=['oss:ListObjects','oss:GetObject'],Resource='acs:oss:*:*:example/reports/*')
+            deny=dict(Effect='Deny',Action='oss:DeleteObject',Resource='acs:oss:*:*:example/reports/*')
+            policies=[
+                policy('交付文件',read),
+                policy('云服务器',dict(Effect='Allow',Action=['ecs:StartInstance','ecs:StopInstance','ecs:RebootInstance'],
+                     Resource='*',Condition=dict(StringEquals={'acs:ResourceTag/team':'视频组'},DateLessThan={'acs:CurrentTime':'2027-08-15T00:00:00Z'}))),
+                policy('删除保护',deny),policy('文件管理',read,deny),
+                policy('其他规则',dict(Effect='Allow',NotAction='oss:GetObject',NotResource='acs:oss:*:*:private/*'))]
+            return route.fulfill(json=dict(account=dict(keys=[]),warnings=[],sources=[dict(policies=policies)]))
         if path.startswith('/api/'):
             if req.method!='GET':
                 errors.append('unexpected write '+path)
@@ -183,6 +197,25 @@ def run(browser, role, width):
                 form.wait_for(state='detached')
                 assert resets==['chenzhou','chenzhou']
                 L('#people .pick').first.click()
+                L('[data-archive-tab="inventory"]').click()
+                L('.archive-preview[data-preview-index]').first.click()
+                tiles=L('[data-account-preview] .policy-tile:visible')
+                tiles.first.wait_for()
+                assert tiles.count()==4
+                assert '列举文件、下载' in tiles.first.inner_text() and 'example/reports' in tiles.first.inner_text()
+                assert '启动、停止、重启' in tiles.nth(1).inner_text() and '视频组' in tiles.nth(1).inner_text()
+                assert '到期 2027' in tiles.nth(1).inner_text()
+                assert '拒绝' in tiles.nth(2).inner_text() and '含拒绝' in tiles.nth(3).inner_text()
+                assert '删除' not in tiles.nth(3).locator('.policy-summary').inner_text()
+                assert tiles.evaluate_all('(cards)=>cards.every(c=>c.scrollWidth<=c.clientWidth+1 && c.scrollHeight<=c.clientHeight+1)')
+                capture('summary')
+                L('[data-account-preview] [data-expand-cards]').click()
+                assert tiles.count()==5 and '排除操作' in tiles.last.inner_text() and '排除资源' in tiles.last.inner_text()
+                tiles.first.locator('[data-rule-view]').click()
+                assert '资源范围' in L('.rule-sheet[open]').inner_text()
+                L('.rule-sheet[open] [data-sheet-close]').click()
+                page.keyboard.press('Escape')
+                L('[data-archive-tab="people"]').click()
             overflowing=page.evaluate('''() => [...document.querySelectorAll('#app, #app > *, .toolbar')].filter(
               n=>n.scrollWidth>n.clientWidth+3 && n.clientWidth>0).map(n=>[n.className,n.clientWidth,n.scrollWidth])''')
             assert not overflowing, (role,width,view,overflowing)

@@ -19,8 +19,9 @@ def replace(source, old, new, count=1):
 # Keep relative asset URLs, the same API paths, and the original business scripts.
 for name in ['ink.css', 'ink.js', 'workspace-ui.js', 'policy-index.js']:
     shutil.copyfile(root / name, out / name)
-for name in ['apple.css', 'apple.js']:
-    shutil.copyfile(root / 'apple' / name, out / name)
+shutil.copyfile(root / 'apple/apple.js', out / 'apple.js')
+tokens = (root / 'apple/tokens.css').read_text()
+(out / 'apple.css').write_text(tokens + (root / 'apple/apple.css').read_text())
 
 index = (root / 'index.html').read_text()
 mode = re.search(r'^const javaMode=.*;$', index, re.M).group()
@@ -38,9 +39,9 @@ review = replace(review, anchor, '   window.appleTraffic(box,value);\n' + anchor
 
 login = (static / 'login.html').read_text()
 login = replace(login, 'src="/login.js"', 'src="/apple/login.js"')
-login = replace(login, '</style>', (root / 'apple/login.css').read_text() + '\n</style>')
-login = replace(login, '<small>使用工作台账号登录', '<small>生产环境 · 使用工作台账号登录')
+login = replace(login, '</style>', tokens + (root / 'apple/login.css').read_text() + '\n</style>')
 (out / 'login.html').write_text(login)
 script = replace((static / 'login.js').read_text(), "'/login.html'", "'/apple/login.html'")
 script = replace(script, "location.replace('/')", "location.replace('/apple/')")
+script += "\nif(!changed && location.protocol==='https:' && !location.port)document.querySelector('small').textContent='生产环境 · 使用工作台账号登录';\n"
 (out / 'login.js').write_text(script)

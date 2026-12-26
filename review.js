@@ -2060,7 +2060,9 @@ const reviewBridge=(()=>{
   if(!member)return;
   const ram=currentCards().find(c=>c.id===member.id),key=personalKeys()[0];
   const choice=(kind,title,detail,blocked)=>'<button type="button" class="pick" data-grant-kind="'+kind+'" '+(blocked?'disabled':'')+'><span><strong>'+title+'</strong><small>'+escapeHtml(detail)+'</small></span></button>';
-  openDialog('直接授权 · '+escapeHtml(member.name),'<p>选择要授权的个人身份。验密确认后直接生效，组权限保持不变。</p><div class="list">'+
+  const hasBound=state.archivedRam.some(x=>!x.company&&x.member===member.login);
+  openDialog('直接授权 · '+escapeHtml(member.name),'<p>选择平台开通的个人身份。验密确认后直接生效，组权限保持不变。</p>'+
+   (hasBound?'<p class="muted">此成员还有手动绑定的账号，请在对应卡片中修改权限。在这里新建身份会保留原账号。</p>':'')+'<div class="list">'+
    choice('ram','个人 RAM',ram?'编辑权限 · '+ram.account:member.console?'账号信息未同步，请刷新':'新建控制台账号（可选授权）',!ram&&member.console)+
    choice('ak','个人 AK',key?keyStatus(key)+' · '+key.masked:(member.ak?'密钥信息未同步，请刷新':'新建程序身份（可选授权）'),key?keyStatus(key)!=='使用中':member.ak)+'</div>');
   for(const button of dialog.querySelectorAll('[data-grant-kind]'))button.onclick=()=>{
@@ -2417,7 +2419,7 @@ const reviewBridge=(()=>{
   if(akGrant(r.root)?.cloudPolicy)summary.push(['个人 AK',members.filter(m=>m.ak).length+' / '+r.ids.length+' 人已启用']);
   if(!summary.length)return openDialog('权限同步','<p>本组暂无已批准的共享权限。</p>');
   openDialog('权限同步','<form class="rule" data-sync-form><strong>'+escapeHtml(r.name)+'</strong>'+facts(summary)+
-   '<p>按已批准的成员名单和共享权限同步到'+cloudLabel()+'。缺少的个人身份会跳过，不创建账号或密钥。</p>'+
+   '<p>按已批准的成员名单和共享权限同步到'+cloudLabel()+'。仅同步平台开通的个人身份，跳过手动绑定和未开通的身份，不创建账号或密钥。</p>'+
    roleProof()+'<p class="form-result" role="alert"></p>'+accessActions('<button class="primary">确认同步</button>')+'</form>');
   const form=dialog.querySelector('[data-sync-form]');
   form.onsubmit=e=>{
@@ -2787,13 +2789,19 @@ const reviewBridge=(()=>{
  function archivedCards(){
   const member=state.teamDirectory.find(m=>m.id===teamIds[audience()])?.login;
   if(!member)return [];
-  return state.archivedRam.filter(x=>x.member===member).map(x=>{
+  return state.archivedRam.filter(x=>x.member===member).flatMap(x=>{
    const key=x.usage==='memberAk';
-   const open='data-import-view="'+escapeHtml(archiveRef(x))+'"'+(key?' data-archive-ak':''),change=x.canApply&&!importPending(x.uid);
-   const k=boundIdentity(x);
-   return rightsCard(key?'AK':'RAM',key?(k.keyState==='Active'?'green':'orange'):'blue',key?'个人 AK':'个人 RAM',
-    (key?(k.masked||x.name)+' · '+keyStatus(k):x.name)+(x.company?'　公司只读':importPending(x.uid)?'　待审批':''),open,
-    change?'data-import-change="'+escapeHtml(x.uid)+'"':open,change?(key?'AK 权限变更':'RAM 权限变更'):'查看权限');
+   const change=x.canApply&&!importPending(x.uid);
+   const list=key&&x.keys?.length?x.keys:[null];
+   return list.map((selected,i)=>{
+    const open='data-import-view="'+escapeHtml(archiveRef(x))+'"'+(key?' data-archive-ak':'')+(selected?' data-key-index="'+i+'"':'');
+    const k=boundIdentity(x,selected);
+    const edit=change&&list.length===1;
+    const action=list.length>1?'账号详情':!edit?'查看权限':state.role==='cto'?'编辑权限':key?'AK 权限变更':'RAM 权限变更';
+    return rightsCard(key?'AK':'RAM',key?(k.keyState==='Active'?'green':'orange'):'blue',key?'个人 AK':'个人 RAM',
+     (key?(k.masked||x.name)+' · '+keyStatus(k):x.name)+(x.company?'　公司只读':importPending(x.uid)?'　待审批':''),open,
+     edit?'data-import-change="'+escapeHtml(x.uid)+'"':open,action);
+   });
   });
  }
  function inventoryView(box){
@@ -3021,6 +3029,9 @@ const reviewBridge=(()=>{
   importedClick(e);
  });
  dialog.addEventListener('click',importedClick);
+ const multipleBoundKeys=(item,data)=>['memberAk','projectAk'].includes(item.usage)&&
+  (data.account.keys.length>1||item.keys?.length>1);
+ const vaultScope='每个 RAM 账号只能托管一份凭据。验密下载会返回该账号已托管的 AK，可能与所选 AK 不同。';
  function boundCredential(item,data,op){
   const key=!boundIdentity(item).console,store=op==='store',download=op==='download';
   const title=store?'导入已有凭据':download?'验密下载':'设置可见成员';
@@ -3028,6 +3039,7 @@ const reviewBridge=(()=>{
   const login=id=>state.teamDirectory.find(m=>m.id===id)?.login;
   const roster=group&&{leaders:owners(group).map(login),participants:group.ids.map(login)};
   openDialog(title,'<form class="rule" data-vault><h3>'+escapeHtml(item.name)+'</h3>'+
+   (multipleBoundKeys(item,data)?'<p class="warning">'+vaultScope+'</p>':'')+
    (store?'<p>仅保存现有凭据，不重置云端密码或密钥。请核对内容，平台无法验证原密码或 Secret。重新导入将替换原记录并恢复默认下载范围。</p>'+
     (key?'<label>AccessKey ID<input name="accessKeyId" autocomplete="off" required maxlength="128"></label>':'')+
     '<label>'+(key?'AccessKey Secret':'RAM 登录密码')+'<input type="password" autocomplete="new-password" required maxlength="256" name="secret"></label>':
@@ -3109,16 +3121,17 @@ const reviewBridge=(()=>{
    if(!edit){
     const keys=data.account.keys;
     const matches=selected?keys.filter(k=>k.masked===selected.masked&&k.created===selected.created):[];
-    const multi=item.usage==='projectAk'&&(keys.length>1||item.keys?.length>1);
+    const multi=multipleBoundKeys(item,data);
     const current=boundIdentity({...item,...data.account},matches[0]);
     const changed=selected&&matches.length!==1;
     const change=item.canApply&&!importPending(item.uid)?'<button type="button" class="secondary" data-import-change="'+esc(item.uid)+'">'+(state.role==='cto'?'编辑权限':'申请权限变更')+'</button>':'';
     area.innerHTML=(changed?'<p class="warning">无法唯一核对所选 AK，请核对所属 RAM 的最新密钥清单。</p>'+keyList(keys):identitySummary(current,title))+
      (multi?'<p class="muted">这些 AK 共用 '+esc(item.name)+' 的权限。删除该 RAM 账号会一并删除名下所有 AK。</p>'+
-      '<details data-ram-actions><summary>管理所属 RAM 账号</summary><p>该账号只托管一份凭据。下载的是已托管的 AK，可能与所选 AK 不同。</p>':'')+
+      (item.company?'':'<p class="warning">'+vaultScope+'</p>')+
+      '<details data-ram-actions><summary>管理所属 RAM 账号 · '+esc(item.name)+'</summary>':'')+
      '<div class="oss-buttons">'+change+
      (!item.company&&state.role==='cto'?'<button type="button" class="secondary" data-vault-op="store">'+(data.stored?'重新导入凭据':'导入已有凭据')+'</button>':'')+
-     (data.reader?'<button class="secondary" type="button" data-vault-op="download" '+(data.stored?'':'disabled')+'>验密下载</button>':'')+
+     (data.reader?'<button class="secondary" type="button" data-vault-op="download" '+(data.stored?'':'disabled')+'>'+(multi?'验密下载账号托管凭据':'验密下载')+'</button>':'')+
      (data.manager&&data.stored?'<button class="secondary" type="button" data-vault-op="visibility">设置可见成员</button>':'')+
      (item.company?'':removeIdentityButton('bound',item.uid,item.name))+'</div>'+
      (item.company?'<p class="muted">公司只读</p>':data.stored?'<small>凭据已托管</small>':'<small>尚未托管，请联系 CTO 导入已有凭据。</small>')+
@@ -3342,7 +3355,10 @@ const reviewBridge=(()=>{
   viewApplication(applications().find(it=>it.x&&it.idx===state.project&&it.pending));
  });
  const auditLabels={normal:'正常',cloud:'云端授权',binding:'绑定一致',extra:'额外授权',unknown:'未核实',missing:'授权异常 · 云端缺失',changed:'授权异常 · 正文不同'};
- const auditMark=code=>'<span class="audit-tone '+code+'">'+auditLabels[code]+'</span>';
+ const auditMark=code=>{
+  const status=Object.hasOwn(auditLabels,code)?code:'unknown';
+  return '<span class="audit-tone '+status+'">'+auditLabels[status]+'</span>';
+ };
  // Selection history guides display only. The cloud document remains authoritative.
  function policyBase(key){
   return /^(Custom\/safe-lab-(?:json|p|ak-p)-\d+)(?:-\d+)?$/.exec(key)?.[1]||key;
@@ -3567,8 +3583,7 @@ const reviewBridge=(()=>{
   return panel;
  }
  const keyStatus=k=>k.keyState==='Active'&&k.until&&k.until<=serverNow()?'已到期':({Active:'使用中',Inactive:'已停用',Deleted:'已删除'})[k.keyState]||k.status;
- function personalKeys(){
-  const actor=state.role==='cto'?state.teamDirectory.find(m=>m.id===teamIds[audience()])?.login:identity;
+ function personalKeys(actor=state.role==='cto'?state.teamDirectory.find(m=>m.id===teamIds[audience()])?.login:identity){
   return state.programKeys.filter(k=>!k.root&&!k.console&&!k.targetKey&&['Active','Inactive'].includes(k.keyState)&&k.applicant===actor);
  }
  function personalKeyCards(){

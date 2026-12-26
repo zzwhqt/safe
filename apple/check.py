@@ -12,7 +12,7 @@ areas = {'cto':['overview','access','permission-review','projects','delivery','a
 
 
 def fixture(role):
-    members = [dict(name=name, login=login, id=uid, supported=True, console=i!=2, ak=i==0)
+    members = [dict(name=name, login=login, id=uid, supported=True, console=i==0, ak=i==0)
                for i,(name,login,uid) in enumerate([('林青','linqing','ram-user-linqing'),
                    ('陈舟','chenzhou','ram-user-chenzhou'),('顾云','guyun','ram-user-guyun')])]
     deliveries = []
@@ -28,11 +28,30 @@ def fixture(role):
             spec=dict(memberIds=[], name='场景采集', customer='示例客户', deadline='2028-12-30T00:00:00Z',
                       targetSeconds=3600*1500, targetBytes=6000000000000), deliveries=deliveries)
     user = members[0] if role=='developer' else dict(name='林舟',login=role,id=role)
-    return dict(id=user['login'],name=user['name'],role=role,account=user['login'],ramAccountId=user['id'],
+    data=dict(id=user['login'],name=user['name'],role=role,account=user['login'],ramAccountId=user['id'],
                 sandbox=True,corporate=True,version=1,pipelineVersion=0,connected=True,cloudState='隔离',
                 projects=[order],teamDirectory=members,programMode=True,targets=[],eligible=[m['id'] for m in members],
                 programKeys=[dict(id=80,root=1,project='场景采集',actor='林青',status='待审批',
                                   requestedAt=1798156800000)] if role=='cto' else [])
+    if role in ('cto','developer'):
+        data['targets']=[dict(id=members[0]['id'],name='safe-member-ram-linqing')]
+        data['programKeys'].append(dict(id=81,applicant='linqing',keyState='Active',status='已批准',
+            name='safe-member-ak-linqing',masked='LTAI****k832',requestedAt=1798156800000))
+        data['oss']=[dict(root=40,id=40,name='视频水印项目',status='已批准',ids=[members[0]['id'],members[1]['id']],
+            owners=[members[0]['id']],creator=5,createdAt=1798156800000,created='2026-12-25 12:00',
+            owner='林青',rules=[],final=[],purpose='视频水印项目',reason='视频水印项目')]
+        data['archivedRam']=[
+            dict(uid='40',member='linqing',usage='memberRam',name='archive-lin',canApply=True,
+                 keys=[dict(masked='LTAI••••a801',status='Active',created='2025-12-01')]),
+            dict(uid='41',member='chenzhou',usage='memberAk',name='ingest-east',canApply=True,
+                 keys=[dict(masked='LTAI••••m499',status='Inactive',created='2025-12-02'),
+                       dict(masked='LTAI••••h531',status='Active',created='2025-12-04')]),
+            dict(uid='42',root=40,usage='projectAk',name='media-team',canApply=True,
+                 keys=[dict(masked='LTAI••••'+suffix,status=status,created='2025-12-03')
+                       for suffix,status in [('x421','Active'),('p987','Inactive')]])]
+        if role=='developer':
+            data['archivedRam']=[x for x in data['archivedRam'] if x.get('member')!='chenzhou']
+    return data
 
 
 def login_flow(browser):
@@ -65,13 +84,20 @@ def login_flow(browser):
         return route.abort()
     page.route('**/*',serve)
     L=page.locator
+    page.goto('https://isolated.invalid:8443/apple/login.html')
+    assert '测试环境' in L('small').first.inner_text()
     page.goto(base+'login.html')
+    assert '生产环境' in L('small').first.inner_text()
     if os.getenv('CAPTURE'):
         page.screenshot(path='login.jpg',quality=88)
     L('[name=username]').fill('fixture')
     L('[name=password]').fill('demo-only')
     L('form button').click()
-    L('.apple-ready').wait_for()
+    try:
+        L('.apple-ready').wait_for()
+    except Exception:
+        print('Login failed',errors,flush=True)
+        raise
     L('[aria-label="打开导航"]').click()
     L('.ink-user summary').click()
     L('#signout').click()
@@ -111,9 +137,17 @@ def run(browser, role, width):
             if req.method!='GET':
                 errors.append('unexpected write '+path)
                 return route.abort()
+            if path=='/api/ram/archived':
+                account=next(x for x in data['archivedRam'] if url.query=='uid='+x['uid'])
+                return route.fulfill(json=dict(account=account,reader=role=='developer',stored=True,
+                    manager=role=='developer' and 'root' in account,viewers=[],at='2026-12-26',
+                    sources=[dict(label='直接授权',membership='normal',policies=[])],warnings=[]))
             return route.fulfill(json={
                 '/api/workspace':data,'/api/csrf':dict(token='fixture'),
                 '/api/workspace/version':dict(version=1,pipelineVersion=0),
+                '/api/cto/events':[dict(actor='cto',action='createTeam',project='视频水印项目',seq=51,at=1798156800000)],
+                '/api/ram/inventory':dict(at='2026-12-26',users=[dict(name='pending',uid='800',keys=[])]),
+                '/api/ram/groups':[],
                 '/api/cloud/oss-metrics':dict(UserInternetSend=37100000000,UserIntranetSend=95400000000,
                                              through=1798156800000)
             }.get(path,{}))
@@ -132,6 +166,13 @@ def run(browser, role, width):
         if width<=1080:
             L('[aria-label="打开导航"]').click()
         L('nav '+selector).first.click()
+    def check_width():
+        problems=page.evaluate('''() => [...document.querySelectorAll(
+          '#app, .apple-access-tools, #member-detail, #member-detail article, .archive-tabs, #dialog[open], .apple-create, #people, #app .split'
+        )].filter(n=>n.clientWidth>0 && (n.scrollWidth>n.clientWidth+2 ||
+          n.getBoundingClientRect().right>innerWidth+1 || n.getBoundingClientRect().left< -1))
+          .map(n=>[n.id||n.className,n.clientWidth,n.scrollWidth])''')
+        assert not problems,(role,width,problems)
     try:
         page.goto(base)
         L('.apple-ready').wait_for()
@@ -139,6 +180,7 @@ def run(browser, role, width):
             L('.apple-graph').wait_for()
             assert L('.apple-queue [data-approval]').count()==1
             assert L('.apple-deliveries .apple-progress strong').first.inner_text()=='80%'
+            assert L('.apple-legend strong').all_text_contents()==['1','1','1']
         allowed=L('nav button:not([hidden])').evaluate_all('(a)=>[...new Set(a.map(x=>x.dataset.page))]')
         assert set(allowed)==set(areas[role]), allowed
         for view in areas[role]:
@@ -151,10 +193,75 @@ def run(browser, role, width):
             assert not overflowing, (role,width,view,overflowing)
             assert not errors, errors
         if role=='cto':
+            navigate('[data-page="access"]:not([data-apple-tab])')
+            assert L('#member-detail .rights-group').first.locator('article').count()==3
+            assert '个人 AK' in L('#people .pick').nth(1).inner_text()
+            assert '未登记' in L('#people .pick').nth(2).inner_text()
+            check_width()
+            if width==1440:
+                for breakpoint in [1240,1081,1080,861,860,768,601,600,360,320]:
+                    page.set_viewport_size(dict(width=breakpoint,height=940))
+                    check_width()
+                    if breakpoint in (320,860,1081):
+                        capture(f'mobile-{breakpoint}')
+                page.set_viewport_size(dict(width=width,height=940))
+            L('[aria-label="切换至深色"]').click()
+            capture('night')
+            L('[aria-label="切换至浅色"]').click()
+            for term,login in [('M499','chenzhou'),('ingest-east','chenzhou'),('k832','linqing'),
+                               ('ARCHIVE-lin','linqing'),('a801','linqing'),('guyun','guyun')]:
+                L('#search').fill(term)
+                assert L('#people .pick').count()==1
+                assert login in L('#member-detail > .head').inner_text()
+            L('#search').fill('no-such-user')
+            assert L('[data-remove-member],[data-direct-grant]').count()==0
+            L('#search').fill('')
+            L('#people .pick').first.click()
+            L('[data-direct-grant]').click()
+            L('[data-grant-kind="ram"]').wait_for()
+            capture('grant')
+            page.keyboard.press('Escape')
+            page.keyboard.press('Control+k')
+            L('.apple-query input').fill('m499')
+            L('.apple-hits button').first.click()
+            assert '陈舟' in L('#member-detail > .head').inner_text()
+            assert L('#member-detail .access-card[data-key-index]').count()==2
+            L('[data-archive-tab="inventory"]').click()
+            L('[data-bind-index]').first.wait_for()
+            capture('inventory')
             for tab in ('groups','events'):
                 navigate('[data-apple-tab="'+tab+'"]')
                 L('[data-archive-tab="'+tab+'"][aria-pressed=true]').wait_for()
+                assert 'view='+tab in page.url
+                if tab=='events':
+                    L('[data-entries] article').wait_for()
+                    assert '创建项目组' in L('[data-entries]').inner_text()
+                else:
+                    L('.access-card[data-group-detail]').first.wait_for()
                 capture(tab)
+            page.reload()
+            L('[data-entries] article').wait_for()
+            page.keyboard.press('Control+k')
+            L('.apple-query input').fill('水印项目')
+            L('.apple-hits button').filter(has_text='组 ·').first.click()
+            L('[data-team-menu="api"]').click()
+            assert L('[data-team-keys] [data-key-index]').count()==2
+            capture('multi')
+            L('[data-team-keys] [data-key-index="1"]').click()
+            L('[data-ram-actions]').wait_for()
+            assert 'p987' in L('[data-bound]').inner_text()
+            assert '只能托管一份凭据' in L('[data-bound]').inner_text()
+            assert L('[data-vault-op="download"]').count()==0
+            assert 'undefined' not in L('[data-bound]').inner_text()
+            check_width()
+            capture('bound')
+            L('[data-ram-actions] > summary').click()
+            L('[data-vault-op="store"]').click()
+            L('[data-vault] [data-proof]').wait_for()
+            assert '可能与所选 AK 不同' in L('[data-vault]').inner_text()
+            check_width()
+            page.reload()
+            L('.apple-ready').wait_for()
             navigate('[data-page="access"]:not([data-apple-tab])')
             L('[data-create-member]').click()
             L('#dialog[open]').wait_for()
@@ -167,10 +274,40 @@ def run(browser, role, width):
             page.keyboard.press('Escape')
             L('[aria-label="切换至深色"]').click()
             capture('dark')
+        if role=='developer':
+            navigate('[data-page="access"]')
+            assert L('[data-create-member],[data-archive-tab],[data-direct-grant]').count()==0
+            L('.access-card[data-group-detail]').first.click()
+            L('[data-team-menu="api"]').click()
+            L('[data-team-keys] [data-key-index="0"]').click()
+            L('[data-ram-actions] > summary').click()
+            assert L('[data-vault-op="store"]').count()==0
+            L('[data-vault-op="download"]').click()
+            L('[data-vault] [data-proof]').wait_for()
+            assert '可能与所选 AK 不同' in L('[data-vault]').inner_text()
+            check_width()
+            capture('vault')
+            page.reload()
+            L('.apple-ready').wait_for()
         page.keyboard.press('Control+k')
         L('.apple-query input').fill('工作台' if role=='ceo' else '场景')
         L('.apple-hits button').first.wait_for()
         page.keyboard.press('Escape')
+        assert not errors,errors
+        if role=='cto' and width==1440:
+            data['corporate']=False
+            data['archivedRam'].append(dict(uid='43',name='readonly-account',member='guyun',
+                usage='memberRam',company=True,keys=[]))
+            page.goto('https://isolated.invalid:8443/apple/?role=cto#access')
+            L('#search').fill('readonly-account')
+            assert '仅公司只读' in L('#people').inner_text()
+            assert '公司只读' in L('#member-detail').inner_text()
+            assert not L('#member-detail [data-import-change]').count()
+            assert '测试环境' in L('.apple-env').inner_text()
+            L('#search').fill('')
+            L('#people .pick').first.click()
+            check_width()
+            capture('lab')
         assert not errors,errors
         print('OK', role, width, allowed, flush=True)
     except Exception:

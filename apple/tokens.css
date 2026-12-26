@@ -1,0 +1,19 @@
+/* Hallmark · app screen · Apple · responsive sidebar and grouped account list.
+ * Check keyboard focus, mixed identities, long labels and dark surfaces in check.py. */
+:root{
+ --font-body:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+ --title:32px;--heading:19px;--body-size:15px;--size:14px;--caption:13px;
+ --fine:12px;--input-size:16px;--brand-size:17px;--profile-size:24px;--stat-size:30px;
+ --s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:20px;--s6:24px;--s7:28px;--s8:32px;
+ --gap:var(--s5);--pad:var(--s6);--tap:40px;--touch:44px;
+ --radius-control:12px;--radius-inset:16px;--radius-card:20px;--radius-dialog:24px;--pill:100px;
+ --apple-paper:#f5f5f7;--apple-ink:#1d1d1f;--apple-muted:#626876;--apple-blue:#006ae5;
+ --apple-line:#e5e7ed;--apple-dark-paper:#101012;--apple-dark-surface:#1c1c1e;
+}
+@media(max-width:1240px){:root{--pad:var(--s5);--gap:var(--s4)}}
+@media(max-width:600px){
+ :root{--title:27px;--heading:18px;--tap:var(--touch);--pad:var(--s4);--radius-card:18px;--radius-dialog:18px}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}
+}

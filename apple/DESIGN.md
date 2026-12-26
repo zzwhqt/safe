@@ -4,11 +4,9 @@
 
 ## 界面约定
 
-参考 Apple 的[布局](https://developer.apple.com/design/human-interface-guidelines/layout)、[侧边栏](https://developer.apple.com/design/human-interface-guidelines/sidebars)、[图表](https://developer.apple.com/design/human-interface-guidelines/charts)和[可访问性](https://developer.apple.com/design/human-interface-guidelines/accessibility)。以下尺寸沿用已确认的工作台预览。
+以[项目设计规范](../DESIGN.md)和[截图验收技能](../.agents/skills/egress-apple-ui/SKILL.md)为准。参考 Apple 的[侧边栏](https://developer.apple.com/design/human-interface-guidelines/sidebars)、[图表](https://developer.apple.com/design/human-interface-guidelines/charts)和[可访问性](https://developer.apple.com/design/human-interface-guidelines/accessibility)。
 
-- 使用系统字体和苹方。页标题 32px，分区标题 19px，正文 15px，辅助文字 13px。主操作用蓝色，状态保留文字。间距按 4px 递增，默认面板间距 20px、内边距 24px、圆角 20px。
-- 主内容最大宽度 1440px。1240px 起压缩侧栏，1080px 起改为抽屉，860px 起主要面板单列，600px 起使用 16px 留白和 44px 触控区。移动端关闭抽屉可按 Escape 或点遮罩。
-- 主题变量在 apple.css 中集中维护，同时映射原组件的颜色变量。登录使用系统外观。工作台默认跟随系统，允许在右上角切换。原有字段、风险提示和授权条件应保持可见。
+- 构建时将 tokens.css 合入工作台与登录页。apple.css 负责主题和原组件的变量映射。登录使用系统外观。工作台默认跟随系统，允许在右上角切换。原有字段、风险提示和授权条件应保持可见。
 - 视图只读取当前角色可见的数据，搜索使用 ⌘ K 或 Ctrl K。不引入新网络请求、独立授权规则或示例数据。图表必须说明时间范围和指标含义，未接入时保留原状态。
 
 ## 验证与发布
@@ -20,7 +18,7 @@ python3 apple/build.py out/apple
 CAPTURE=1 CHROME=/path/to/chromium python3 apple/check.py out/apple
 ```
 
-检查三种角色的导航、桌面与手机布局、权限和交付弹窗、登录与退出路径。检查仪表盘数据缺失和窄屏滚动。原始脚本的插入位置发生变化时构建会停止，先核对新版本的路由和渲染顺序。
+服务器自带的隔离 Chromium 需要设置 FONTCONFIG_FILE 指向其字体配置，并使用安装了 Playwright 的 Python。检查三种角色的导航、桌面与手机布局、权限和交付弹窗、登录与退出路径。重点核对手动绑定和平台开通并存、无结果、仅公司只读、多个 AK、验密提示和 CTO 操作记录。原始脚本的插入位置发生变化时构建会停止，先核对新版本的路由和渲染顺序。
 
 制品为 out/apple 下的静态文件。将该子目录放到对应环境的 Spring 静态目录中。按所在环境的静态根目录和后端回环地址替换 locations.conf.in 中的 @UI@ 和 @BACKEND@，由对应 Nginx server 引入。只有登录页和登录脚本公开，其余资源由 Spring 校验会话。API 继续使用原来的限流、Cookie 过滤和 Origin 校验。
 

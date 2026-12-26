@@ -591,8 +591,30 @@ function directoryPeople(){
  if(!ramTest)return people.map((p,i)=>({p,i}));
  return state.teamDirectory.filter(m=>m.supported).flatMap(m=>{
   const i=accountById(m.id)?.person;
-  return people[i]?[{i,p:people[i]}]:[];
+  if(!people[i])return [];
+  const accounts=ownedRamAccounts({person:i}),keys=reviewBridge.personalKeys(m.login);
+  const linked=state.archivedRam.filter(x=>x.member===m.login);
+  const bound=linked.filter(x=>!x.company);
+  const ram=m.console||accounts.length>0||bound.some(x=>x.usage!=='memberAk');
+  const ak=m.ak||keys.length>0||bound.some(x=>x.usage==='memberAk');
+  const mixed=bound.filter(x=>x.usage!=='memberAk'&&x.keys?.length).map(x=>x.name);
+  const status=ram&&ak?'RAM 与 AK':ram?'个人 RAM':ak?'个人 AK':linked.length?'仅公司只读':'未登记';
+  const fields=[m.name,m.login,...accounts.map(a=>a.name),...keys.flatMap(k=>[k.name,k.masked]),
+   ...linked.flatMap(x=>[x.name,...(x.keys||[]).map(k=>k.masked)])];
+  return [{i,p:people[i],m,ram,ak,mixed,status,lookup:fields.join(' ').replaceAll('•','*')}];
  });
+}
+function matchingPeople(rows){
+ const term=state.query.trim().toLowerCase().replaceAll('•','*');
+ return rows.filter(({p,lookup})=>(lookup||[p.name,p.cloud,p.identity,p.key].join(' ')).toLowerCase().includes(term));
+}
+function memberDetail(rows){
+ if(!rows.length)return '<p class="panel muted" role="status">请更换搜索词或清空搜索。</p>';
+ const selected=rows.find(r=>r.i===state.person)||rows[0];
+ state.person=selected.i;
+ const actions=ramTest?(reviewBridge.directMember()?'<div class="oss-buttons"><button class="secondary decision-rejected-text" data-remove-member>删除人员</button><button class="primary" data-direct-grant>直接授权</button></div>':''):'<button class="secondary" data-activity>查看模拟活动</button>';
+ return '<div class="head"><div><h2>'+escapeHtml(selected.p.name)+'</h2>'+(selected.m?'<small>'+escapeHtml(selected.m.login)+'</small>':'')+'</div>'+actions+'</div>'+
+  (selected.mixed?.length?'<p class="warning">个人 RAM「'+escapeHtml(selected.mixed.join('、'))+'」下还有 AK，请核对用途。这里仅统计独立登记的个人 AK。</p>':'')+rightsBoard();
 }
 function access(){
  if(state.role==='developer')return developerAccess();
@@ -605,11 +627,10 @@ function access(){
  if(archive)return header+'<section class="panel" data-inventory aria-label="阿里云账号归属"></section>';
  const rows=directoryPeople();
  if(!rows.length)return header+'<section class="panel"><h2>暂无成员</h2><p class="muted">点击「新建成员账号」，或在「云身份与绑定」中创建成员并绑定已有账号。</p></section>';
- if(!rows.some(({i})=>i===state.person))state.person=rows[0].i;
- const selected=people[state.person];
+ const matches=matchingPeople(rows),detail=memberDetail(matches);
  return header+
- '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList(rows)+'</div></section>'+
- '<div><div class="head"><h2>'+escapeHtml(selected.name)+'</h2>'+(ramTest?(reviewBridge.directMember()?'<div class="oss-buttons"><button class="secondary decision-rejected-text" data-remove-member>删除人员</button><button class="primary" data-direct-grant>直接授权</button></div>':''):'<button class="secondary" data-activity>查看模拟活动</button>')+'</div>'+rightsBoard()+'</div></div>';
+ '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2><small id="people-count" aria-live="polite">'+matches.length+' 人</small></div><input type="search" id="search" aria-label="搜索人员或账号" placeholder="姓名、登录名或 AK 尾号" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList(matches)+'</div></section>'+
+ '<div id="member-detail">'+detail+'</div></div>';
 }
 function openActivity(){
  if(state.role!=='cto')return;
@@ -618,9 +639,8 @@ function openActivity(){
  ['拉取权限','上传权限'].map((label,i)=>'<details class="branch" '+(i===0?'open':'')+'><summary><strong>'+label+'</strong>　<small>今日 '+(i?p.write:p.read)+' GB</small></summary><div class="branch-body">'+facts([['资源范围','<span class="mono">'+p.scope+'</span>'],['授权来源',i?'项目角色':'直接授权'],['最近请求',i?'14:16':'14:28'],['监控状态','模拟采集 · 14:30']])+'<button class="secondary" data-action="rule" data-scope="'+label+'">设置'+label.slice(0,2)+'告警</button></div></details>').join('')+
  state.grants.filter(request=>request.person===state.person).map(request=>renderAccountRequest(request,state.grants.indexOf(request))).join(''));
 }
-function peopleList(rows=directoryPeople()){
- const matches=rows.filter(({p})=>[p.name,p.cloud,p.identity,p.key].join(' ').toLowerCase().includes(state.query.toLowerCase()));
- return matches.map(({p,i})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+escapeHtml(p.name[0])+'</span><span><strong>'+escapeHtml(p.name)+'</strong><small>'+escapeHtml(p.cloud)+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
+function peopleList(rows){
+ return rows.map(({p,i,m,status})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+escapeHtml(p.name[0])+'</span><span><strong>'+escapeHtml(p.name)+'</strong><small>'+escapeHtml(m?m.login+' · '+status:p.cloud)+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
 }
 function alerts(){
  if(state.corporate)return reviewBridge.companyDashboard(true);
@@ -3347,12 +3367,23 @@ document.addEventListener('click',event=>{
    document.querySelector('#permission-requests')?.scrollIntoView();
   }
  }
- else if(button.dataset.person!==undefined&&state.role==='cto'){state.person=Number(button.dataset.person);render();app.querySelector('[aria-pressed=true]').focus();}
+ else if(button.dataset.person!==undefined&&state.role==='cto'){
+  state.person=Number(button.dataset.person);
+  if(!ramTest){render();app.querySelector('[data-person][aria-pressed=true]')?.focus();return}
+  document.querySelector('#member-detail').innerHTML=memberDetail(matchingPeople(directoryPeople()));
+  for(const entry of app.querySelectorAll('[data-person]'))entry.setAttribute('aria-pressed',String(entry===button));
+ }
  else if(button.dataset.action)action(button);
 });
 if(!javaMode)document.querySelector('#demo-account').addEventListener('change',event=>switchDemoAccount(event.target.value));
 app.addEventListener('input',event=>{
- if(event.target.id==='search'){state.query=event.target.value;document.querySelector('#people').innerHTML=peopleList();}
+ if(event.target.id==='search'){
+  state.query=event.target.value;
+  const rows=matchingPeople(directoryPeople());
+  if(ramTest)document.querySelector('#member-detail').innerHTML=memberDetail(rows);
+  document.querySelector('#people').innerHTML=peopleList(rows);
+  document.querySelector('#people-count').textContent=rows.length+' 人';
+ }
  if(event.target.hasAttribute('data-work-search')&&workFilters[state.page]){
   workFilterState[state.page].query=event.target.value;refreshWorkFilter();
  }

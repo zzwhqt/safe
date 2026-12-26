@@ -28,10 +28,11 @@ const compact=matchMedia('(max-width:1080px)')
 const aside=$('aside'), nav=$('aside nav'), top=$('.toolbar'), content=top.parentElement
 const routes=[
   ['工作台', ['overview','home'], ['developer-home','home'], ['ceo-home','home']],
-  ['身份与访问', ['access','key'], ['groups','group','人员与分组'], ['permission-review','check']],
+  ['身份与访问', ['access','key'], ['groups','group','全部组'], ['permission-review','check']],
   ['数据交付', ['projects','doc'], ['delivery','box']],
-  ['安全记录', ['events','audit','操作审计'], ['alerts','bell'], ['notifications','bell']]
+  ['安全记录', ['events','audit','CTO 操作记录'], ['alerts','bell'], ['notifications','bell']]
 ]
+const accessViews=['people','groups','inventory','events']
 const themeKey='safe.apple.appearance'
 let dark=matchMedia('(prefers-color-scheme:dark)').matches
 try { dark=(localStorage.getItem(themeKey)|| (dark?'dark':'light'))==='dark' } catch {}
@@ -131,7 +132,7 @@ function setup(){
     top.append(bell)
   }
   finder.setAttribute('aria-label','搜索工作台')
-  finder.innerHTML='<div class="apple-query">'+icon('search')+'<input type="search" autocomplete="off" placeholder="搜索可见页面、订单、交付" aria-label="搜索工作台"><button type="button">取消</button></div><div class="apple-hits"></div>'
+  finder.innerHTML='<div class="apple-query">'+icon('search')+'<input type="search" autocomplete="off" placeholder="'+(state.role==='cto'?'姓名、账号、AK 尾号、组或订单':'搜索可见页面、订单、交付')+'" aria-label="搜索工作台"><button type="button">取消</button></div><div class="apple-hits"></div>'
   document.body.append(finder)
   finder.querySelector('button').onclick=()=>finder.close()
   finder.addEventListener('close',()=>$('.apple-hits').replaceChildren())
@@ -157,11 +158,11 @@ function showFinder(){
   $('.apple-query input').focus()
 }
 function find(){
-  const term=$('.apple-query input').value.trim().toLowerCase()
+  const term=$('.apple-query input').value.trim().toLowerCase().replaceAll('•','*')
   const results=$('.apple-hits')
   results.replaceChildren()
-  const add=(label,info,select)=>{
-    if(results.childElementCount>=32||!(label+' '+info).toLowerCase().includes(term))return
+  const add=(label,info,select,lookup='')=>{
+    if(results.childElementCount>=32||!(label+' '+info+' '+lookup).toLowerCase().includes(term))return
     const b=el('button','')
     b.append(el('span','',label),el('small','',info))
     b.onclick=()=>{finder.close();select()}
@@ -169,24 +170,39 @@ function find(){
   }
   for(const b of all('button:not([hidden])',nav))add(b.dataset.appleLabel,'页面',()=>b.click())
   if(term){
+    if(state.role==='cto'&&ramTest&&allowedPage('access')){
+      add('云身份与绑定','页面',()=>{state.accessTab='inventory';setDemoRoute('access')})
+      for(const {p,i,m,lookup} of directoryPeople()){
+        add(p.name,'人员 · '+m.login,()=>{
+          state.person=i
+          state.query=''
+          state.accessTab='people'
+          setDemoRoute('access')
+        },lookup)
+      }
+      for(const group of currentProjects())add(group.name,'组 · '+group.ids.length+' 位成员',()=>{
+        state.accessTab='groups'
+        setDemoRoute('access')
+        const entry=all('#app .access-card[data-group-detail]').find(b=>b.dataset.groupDetail===String(group.id))
+        if(entry)entry.click()
+        else notify('组信息已变化，请重新搜索')
+      })
+    }
     if(allowedPage('projects'))for(const p of deliveryApplicationProjects())add(p.name,'订单 · '+p.customer,()=>openProjectDetail(p.id))
     if(allowedPage('delivery'))for(const {project:p} of visibleProjects())add(p.title,'交付 · '+p.batch,()=>{
       const current=visibleProjects().find(row=>row.project===p)
       if(current)openDeliveryDetail(current.index)
       else notify('交付记录已更新，请重新搜索')
     })
-    if(state.role==='cto'&&allowedPage('access'))for(const {p,i} of directoryPeople()){
-      add(p.name,'人员 · '+p.identity,()=>{
-        state.person=i
-        state.query=''
-        state.accessTab='people'
-        setDemoRoute('access')
-      })
-    }
   }
   if(!results.childElementCount)results.append(el('p','muted','没有找到相关结果'))
 }
 function updateNav(){
+  const url=new URL(location.href)
+  const view=state.role==='cto'&&state.page==='access'&&ramTest?state.accessTab:null
+  if(view&&view!=='people'&&accessViews.includes(view))url.searchParams.set('view',view)
+  else url.searchParams.delete('view')
+  if(url.href!==location.href)history.replaceState(null,'',url)
   for(const group of all('.apple-section',nav))group.hidden=!group.querySelector('button:not([hidden])')
   const tab=['events','groups'].includes(state.accessTab)?state.accessTab:''
   for(const b of all('[data-page="access"]',nav)){
@@ -228,12 +244,12 @@ function summarySection(label,page){
   return panel
 }
 function identities(){
-  const panel=summarySection('身份状态','access')
+  const panel=summarySection('个人身份登记','access')
   panel.classList.add('apple-identities')
   panel.querySelector('button').onclick=()=>{state.accessTab='people'}
-  const members=state.teamDirectory.filter(m=>m.supported)
-  const items=[['RAM 与 AK 均已开通','--mint',0],['仅开通一项','--orange',0],['尚未开通','--purple',0]]
-  for(const m of members)items[m.console&&m.ak?0:m.console||m.ak?1:2][2]++
+  const members=directoryPeople()
+  const items=[['RAM 与 AK 均已登记','--mint',0],['仅登记一项','--orange',0],['均未登记','--purple',0]]
+  for(const m of members)items[m.ram&&m.ak?0:m.ram||m.ak?1:2][2]++
   const donut=el('div','apple-donut')
   const center=el('div','')
   center.append(el('strong','',members.length),el('small','','成员'))
@@ -256,6 +272,42 @@ function identities(){
     panel.append(row)
   }
   return panel
+}
+function accessLayout(){
+  const tabs=$('#app .archive-tabs')
+  if(!tabs)return
+  const intro=$('#app .intro')
+  const bar=el('div','apple-access-tools')
+  tabs.before(bar)
+  const actions=el('div','apple-create')
+  const member=tabs.querySelector('[data-create-member]'), team=tabs.querySelector('[data-create-team]')
+  member.className='primary'
+  team.className='secondary'
+  actions.append(team,member)
+  bar.append(tabs,actions)
+  const shortLabels={people:'人员',groups:'全部组',inventory:'云身份',events:'操作记录'}
+  for(const b of all('[data-archive-tab]',tabs)){
+    b.setAttribute('aria-label',b.textContent)
+    b.replaceChildren(el('span','apple-long',b.textContent),el('span','apple-short',shortLabels[b.dataset.archiveTab]||b.textContent))
+  }
+  const link=intro.querySelector('button')
+  link.className='apple-link'
+  link.insertAdjacentHTML('beforeend',icon('next'))
+  const description=intro.querySelector('p')
+  if($('[data-cto-events]')){
+    description.textContent='仅列出 CTO 操作，不含员工的凭据下载记录。云端执行情况可在下方核对。'
+    $('[data-cto-events] h2').after(description)
+  }else if($('[data-inventory]'))$('[data-inventory]').prepend(description)
+  else description.remove()
+  const input=$('#search')
+  if(input){
+    const wrap=el('div','apple-person-query')
+    wrap.innerHTML=icon('search')
+    input.before(wrap)
+    wrap.append(input)
+    const selected=$('#people [aria-pressed=true]')
+    if(selected)$('#people').scrollTop=selected.offsetTop
+  }
 }
 function queue(){
   const panel=summarySection('待我审批','permission-review')
@@ -332,8 +384,16 @@ function dashboard(){
 }
 window.inkRender=()=>{
   originalRender()
-  if(!top.classList.contains('apple-ready'))setup()
+  if(!top.classList.contains('apple-ready')){
+    setup()
+    const initialView=new URL(location.href).searchParams.get('view')
+    if(state.role==='cto'&&ramTest&&state.page==='access'&&initialView!=='people'&&accessViews.includes(initialView)){
+      state.accessTab=initialView
+      return render()
+    }
+  }
   updateNav()
+  if(state.role==='cto'&&ramTest&&state.page==='access')accessLayout()
   if(state.role==='cto'&&state.corporate&&state.page==='overview')dashboard()
   if(state.page==='permission-review'&&!$('#app h1'))$('#app').prepend(el('h1','','权限审批'))
 }

@@ -1,17 +1,64 @@
 package safe;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.servlet.http.HttpSession;
 import java.time.Instant;
 import java.util.*;
 import static safe.Ledger.*;
 import static safe.TestRam.require;
 
 final class IdentityRemoval {
-    static void command(Ledger l,String actor,ObjectNode data,String proof,String confirmation){
+    private static final String PREVIEW="safe.removalPreview";
+    private record Preview(String ticket,String uid,String name,long revision,String keySet,boolean changed,
+                           int count,Instant deadline){}
+    static ObjectNode preview(Ledger l,String actor,ObjectNode input,HttpSession session){
+        allow(l.live()&&"cto".equals(actor));
+        fields(input,"uid");
+        String uid=text(input,"uid",80);
+        session.removeAttribute(PREVIEW);
+        var archive=new RamArchive(l);
+        var item=archive.imported().get(uid);
+        allow(item!=null&&!item.path("company").asBoolean());
+        if(item.has("root"))require(!l.latest(item.get("root").asInt()).has("deliveryBatch"),"请从交付流程回收交付身份");
+        archive.identify();
+        String name=item.get("name").asText();
+        archive.checkUser(name,uid);
+        var view=l.mapper.createObjectNode().put("name",name);
+        archive.keys(view);
+        String keySet=view.remove("keySet").asText();
+        boolean changed=!keySet.equals(item.path("keySet").asText());
+        var original=view.putArray("boundKeys");
+        for(var key:item.path("keys"))original.addObject().put("masked",key.path("masked").asText())
+            .put("status",key.path("status").asText()).put("created",key.path("created").asText());
+        var preview=new Preview(UUID.randomUUID().toString(),uid,name,item.get("revision").asLong(),
+            keySet,changed,view.get("keys").size(),Instant.now().plusSeconds(300));
+        session.setAttribute(PREVIEW,preview);
+        return view.put("changed",changed).put("ticket",preview.ticket());
+    }
+    private static void confirmPreview(Ledger l,HttpSession session,ObjectNode event){
+        String ticket=event.path("ticket").asText();
+        event.remove("ticket");
+        Preview preview;
+        synchronized(org.springframework.web.util.WebUtils.getSessionMutex(session)){
+            if(!(session.getAttribute(PREVIEW) instanceof Preview saved)||!saved.ticket().equals(ticket))
+                throw TestRam.blocked("请重新打开删除窗口，核对当前 AK 清单");
+            session.removeAttribute(PREVIEW);
+            preview=saved;
+        }
+        require(Instant.now().isBefore(preview.deadline()),"核对已过期，请重新打开删除窗口");
+        var item=new RamArchive(l).imported().get(preview.uid());
+        current(item!=null&&preview.uid().equals(event.path("ref").asText())&&
+            preview.name().equals(event.path("confirm").asText())&&preview.name().equals(item.path("name").asText())&&
+            preview.revision()==item.path("revision").asLong());
+        require(!preview.changed()||event.path("confirmChanged").isBoolean()&&event.path("confirmChanged").booleanValue(),
+            "请确认已核对变更后的 AK 清单");
+        event.put("confirmChanged",preview.changed()).put("confirmedKeySet",preview.keySet()).put("confirmedKeyCount",preview.count());
+    }
+    static void command(Ledger l,String actor,ObjectNode data,String proof,String confirmation,HttpSession session){
         allow(l.live()&&"cto".equals(actor));
         l.recheck(actor,proof);
-        fields(data,"kind ref confirm");
         String kind=text(data,"kind",20),ref=text(data,"ref",128);
+        fields(data,kind.equals("bound")?"kind ref confirm ticket confirmChanged":"kind ref confirm");
         check(Set.of("memberOnly","memberAll","console","program","bound").contains(kind));
         var event=data.deepCopy().put("status","已批准").put("target",ref);
         boolean member=kind.startsWith("member");
@@ -26,6 +73,7 @@ final class IdentityRemoval {
         }
         if(!kind.equals("memberOnly")){
             allow(l.test.confirmation().equals(confirmation));
+            if(kind.equals("bound"))confirmPreview(l,session,event);
             l.test.apply(l,"deleteIdentity",event);
         }
         if(member){
@@ -114,7 +162,8 @@ final class IdentityRemoval {
                 if(!ref.equals(all?item.path("member").asText():uid))continue;
                 if(item.has("root"))require(!l.latest(item.get("root").asInt()).has("deliveryBatch"),"请从交付流程回收交付身份");
                 names.add(item.get("name").asText());
-                archive.planRemoval(item,actions);
+                if(all)archive.planRemoval(item,actions);
+                else archive.planRemoval(item,actions,text(event,"confirmedKeySet",64));
                 l.db.update("delete from bound_credentials where uid=?",uid);
                 l.db.update("insert into java_events(actor,action,target,at,snapshot) values('cto','unbindRam',?,?,?)",
                     archive.namespace()+"/"+uid,Instant.now().toString(),item.toString());

@@ -47,12 +47,13 @@ final class RamArchive {
         }
         return List.copyOf(ids);
     }
-    void keys(ObjectNode user){
+    List<String> keys(ObjectNode user){
         var keys=user.putArray("keys");
-        keyIds(user.get("name").asText(),keys);
+        var ids=keyIds(user.get("name").asText(),keys);
         var fingerprints=new TreeSet<String>();
         for(var key:keys)fingerprints.add(((ObjectNode)key).remove("fingerprint").asText());
         user.put("keySet",hash(String.join(",",fingerprints)));
+        return ids;
     }
     Map<String,ObjectNode> imported(){
         var out=new LinkedHashMap<String,ObjectNode>();
@@ -316,21 +317,28 @@ final class RamArchive {
         draft(data,row,false);
     }
     void planRemoval(ObjectNode item,List<Runnable> actions){
+        planRemoval(item,actions,item.path("keySet").asText(null));
+    }
+    void planRemoval(ObjectNode item,List<Runnable> actions,String expected){
         allow(company==null&&!item.path("company").asBoolean());
         String uid=item.get("uid").asText(),name=item.get("name").asText();
         require(!managed().containsKey(uid),"归档账号同时存在托管记录，请核对");
-        if(item.has("keySet")){
-            var now=item.deepCopy();
-            checkUser(name,uid);
-            keys(now);
-            require(now.get("keySet").equals(item.get("keySet")),"绑定后的密钥清单发生变化，请先核对");
-        }
-        planUser(name,uid,actions);
+        planUser(name,uid,actions,expected);
     }
     void planUser(String name,String uid,List<Runnable> actions){
+        planUser(name,uid,actions,null);
+    }
+    private List<String> removalKeys(String name,String expected){
+        if(expected==null)return keyIds(name,null);
+        var snapshot=l.mapper.createObjectNode().put("name",name);
+        var ids=keys(snapshot);
+        require(expected.equals(snapshot.get("keySet").asText()),"AK 清单或启停状态已变化，请重新核对");
+        return ids;
+    }
+    private void planUser(String name,String uid,List<Runnable> actions,String expected){
         allow(company==null);
         checkUser(name,uid);
-        var keys=keyIds(name,null);
+        var keys=removalKeys(name,expected);
         var direct=ram.direct(name);
         var groups=ram.names(ListGroupsForUser,"UserName",name,"Groups","Group");
         String alias=ram.call(GetAccountAlias).path("AccountAlias").asText();
@@ -348,7 +356,7 @@ final class RamArchive {
         boolean console=hasLogin;
         actions.add(()->{
             checkUser(name,uid);
-            require(keys.equals(keyIds(name,null)),"密钥清单已变化");
+            require(keys.equals(removalKeys(name,expected)),"密钥清单已变化");
             if(console)ram.write(DeleteLoginProfile,"UserName",name);
             for(String id:keys)ram.write(DeleteAccessKey,"UserName",name,"UserAccessKeyId",id);
             var remaining=ram.names(ListGroupsForUser,"UserName",name,"Groups","Group");

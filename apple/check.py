@@ -219,6 +219,10 @@ def run(browser, role, width):
             data['programKeys'].append(dict(id=81,applicant='linqing',keyState='Active',status='已批准',
                 name='safe-member-ak-linqing',masked='LTAI****k832',requestedAt=1798156800000))
     resets=[]
+    removals=[]
+    ram_name='fixture-ram'
+    bound_keys=[dict(masked='LTAI****a801',status='Active',created='2025-12-01'),
+                dict(masked='LTAI****b402',status='Inactive',created='2025-12-02')]
     page.on('pageerror',lambda e:errors.append(e.stack))
     def serve(route):
         req=route.request
@@ -227,8 +231,16 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if role=='cto' and path=='/api/ram/removal-preview' and req.method=='POST':
+            assert req.post_data_json==dict(uid='900') and req.headers.get('x-csrf-token')=='fixture'
+            return route.fulfill(json=dict(name=ram_name,keys=bound_keys[:1],boundKeys=bound_keys,
+                                           changed=True,ticket='fixture-token'))
         if role=='cto' and path=='/api/workspace/commands' and req.method=='POST':
             body=req.post_data_json
+            if body['action']=='deleteIdentity':
+                assert body['proof']=='fixture-proof' and req.headers.get('x-confirm-cloud')=='company-ram'
+                removals.append(body['data'])
+                return route.fulfill(json=data)
             assert body['action']=='resetMemberPassword' and 'x-confirm-cloud' not in req.headers
             assert body['data']==dict(member='chenzhou',newPassword='fixture-new',confirmation='fixture-new')
             resets.append(body['data']['member'])
@@ -331,6 +343,37 @@ def run(browser, role, width):
                 form.locator('button').click()
                 form.wait_for(state='detached')
                 assert resets==['chenzhou','chenzhou']
+                # 两套 Apple 页的绑定入口不同，直接触发共用的删除按钮事件。
+                L('#app').evaluate('''(app,name)=>{
+                  const button=document.createElement('button');
+                  Object.assign(button.dataset,{removeKind:'bound',removeRef:'900',removeName:name});
+                  app.append(button); button.click(); button.remove();
+                }''',ram_name)
+                form=L('[data-remove-identity]')
+                changed=form.locator('[name=confirmChanged]')
+                changed.wait_for()
+                assert not changed.is_checked()
+                text=form.inner_text()
+                assert text.count('a801')==2 and text.count('b402')==1
+                assert form.evaluate("""node=>[node,node.closest('.dialog-content'),node.closest('dialog')].every(
+                    el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1)""")
+                capture('remove-bound')
+                confirm=form.locator('[name=confirm]')
+                proof=form.locator('[data-proof]')
+                confirm.fill(ram_name)
+                proof.fill('fixture-proof')
+                form.evaluate('f=>f.requestSubmit()')
+                assert form.is_visible() and not removals
+                changed.check()
+                confirm.fill('wrong-ram')
+                proof.fill('fixture-proof')
+                form.evaluate('f=>f.requestSubmit()')
+                assert form.is_visible() and not removals
+                confirm.fill(ram_name)
+                proof.fill('fixture-proof')
+                form.locator('button.primary').click()
+                form.wait_for(state='detached')
+                assert removals==[dict(kind='bound',ref='900',confirm=ram_name,ticket='fixture-token',confirmChanged=True)]
                 L('#people .pick').first.click()
                 L('[data-archive-tab="inventory"]').click()
                 L('.archive-preview[data-preview-index]').first.click()

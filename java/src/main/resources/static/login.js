@@ -25,6 +25,13 @@ document.querySelector('form').onsubmit=async e=>{
    if(!csrf.token){message.textContent='缺少登录校验信息，请刷新页面。';return}
    const response=await fetch('/api/login',{method:'POST',headers:{'X-CSRF-TOKEN':csrf.token},body:data});
    if(response.status===204){location.replace('/');return}
+   if(data.has('feishuBinding')&&[409,503].includes(response.status)){
+    message.textContent=response.headers.get('Content-Type')?.startsWith('text/plain')
+     ?await response.text():'未能完成绑定，请返回登录页重试。';
+    form.replaceChildren(message);
+    document.querySelector('main > small:last-child').textContent='';
+    return;
+   }
    if(response.status===403&&attempt===0)continue;
    message.textContent=({
     401:'账号或密码不正确，请使用工作台登录名，区分大小写。',

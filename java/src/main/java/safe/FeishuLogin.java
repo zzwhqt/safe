@@ -8,10 +8,12 @@ import org.springframework.dao.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.authentication.session.SessionAuthenticationException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
 import static safe.Ledger.Problem;
@@ -20,6 +22,7 @@ import static safe.Ledger.Problem;
 @RequestMapping("/api/feishu")
 class FeishuLogin {
     private static final String PASSWORD="safe.passwordLogin",PENDING="safe.feishuPending";
+    private static final String LINK="safe.feishuLink";
     private final JdbcTemplate db;
     private final UserDetailsService users;
     private final FeishuClient client;
@@ -32,9 +35,11 @@ class FeishuLogin {
     }
     static void passwordLogin(HttpSession session,String login){
         session.removeAttribute(PENDING);
+        session.removeAttribute(LINK);
         session.setAttribute(PASSWORD,login);
     }
     record Pending(String state,String verifier,String member,String appId,String tenant,Instant deadline){}
+    record Link(String ticket,String appId,String tenant,String openId,Instant deadline){}
     record Start(String action){}
     record Reply(String code,String state){}
 
@@ -70,6 +75,7 @@ class FeishuLogin {
             throw new Problem(409,"当前工作台会话已变化，请刷新页面。");
         }
         var flow=new Pending(FeishuClient.nonce(),FeishuClient.nonce(),member,app.appId(),app.tenantKey(),Instant.now().plusSeconds(300));
+        session.removeAttribute(LINK);
         session.setAttribute(PENDING,flow);
         return Map.of("url",client.authorize(app,flow.state(),flow.verifier()));
     }
@@ -95,31 +101,20 @@ class FeishuLogin {
             throw new Problem(400,"未完成飞书授权。");
         String openId=client.identity(app,input.code(),flow.verifier());
         if(flow.member()!=null){
-            try{
-                tx.executeWithoutResult(transaction->{
-                    int inserted=db.update("""
-                        insert into feishu_bindings(member_id,app_id,tenant_key,open_id)
-                        select id,?,?,? from members where login=? and enabled=1
-                        """,app.appId(),app.tenantKey(),openId,flow.member());
-                    if(inserted!=1)throw new Problem(403,"工作台账号不可用。");
-                    event(flow.member(),"绑定飞书");
-                });
-            }catch(DataAccessException failure){
-                // JDBC drivers classify unique-constraint errors differently. Confirm after rollback.
-                if(db.queryForObject("""
-                    select count(*) from feishu_bindings f join members m on m.id=f.member_id
-                    where m.login=? or (f.app_id=? and f.tenant_key=? and f.open_id=?)
-                    """,Integer.class,flow.member(),app.appId(),app.tenantKey(),openId)>0)
-                    throw new Problem(409,"该工作台账号或飞书身份已绑定，无法重复绑定。");
-                throw failure;
-            }
+            bind(flow.member(),app,openId);
             return Map.of("result","bound");
         }
         var matches=db.queryForList("""
-            select m.login from members m join feishu_bindings f on f.member_id=m.id
-            where m.enabled=1 and f.app_id=? and f.tenant_key=? and f.open_id=?
+            select case when m.enabled=1 then m.login end from members m join feishu_bindings f on f.member_id=m.id
+            where f.app_id=? and f.tenant_key=? and f.open_id=?
             """,String.class,app.appId(),app.tenantKey(),openId);
-        if(matches.size()!=1)throw new Problem(403,"未找到已绑定的有效账号。请用账号密码登录，在个人菜单绑定飞书。");
+        if(matches.isEmpty()){
+            var link=new Link(FeishuClient.nonce(),app.appId(),app.tenantKey(),openId,Instant.now().plusSeconds(300));
+            session.setAttribute(LINK,link);
+            return Map.of("result","needsBinding","ticket",link.ticket());
+        }
+        if(matches.size()!=1||matches.getFirst()==null)
+            throw new Problem(403,"此飞书已绑定的工作台账号不可用，请联系管理员。");
         SafeApplication.WorkspaceUser user;
         try{user=(SafeApplication.WorkspaceUser)users.loadUserByUsername(matches.getFirst());}
         catch(UsernameNotFoundException e){throw new Problem(403,"工作台账号不可用。");}
@@ -132,6 +127,59 @@ class FeishuLogin {
         SecurityContextHolder.setContext(context);
         new HttpSessionSecurityContextRepository().saveContext(context,request,response);
         return Map.of("result","login");
+    }
+    static class BindingFailure extends SessionAuthenticationException {
+        final int status;
+        BindingFailure(int status,String reason){super(reason);this.status=status;}
+    }
+    // Runs only after Spring verifies the password and before it saves the authenticated session.
+    void bindOnLogin(Authentication auth,HttpServletRequest request,HttpServletResponse response){
+        String ticket=request.getParameter("feishuBinding");
+        if(ticket==null)return;
+        var session=request.getSession(false);
+        var expired=new BindingFailure(409,"本次绑定已失效，请重新使用飞书登录。");
+        if(session==null||request.getQueryString()!=null)throw expired;
+        try{
+            var app=settings();
+            Link link;
+            synchronized(org.springframework.web.util.WebUtils.getSessionMutex(session)){
+                if(!(session.getAttribute(LINK) instanceof Link pending)||!pending.ticket().equals(ticket))throw expired;
+                session.removeAttribute(LINK);
+                link=pending;
+            }
+            if(!Instant.now().isBefore(link.deadline())||!app.appId().equals(link.appId())||
+                !app.tenantKey().equals(link.tenant()))throw expired;
+            if(!(auth.getPrincipal() instanceof SafeApplication.WorkspaceUser user)||user.marker.startsWith("initial-"))
+                throw new BindingFailure(409,"请先用账号密码登录并修改初始密码，再绑定飞书。");
+            bind(user.getUsername(),app,link.openId());
+        }catch(Problem e){
+            throw new BindingFailure(e.status,e.getMessage());
+        }catch(DataAccessException e){
+            throw new BindingFailure(503,"暂时无法绑定，请稍后重新使用飞书登录。");
+        }
+    }
+    private void bind(String member,FeishuClient.Settings app,String openId){
+        try{
+            tx.executeWithoutResult(transaction->{
+                int inserted=db.update("""
+                    insert into feishu_bindings(member_id,app_id,tenant_key,open_id)
+                    select id,?,?,? from members where login=? and enabled=1
+                    """,app.appId(),app.tenantKey(),openId,member);
+                if(inserted!=1)throw new Problem(409,"工作台账号不可用。");
+                event(member,"绑定飞书");
+            });
+        }catch(DataAccessException failure){
+            // The two unique keys also protect against concurrent binding in another browser.
+            if(db.queryForObject("""
+                select count(*) from feishu_bindings f join members m on m.id=f.member_id where m.login=?
+                """,Integer.class,member)>0)
+                throw new Problem(409,"该工作台账号已绑定飞书，无法重复绑定。");
+            if(db.queryForObject("""
+                select count(*) from feishu_bindings where app_id=? and tenant_key=? and open_id=?
+                """,Integer.class,app.appId(),app.tenantKey(),openId)>0)
+                throw new Problem(409,"该飞书已绑定其他工作台账号，无法重复绑定。");
+            throw failure;
+        }
     }
     private void event(String login,String action){
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",

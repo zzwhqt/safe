@@ -19,14 +19,15 @@ def replace(source, old, new, count=1):
 # Keep relative asset URLs, the same API paths, and the original business scripts.
 for name in ['ink.css', 'ink.js', 'workspace-ui.js', 'policy-index.js']:
     shutil.copyfile(root / name, out / name)
-for name in ['apple.css', 'apple.js']:
-    shutil.copyfile(root / 'apple' / name, out / name)
+feishu = (root / 'apple/feishu.js').read_text()
+(out / 'apple.js').write_text(feishu + '\n' + (root / 'apple/apple.js').read_text())
+(out / 'apple.css').write_text((root / 'apple/apple.css').read_text())
 
 index = (root / 'index.html').read_text()
 mode = re.search(r'^const javaMode=.*;$', index, re.M).group()
 index = replace(index, mode, 'const javaMode=true;')
-index = replace(index, '</head>', '<link rel="stylesheet" href="apple.css">\n</head>')
-index = replace(index, '<script src="workspace-ui.js', '<script src="apple.js"></script>\n<script src="workspace-ui.js')
+index = replace(index, '</head>', '<link rel="stylesheet" href="apple.css?v=feishu-1">\n</head>')
+index = replace(index, '<script src="workspace-ui.js', '<script src="apple.js?v=feishu-1"></script>\n<script src="workspace-ui.js')
 index = replace(index, "bridge.src='/review.js?v=first-login-1'", "bridge.src='/apple/review.js?v=policy-summary-1'")
 index = replace(index, 'href="ink.css?v=12"', 'href="ink.css?v=policy-summary-1"')
 grant = '<button class="primary" data-direct-grant>'
@@ -40,10 +41,14 @@ review = replace(review, anchor, '   window.appleTraffic(box,value);\n' + anchor
 (out / 'review.js').write_text(review)
 
 login = (static / 'login.html').read_text()
-login = replace(login, 'src="/login.js"', 'src="/apple/login.js"')
+login = replace(login, 'src="/login.js"', 'src="/apple/login.js?v=feishu-1"')
+login = replace(login, '<title>', '<meta name="referrer" content="no-referrer"><title>')
+login = replace(login, '</form>', '</form><button type="button" id="feishu-login" disabled>飞书登录</button>'
+                '<a id="feishu-return" href="/apple/" hidden>返回工作台</a>')
 login = replace(login, '</style>', (root / 'apple/login.css').read_text() + '\n</style>')
 login = replace(login, '<small>使用工作台账号登录', '<small>生产环境 · 使用工作台账号登录')
 (out / 'login.html').write_text(login)
 script = replace((static / 'login.js').read_text(), "'/login.html'", "'/apple/login.html'")
 script = replace(script, "location.replace('/')", "location.replace('/apple/')")
+script += '\n' + feishu + "\nappleFeishu(document.querySelector('#feishu-login'),true)\n"
 (out / 'login.js').write_text(script)

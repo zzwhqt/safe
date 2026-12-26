@@ -12,6 +12,12 @@
 - Nginx 分端口代理，分别限速登录并只转发对应会话。Java 校验各自的公网 Origin。测试进程以独立系统用户运行，在自己的挂载命名空间内把宿主机的 `/var/lib/safe-lab` 映射为程序预期的 `/var/lib/safe-live`。正式进程继续使用 `/var/lib/safe-live/company`。不要启用旧的切换覆盖文件 `zz-test.conf.disabled`。
 - 生产只用 ECS 实例角色。发布前将绑定的角色名称（单行，非 ARN）写入公司目录 `/var/lib/safe-live/company/instance-role`，保留 `account.sha256`，停止旧的生产控制 AK 注入。Credentials SDK 使用 IMDSv2 自动刷新，首次接入和换发时经 STS 核对账号与角色。缺配置或验证失败时禁止回退，配置文件变更后需重启。测试仍单独接入测试 RAM 用户。未接通时可以登录，不能真实下发。禁止将公司 AK 接入测试服务。两个环境共享主机、Nginx 和 MySQL 实例，基础设施维护会影响两边。上线前在主机侧限制测试进程访问实例元数据，确认生产角色连通并检查历史 STS 角色信任关系后，再由管理员收回原控制用户的额外权限。
 
+### Apple 入口的飞书登录
+
+1. 在企业自建应用的安全设置中登记精确回调地址。生产使用 `https://218.244.136.138/apple/login.html`，测试使用 `https://218.244.136.138:8443/apple/login.html`。回调页应公开提供静态文件，禁止记录带授权码的查询串。保持原有 HTTPS、会话 Cookie 和同源校验。
+2. 先备份本环境的库，再在该库执行 `db/mysql/feishu.sql`，确认服务账号可查询和插入绑定。测试、生产分别在各自的服务私有目录放置 `feishu.json`，宿主机路径分别为 `/var/lib/safe-lab/feishu.json`、`/var/lib/safe-live/company/feishu.json`。文件归该服务用户所有，权限 0600，禁止软链接和提交到 Git。字段为 `appId`、`appSecret` 和本公司的 `tenantKey`，由管理员确认。运行时无需通讯录或企业信息查询权限。
+3. 通过 `GET /api/feishu/status` 检查配置是否已启用。缺配置时仍可密码登录。授权由 `POST /api/feishu/start` 发起，返回 Apple 登录页后通过 `POST /api/feishu/finish` 完成。两次提交都需要同源会话和 CSRF 校验。验收时本人先用密码登录、自愿绑定，退出后再用飞书登录。两个环境各自绑定，互不复制。
+
 ### 测试与生产环境的 Pipeline 交付
 
 订单在工作台创建，一个订单可多次交付。申请交付时直接从 Pipeline 批次列表按名称或编号搜索，勾选一个或多个批次。无需选择客户或项目。只有选中的批次计入该次交付。仅测试环境保留模拟批次入口。生产的 Pipeline 未配置、读取失败或没有可用批次时，不能改用手填或模拟清单。

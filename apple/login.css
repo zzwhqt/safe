@@ -15,3 +15,5 @@ small{font-size:13px}
  :root{color-scheme:dark;--paper:#101012;--surface:#1c1c1e;--ink:#f5f5f7;--line:#37373b;--muted:#afafba;--bad:#ff857f}
  body{background:radial-gradient(ellipse at 30% 10%,#162543,transparent 65%),var(--paper)}
 }
+#feishu-login{color:var(--focus);background:var(--surface);border:1px solid var(--line);margin:0 0 16px}
+#feishu-return{color:var(--focus);font-size:14px;margin-right:8px}

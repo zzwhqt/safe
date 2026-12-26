@@ -2046,15 +2046,48 @@ const reviewBridge=(()=>{
   if(ram)names.push(ram.account);
   return names.length?'<p>关联个人账号　'+escapeHtml(names.join('、'))+'</p>':'';
  }
+ function removalList(view){
+  const section=(title,keys)=>'<div><strong>'+title+' · '+keys.length+' 把</strong>'+keyList(keys)+'</div>';
+  const live=section('云端当前',view.keys);
+  if(!view.changed)return live;
+  return '<strong class="decision-rejected-text">AK 清单已变化</strong>'+
+   '<div class="removal-lists">'+section('绑定时',view.boundKeys)+live+'</div>'+
+   '<label class="removal-ack"><input type="checkbox" required name="confirmChanged">'+
+   '<span>我已核对变化，确认按云端当前清单删除</span></label>';
+ }
  function removeIdentity(kind,ref,name){
   if(state.role!=='cto')return;
-  const person=kind==='member',expected=person?ref:name;
+  const person=kind==='member',bound=kind==='bound',expected=person?ref:name;
   openDialog(person?'删除人员':'删除云账号','<form class="rule" data-remove-identity><h3>'+escapeHtml(name)+'</h3>'+
    (person?'<label>删除范围<select name="mode"><option value="memberOnly">仅删除人员，保留云权限</option><option value="memberAll">删除人员及全部个人身份和权限</option></select></label>'+
     '<p>工作台登录将失效。保留项目组和项目账号，唯一负责人移除后留空。</p>'+personalRemovalList(ref):'')+
+   (bound?'<div class="removal-preview" aria-live="polite"></div><button class="secondary" type="button" data-refresh-keys hidden>重新核对 AK 清单</button>':'')+
    '<p class="decision-rejected-text" data-impact></p><label>输入 '+escapeHtml(expected)+' 确认删除<input required autocomplete="off" name="confirm"></label>'+
-   roleProof()+'<p class="form-result" role="alert"></p>'+accessActions('<button class="primary">确认删除</button>')+'</form>');
+   roleProof()+'<p class="form-result" role="alert"></p>'+accessActions('<button type="submit" class="primary">确认删除</button>')+'</form>');
   const f=dialog.querySelector('[data-remove-identity]'),mode=()=>person?f.elements.mode.value:kind;
+  let preview;
+  const submit=f.querySelector('[type=submit]'),refresh=f.querySelector('[data-refresh-keys]');
+  async function loadKeys(){
+   const box=f.querySelector('.removal-preview');
+   preview=null;
+   refresh.hidden=submit.disabled=true;
+   f.elements.confirm.value=f.querySelector('[data-proof]').value='';
+   box.textContent='正在核对云端 AK 清单…';
+   try{
+    const view=await api('/api/ram/removal-preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},
+     body:JSON.stringify({uid:ref})});
+    if(!f.isConnected)return;
+    if(view.name!==name||!view.ticket||!Array.isArray(view.keys)||!Array.isArray(view.boundKeys)||typeof view.changed!=='boolean')
+     throw Error('账号或清单信息不完整，请刷新后重试。');
+    box.innerHTML=removalList(view);
+    preview=view;
+    submit.disabled=false;
+   }catch(err){
+    box.textContent=err.message;
+    refresh.hidden=false;
+   }
+  }
+  if(bound){refresh.onclick=loadKeys;loadKeys()}
   function impact(){
    const keep=mode()==='memberOnly';
    f.dataset.localOnly=String(keep);
@@ -2063,10 +2096,23 @@ const reviewBridge=(()=>{
   }
   impact();
   if(person)f.elements.mode.onchange=()=>{f.elements.confirm.value='';f.querySelector('[data-proof]').value='';impact()};
-  f.onsubmit=e=>{
+  f.onsubmit=async e=>{
    e.preventDefault();e.stopPropagation();
+   if(busy||submit.disabled)return;
    if(f.elements.confirm.value!==expected)return f.querySelector('.form-result').textContent='输入的名称不一致。';
-   send('deleteIdentity',{kind:mode(),ref,confirm:expected},f);
+   const data={kind:mode(),ref,confirm:expected};
+   if(bound){
+    if(!preview||preview.changed&&!f.elements.confirmChanged?.checked)return;
+    data.ticket=preview.ticket;
+    data.confirmChanged=preview.changed;
+   }
+   await send('deleteIdentity',data,f);
+   if(bound&&f.isConnected){
+    preview=null;
+    submit.disabled=true;
+    refresh.hidden=false;
+    f.querySelector('.removal-preview').textContent='再次提交前，请重新核对清单。';
+   }
   };
  }
  for(const parent of [app,dialog])parent.addEventListener('click',e=>{

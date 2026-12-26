@@ -29,7 +29,7 @@ mode = re.search(r'^const javaMode=.*;$', index, re.M).group()
 index = replace(index, mode, 'const javaMode=true;')
 index = replace(index, '</head>', '<link rel="stylesheet" href="apple.css?v=feishu-1">\n</head>')
 index = replace(index, '<script src="workspace-ui.js', '<script src="apple.js?v=feishu-2"></script>\n<script src="workspace-ui.js')
-index = replace(index, "bridge.src='/review.js?v=first-login-1'", "bridge.src='/apple/review.js?v=policy-summary-1'")
+index = replace(index, "bridge.src='/review.js?v=removal-check-1'", "bridge.src='/apple/review.js?v=removal-check-1'")
 index = replace(index, 'href="ink.css?v=12"', 'href="ink.css?v=policy-summary-1"')
 grant = '<button class="primary" data-direct-grant>'
 index = replace(index, grant, '<button type="button" class="secondary" data-reset-member>重置密码</button>' + grant)

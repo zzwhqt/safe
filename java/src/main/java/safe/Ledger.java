@@ -587,6 +587,10 @@ public class Ledger {
         allow(live()&&p.getName().equals("cto"));
         return archive(source).inventory(p.getName());
     }
+    @PostMapping("/api/ram/removal-preview")
+    ObjectNode removalPreview(Principal p,@RequestBody ObjectNode input,jakarta.servlet.http.HttpSession session){
+        return IdentityRemoval.preview(this,p.getName(),input,session);
+    }
     @PostMapping("/api/ram/bound-credential")
     @Transactional
     ObjectNode boundCredential(Principal p,@RequestBody ObjectNode input){
@@ -830,7 +834,8 @@ public class Ledger {
     @Transactional
     @PostMapping("/api/workspace/commands")
     Map<String,Object> change(Principal p,@RequestHeader("Idempotency-Key") UUID key,@RequestBody Command cmd,
-                              @RequestHeader(value="X-Confirm-Cloud",required=false) String confirmation) throws Exception{
+                              @RequestHeader(value="X-Confirm-Cloud",required=false) String confirmation,
+                              jakarta.servlet.http.HttpSession session) throws Exception{
         String actor=p.getName(),action=cmd.action();
         ObjectNode data=cmd.data();
         check(action!=null&&data!=null&&data.toString().length()<=32000);
@@ -885,7 +890,7 @@ public class Ledger {
             return memberResponse(p);
         }
         if("deleteIdentity".equals(action)){
-            IdentityRemoval.command(this,actor,data,cmd.proof(),confirmation);
+            IdentityRemoval.command(this,actor,data,cmd.proof(),confirmation,session);
             return workspace(p);
         }
         if("removeTeamReview".equals(action)){

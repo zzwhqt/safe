@@ -9,6 +9,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -17,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class DeliveryGroupsTest {
     @TempDir Path temp;
     final ObjectMapper json=new ObjectMapper();
+    final MockHttpSession session=new MockHttpSession();
     Ledger l;
     TransactionTemplate tx;
     // This fixture has no network path to RAM. An unexpected API call fails the test.
@@ -176,7 +178,7 @@ class DeliveryGroupsTest {
     }
     void send(String actor,String action,String payload,String confirmation){
         var response=tx.execute(s->{
-            try{return l.change(()->actor,UUID.randomUUID(),new Ledger.Command(l.version(),action,l.parse(payload),"proof"),confirmation);}
+            try{return l.change(()->actor,UUID.randomUUID(),new Ledger.Command(l.version(),action,l.parse(payload),"proof"),confirmation,session);}
             catch(RuntimeException e){throw e;}
             catch(Exception e){throw new AssertionError(e);}
         });
@@ -807,6 +809,45 @@ class DeliveryGroupsTest {
         send("cto","deleteIdentity","{\"kind\":\"memberOnly\",\"ref\":\"fixture-new\",\"confirm\":\"fixture-new\"}");
         assertFalse(ram.deleted.contains("safe-lab-late"));
         assertEquals(0,db.queryForObject("select count(*) from users where id='fixture-new'",Integer.class));
+        verifyBoundRemoval(ram);
+    }
+    void verifyBoundRemoval(Cloud ram){
+        String name="removal-check",uid="uid-"+name;
+        ram.keys.put(name,"Inactive");
+        var archive=new RamArchive(l);
+        var binding=json.createObjectNode().put("name",name).put("uid",uid).put("member","wang").put("usage","memberRam");
+        archive.keys(binding);
+        binding.remove("keys");
+        send("cto","archiveRam",binding.toString());
+        var input=json.createObjectNode().put("uid",uid);
+        var command=json.createObjectNode().put("kind","bound").put("ref",uid).put("confirm",name);
+        assertThrows(Ledger.Problem.class,()->l.removalPreview(()->"wang",input,session));
+        assertFalse(l.removalPreview(()->"cto",input,session).get("changed").asBoolean());
+        ram.keys.remove(name);
+        assertThrows(Ledger.Problem.class,()->send("cto","deleteIdentity",command.toString()));
+        var empty=l.removalPreview(()->"cto",input,session);
+        assertTrue(empty.get("changed").asBoolean());
+        assertEquals(1,empty.get("boundKeys").size());
+        assertTrue(empty.get("keys").isEmpty());
+        command.put("ticket",empty.get("ticket").asText());
+        assertThrows(Ledger.Problem.class,()->send("cto","deleteIdentity",command.toString()));
+        command.put("confirmChanged",true).put("ticket",l.removalPreview(()->"cto",input,session).get("ticket").asText());
+        ram.keys.put(name,"Active");
+        assertThrows(Ledger.Problem.class,()->send("cto","deleteIdentity",command.toString()));
+        assertFalse(ram.deleted.contains("login/"+name));
+        assertFalse(ram.deleted.contains(name));
+        assertEquals("Active",ram.keys.get(name));
+        assertTrue(archive.imported().containsKey(uid));
+        var current=l.removalPreview(()->"cto",input,session);
+        assertTrue(current.get("changed").asBoolean());
+        assertEquals("Inactive",current.at("/boundKeys/0/status").asText());
+        assertEquals("Active",current.at("/keys/0/status").asText());
+        assertFalse(current.toString().contains("fixture-"+name));
+        command.put("ticket",current.get("ticket").asText());
+        send("cto","deleteIdentity",command.toString());
+        assertTrue(ram.deleted.contains(name));
+        assertFalse(ram.keys.containsKey(name));
+        assertFalse(archive.imported().containsKey(uid));
     }
     void syncMembers(Cloud ram,JdbcTemplate db){
         send("fixture-new","team","{\"op\":\"create\",\"name\":\"同步验证\",\"purpose\":\"测试\"}");
@@ -1310,7 +1351,7 @@ class DeliveryGroupsTest {
             java.util.concurrent.Callable<Boolean> create=()->{
                 barrier.await();
                 return tx.execute(t->{
-                    try{l.change(()->"wang",key,new Ledger.Command(before,"project",l.parse(spec),"proof"),null);return true;}
+                    try{l.change(()->"wang",key,new Ledger.Command(before,"project",l.parse(spec),"proof"),null,null);return true;}
                     catch(Exception e){throw new AssertionError(e);}
                 });
             };
@@ -1341,7 +1382,7 @@ class DeliveryGroupsTest {
                 try{
                     var cmd=data.deepCopy().put("op",who.equals("wang")?"withdraw-application":"reject-delivery");
                     tx.executeWithoutResult(t->{
-                        try{l.change(()->who,UUID.randomUUID(),new Ledger.Command(v,"flow",cmd,"proof"),null);}
+                        try{l.change(()->who,UUID.randomUUID(),new Ledger.Command(v,"flow",cmd,"proof"),null,null);}
                         catch(RuntimeException ex){throw ex;}catch(Exception ex){throw new AssertionError(ex);}
                     });
                     return 1;

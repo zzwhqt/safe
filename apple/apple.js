@@ -99,7 +99,18 @@ function setup(){
   const summary=$('.ink-user summary')
   if(summary){
     summary.prepend(el('span','apple-avatar',Array.from(state.userName||state.loginId)[0]))
-    summary.querySelector('.chip').append(el('small','',state.role==='developer'?'项目成员':state.role.toUpperCase()))
+    const identity=el('span','apple-identity')
+    const role=state.role==='developer'?'项目成员':state.role.toUpperCase()
+    identity.append(el('strong','',state.userName||state.loginId),
+      el('small','',state.loginId.toUpperCase()===role?role:role+' · '+state.loginId))
+    identity.title=(state.userName||state.loginId)+'（'+state.loginId+'）'
+    summary.querySelector('.chip').replaceWith(identity)
+    const bind=el('button','secondary','绑定飞书')
+    bind.type='button'
+    bind.id='feishu-bind'
+    bind.hidden=bind.disabled=true
+    $('#change-password').before(bind)
+    appleFeishu(bind)
     summary.insertAdjacentHTML('beforeend',icon('next'))
     const foot=$('aside .foot')
     const env=el('div','apple-env',state.corporate?'生产环境':'测试环境')

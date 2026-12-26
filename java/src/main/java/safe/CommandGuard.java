@@ -38,7 +38,7 @@ final class CommandGuard {
         }else if(!personalNotice&&!newOrder){
             int currentVersion=l.version();
             if(l.live()&&cmd.version()>=0&&cmd.version()<currentVersion)
-                current(l.db.queryForObject("select count(*) from java_events where seq>? and action not in ('notices','project')",Integer.class,cmd.version())==0);
+                current(l.db.queryForObject("select count(*) from java_events where seq>? and action not in ('notices','project','飞书登录','绑定飞书')",Integer.class,cmd.version())==0);
             else current(cmd.version()==currentVersion);
         }
 

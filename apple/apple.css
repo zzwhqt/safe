@@ -1,4 +1,14 @@
+.ink-user summary .apple-identity{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;gap:2px;text-align:left;line-height:1.4}
+.apple-identity strong,.apple-identity small{display:block;overflow-wrap:anywhere;white-space:normal}
+.apple-identity strong{font-size:14px;font-weight:600}
+.apple-identity small{font-size:13px;color:var(--muted)}
+.ink-user summary>.icon{flex:none}
 .split:has(#people):not(:has(#people [aria-pressed=true])) [data-reset-member]{display:none}
+:where(.split:has(#people)) .rights-group .access-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:stretch}
+:where(.split:has(#people):not(:has(#member-detail))) .rights-group .rights-card{padding:0;display:flex;flex-direction:column}
+:where(.split:has(#people)) .rights-group .access-card{flex:1;height:auto;min-height:76px}
+:where(.split:has(#people)) .rights-group .access-card-heading{grid-template-columns:minmax(0,1fr)}
+:where(.split:has(#people)) .rights-group .access-card-heading :is(strong,small){white-space:normal;overflow-wrap:anywhere}
 /* Apple workspace. The inherited component variables below also cover dynamically mounted sheets. */
 :root{
  --font-display:var(--font-body);--font-outlier:ui-monospace,"SFMono-Regular",monospace;

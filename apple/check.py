@@ -79,6 +79,7 @@ def login_flow(browser):
                 if path=='/api/workspace' and not data:
                     return route.fulfill(status=401)
                 return route.fulfill(json={'/api/csrf':dict(token='fixture'),'/api/workspace':data,
+                    '/api/feishu/status':dict(enabled=True,canBind=True,bound=False),
                     '/api/workspace/version':dict(version=1,pipelineVersion=0)}.get(path,{}))
         errors.append('unknown request '+path)
         return route.abort()
@@ -87,6 +88,7 @@ def login_flow(browser):
     page.goto('https://isolated.invalid:8443/apple/login.html')
     assert '测试环境' in L('small').first.inner_text()
     page.goto(base+'login.html')
+    L('#feishu-login:enabled').wait_for()
     assert '生产环境' in L('small').first.inner_text()
     if os.getenv('CAPTURE'):
         page.screenshot(path='login.jpg',quality=88)
@@ -120,11 +122,83 @@ def login_flow(browser):
     page.close()
 
 
+def feishu_flow(browser):
+    page=browser.new_page(viewport=dict(width=1280,height=840),service_workers='block')
+    page.set_default_timeout(4000)
+    errors=[]
+    data=fixture('cto')
+    data['name']='技术负责人'
+    status=dict(enabled=True,canBind=True,bound=False)
+    actions=[]
+    page.on('pageerror',lambda e:errors.append(e.stack))
+    def serve(route):
+        req=route.request
+        url=urlsplit(req.url)
+        path=url.path
+        if url.hostname=='accounts.feishu.cn':
+            return route.fulfill(content_type='text/html',
+                body=f'<script>location.replace("{base}login.html?state=test&code=fixture")</script>')
+        if url.hostname=='isolated.invalid':
+            if path.startswith('/apple/'):
+                f=dist/(path[7:] or 'index.html')
+                if f.parent==dist and f.is_file():
+                    return route.fulfill(path=f)
+            if req.method=='GET' and path.startswith('/api/'):
+                return route.fulfill(json={'/api/csrf':dict(token='fixture'),'/api/workspace':data,
+                    '/api/feishu/status':status,'/api/workspace/version':dict(version=1,pipelineVersion=0)}.get(path,{}))
+            if req.method=='POST' and req.headers.get('x-csrf-token')=='fixture':
+                if path=='/api/feishu/start':
+                    actions.append(req.post_data_json['action'])
+                    return route.fulfill(json=dict(url='https://accounts.feishu.cn/open-apis/authen/v1/authorize'))
+                if path=='/api/feishu/finish':
+                    assert page.url==base+'login.html',page.url
+                    if not req.post_data_json['code']:
+                        return route.fulfill(status=400,json=dict(message='未完成飞书授权。'))
+                    assert req.post_data_json==dict(code='fixture',state='test')
+                    status.update(bound=True,canBind=actions[-1]=='bind')
+                    return route.fulfill(json=dict(result='bound' if status['canBind'] else 'login'))
+        errors.append('unknown request '+path)
+        return route.abort()
+    page.route('**/*',serve)
+    L=page.locator
+    page.goto(base)
+    L('.ink-user summary').click()
+    L('#feishu-bind:enabled + #change-password').wait_for()
+    if os.getenv('CAPTURE'):
+        page.screenshot(path='feishu-menu.jpg',quality=88)
+    L('#feishu-bind').click()
+    try:
+        page.get_by_text('飞书已绑定，下次可使用飞书登录').wait_for()
+    except Exception:
+        print('Binding flow failed',urlsplit(page.url).path,actions,errors,flush=True)
+        raise
+    L('.ink-user summary').click()
+    assert L('#feishu-bind:disabled').inner_text()=='已绑定飞书'
+    status['canBind']=False
+    page.goto(base+'login.html')
+    L('#feishu-login:enabled').click()
+    L('.apple-ready').wait_for()
+    L('.ink-user summary').click()
+    assert not L('#feishu-bind').is_visible()
+    page.goto(base+'login.html?error=access_denied&state=test')
+    page.get_by_text('未完成飞书授权。').wait_for()
+    assert L('form button').is_enabled() and page.url==base+'login.html'
+    assert actions==['bind','login'] and not errors,(actions,errors)
+    print('OK Feishu binding, sign-in and cancellation (simulated)',flush=True)
+    page.close()
+
+
 def run(browser, role, width):
     page=browser.new_page(viewport=dict(width=width,height=940),service_workers='block')
     page.set_default_timeout(3200)
     errors=[]
     data=fixture(role)
+    if role=='cto':
+        data['name']='技术负责人'
+        if not data['targets']:
+            data['targets']=[dict(id='ram-user-linqing',name='safe-member-ram-linqing')]
+            data['programKeys'].append(dict(id=81,applicant='linqing',keyState='Active',status='已批准',
+                name='safe-member-ak-linqing',masked='LTAI****k832',requestedAt=1798156800000))
     resets=[]
     page.on('pageerror',lambda e:errors.append(e.stack))
     def serve(route):
@@ -213,6 +287,22 @@ def run(browser, role, width):
             if role!='cto':
                 assert not L('[data-reset-member]').count()
             elif view=='access':
+                assert L('.apple-identity strong').inner_text()=='技术负责人'
+                assert L('.apple-identity small').inner_text()=='CTO'
+                for size in ([1440,1280,1140,1081,1080,861,768,600,360,320] if width==1440 else [width]):
+                    page.set_viewport_size(dict(width=size,height=940))
+                    cards=L('.split .rights-card .access-card-heading')
+                    assert cards.count()>=2
+                    assert cards.evaluate_all('''items=>items.every(n=>{
+                      const r=n.getBoundingClientRect(), card=n.closest('.rights-card').getBoundingClientRect();
+                      return r.width>=84 && r.right<=card.right+1 && r.bottom<=card.bottom+1 &&
+                        [...n.children].every(c=>!c.textContent || (c.clientHeight>0 && c.scrollWidth<=c.clientWidth+1 && c.scrollHeight<=c.clientHeight+1))
+                    })'''),('权限卡片内容被挤压',size)
+                    if size>1080:
+                        assert L('.apple-identity').evaluate('n=>n.clientWidth>=80 && n.scrollHeight<=n.clientHeight+1 && n.getBoundingClientRect().bottom<=innerHeight'),size
+                    if size==1081:
+                        capture('compact')
+                page.set_viewport_size(dict(width=width,height=940))
                 L('#search').fill('no-such-employee')
                 assert not L('[data-reset-member]').is_visible()
                 L('#search').fill('')
@@ -390,6 +480,7 @@ def run(browser, role, width):
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('CHROME'),args=['--disable-gpu'])
     login_flow(browser)
+    feishu_flow(browser)
     for role in areas:
         for width in (1440,390,1024):
             run(browser,role,width)

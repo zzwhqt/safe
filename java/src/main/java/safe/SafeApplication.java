@@ -137,10 +137,15 @@ public class SafeApplication {
         }, UsernamePasswordAuthenticationFilter.class);
         return http.authorizeHttpRequests(auth->auth
             .requestMatchers("/login.html","/login.js","/api/csrf","/error").permitAll()
+            .requestMatchers("/api/feishu/status","/api/feishu/start","/api/feishu/finish").permitAll()
             .requestMatchers("/api/my-ram").hasRole("cto")
             .anyRequest().authenticated())
           .formLogin(f->f.loginPage("/login.html").loginProcessingUrl("/api/login")
-            .successHandler((r,s,a)->{failures.clear(a.getName());s.setStatus(204);})
+            .successHandler((r,s,a)->{
+                failures.clear(a.getName());
+                FeishuLogin.passwordLogin(r.getSession(),a.getName());
+                s.setStatus(204);
+            })
             .failureHandler((r,s,e)->{
                 failures.blocked(r.getParameter("username"),System.currentTimeMillis(),true);
                 s.setStatus(401);

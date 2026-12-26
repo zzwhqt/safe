@@ -207,6 +207,88 @@ def feishu_flow(browser):
     page.close()
 
 
+def rename_team_flow(page,data,navigate,capture,renames):
+    old='多视角采集与视频水印质量核验项目华东区域联合工作组'
+    new='视频水印质量核验组'
+    clouds=['safe-team-ram-duoshijiaocaijiyushipinshuiyinzhiliangheyan',
+            'safe-team-ak-duoshijiaocaijiyushipinshuiyinzhiliangheyan','media-review-archive']
+    owner=data['teamDirectory'][0]['id']
+    team=dict(root=90,id=91,name=old,status='已批准',ids=[owner],owners=[owner],owner='林青',
+              created='2026-12-25 12:00',rules=[],final=[],purpose='采集质量核验')
+    data['oss']=[dict(team,cloudTarget=clouds[0]),dict(team,id=90),
+                 dict(team,root=92,id=92,name='采集筹备组',localOnly=True),
+                 dict(team,root=93,id=93,name='订单交付组',deliveryProject='order-1')]
+    data['sharedAk']=[dict(team,id=94,teamOp='sharedAk',cloudTarget=clouds[1])]
+    data['linkedGroups']=[dict(root=90,uid='95',usage='shared',name=clouds[2])]
+    page.goto(base)
+    L=page.locator
+    L('.apple-ready').wait_for()
+    cto=data['role']=='cto'
+    navigate('[data-apple-tab="groups"]' if cto else '[data-page="access"]')
+    regular=L('.access-card[data-group-detail="91"]')
+    (L('.access-card[data-group-detail="93"]') if cto else regular).click()
+    L('.group-overview').wait_for()
+    assert not L('[data-rename-team]').count()
+    page.keyboard.press('Escape')
+    if not cto:
+        return
+
+    form=L('#rename-team')
+    name=form.locator('[name=newName]')
+    proof=form.locator('[data-proof][type=password][required]')
+    groups=form.locator('[data-rename-groups]')
+    submit=form.locator('button.primary')
+    confirmations=[]
+    def confirm(dialog):
+        confirmations.append(dialog.message)
+        if len(confirmations)==1:
+            dialog.dismiss()
+        else:
+            dialog.accept()
+    page.on('dialog',confirm)
+    for theme in ('dark','light'):
+        if theme=='light':
+            L('[aria-label="切换至浅色"]').click()
+        regular.click()
+        if theme=='dark':
+            assert L('#dialog-title').inner_text()==old
+            capture('rename-detail')
+        L('[data-rename-team]').click()
+        name.fill(' '+new+' ')
+        preview=groups.inner_text()
+        assert old in form.inner_text() and all(g in preview for g in clouds)
+        assert form.evaluate("""f=>[f,f.closest('.dialog-content'),...f.querySelectorAll('p,section,button')].every(
+            el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().left>=-1 &&
+                el.getBoundingClientRect().right<=innerWidth+1)""")
+        capture('rename-team-'+theme)
+        proof.fill('fixture-proof')
+        submit.click()
+        if theme=='dark':
+            assert not renames and proof.input_value()=='' and len(confirmations)==1
+            page.keyboard.press('Escape')
+            assert L('#dialog-title').inner_text()==old
+            page.keyboard.press('Escape')
+    L('#toast').filter(has_text='云组名同步失败').wait_for()
+    assert name.input_value().strip()==new and not proof.input_value() and old in regular.inner_text()
+    proof.fill('fixture-proof')
+    submit.click()
+    form.wait_for(state='detached')
+    assert new in regular.inner_text()
+    assert renames==[(dict(root=90,base=91,name=old,newName=new),'company-ram')]*2
+    local=L('.access-card[data-group-detail="92"]')
+    local.click()
+    L('[data-rename-team]').click()
+    assert '仅修改工作台组名' in groups.inner_text()
+    name.fill('采集准备组')
+    capture('rename-empty')
+    proof.fill('fixture-proof')
+    submit.click()
+    form.wait_for(state='detached')
+    assert '采集准备组' in local.inner_text()
+    assert renames[2:]==[(dict(root=92,base=92,name='采集筹备组',newName='采集准备组'),None)]
+    assert len(confirmations)==3 and all(all(s in msg for s in [old,new,*clouds]) for msg in confirmations)
+
+
 def run(browser, role, width):
     page=browser.new_page(viewport=dict(width=width,height=940),service_workers='block')
     page.set_default_timeout(3200)
@@ -220,6 +302,7 @@ def run(browser, role, width):
                 name='safe-member-ak-linqing',masked='LTAI****k832',requestedAt=1798156800000))
     resets=[]
     removals=[]
+    renames=[]
     ram_name='fixture-ram'
     bound_keys=[dict(masked='LTAI****a801',status='Active',created='2025-12-01'),
                 dict(masked='LTAI****b402',status='Inactive',created='2025-12-02')]
@@ -237,6 +320,14 @@ def run(browser, role, width):
                                            changed=True,ticket='fixture-token'))
         if role=='cto' and path=='/api/workspace/commands' and req.method=='POST':
             body=req.post_data_json
+            if body['action']=='renameTeam':
+                assert body['proof']=='fixture-proof' and req.headers.get('x-csrf-token')=='fixture'
+                change=body['data']
+                renames.append((change,req.headers.get('x-confirm-cloud')))
+                if len(renames)==1:
+                    return route.fulfill(status=409,json=dict(message='云组名同步失败'))
+                next(r for r in data['oss'] if r['id']==change['base'])['name']=change['newName']
+                return route.fulfill(json=data)
             if body['action']=='deleteIdentity':
                 assert body['proof']=='fixture-proof' and req.headers.get('x-confirm-cloud')=='company-ram'
                 removals.append(body['data'])
@@ -420,6 +511,10 @@ def run(browser, role, width):
         L('.apple-hits button').first.wait_for()
         page.keyboard.press('Escape')
         assert not errors,errors
+        if role in ('cto','developer'):
+            data=fixture(role)
+            rename_team_flow(page,data,navigate,capture,renames)
+            assert not errors,errors
         print('OK', role, width, allowed, flush=True)
     except Exception:
         capture('failure')

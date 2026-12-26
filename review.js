@@ -254,6 +254,7 @@ const reviewBridge=(()=>{
  }
  function successMessage(action,data,cloud){
   if(action==='createTeam')return '已创建项目组';
+  if(action==='renameTeam')return cloud?'已修改项目组名称并同步云组名':'已修改工作台组名';
   if(action==='bindCloudTeam')return '已绑定用户组归属和用途';
   if(action==='renameRam'||action==='renameCloudTeam')return '已更新名称并核对云端身份';
   if(action==='program'&&data.operation==='visibility')return '已更新可见成员';
@@ -285,12 +286,12 @@ const reviewBridge=(()=>{
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
   const binding=form.dataset.localOnly==='true'||['createTeam','bindCloudTeam','createMember','resetMemberPassword','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
-  const cloud=ramTest&&field&&data.approve!==false&&!binding;
+  const cloud=ramTest&&field&&data.approve!==false&&!binding&&(action!=='renameTeam'||form.cloudGroups.length>0);
   const localMembership=form.dataset.localOnly==='true'&&data.approve!==false;
   if(cloud&&!['deleteTeam','removeTeamReview','syncTeam','deleteIdentity'].includes(action)){
    if(!state.connected&&action!=='projectRole'){
     busy=false;
-    form.querySelector('.form-result').textContent=state.cloudState;
+    form.querySelector('.form-result').textContent=state.cloudState||'云账号未连接，请稍后重试。';
     return;
    }
    const names=(data.ids||ossRequests.find(r=>r.id===data.id)?.ids||[]).map(id=>accountById(id)?.name);
@@ -303,7 +304,8 @@ const reviewBridge=(()=>{
    const imported=action==='importedReview'&&state.importedChanges.find(x=>x.id===data.id);
    const work=action==='workloadReview'&&state.workloads.find(x=>x.id===data.id);
    const details=work?(work.revoke?'解绑并删除 ':'创建并绑定 ')+work.role+' · '+work.region+' · '+work.instances.join('、'):imported?imported.name+'\n解除绑定　'+(data.remove.join('、')||'无')+'\n新增权限　'+JSON.stringify(data.document):target+list;
-   if(!confirm('确认实际修改'+cloudLabel()+'？\n目标：'+details+guards+'\n请确认表单里的策略和成员范围。')){busy=false;return}
+   const scope=action==='renameTeam'?'同步修改以下云组名\n'+form.cloudGroups.join('\n'):'请确认表单里的策略和成员范围。';
+   if(!confirm('确认实际修改'+cloudLabel()+'？\n目标：'+details+guards+'\n'+scope)){busy=false;return}
   }
   if(data.document&&form.applicationTags){
    const tags=form.applicationTags();
@@ -311,13 +313,13 @@ const reviewBridge=(()=>{
   }
   const buttons=[...form.querySelectorAll('button')].filter(x=>!x.disabled);
   buttons.forEach(b=>b.disabled=true);
-  const source=dialogView;
+  const source=dialogView,parent=dialogHistory.at(-1);
   try{
    const result=await api('/api/workspace/commands',{method:'POST',headers:{'Content-Type':'application/json',
     ...(localMembership?{'X-Confirm-Cloud':'local-members'}:cloud?{'X-Confirm-Cloud':cloudConfirm()}:{}),'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action,data,proof})});
    const unchanged=source===dialogView;
    apply(result);
-   if(unchanged)closeDialog();
+   if(unchanged||action==='renameTeam'&&dialogView===parent)closeDialog();
    if(action==='project'){
     workFilterState.projects={status:'pending',query:''};
     sessionStorage.setItem('safe.newOrder.'+identity,'pending');setDemoRoute('projects');
@@ -2516,6 +2518,34 @@ const reviewBridge=(()=>{
    send('syncTeam',{root:r.root,base:r.id},form);
   };
  }
+ function renameTeam(r,linkedGroups){
+  const groups=[
+   {name:r.cloudTarget,usage:'shared',managed:true},
+   {name:akGrant(r.root)?.cloudTarget,usage:'sharedAk',managed:true},
+   ...linkedGroups.filter(x=>x.usage==='shared'||x.usage==='sharedAk')
+  ].filter(x=>x.name);
+  openDialog('修改组名','<form id="rename-team" class="rule group-overview">'+
+   '<p>当前组名　<strong>'+escapeHtml(r.name)+'</strong></p>'+
+   '<label>新组名<input name="newName" required maxlength="64" autocomplete="off"></label>'+
+   '<section class="rule" data-rename-groups>'+(groups.length?
+    '<strong>同步修改'+cloudLabel()+'用户组名称</strong>'+
+    groups.map(x=>'<p><small>'+usageLabels[x.usage]+'（'+(x.managed?'平台开通':'手动绑定')+'）</small><br>'+escapeHtml(x.name)+'</p>').join('')+
+    '<small>共享 RAM 云组名以 safe-team-ram- 开头，共享 AK 以 safe-team-ak- 开头，后接新组名拼音。重名时自动追加序号。</small>':
+    '<p>未关联共享云组，仅修改工作台组名。</p>')+'<small>项目专用账号、组成员和权限保持不变。</small></section>'+
+   roleProof()+'<p class="form-result" role="alert"></p>'+accessActions('<button class="primary">确认修改</button>')+'</form>');
+  const form=dialog.querySelector('#rename-team');
+  form.cloudGroups=groups.map(x=>x.name);
+  form.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   const newName=form.elements.newName.value.trim();
+   if(!newName||newName===r.name){
+    form.querySelector('.form-result').textContent=newName?'新组名与当前组名相同。':'请输入新组名。';
+    form.elements.newName.focus();
+    return;
+   }
+   send('renameTeam',{root:r.root,base:r.id,name:r.name,newName},form);
+  };
+ }
  function teamDetail(r){
   const root=ossRequests.find(x=>x.id===r.root)||r;
   const admin=state.role==='cto',request=!admin&&!r.emptyTeam;
@@ -2524,6 +2554,7 @@ const reviewBridge=(()=>{
   const boundAccounts=op=>bound.filter(x=>(x.usage==='projectAk'?'api':'console')===op);
   const programAccounts=op=>state.programKeys.filter(k=>k.root===r.root&&(k.console?'console':'api')===op&&!['已驳回','已撤回','已删除'].includes(k.status)&&k.keyState!=='Deleted');
   const awaiting=state.removals.find(x=>x.root===r.root&&x.status==='待审批');
+  const canRename=admin&&!r.personal&&!root.personal&&!deliveryGroupRoots().has(r.root||r.id);
   const canDelete=(admin||isOwner(r))&&!r.personal&&!r.deliveryProject&&!root.deliveryProject&&!r.deliveryBatch&&!root.deliveryBatch;
   const akCount=boundAccounts('api').reduce((n,x)=>n+(x.keys?.length||0),0)+
    programAccounts('api').filter(k=>!k.targetKey&&k.masked).length;
@@ -2541,7 +2572,9 @@ const reviewBridge=(()=>{
    options.map(([op,label])=>'<button type="button" class="secondary" data-team-menu="'+op+'">'+label+'</button>').join('')+'</div>'+
    (i===2?groupRoles(r):'')+'</section>';
   }).join('');
-  openDialog(escapeHtml(r.name),'<div class="group-overview">'+facts([['项目负责人',needsOwner?'待指定':escapeHtml(memberText(owners(r)))],['项目内容',escapeHtml(root.purpose)],['创建时间',escapeHtml(root.created)],['成员人数',r.ids.length+' 人']])+
+  openDialog(escapeHtml(r.name),'<div class="group-overview">'+
+   (canRename?'<div class="between"><h3>项目组信息</h3><button type="button" class="secondary" data-rename-team>修改组名</button></div>':'')+
+   facts([['项目负责人',needsOwner?'待指定':escapeHtml(memberText(owners(r)))],['项目内容',escapeHtml(root.purpose)],['创建时间',escapeHtml(root.created)],['成员人数',r.ids.length+' 人']])+
    (needsOwner?'<p class="muted">请先指定一位项目负责人，再配置项目权限。</p>':'')+
    '<div data-group-members></div><div class="tag-request-row">'+
    state.tagRequests.filter(x=>x.root===r.root).map(x=>'<button class="rights-link" data-tag-record="'+x.id+'">标签申请 #'+x.id+' · '+escapeHtml(x.status)+'</button>').join('')+'</div><div class="team-sections">'+sections+'</div>'+
@@ -2549,6 +2582,7 @@ const reviewBridge=(()=>{
   dialog.querySelectorAll('[data-tag-record]').forEach(b=>b.onclick=()=>tagForm(r,state.tagRequests.find(x=>x.id===Number(b.dataset.tagRecord))));
   const sync=dialog.querySelector('[data-sync-team]');
   if(sync)sync.onclick=()=>syncTeam(r);
+  if(canRename)dialog.querySelector('[data-rename-team]').onclick=()=>renameTeam(r,linkedGroups);
   teamForm('members',r,null,dialog.querySelector('[data-group-members]'));
   const fleet=document.createElement('details');
   fleet.className='group-fleet';
@@ -3254,11 +3288,12 @@ const reviewBridge=(()=>{
  }
  function ctoLog(box){
   const button=box.querySelector('button'),status=box.querySelector('[role=status]');
-  const actions={'credential-store':'导入凭据','credential-download':'验密下载','credential-visibility':'设置可见成员',deleteIdentity:'删除人员或云账号',syncTeam:'权限同步',createTeam:'创建项目组',bindCloudTeam:'绑定云用户组',renameCloudTeam:'修改云用户组名称',renameRam:'修改 RAM 登录名',createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
+  const actions={'credential-store':'导入凭据','credential-download':'验密下载','credential-visibility':'设置可见成员',deleteIdentity:'删除人员或云账号',syncTeam:'权限同步',createTeam:'创建项目组',renameTeam:'修改项目组名称',bindCloudTeam:'绑定云用户组',renameCloudTeam:'修改云用户组名称',renameRam:'修改 RAM 登录名',createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
   function row(e){
    const label=e.membership?'组人员变更':e.action==='program-approve'?(e.targetKey?'变更':'创建')+(e.root?'项目':'个人')+(e.console?'账号':' AK'):actions[e.action]||e.action;
    const target=[...new Set([e.project,e.displayName,e.ramName||e.name||e.account,e.member||e.applicant,e.target].filter(Boolean))].join(' · ');
    const lines=[e.note||e.reason||e.purpose];
+   if(e.action==='renameTeam'&&e.note&&e.purpose)lines.push(e.purpose);
    if(e.membership)lines.push(...rosterLines(e));
    return '<article class="row"><div class="between"><strong>'+escapeHtml(label)+' · '+escapeHtml(e.status||'已记录')+'</strong><small>'+timelineTimeFormat.format(new Date(e.at))+'</small></div><p>'+escapeHtml(target)+'</p><small>操作人 '+escapeHtml((aliases[e.actor]||e.actor)+' ('+e.actor+')')+' · #'+e.seq+'</small>'+lines.filter(Boolean).map(s=>'<p>'+escapeHtml(s)+'</p>').join('')+'</article>';
   }

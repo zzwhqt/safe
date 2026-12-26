@@ -787,6 +787,7 @@ class TestRam {
                     SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
             }
             else if(family.equals("syncTeam"))Teams.applySync(ledger,row);
+            else if(family.equals(TeamRename.ACTION))TeamRename.apply(this,row);
             else if(family.equals("renameCloudTeam"))CloudTeams.rename(ledger,row);
             else if(family.equals(RamRename.ACTION))RamRename.apply(ledger,row);
             else if(family.equals(RamArchive.FAMILY))new RamArchive(ledger).apply(row);

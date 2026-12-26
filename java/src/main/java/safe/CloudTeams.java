@@ -12,10 +12,10 @@ final class CloudTeams {
     static Map<String,ObjectNode> linked(Ledger l){
         var result=new LinkedHashMap<String,ObjectNode>();
         l.db.query("""
-            select e.snapshot from java_events e join permission_projects p on p.root_request=e.snapshot->>'$.root'
+            select e.snapshot,p.name from java_events e join permission_projects p on p.root_request=e.snapshot->>'$.root'
             where e.action='bindCloudTeam' and e.target like ? and p.archived_at is null order by e.seq
             """,rs->{
-            var item=l.parse(rs.getString(1));
+            var item=l.parse(rs.getString(1)).put("owner",rs.getString(2));
             result.put(item.get("uid").asText(),item);
         },l.test.pin+"/%");
         return result;
@@ -34,13 +34,21 @@ final class CloudTeams {
     }
     static void overlay(Ledger l,List<ObjectNode> rows,boolean ak){
         var names=new HashMap<Integer,String>();
+        var projects=new HashMap<Integer,String>();
         l.db.query("""
-            select p.root_request,q.external_id from principals q join permission_projects p on q.scope_id=p.id
-            where q.cloud_uid=? and q.kind=? and q.disabled_at is null and p.archived_at is null
-            """,rs->{names.put(rs.getInt(1),rs.getString(2));},l.test.pin,ak?"API_GROUP":"CONSOLE_GROUP");
-        for(var row:rows)if(row.has("cloudTarget")&&!row.path("personal").asBoolean()){
-            String name=names.get(row.path("root").asInt());
-            if(name!=null)row.put("cloudTarget",name);
+            select p.root_request,q.external_id,p.name from permission_projects p left join principals q
+              on q.scope_id=p.id and q.cloud_uid=? and q.kind=? and q.disabled_at is null
+            where p.root_request is not null and p.archived_at is null
+            """,rs->{
+                names.put(rs.getInt(1),rs.getString(2));
+                projects.put(rs.getInt(1),rs.getString(3));
+            },l.test.pin,ak?"API_GROUP":"CONSOLE_GROUP");
+        // Keep approval snapshots immutable. A later roster approval must also use the current label.
+        for(var row:rows)if(!row.path("personal").asBoolean()){
+            int root=row.path("root").asInt();
+            if(projects.containsKey(root)&&!row.has("deliveryBatch"))row.put("name",projects.get(root));
+            boolean active="已批准".equals(row.path("status").asText())&&!row.path("localOnly").asBoolean();
+            if((row.has("cloudTarget")||active)&&names.get(root)!=null)row.put("cloudTarget",names.get(root));
         }
     }
     static List<ObjectNode> inventory(Ledger l,String actor){
@@ -71,9 +79,14 @@ final class CloudTeams {
         }while(true);
         return result;
     }
-    static void verify(TestRam ram,String name,String uid){
+    static String identity(TestRam ram,String name){
         var group=ram.call(GetGroup,"GroupName",name).path("Group");
-        require(!uid.isBlank()&&uid.equals(group.path("GroupId").asText())&&name.equals(group.path("GroupName").asText()),"云用户组身份变化，请刷新");
+        String uid=group.path("GroupId").asText();
+        require(!uid.isBlank()&&name.equals(group.path("GroupName").asText()),"云用户组身份变化，请刷新");
+        return uid;
+    }
+    static void verify(TestRam ram,String name,String uid){
+        require(uid.equals(identity(ram,name)),"云用户组身份变化，请刷新");
     }
     static ObjectNode details(Ledger l,String actor,String ref,boolean write){
         allow(l.live()&&("cto".equals(actor)||PEOPLE.contains(actor)));
@@ -145,6 +158,10 @@ final class CloudTeams {
         save(l,d.deepCopy().put("owner",team.get("name").asText()).put("at",time()));
     }
     static void rename(Ledger l,ObjectNode row){
+        prepareRename(l,row);
+        update(l.test,row);
+    }
+    static void prepareRename(Ledger l,ObjectNode row){
         String old=row.get("name").asText(),uid=row.get("uid").asText(),next=row.get("newName").asText();
         verify(l.test,old,uid);
         require(l.list(EcsGroups.FAMILY).stream().noneMatch(x->uid.equals(x.path("uid").asText())&&"待审批".equals(x.path("status").asText())),
@@ -164,9 +181,15 @@ final class CloudTeams {
             current(l.db.update("update principals set external_id=? where cloud_uid=? and external_id=? and disabled_at is null and kind in ('CONSOLE_GROUP','API_GROUP')",next,l.test.pin,old)==1);
         }else{
             current(old.equals(imported.get("name").asText()));
+            require(l.list(RamArchive.FAMILY).stream().noneMatch(x->("group:"+uid).equals(x.path("uid").asText())&&"待审批".equals(x.path("status").asText())),
+                "请先处理该用户组待审批的授权申请");
             save(l,imported.put("name",next).put("at",time()));
         }
-        l.test.write(UpdateGroup,"GroupName",old,"NewGroupName",next);
-        verify(l.test,next,uid);
+    }
+    static void update(TestRam ram,ObjectNode row){
+        String old=row.get("name").asText(),uid=row.get("uid").asText(),next=row.get("newName").asText();
+        verify(ram,old,uid);
+        ram.write(UpdateGroup,"GroupName",old,"NewGroupName",next);
+        verify(ram,next,uid);
     }
 }

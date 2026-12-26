@@ -1958,6 +1958,9 @@ function currentCards(){
 function currentProjects(){
  return ossRequests.filter(r=>!r.personal&&r.status==='已批准'&&latestGrant(r)===r&&((ramTest&&state.role==='cto')||r.ids.some(id=>accountById(id).person===audience())));
 }
+function deliveryGroupRoots(){
+ return new Set(ossRequests.filter(r=>r.deliveryBatch||r.deliveryProject||r.sharedDelivery).map(r=>r.root||r.id));
+}
 function currentSessions(){
  if(ramTest)return [];
  const ids=currentCards().map(c=>c.id);
@@ -1972,7 +1975,7 @@ function rightsBoard(allGroups=false){
  const users=currentCards().map(c=>{if(ramTest){const attr='data-access-card="'+c.id+'"';return rightsCard('RAM','blue','个人 RAM',c.account,attr,cto?'data-personal-edit="'+c.id+'"':attr,cto?'编辑权限':'查看详情')}const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
  if(ramTest)users.push(...reviewBridge.archivedCards());
- const deliveryRoots=new Set(ossRequests.filter(r=>r.deliveryBatch||r.deliveryProject||r.sharedDelivery).map(r=>r.root||r.id));
+ const deliveryRoots=deliveryGroupRoots();
  const shared=currentProjects().filter(r=>allGroups||!cto||!ramTest||r.ids.some(id=>accountById(id)?.person===audience())).map(r=>ramTest?rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+(cto?(r.owners?.length===0?'待指定负责人':r.emptyTeam?'空组':'管理组'):ownsGroup(r)?'项目负责人':'项目成员'),'data-group-detail="'+r.id+'"'+(deliveryRoots.has(r.root||r.id)?' data-delivery-group':''),'data-group-detail="'+r.id+'"',cto?'管理权限':'查看组详情'):rightsCard('组','green',r.name,r.ids.length+' 位成员 · '+accountById(r.ids.find(id=>accountById(id).person===audience())).name,'data-group-detail="'+r.id+'"','data-oss-change="'+r.id+'"',cto?'编辑共享权限':change,memberButton(r)));
  if(allGroups)return section('全部组','包含所有成员负责或参与的组。',shared);
  if(javaMode)shared.push(...reviewBridge.deliveryCards());
@@ -3497,7 +3500,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=removal-check-1';
+ bridge.src='/review.js?v=rename-team-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

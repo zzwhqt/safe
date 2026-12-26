@@ -24,7 +24,8 @@ class DeliveryGroupsTest {
     // This fixture has no network path to RAM. An unexpected API call fails the test.
     class Cloud extends TestRam {
         final Map<String,Set<String>> bindings=new HashMap<>(),people=new HashMap<>();
-        final Map<String,String> keys=new HashMap<>(),originalNames=new HashMap<>();
+        final Map<String,String> keys=new HashMap<>(),originalNames=new HashMap<>(),groupIds=new HashMap<>();
+        String failRename;
         final Set<String> deleted=new HashSet<>(),createdUsers=new HashSet<>();
         String resourcePolicy;
         String instanceRole="";
@@ -87,7 +88,7 @@ class DeliveryGroupsTest {
                 case GetGroup -> {
                     if(!people.containsKey(name))throw blocked("GetGroup · EntityNotExist.Group");
                     String uid=name.startsWith("old-team")?"fixture-legacy":name.startsWith("safe-team-ak-")?"fixture-ak-group":"fixture-group";
-                    result.putObject("Group").put("GroupId",uid).put("GroupName",name);
+                    result.putObject("Group").put("GroupId",groupIds.getOrDefault(name,uid)).put("GroupName",name);
                 }
                 case ListPolicyAttachments -> {
                     if(!args[3].contains("@group.")){result.put("TotalCount",0);break;}
@@ -110,6 +111,10 @@ class DeliveryGroupsTest {
                     result.putObject("LoginProfile").put("MFABindRequired",true);
                 }
                 case UpdateGroup -> {
+                    if(name.equals(failRename))throw blocked("模拟第二组改名失败");
+                    String uid=call(Op.GetGroup,"GroupName",name).at("/Group/GroupId").asText();
+                    groupIds.remove(name);
+                    groupIds.put(args[3],uid);
                     assertNull(people.put(args[3],people.remove(name)));
                     if(bindings.containsKey(name))bindings.put(args[3],bindings.remove(name));
                 }
@@ -682,6 +687,8 @@ class DeliveryGroupsTest {
             return info;
         }).toList();
         String firstBatch=roles.get(0).path("batch").asText();
+        var deliveryRename=renameFor(roles.getFirst().get("root").asInt(),"禁止改交付组");
+        assertThrows(Ledger.Problem.class,()->send("cto","renameTeam",deliveryRename.toString()));
         assertEquals(2,db.queryForObject("select count(*) from oss_ak_meter",Integer.class));
         assertEquals(1,db.update("update oss_ak_meter set recent_bytes=700,through_sec=since_sec+600 where request_id=?",
             roles.get(0).get("programId").asInt()));
@@ -997,12 +1004,27 @@ class DeliveryGroupsTest {
         send("cto","deleteTeam","{\"root\":"+root+",\"base\":"+team.get("id")+"}");
         assertTrue(ram.bindings.get(TestRam.group(team)).isEmpty());
     }
+    ObjectNode renameFor(int root,String next){
+        var team=l.latest(root);
+        return json.createObjectNode().put("root",root).put("base",team.get("id").asInt())
+            .put("name",team.get("name").asText()).put("newName",next);
+    }
     void ordinaryProject(Cloud ram,JdbcTemplate db,String doc){
         send("wang","team","{\"op\":\"create\",\"name\":\"空组\",\"purpose\":\"测试\"}");
         int empty=l.list("oss").getFirst().path("id").asInt();
         assertTrue(ProjectRemoval.empty(l,l.latest(empty)));
         assertEquals(0,db.queryForObject("select count(*) from approvals where request_id=?",Integer.class,empty));
         assertTrue(new RamAudit(l).read("wang","group-"+empty).path("unconfigured").asBoolean());
+        var localRename=renameFor(empty,"新空组");
+        assertThrows(Ledger.Problem.class,()->send("wang","renameTeam",localRename.toString()));
+        assertThrows(Ledger.Problem.class,()->TeamRename.command(l,"cto",localRename,"wrong",null));
+        for(var invalid:List.of(localRename.deepCopy().put("name","已改名"),localRename.deepCopy().put("base",0),
+                localRename.deepCopy().put("cloudTarget","forged"),renameFor(empty," "),renameFor(empty,"空组")))
+            assertThrows(Ledger.Problem.class,()->send("cto","renameTeam",invalid.toString()));
+        send("cto","renameTeam",localRename.toString(),null);
+        assertEquals("新空组",l.latest(empty).get("name").asText());
+        assertEquals("空组",db.queryForObject("select data->>'$.name' from java_requests where id=?",String.class,empty));
+        assertThrows(Ledger.Problem.class,()->send("cto","renameTeam",localRename.toString()));
         String drop="{\"root\":"+empty+",\"base\":"+empty+"}";
         assertThrows(Ledger.Problem.class,()->send("zhou","deleteTeam",drop));
         send("wang","deleteTeam",drop);
@@ -1148,6 +1170,26 @@ class DeliveryGroupsTest {
             .put("principal",group+"@group.fixture.onaliyun.com").put("uid","fixture-group").put("cloudPolicy",ram.resourcePolicy)
             .put("status","已批准").put("applicant","wang").put("by",Ledger.CTO);
         db.update("insert into java_requests values(?,'ecsGroup',?)",rg,resource.toString());
+        var change=renameFor(root,"视频测试A");
+        var ramMembers=Set.copyOf(ram.people.get(group));
+        var akMembers=Set.copyOf(ram.people.get(akGroup));
+        var ramPolicies=Set.copyOf(ram.bindings.get(group));
+        var akPolicies=Set.copyOf(ram.bindings.get(akGroup));
+        String conflict=RamNames.base("team",true,"视频测试A");
+        ram.people.put(conflict,Set.of("other"));
+        assertThrows(Ledger.Problem.class,()->send("cto","renameTeam",change.toString(),"company-ram"));
+        send("cto","renameTeam",change.toString());
+        group=conflict+"-2";
+        akGroup=RamNames.base("team",false,"视频测试A");
+        assertEquals("视频测试A",l.latest(root).get("name").asText());
+        assertEquals(group,TestRam.group(l.latest(root)));
+        assertEquals(akGroup,SharedKeys.group(SharedKeys.active(l).get(root)));
+        assertEquals(Set.of("other"),ram.people.get(conflict));
+        assertEquals(ramMembers,ram.people.get(group));
+        assertEquals(akMembers,ram.people.get(akGroup));
+        assertEquals(ramPolicies,ram.bindings.get(group));
+        assertEquals(akPolicies,ram.bindings.get(akGroup));
+        assertEquals(group+"@group.fixture.onaliyun.com",l.find("ecsGroup",rg).path("principal").asText());
         String sts="safe-lab-sts-fixture",policy=l.latest(root).get("cloudPolicy").asText();
         db.update("insert into session_roles values(?,?)",policy,sts);
         db.update("insert into session_tickets values('fixture-ticket','wang',?,'uid-safe-lab-wang',2147483647,0)",root);
@@ -1301,6 +1343,7 @@ class DeliveryGroupsTest {
         assertEquals(Set.of("retained"),ram.people.get("pending-owner"));
         assertEquals("Active",ram.keys.get("newoutside"));
         assertThrows(Ledger.Problem.class,()->send("cto","createTeam",createTeam));
+        renameLinkedGroups(ram,db,createdTeam.path("root").asInt());
         for(String type:List.of("ram","ak")){
             String login="safe-member-"+type+"-xiaoyang";
             var input=json.createObjectNode().put("name",login).put("uid","uid-"+login).put("newName",login+"-renamed");
@@ -1393,6 +1436,31 @@ class DeliveryGroupsTest {
             assertEquals(1,won);
             assertEquals(0,db.queryForObject(pending,Integer.class,batch));
         }
+    }
+    void renameLinkedGroups(Cloud ram,JdbcTemplate db,int root){
+        ram.people.put("zzz-secondary",new HashSet<>(Set.of("external-user")));
+        ram.groupIds.put("zzz-secondary","fixture-second");
+        send("cto","bindCloudTeam",json.createObjectNode().put("uid","fixture-second").put("name","zzz-secondary")
+            .put("usage","sharedAk").put("root",root).toString());
+        assertThrows(Ledger.Problem.class,()->send("cto","renameTeam",renameFor(root,"新建并绑定").toString()));
+        var request=renameFor(root,"Beta").toString();
+        ram.failRename="zzz-secondary";
+        assertThrows(Ledger.Problem.class,()->send("cto","renameTeam",request));
+        assertEquals(Set.of("old-user"),ram.people.get("old-team-renamed"));
+        assertFalse(ram.people.containsKey("safe-team-ak-beta"));
+        assertEquals("视频水印",l.latest(root).path("name").asText());
+        assertEquals("old-team-renamed",CloudTeams.linked(l).get("fixture-legacy").path("name").asText());
+        assertTrue(Files.exists(ram.home.resolve("pending.json")));
+        String task=db.queryForObject("select task from execution_log where state='需核对'",String.class);
+        ram.failRename=null;
+        send("cto","resolveExecution",json.createObjectNode().put("task",task).put("evidence","模拟云组恢复已核对").put("restored",true).toString());
+        send("cto","renameTeam",request);
+        var linked=CloudTeams.linked(l);
+        assertEquals("Beta",linked.get("fixture-legacy").path("owner").asText());
+        assertEquals("safe-team-ak-beta",linked.get("fixture-legacy").path("name").asText());
+        assertEquals("safe-team-ak-beta-2",linked.get("fixture-second").path("name").asText());
+        assertEquals(Set.of("old-user"),ram.people.get("safe-team-ak-beta"));
+        assertEquals(Set.of("external-user"),ram.people.get("safe-team-ak-beta-2"));
     }
     void otherCheck(Cloud ram,JdbcTemplate db,int other,int grant){
         ram.failDelete=true;

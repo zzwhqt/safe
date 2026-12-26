@@ -329,9 +329,10 @@ const reviewBridge=(()=>{
    notify(err.message,'bad');
   }finally{busy=false;buttons.forEach(b=>b.disabled=false)}
  }
- function changePassword(login){
+ function changePassword(login,initial=false){
   openDialog('修改密码','<form id="password-change" class="rule">'+
    '<p>工作台账号　<strong>'+escapeHtml(login)+'</strong></p>'+
+   (initial?'<p class="warning">首次登录须先修改工作台密码，保存后重新登录。</p>':'')+
    '<input hidden name="username" autocomplete="username" value="'+escapeHtml(login)+'">'+
    '<label>当前密码<input type="password" name="currentPassword" required autocomplete="current-password" maxlength="128"></label>'+
    '<label>新密码<input type="password" name="newPassword" required autocomplete="new-password" minlength="8" maxlength="128"></label>'+
@@ -403,18 +404,26 @@ const reviewBridge=(()=>{
   window.addEventListener('offline',()=>{status.textContent='网络已断开'});
   sync();
  }
+ async function signOut(){
+  await api('/api/logout',{method:'POST',headers:{'X-CSRF-TOKEN':csrf}});
+  location.replace('/login.html');
+ }
  async function start(){
   const [token,data]=await Promise.all([api('/api/csrf'),api('/api/workspace')]);
+  csrf=token.token;
+  // 首次登录只返回身份和改密标记，此时还没有完整的工作台数据。
+  if(data.initialPassword){
+   app.innerHTML='<h1>首次登录</h1><p>修改工作台密码后即可使用工作台。</p>'+
+    '<button class="primary" id="initial-password">修改工作台密码</button> <button class="secondary" id="signout">退出登录</button>';
+   const open=()=>changePassword(data.id,true);
+   app.querySelector('#initial-password').onclick=open;
+   app.querySelector('#signout').onclick=signOut;
+   open();
+   return;
+  }
   if(location.protocol==='https:'){
    if(!data.sandbox)throw Error('未连接工作台服务');
    ramTest=true;
-  }
-  csrf=token.token;
-  if(data.initialPassword){
-   changePassword(data.id);
-   dialog.querySelector('#password-change p').insertAdjacentHTML('afterend','<p class="warning">首次登录须先修改工作台密码，保存后重新登录。</p>');
-   dialog.addEventListener('close',()=>location.reload(),{once:true});
-   return;
   }
   apply(data);
   if(sessionStorage.getItem('safe.newOrder.'+identity)==='pending')workFilterState.projects.status='pending';
@@ -423,9 +432,7 @@ const reviewBridge=(()=>{
   control.querySelector('#change-password').onclick=()=>changePassword(data.id);
   control.hidden=false;
   control.querySelector('#reload-ledger').onclick=()=>location.reload();
-  control.querySelector('#signout').onclick=async()=>{
-    await api('/api/logout',{method:'POST',headers:{'X-CSRF-TOKEN':csrf}});location.replace('/login.html');
-  };
+  control.querySelector('#signout').onclick=signOut;
   document.querySelector('aside .foot').innerHTML=ramTest?'<small>RAM 测试环境 · 独立台账</small>':'<small>验收环境 · 云操作模拟</small>';
   if(data.role==='ceo')state.project=0;
   if(data.role==='developer')accounts.developer.label='开发成员 · '+data.name;
@@ -433,6 +440,7 @@ const reviewBridge=(()=>{
   await synchronizeDemoClock();
   watchWorkspace();
   setDemoRoute(allowedPage(initialPage)?initialPage:accounts[data.role].home);
+  document.querySelector('aside nav').hidden=false;
  }
  function sessionCards(){
   const cto=state.role==='cto', cards=[];

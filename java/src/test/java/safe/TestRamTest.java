@@ -139,6 +139,62 @@ class TestRamTest {
         ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
         assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
     }
+    @Test void sharedOssListKeepsExplicitRootPrefixThroughApprovalAndSplitting(){
+        var input=json.createObjectNode();
+        input.putArray("notes").add("列举根目录和指定目录");
+        var doc=input.putObject("document").put("Version","1");
+        var rule=doc.putArray("Statement").addObject().put("Effect","Allow");
+        rule.putArray("Action").add("oss:ListObjects").add("oss:ListMultipartUploads");
+        rule.putArray("Resource").add("acs:oss:*:*:sample-bucket");
+        var prefixes=rule.putObject("Condition").putObject("StringLike").putArray("oss:Prefix");
+        prefixes.add("images/").add("images/*").add("");
+        var expected=doc.deepCopy();
+        var row=json.createObjectNode();
+        PolicyDraft.shared(input,row,false);
+        PolicyDraft.shared(input,row,true);
+        assertEquals(expected,row.get("requestedDocument"));
+        assertEquals(expected,row.get("approvedDocument"));
+
+        for(int i=0;i<450;i++)prefixes.add("images/part-"+i+"/*");
+        var parts=PolicyDraft.named("example",doc);
+        assertTrue(parts.size()>1);
+        var combined=json.createArrayNode();
+        for(var part:parts.values()){
+            PolicyDraft.validate(part,false);
+            for(var s:part.get("Statement"))s.at("/Condition/StringLike/oss:Prefix").forEach(combined::add);
+        }
+        assertEquals(prefixes,combined);
+    }
+    @Test void emptyPrefixExceptionIsLimitedToOssBucketListing(){
+        var doc=json.createObjectNode().put("Version","1");
+        var rule=doc.putArray("Statement").addObject().put("Effect","Allow")
+            .put("Action","oss:ListObjects").put("Resource","acs:oss:*:*:sample-bucket");
+        var like=rule.putObject("Condition").putObject("StringLike").put("oss:Prefix","");
+        PolicyDraft.validate(doc,false);
+        for(String value:List.of(" ","\t")){
+            like.put("oss:Prefix",value);
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+        }
+        like.putArray("oss:Prefix").add("").addNull();
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+        like.putArray("oss:Prefix");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+        like.put("oss:Prefix","").put("oss:Delimiter","");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+        like.remove("oss:Delimiter");
+        rule.withObject("/Condition").putObject("StringNotLike").put("oss:Prefix","");
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+        rule.withObject("/Condition").remove("StringNotLike");
+        for(String resource:List.of("","*","acs:oss:*:*:sample-bucket/*")){
+            rule.put("Resource",resource);
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+        }
+        rule.put("Resource","acs:oss:*:*:sample-bucket");
+        for(String action:List.of("","oss:*","oss:GetObject","oss:PutObject")){
+            rule.putArray("Action").add("oss:ListObjects").add(action);
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
+        }
+    }
     @Test void multipartPolicyPreservesConditionsAndReplacesAllBindings() throws Exception {
         var ram=fake("123:user/ceshi");
         ram.writing=true;

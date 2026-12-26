@@ -131,21 +131,29 @@ final class PolicyDraft {
         for(var s:doc.path("Statement")){
             fields(s,"Effect Action Resource Condition");
             check(java.util.Set.of("Allow","Deny").contains(s.path("Effect").asText()));
-            values(s.path("Action"));values(s.path("Resource"));
+            values(s.path("Action"),false);
+            values(s.path("Resource"),false);
             if(s.has("Condition")){
                 var conditions=s.get("Condition");
                 check(conditions.isObject()&&!conditions.isEmpty());
-                for(var group:conditions){
+                for(var op:conditions.properties()){
+                    var group=op.getValue();
                     check(group.isObject()&&!group.isEmpty());
-                    group.forEach(PolicyDraft::values);
+                    for(var entry:group.properties()){
+                        // OSS uses a literal empty prefix for listing from the bucket root.
+                        boolean root=op.getKey().equals("StringLike")&&entry.getKey().equals("oss:Prefix")
+                            &&s.path("Effect").asText().equals("Allow")
+                            &&TestRam.matchesAll(s.path("Action"),"oss:(ListObjects|ListMultipartUploads)")
+                            &&TestRam.matchesAll(s.path("Resource"),"acs:oss:(?:\\*|[a-z0-9-]+):(?:\\*|[0-9]+):[a-z0-9][a-z0-9-]{1,61}[a-z0-9]");
+                        values(entry.getValue(),root);
+                    }
                 }
             }
         }
     }
-    static void values(JsonNode n){
-        if(n.isArray()){
-            check(!n.isEmpty());
-            for(var v:n)check(v.isTextual()&&!v.textValue().isBlank());
-        }else check(n.isTextual()&&!n.textValue().isBlank());
+    private static void values(JsonNode n,boolean allowEmpty){
+        if(n.isArray())check(!n.isEmpty());
+        for(var v:n.isArray()?(Iterable<JsonNode>)n:List.of(n))
+            check(v.isTextual()&&(!v.textValue().isBlank()||allowEmpty&&v.textValue().isEmpty()));
     }
 }

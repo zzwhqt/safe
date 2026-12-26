@@ -2933,31 +2933,89 @@ const reviewBridge=(()=>{
   });
   const hint=app.querySelector(':scope > .warning');
   if(hint)hint.textContent=state.corporate?'公司阿里云 · 账号归档仅登记归属，审批通过后才会下发权限。':company?'公司阿里云仅供查询。绑定只在工作台记录归属，不会修改公司云权限。':'测试阿里云 · '+state.cloudState+'。审批下发及账号回收会实际操作测试云资源。';
+  let users;
+  function show(view,refresh=false){
+   const panel=document.createElement('div');panel.dataset.cloudList='';
+   box.querySelector('[data-cloud-list]').replaceWith(panel);
+   const groups=view==='groups';
+   if(refresh)users=null;
+   const request=groups?api('/api/ram/groups').then(users=>({users})):
+    (users??=api('/api/ram/inventory'+(company?'?source=company':'')));
+   inventory(panel,view,company,request,()=>show(view,true));
+  }
   if(!company){
    const tabs=document.createElement('div');
    tabs.className='archive-tools';
-   tabs.innerHTML='<div><button class="work-filter" aria-pressed="true">RAM 用户</button><button class="work-filter" aria-pressed="false">云用户组</button></div>';
+   tabs.innerHTML='<div><button class="work-filter" data-cloud-view="users" aria-pressed="true">RAM 用户</button>'+
+    '<button class="work-filter" data-cloud-view="keys" aria-pressed="false">全部密钥</button>'+
+    '<button class="work-filter" data-cloud-view="groups" aria-pressed="false">云用户组</button></div>';
    box.querySelector('[data-cloud-list]').before(tabs);
-   tabs.querySelectorAll('button').forEach((b,index)=>b.onclick=()=>{
+   tabs.querySelectorAll('button').forEach(b=>b.onclick=()=>{
     tabs.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
-    const panel=document.createElement('div');panel.dataset.cloudList='';
-    box.querySelector('[data-cloud-list]').replaceWith(panel);
-    inventory(panel,false,index===1);
+    show(b.dataset.cloudView);
    });
   }
-  inventory(box.querySelector('[data-cloud-list]'),company);
+  show('users');
  }
- async function inventory(box,company,groups=false){
+ function keyInventory(box,data,refresh){
+  const esc=escapeHtml,rows=[],unknown=[];
+  for(const [i,account] of data.users.entries()){
+   if(!Array.isArray(account.keys)){unknown.push(account.name);continue}
+   for(const key of account.keys)rows.push({account,key,i});
+  }
+  const active=rows.filter(r=>r.key.status==='Active').length;
+  const filters=[['all','全部',rows.length],['Active','启用',active],['Inactive','停用',rows.length-active],
+   ['unassigned','未归属',rows.filter(r=>!r.account.owner).length]];
+  box.innerHTML='<div class="archive-tally"><div><strong>已读取 '+rows.length+' 把 AK</strong><small style="display:block">'+esc(data.at)+' 核对</small></div>'+
+   '<button type="button" class="secondary" data-refresh-inventory>刷新清单</button></div>'+
+   (unknown.length?'<details class="warning"><summary>'+unknown.length+' 个账号未完整读取，未计入总数</summary><p style="overflow-wrap:anywhere">'+unknown.map(esc).join('、')+'</p></details>':'')+
+   '<div class="archive-tools"><div>'+filters.map(([id,label,n])=>'<button class="work-filter" data-key-filter="'+id+'">'+label+' '+n+'</button>').join('')+'</div>'+
+   '<input type="search" aria-label="搜索密钥" placeholder="AK 尾号、RAM 账号或归属"></div>'+
+   '<p class="muted">托管情况按 RAM 账号记录，多把 AK 共用账号时，无法逐把确认。</p>'+
+   '<div class="archive-row archive-labels"><small>AccessKey</small><small>RAM 账号</small><small>归属</small><small>账号托管情况</small></div>'+
+   '<div data-key-results></div>';
+  const search=box.querySelector('input'),list=box.querySelector('[data-key-results]');
+  let filter='all';
+  function draw(){
+   const q=search.value.trim().toLowerCase();
+   box.querySelectorAll('[data-key-filter]').forEach(b=>b.setAttribute('aria-pressed',String(filter===b.dataset.keyFilter)));
+   list.innerHTML=rows.map(({account:a,key:k,i})=>{
+    if(filter==='unassigned'?a.owner:filter!=='all'&&filter!==k.status)return '';
+    const source=a.protected?'连接身份':a.managed?'平台创建':a.imported?'手动绑定':'未归属';
+    const usage=usageLabels[a.usage]||'';
+    if(![k.masked,a.name,a.display,a.owner,a.uid,source,usage].some(s=>s?.toLowerCase().includes(q)))return '';
+    const time=Date.parse(k.created),enabled=k.status==='Active';
+    const custody=a.accountHasStoredAk==null?'未核实':a.accountHasStoredAk?'账号已托管':'未托管';
+    return '<article class="archive-row" data-key-row><div><strong>'+esc(k.masked)+'</strong> '+chip(enabled?'启用':'停用',enabled?'good':'')+
+     '<small>'+(Number.isFinite(time)?timelineTimeFormat.format(time).slice(0,16)+' 创建':'创建时间未知')+'</small></div>'+
+     '<div class="archive-keys"><button type="button" class="archive-preview" aria-haspopup="dialog" data-preview-index="'+i+'">'+esc(a.name)+'</button>'+
+     (a.owner||a.warning?'<br><small>'+esc([a.owner&&source,a.warning].filter(Boolean).join(' · '))+'</small>':'')+'</div>'+
+     '<div>'+(a.owner?'<span class="archive-cell-label">归属　</span>'+esc(a.owner):'<span class="archive-pending">未归属</span>')+(usage?'<small>'+usage+'</small>':'')+'</div>'+
+     '<div class="archive-actions"><small>'+custody+'</small></div></article>';
+   }).join('')||'<p role="status" class="archive-empty muted">'+(rows.length?'没有匹配的密钥':unknown.length?'暂无已核实的 AK':'当前云账号暂无 AK')+'</p>';
+  }
+  list.onclick=e=>{
+   const button=e.target.closest('[data-preview-index]');
+   if(button)previewAccount(data.users[Number(button.dataset.previewIndex)]);
+  };
+  box.querySelector('[data-refresh-inventory]').onclick=refresh;
+  box.querySelectorAll('[data-key-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.keyFilter;draw()});
+  search.oninput=draw;
+  draw();
+ }
+ async function inventory(box,view,company,request,refresh){
   box.innerHTML='<p role="status" class="archive-empty">正在读取云身份…</p>';
   box.setAttribute('aria-busy','true');
   const esc=escapeHtml;
   let data;
-  try{data=groups?{users:await api('/api/ram/groups')}:await api('/api/ram/inventory'+(company?'?source=company':''))}
+  try{data=await request}
   catch(e){
    box.innerHTML='<p role="alert">'+esc(e.message)+'</p><button type="button" class="secondary">重新读取</button>';
-   box.querySelector('button').onclick=()=>inventory(box,company,groups);return;
+   box.querySelector('button').onclick=refresh;return;
   }finally{box.removeAttribute('aria-busy')}
   if(!box.isConnected)return;
+  if(view==='keys')return keyInventory(box,data,refresh);
+  const groups=view==='groups';
   const rows=groups?data.users.map(r=>({...r,group:true})):data.users,unassigned=rows.filter(r=>!r.owner).length;
   const filters=[['todo','未归档',unassigned],['done','已归档',rows.length-unassigned],['all','全部',rows.length]];
   let mode='todo';
@@ -2985,7 +3043,7 @@ const reviewBridge=(()=>{
    }).join('')||'<p class="archive-empty muted">'+(q?'没有匹配的云身份':mode==='todo'?'当前没有待绑定的云身份':'暂无云身份')+'</p>';
   }
   search.oninput=draw;
-  box.querySelector('[data-refresh-inventory]').onclick=()=>inventory(box,company,groups);
+  box.querySelector('[data-refresh-inventory]').onclick=refresh;
   box.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{mode=b.dataset.kind;draw()});
   list.onclick=e=>{
    const btn=e.target.closest('[data-bind-index]');

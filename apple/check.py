@@ -289,6 +289,53 @@ def rename_team_flow(page,data,navigate,capture,renames):
     assert len(confirmations)==3 and all(all(s in msg for s in [old,new,*clouds]) for msg in confirmations)
 
 
+def key_list_flow(page,capture,inventory):
+    L=page.locator
+    L('[data-cloud-view=keys]').click()
+    rows=L('[data-key-row]')
+    rows.first.wait_for()
+    assert rows.count()==4 and inventory['calls']==1
+    assert '未归属' in rows.first.inner_text() and '平台创建' in rows.last.inner_text()
+    assert '手动绑定' in rows.nth(1).inner_text() and '已托管' in rows.nth(1).inner_text()
+    assert '停用' in rows.nth(2).inner_text() and '未托管' in rows.first.inner_text()
+    assert '1 个账号未完整读取' in L('[data-cloud-list] summary').inner_text()
+    for width in [320,390,760,761,1080,1081,1440] if page.viewport_size['width']==1440 else [page.viewport_size['width']]:
+        page.set_viewport_size(dict(width=width,height=940))
+        assert L('[data-cloud-list]').evaluate('(el)=>el.scrollWidth<=el.clientWidth+1')
+        assert rows.evaluate_all('rows=>rows.every(el=>el.scrollWidth<=el.clientWidth+1)')
+    L('#toast').wait_for(state='hidden',timeout=6000)
+    capture('all-keys')
+    L('[aria-label="切换至深色"]').click()
+    capture('all-keys-dark')
+    L('[aria-label="切换至浅色"]').click()
+    L('[data-key-filter=Inactive]').click()
+    assert rows.count()==1 and '视频水印' in rows.first.inner_text()
+    L('[data-key-filter=unassigned]').click()
+    assert rows.count()==1 and 'pending' in rows.first.inner_text()
+    L('[data-key-filter=all]').click()
+    search=L('[aria-label="搜索密钥"]')
+    for query,count in [('a123',2),('视频水印',2),('linqing',1),('无此归属',0)]:
+        search.fill(query)
+        assert rows.count()==count
+    assert '没有匹配的密钥' in L('[data-key-results]').inner_text()
+    search.fill('pending')
+    rows.first.locator('[data-preview-index]').click()
+    L('[data-account-preview] .policy-tile').first.wait_for()
+    page.keyboard.press('Escape')
+    inventory['mode']='error'
+    L('[data-refresh-inventory]').click()
+    L('[data-cloud-list] [role=alert]').wait_for()
+    assert not rows.count()
+    inventory['mode']='empty'
+    L('[data-cloud-list] button').click()
+    L('[data-key-results]').get_by_text('当前云账号暂无 AK').wait_for()
+    inventory['mode']='normal'
+    L('[data-refresh-inventory]').click()
+    rows.first.wait_for()
+    assert rows.count()==4
+    L('[data-cloud-view=users]').click()
+
+
 def run(browser, role, width):
     page=browser.new_page(viewport=dict(width=width,height=940),service_workers='block')
     page.set_default_timeout(3200)
@@ -303,6 +350,7 @@ def run(browser, role, width):
     resets=[]
     removals=[]
     renames=[]
+    inventory=dict(calls=0,mode='normal')
     ram_name='fixture-ram'
     bound_keys=[dict(masked='LTAI****a801',status='Active',created='2025-12-01'),
                 dict(masked='LTAI****b402',status='Inactive',created='2025-12-02')]
@@ -339,7 +387,20 @@ def run(browser, role, width):
                 return route.fulfill(status=403,json=dict(message='工作台登录密码错误'))
             return route.fulfill(json=data)
         if req.method=='GET' and path=='/api/ram/inventory':
-            return route.fulfill(json=dict(at='2026-12-26',users=[dict(name='pending',uid='800',keys=[])]))
+            inventory['calls']+=1
+            if inventory['mode']=='error':
+                return route.fulfill(status=409,json=dict(message='清单暂不可用'))
+            def ak(tail,status='Active'):
+                return dict(masked='TEST••••'+tail,status=status,created='2026-12-01T06:10:00Z')
+            users=[dict(name='pending',uid='800',keys=[ak('a123')],accountHasStoredAk=False),
+                   dict(name='safe-project-ak-shipinshuiyin-jiaofuyuzhiliangheyan-xiangmuzhuanyong',uid='801',
+                        keys=[ak('a123'),ak('b234','Inactive')],imported=True,owner='视频水印与多视角质量核验组',
+                        usage='projectAk',accountHasStoredAk=True),
+                   dict(name='safe-member-ak-linqing',uid='802',keys=[ak('c345')],managed=True,owner='林青',
+                        usage='memberAk',accountHasStoredAk=True),
+                   dict(name='pending-check',uid='803',warning='AK 未完整读取'),
+                   dict(name='no-key',uid='804',keys=[])]
+            return route.fulfill(json=dict(at='2026-12-26 12:00',users=[] if inventory['mode']=='empty' else users))
         if req.method=='GET' and path=='/api/ram/archived' and 'uid=800&' in url.query:
             def policy(name,*rows):
                 return dict(key='Custom/'+name,document=dict(Statement=rows))
@@ -393,6 +454,7 @@ def run(browser, role, width):
             capture(view)
             if role!='cto':
                 assert not L('[data-reset-member]').count()
+                assert not L('[data-cloud-view=keys]').count()
             elif view=='access':
                 assert L('.apple-identity strong').inner_text()=='技术负责人'
                 assert L('.apple-identity small').inner_text()=='CTO'
@@ -467,6 +529,7 @@ def run(browser, role, width):
                 assert removals==[dict(kind='bound',ref='900',confirm=ram_name,ticket='fixture-token',confirmChanged=True)]
                 L('#people .pick').first.click()
                 L('[data-archive-tab="inventory"]').click()
+                key_list_flow(page,capture,inventory)
                 L('.archive-preview[data-preview-index]').first.click()
                 tiles=L('[data-account-preview] .policy-tile:visible')
                 tiles.first.wait_for()

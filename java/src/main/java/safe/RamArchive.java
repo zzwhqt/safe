@@ -119,6 +119,13 @@ final class RamArchive {
         var archived=imported();
         var managed=managed();
         var types=new HashMap<String,String>();
+        // A stored credential belongs to the account. A masked suffix cannot identify a particular AK.
+        var stored=new HashSet<String>();
+        if(company==null)stored.addAll(l.db.queryForList("""
+            select p.external_id from principals p join credentials c on c.principal_id=p.id
+            where p.cloud_uid=? and p.disabled_at is null and c.kind='AK' and c.revoked_at is null
+            union select uid from bound_credentials
+            """,String.class,ram.pin));
         if(company==null)l.db.query("""
             select external_id,kind from principals where cloud_uid=? and disabled_at is null
             and kind in ('PERSON_CONSOLE','PERSON_API','PROJECT_CONSOLE','PROJECT_API')
@@ -150,6 +157,8 @@ final class RamArchive {
                     item.put("owner",old.get("owner").asText()).put("imported",true).put("root",old.path("root").asInt());
                     if(!name.equals(old.get("name").asText()))item.put("warning","账号已更名，请核对");
                 }
+                if(company==null&&!item.path("protected").asBoolean())
+                    item.put("accountHasStoredAk",BoundCredentials.ak(item)&&stored.contains(uid));
                 previewKeys(item);
             }
             if(!response.path("IsTruncated").asBoolean())break;

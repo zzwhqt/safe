@@ -1490,11 +1490,15 @@ class DeliveryGroupsTest {
         ram.bindings.put("external",new HashSet<>(List.of("Custom/legacy","Custom/keep")));
         var api=new RamArchive(l);
         assertThrows(Ledger.Problem.class,()->api.inventory("wang"));
+        assertThrows(Ledger.Problem.class,()->api.inventory("ceo"));
         var all=api.inventory("cto").get("users");
         assertEquals(4,all.size());
         assertTrue(all.get(0).path("protected").asBoolean());
+        assertFalse(all.get(0).has("accountHasStoredAk"));
         assertTrue(all.get(1).path("managed").asBoolean());
         assertEquals(2,all.get(2).get("keys").size());
+        assertFalse(all.get(2).path("accountHasStoredAk").asBoolean(true));
+        assertEquals("Inactive",all.at("/2/keys/0/status").asText());
         assertFalse(all.toString().contains("fixture-second-key"));
         assertThrows(Ledger.Problem.class,()->api.preview("wang","uid-external","external"));
         assertThrows(Ledger.Problem.class,()->api.preview("cto","uid-other","external"));
@@ -1533,6 +1537,10 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"wang",save)));
         assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"cto",save.deepCopy().put("accessKeyId","other"))));
         tx.execute(t->BoundCredentials.handle(l,"cto",save));
+        var inventory=api.inventory("cto");
+        assertTrue(inventory.at("/users/3/accountHasStoredAk").asBoolean());
+        assertFalse(inventory.toString().contains("dummy-private-value"));
+        assertFalse(inventory.toString().contains("fixture-outside"));
         var read=cred.deepCopy().put("op","download");
         assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"zhou",read)));
         assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"cto",read)));

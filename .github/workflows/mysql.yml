@@ -32,7 +32,7 @@ jobs:
         env:
           DB_CONTAINER: ${{ job.services.mysql.id }}
         run: |
-          for file in db/mysql/{schema,smoke,live,keys,oss-meter,relations,roles,system-policies,live-smoke}.sql; do
+          for file in db/mysql/{schema,smoke,live,keys,oss-meter,relations,roles,system-policies,feishu,live-smoke}.sql; do
             docker exec -i "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"' < "$file"
           done
           docker exec "$DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -e "CREATE DATABASE safe_workspace CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"'
@@ -53,5 +53,5 @@ jobs:
           CREATE USER 'fixture'@'%' IDENTIFIED BY '$SAFE_DELIVERY_TEST_PASSWORD';
           GRANT ALL ON safe_delivery_test.* TO 'fixture'@'%';
           SQL
-          cat db/mysql/{schema,live,keys,oss-meter,relations,roles,system-policies,instance-billing,optional-destinations}.sql | mysql_ci safe_delivery_test
+          cat db/mysql/{schema,live,keys,oss-meter,relations,roles,system-policies,instance-billing,optional-destinations,feishu}.sql | mysql_ci safe_delivery_test
           mvn -B -ntp -f java/pom.xml -Dtest=DeliveryGroupsTest test

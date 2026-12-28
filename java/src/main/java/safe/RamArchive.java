@@ -34,7 +34,7 @@ final class RamArchive {
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
     static String mask(String id){return id.substring(0,4)+"••••"+id.substring(id.length()-4);}
-    List<String> keyIds(String name,ArrayNode display){
+    JsonNode cloudKeys(String name){
         var response=read(ListAccessKeys,"UserName",name);
         var rows=response.at("/AccessKeys/AccessKey");
         require(rows.isArray()&&!response.path("IsTruncated").asBoolean(),"AK 清单不完整");
@@ -42,6 +42,14 @@ final class RamArchive {
         for(var row:rows){
             String id=row.path("AccessKeyId").asText(),status=row.path("Status").asText();
             require(id.length()>8&&!id.contains("*")&&ids.add(id)&&Set.of("Active","Inactive").contains(status),"AK 信息不完整");
+        }
+        return rows;
+    }
+    List<String> keyIds(String name,ArrayNode display){
+        var ids=new TreeSet<String>();
+        for(var row:cloudKeys(name)){
+            String id=row.get("AccessKeyId").asText(),status=row.get("Status").asText();
+            ids.add(id);
             if(display!=null)display.addObject().put("masked",mask(id)).put("status",status)
                 .put("created",row.path("CreateDate").asText()).put("fingerprint",hash(id+":"+status));
         }
@@ -220,6 +228,11 @@ final class RamArchive {
         result.put("importedChanges",l.list(FAMILY).stream().filter(r->cto||actor.equals(r.path("applicant").asText())).toList());
     }
     ObjectNode account(String uid,String actor,boolean write){
+        var item=verifiedAccount(uid,actor,write);
+        keys(item);
+        return item;
+    }
+    ObjectNode verifiedAccount(String uid,String actor,boolean write){
         allow(!write||company==null);
         if(company!=null)company.identify();
         var item=imported().get(uid);
@@ -229,7 +242,6 @@ final class RamArchive {
         require(!managed().containsKey(uid),"身份已转为系统托管，请刷新");
         identify();
         checkUser(item.get("name").asText(),uid);
-        keys(item);
         return item;
     }
     void loginState(ObjectNode item){

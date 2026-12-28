@@ -49,6 +49,12 @@ class DeliveryGroupsTest {
             var result=json.createObjectNode();
             String name=args.length>1?args[1]:"";
             switch(op){
+                case GetAccessKeyLastUsedInfo -> {
+                    assertEquals("AccessKey",args[0]);
+                    result.put("AccessKeyId",args[1]).put("AccountId","123").put("AccountType","ram-user")
+                        .put("UsedTimestamp",1735200000000L)
+                        .put("Detail","{\"sourceIpAddress\":\"192.0.2.1\",\"eventTime\":\"2024-12-26T08:00:00Z\"}");
+                }
                 case DescribeMetricList -> result.put("Datapoints",args[3].equals("UserInternetSend")
                     ?"[{\"Sum\":1200},{\"Value\":300}]":"[]");
                 case ListUsers -> {
@@ -154,9 +160,12 @@ class DeliveryGroupsTest {
                     if(failKeyList)throw blocked("模拟密钥列表不可读");
                     var entries=result.putObject("AccessKeys").putArray("AccessKey");
                     if(name.equals("external"))entries.addObject().put("AccessKeyId","fixture-second-key").put("Status","Inactive");
-                    if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+originalNames.getOrDefault(name,name)).put("Status",keys.get(name));
+                    if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+originalNames.getOrDefault(name,name))
+                        .put("Status",keys.get(name)).put("CreateDate","2024-01-01T00:00:00Z");
+                    if(name.equals("outside")&&keys.containsKey("outside-other"))entries.addObject().put("AccessKeyId","fixture-outside-other")
+                        .put("Status",keys.get("outside-other")).put("CreateDate","2024-01-02T00:00:00Z");
                 }
-                case DeleteAccessKey -> assertNotNull(keys.remove(name));
+                case DeleteAccessKey -> assertNotNull(keys.remove(args[3].equals("fixture-outside-other")?"outside-other":name));
                 case DeleteLoginProfile -> deleted.add("login/"+name);
                 case DeleteGroup,DeleteRole,DeleteUser -> {
                     if(failDelete)throw blocked("模拟云端回收失败");
@@ -726,8 +735,14 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->send("wang","program",change.replace("zhao","zhou")));
         send("wang","program",change);
         assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",selectedId).path("secret").asText());
+        var deliveryCard=programCard(l.find("program",Integer.parseInt(selectedId)));
+        var usage=deliveryCard.deepCopy().put("op","usage");
+        assertEquals("192.0.2.1",l.keyCard(()->"zhao",usage.deepCopy()).get("ip").asText());
+        var grant=cardCommand(deliveryCard,"grant",cardStatus("wang",deliveryCard));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",grant));
         send("wang","program",change.replace("\"zhao\"",""));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",selectedId));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",usage));
         String doc="{\"Version\":\"1\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"oss:GetObject\",\"Resource\":\"*\"}]}";
         send("wang","program","{\"operation\":\"request\",\"console\":true,\"root\":"+root+
             ",\"reason\":\"测试控制台\",\"requestedPolicies\":[],\"document\":"+doc+"}");
@@ -1132,6 +1147,7 @@ class DeliveryGroupsTest {
             String actual=l.find("program",Integer.parseInt(id)).get("name").asText();
             String baseName=RamNames.base(true,console,l.latest(root).get("name").asText());
             assertEquals(users.contains(baseName)?baseName+"-2":baseName,actual);
+            if(!console&&actual.equals(baseName))checkProgramCard("wang",l.find("program",Integer.parseInt(id)));
             assertTrue(users.add(actual));
             if(actual.endsWith("-2")){
                 String next=actual+"-new";
@@ -1218,6 +1234,7 @@ class DeliveryGroupsTest {
         assertFalse(ram.deleted.contains("safe-lab-wang"));
         assertFalse(ram.deleted.contains("safe-lab-api-2"));
         assertFalse(ram.keys.containsKey("outside"));
+        assertFalse(ram.keys.containsKey("outside-other"));
         assertEquals(2,Collections.frequency(ram.keys.values(),"Active"));
         assertThrows(Ledger.Problem.class,()->l.latest(root));
         assertThrows(Ledger.Problem.class,()->send("wang","deleteTeam",remove));
@@ -1278,6 +1295,7 @@ class DeliveryGroupsTest {
         send("cto","program",apiGrant);
         assertTrue(ram.createdUsers.contains("safe-member-ak-xiaoyang"));
         assertEquals("xiaoyang",l.list("program").getFirst().path("applicant").asText());
+        checkProgramCard("xiaoyang",l.list("program").getFirst());
         assertThrows(Ledger.Problem.class,()->send("cto","program",apiGrant));
         assertDoesNotThrow(()->versionAndConcurrency(db));
         otherCheck(ram,db,other,grant);
@@ -1484,9 +1502,89 @@ class DeliveryGroupsTest {
         assertEquals(grant,l.latest(other).get("id").asInt());
         assertThrows(Ledger.Problem.class,()->send("cto","resolveExecution",payload));
     }
+    ObjectNode cardStatus(String actor,ObjectNode key){
+        var status=l.keyCard(()->actor,key.deepCopy().put("op","status"));
+        assertTrue(status.path("seq").isIntegralNumber());
+        assertFalse(status.path("stamp").asText().isBlank());
+        assertFalse(status.has("secret")||status.has("id"));
+        return status;
+    }
+    ObjectNode cardCommand(ObjectNode key,String op,ObjectNode status){
+        return key.deepCopy().put("op",op).put("seq",status.get("seq").asLong())
+            .put("stamp",status.get("stamp").asText()).put("proof","proof");
+    }
+    ObjectNode programCard(ObjectNode row){
+        return json.createObjectNode().put("kind","program").put("ref",row.get("id").asText()).put("masked",row.get("masked").asText());
+    }
+    void checkProgramCard(String owner,ObjectNode row){
+        String ref=row.get("id").asText();
+        checkKeyGrant(owner,programCard(row),null,ProgramKeys.reveal(l,owner,ref));
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"cto",ref));
+    }
+    void checkKeyGrant(String owner,ObjectNode key,ObjectNode other,ObjectNode expected){
+        var ready=cardStatus(owner,key);
+        assertTrue(ready.get("canGrant").asBoolean());
+        var cto=cardStatus("cto",key);
+        assertFalse(cto.get("canGrant").asBoolean());
+        assertFalse(cto.get("canDownload").asBoolean());
+        assertTrue(ready.get("canUsage").asBoolean()&&cto.get("canUsage").asBoolean());
+        var usage=key.deepCopy().put("op","usage");
+        for(String actor:List.of(owner,"cto")){
+            var info=l.keyCard(()->actor,usage.deepCopy());
+            assertEquals("192.0.2.1",info.get("ip").asText());
+            assertFalse(info.toString().contains(expected.get("id").asText()));
+        }
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhou",usage));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",cardCommand(key,"grant",cto)));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhou",cardCommand(key,"grant",ready)));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->owner,cardCommand(key,"grant",ready).put("proof","wrong")));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",cardCommand(key,"download",cto)));
+
+        l.keyCard(()->owner,cardCommand(key,"grant",ready));
+        var granted=cardStatus(owner,key);
+        assertTrue(granted.get("canRevoke").asBoolean());
+        var stale=cardCommand(key,"download",cardStatus("cto",key));
+        l.keyCard(()->owner,cardCommand(key,"revoke",granted));
+        var revoked=cardStatus("cto",key);
+        assertEquals("revoked",revoked.get("state").asText());
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",cardCommand(key,"download",revoked)));
+
+        l.keyCard(()->owner,cardCommand(key,"grant",cardStatus(owner,key)));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",stale));
+        var allowed=cardStatus("cto",key);
+        assertTrue(allowed.get("canDownload").asBoolean());
+        if(other!=null){
+            var unvaulted=cardStatus("cto",other);
+            assertFalse(unvaulted.get("canDownload").asBoolean());
+            assertEquals("unavailable",unvaulted.get("state").asText());
+            assertFalse(cardStatus(owner,other).get("canUsage").asBoolean());
+            assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",cardCommand(other,"download",allowed)));
+        }
+        for(int attempt=0;attempt<2;attempt++){
+            assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",cardCommand(key,"download",allowed).put("proof","wrong")));
+            var result=l.keyCard(()->"cto",cardCommand(key,"download",allowed));
+            assertEquals(expected.get("id"),result.get("id"));
+            assertEquals(expected.get("secret"),result.get("secret"));
+        }
+        var after=cardStatus("cto",key);
+        assertEquals(allowed.get("seq"),after.get("seq"));
+        assertEquals("granted",after.get("state").asText());
+        assertTrue(after.get("canDownload").asBoolean());
+        var audit=l.ctoEvents(()->"cto",Long.MAX_VALUE).getFirst();
+        assertEquals(KeyCard.DOWNLOAD,audit.path("action").asText());
+        assertEquals(key.get("masked"),audit.get("masked"));
+        assertFalse(audit.has("stamp")||audit.toString().contains(expected.get("id").asText()));
+    }
+    ObjectNode boundCard(JsonNode account,int index){
+        var key=account.get("keys").get(index);
+        return json.createObjectNode().put("kind","bound").put("ref",account.get("uid").asText())
+            .put("revision",account.get("revision").asLong()).put("masked",key.get("masked").asText())
+            .put("created",key.get("created").asText());
+    }
     void archiveAccounts(Cloud ram,int root,String doc){
         ram.keys.put("external","Active");
         ram.keys.put("outside","Active");
+        ram.keys.put("outside-other","Active");
         ram.bindings.put("external",new HashSet<>(List.of("Custom/legacy","Custom/keep")));
         var api=new RamArchive(l);
         assertThrows(Ledger.Problem.class,()->api.inventory("wang"));
@@ -1546,6 +1644,30 @@ class DeliveryGroupsTest {
         assertThrows(Ledger.Problem.class,()->tx.execute(t->BoundCredentials.handle(l,"cto",read)));
         var revealed=tx.execute(t->BoundCredentials.handle(l,"wang",read));
         assertEquals("dummy-private-value",revealed.get("secret").asText());
+        var account=api.details("wang","uid-outside").get("account");
+        assertEquals(2,account.get("keys").size());
+        assertFalse(account.toString().contains("fixture-outside"));
+        var first=boundCard(account,0);
+        var second=boundCard(account,1);
+        checkKeyGrant("wang",first,second,revealed);
+        var previous=cardCommand(first,"download",cardStatus("cto",first));
+        ram.keys.put("outside","Inactive");
+        assertFalse(cardStatus("cto",first).get("canDownload").asBoolean());
+        assertTrue(cardStatus("wang",first).get("canRevoke").asBoolean());
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",previous));
+        ram.keys.put("outside","Active");
+        tx.executeWithoutResult(t->{
+            l.db.update("update permission_members set is_owner=0 where scope_id=(select id from permission_projects where root_request=?)",root);
+            assertFalse(cardStatus("cto",first).get("canDownload").asBoolean());
+            assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",previous));
+            t.setRollbackOnly();
+        });
+        assertTrue(cardStatus("cto",first).get("canDownload").asBoolean());
+        var replace=save.deepCopy().put("accessKeyId","fixture-outside-other").put("secret","dummy-private-value-2");
+        tx.execute(t->BoundCredentials.handle(l,"cto",replace));
+        assertFalse(cardStatus("cto",second).get("canDownload").asBoolean());
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",previous));
+        assertEquals("fixture-outside-other",tx.execute(t->BoundCredentials.handle(l,"wang",read)).get("id").asText());
         assertEquals(0,l.db.queryForObject("select count(*) from java_events where snapshot like '%dummy-private-value%'",Integer.class));
         assertTrue(api.details("wang","uid-outside").path("stored").asBoolean());
         assertThrows(Ledger.Problem.class,()->api.details("zhou","uid-external"));

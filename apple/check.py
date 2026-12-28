@@ -2,6 +2,7 @@
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
+import json
 import os
 import sys
 
@@ -28,11 +29,30 @@ def fixture(role):
             spec=dict(memberIds=[], name='场景采集', customer='示例客户', deadline='2028-12-30T00:00:00Z',
                       targetSeconds=3600*1500, targetBytes=6000000000000), deliveries=deliveries)
     user = members[0] if role=='developer' else dict(name='林舟',login=role,id=role)
-    return dict(id=user['login'],name=user['name'],role=role,account=user['login'],ramAccountId=user['id'],
+    data=dict(id=user['login'],name=user['name'],role=role,account=user['login'],ramAccountId=user['id'],
                 sandbox=True,corporate=True,version=1,pipelineVersion=0,connected=True,cloudState='隔离',
                 projects=[order],teamDirectory=members,programMode=True,targets=[],eligible=[m['id'] for m in members],
                 programKeys=[dict(id=80,root=1,project='场景采集',actor='林青',status='待审批',
                                   requestedAt=1798156800000)] if role=='cto' else [])
+    if role in ('cto','developer'):
+        data['targets']=[dict(id=members[0]['id'],name='safe-member-ram-linqing')]
+        data['programKeys'].append(dict(id=81,applicant='linqing',keyState='Active',status='已批准',
+            name='safe-member-ak-linqing',masked='LTAI****k832',requestedAt=1798156800000))
+        data['oss']=[dict(root=40,id=40,name='视频水印项目',status='已批准',ids=[members[0]['id'],members[1]['id']],
+            owners=[members[0]['id']],creator=5,createdAt=1798156800000,created='2026-12-25 12:00',
+            owner='林青',rules=[],final=[],purpose='视频水印项目',reason='视频水印项目')]
+        data['archivedRam']=[
+            dict(uid='40',member='linqing',usage='memberRam',name='archive-lin',canApply=True,
+                 keys=[dict(masked='LTAI••••a801',status='Active',created='2025-12-01')]),
+            dict(uid='41',member='chenzhou',usage='memberAk',name='ingest-east',canApply=True,
+                 keys=[dict(masked='LTAI••••m499',status='Inactive',created='2025-12-02'),
+                       dict(masked='LTAI••••h531',status='Active',created='2025-12-04')]),
+            dict(uid='42',root=40,usage='projectAk',name='media-team',canApply=True,
+                 keys=[dict(masked='LTAI••••'+suffix,status=status,created='2025-12-03')
+                       for suffix,status in [('x421','Active'),('p987','Inactive')]])]
+        if role=='developer':
+            data['archivedRam']=[x for x in data['archivedRam'] if x.get('member')!='chenzhou']
+    return data
 
 
 def login_flow(browser):
@@ -296,6 +316,7 @@ def key_list_flow(page,capture,inventory):
     rows.first.wait_for()
     assert rows.count()==4 and inventory['calls']==1
     assert '未归属' in rows.first.inner_text() and '平台创建' in rows.last.inner_text()
+    assert not L('[data-cloud-list] [data-key-op],[data-cloud-list] [data-key-usage]').count()
     assert '手动绑定' in rows.nth(1).inner_text() and '已托管' in rows.nth(1).inner_text()
     assert '停用' in rows.nth(2).inner_text() and '未托管' in rows.first.inner_text()
     assert '1 个账号未完整读取' in L('[data-cloud-list] summary').inner_text()
@@ -336,6 +357,194 @@ def key_list_flow(page,capture,inventory):
     L('[data-cloud-view=users]').click()
 
 
+def key_card_request(route,role,access):
+    req=route.request
+    assert req.method=='POST' and req.headers.get('x-csrf-token')=='fixture'
+    body=req.post_data_json
+    op=body.pop('op')
+    tail=body['masked'][-4:]
+    state=access['states'][tail]
+    if tail=='k832':
+        target=dict(kind='program',ref='81',masked='LTAI****k832')
+    else:
+        target=dict(kind='bound',ref='42',revision=7,masked='LTAI••••'+tail,created='2025-12-03')
+    cto=role=='cto'
+    owner=role=='developer' and (tail=='k832' or access['owner'])
+    usage=cto or (owner or access['reader']) and state!='unavailable'
+    seq=len(access['writes'])+1
+    stamp=f'fixture-{tail}-{seq}'
+    allowed=dict(grant=owner and state in ('available','revoked'),revoke=owner and state=='granted',
+                 download=cto and state=='granted')
+    if op=='status':
+        assert body==target
+        return route.fulfill(json=dict(seq=seq,stamp=stamp,state=state,canUsage=usage,
+            canGrant=allowed['grant'],canRevoke=allowed['revoke'],canDownload=allowed['download'],
+            reason='AK 已停用或过期。' if state=='unavailable' else ''))
+    if op=='usage':
+        assert usage and body==target
+        if tail=='p987':
+            if access.pop('fail_usage',False):
+                return route.fulfill(status=503,json=dict(message='使用记录暂不可用'))
+            return route.fulfill(json=dict(notice='暂无使用记录'))
+        return route.fulfill(json=dict(lastUsedAt='2026-12-23T03:04:00Z',ipAt='2026-12-22T02:03:00Z',
+                                       ip='192.0.2.81' if tail=='k832' else '192.0.2.42'))
+    proof=body.pop('proof')
+    assert allowed[op] and body==dict(target,seq=seq,stamp=stamp)
+    if proof=='incorrect':
+        return route.fulfill(status=403,json=dict(message='工作台登录密码错误'))
+    assert proof=='fixture-proof'
+    access['writes'].append((tail,op))
+    if op=='download':
+        return route.fulfill(json=dict(id='synthetic-'+tail,secret='fixture-only'))
+    access['states'][tail]='granted' if op=='grant' else 'revoked'
+    return route.fulfill(json={})
+
+
+def key_sources():
+    def policy(key,action,effect='Allow'):
+        row=dict(Effect=effect,Action=[action],Resource='acs:oss:*:*:sample/fixture/*')
+        if effect=='Deny':
+            row['Condition']={'StringLike':{'oss:Prefix':'fixture/*'}}
+        return dict(key='Custom/'+key,status='normal',version='v1',document=dict(Version='1',Statement=[row]))
+    return [
+        dict(membership='normal',policies=[policy('safe-lab-json-81','oss:GetObject'),
+            policy('safe-lab-json-81-2','oss:DeleteObject','Deny'),policy('other','oss:PutObject')]),
+        dict(group='team-a',label='一组',membership='normal',policies=[policy('team-a','oss:ListParts')]),
+        dict(group='team-b',label='二组',membership='normal',policies=[policy('team-b','oss:AbortMultipartUpload')])]
+
+
+def key_json_flow(page,capture,kind):
+    box=page.locator('#dialog .ram-audit')
+    merged=box.locator('[data-policy-scope]')
+    merged.first.wait_for()
+    assert merged.count()==2 and '云端原始策略' not in box.text_content()
+    assert not box.locator('[data-copy-json],.rule-sheet pre').count()
+    assert box.locator('pre.access-json').count()==2
+    merged.last.scroll_into_view_if_needed()
+    capture('key-json-'+kind)
+    sources=key_sources()
+    page.evaluate("""()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,
+        value:{writeText:async text=>{window.fixtureCopy=text}}})}""")
+    try:
+        for scope,items in [('direct',sources[:1]),('group',sources[1:])]:
+            section=box.locator(f'[data-policy-scope={scope}]')
+            rows=[p['document']['Statement'][0] for item in items for p in item['policies']]
+            view=json.loads(section.locator('pre.access-json').text_content())
+            assert view['Version']=='1' and len(view['Statement'])==len(rows)
+            assert all(row in view['Statement'] for row in rows)
+            section.locator('[data-copy-policy]').click()
+            assert json.loads(page.evaluate('window.fixtureCopy'))==view
+    finally:
+        page.evaluate('()=>{delete navigator.clipboard;delete window.fixtureCopy}')
+
+
+def key_card_flow(page,data,access,navigate,capture):
+    L=page.locator
+    card=L('[data-key-card]')
+    usage=card.locator('[data-key-usage]')
+    cto=data['role']=='cto'
+    def access_page():
+        page.goto(base)
+        L('.apple-ready').wait_for()
+        navigate('[data-page="access"]:not([data-apple-tab])')
+    def project():
+        L('.access-card[data-group-detail="40"]').click()
+        L('[data-team-menu="api"]').click()
+        L('[data-team-keys] [data-key-index="0"]').click()
+    def check_card(ip,operation=None):
+        usage.filter(has_text=ip).wait_for()
+        assert '11:04' in usage.inner_text() and '10:03' in usage.inner_text()
+        assert card.locator('[data-key-op]').count()==int(bool(operation))
+        if operation:
+            assert card.locator(f'[data-key-op="{operation}"]').is_enabled()
+        assert card.evaluate("""node=>[node,node.closest('.dialog-content'),node.closest('dialog')].every(
+            el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1)""")
+        card.scroll_into_view_if_needed()
+    def submit(operation,proof_value='fixture-proof'):
+        card.locator(f'[data-key-op="{operation}"]').click()
+        form=L('form[data-key-proof]')
+        proof=form.locator('[data-proof][type=password]')
+        assert not proof.input_value()
+        assert 'p987' not in form.inner_text()
+        proof.fill(proof_value)
+        submit=form.locator('button.primary')
+        if proof_value=='incorrect':
+            submit.click()
+            L('#toast').filter(has_text='工作台登录密码错误').wait_for()
+            assert not proof.input_value() and not access['writes']
+            L('#dialog [data-action=return-dialog]').click()
+        elif operation=='download':
+            with page.expect_download() as event:
+                submit.click()
+            assert event.value.suggested_filename.endswith('.json') and not event.value.failure()
+            assert 'fixture-only' not in L('body').inner_text()
+        else:
+            submit.click()
+        form.wait_for(state='detached')
+    def grant_and_revoke(ip):
+        submit('grant')
+        card.locator('[data-key-op=revoke]').wait_for()
+        check_card(ip,'revoke')
+        submit('revoke')
+        card.locator('[data-key-op=grant]').wait_for()
+        check_card(ip,'grant')
+
+    access_page()
+    L('.access-card[data-personal-key="81"]').click()
+    check_card('192.0.2.81',None if cto else 'grant')
+    assert '未授权' in card.locator('[data-key-status]').inner_text()
+    capture('key-personal')
+    key_json_flow(page,capture,'personal')
+    if not cto:
+        grant_and_revoke('192.0.2.81')
+    page.keyboard.press('Escape')
+    project()
+    check_card('192.0.2.42','download' if cto else 'grant')
+    assert 'p987' not in card.inner_text()
+    capture('key-project')
+    key_json_flow(page,capture,'project')
+    if cto:
+        submit('download','incorrect')
+        for _ in range(2):
+            submit('download')
+            card.locator('[data-key-op=download]').wait_for()
+            check_card('192.0.2.42','download')
+        assert access['writes']==[('x421','download')]*2
+        access['states']['x421']='revoked'
+        card.locator('[data-key-refresh]').click()
+        card.locator('[data-key-status]').filter(has_text='已撤回').wait_for()
+        check_card('192.0.2.42')
+    else:
+        grant_and_revoke('192.0.2.42')
+        assert access['writes']==[(tail,op) for tail in ('k832','x421') for op in ('grant','revoke')]
+        data['oss'][0].update(owners=['ram-user-chenzhou'],owner='陈舟')
+        access.update(owner=False,reader=True)
+        access_page()
+        project()
+        check_card('192.0.2.42')
+        assert not L('[data-vault-op=visibility]').count()
+    L('#dialog [data-action=return-dialog]').click()
+    access['fail_usage']=cto
+    L('[data-team-keys] [data-key-index="1"]').click()
+    card.locator('[data-key-status]').filter(has_text='不可用').wait_for()
+    if cto:
+        usage.get_by_role('button',name='重新查询使用记录').click()
+        usage.filter(has_text='暂无使用记录').wait_for()
+    else:
+        assert not usage.inner_text().strip()
+    assert not card.locator('[data-key-op]').count() and '192.0.2.' not in card.inner_text()
+    assert '已停用或过期' in card.inner_text()
+    card.scroll_into_view_if_needed()
+    capture('key-unavailable')
+    if not cto:
+        access['reader']=False
+        access_page()
+        project()
+        card.locator('[data-key-refresh]').wait_for()
+        assert not usage.inner_text().strip() and not card.locator('[data-key-op]').count()
+        assert not L('[data-vault-op=download]').count()
+
+
 def run(browser, role, width):
     page=browser.new_page(viewport=dict(width=width,height=940),service_workers='block')
     page.set_default_timeout(3200)
@@ -351,6 +560,8 @@ def run(browser, role, width):
     removals=[]
     renames=[]
     inventory=dict(calls=0,mode='normal')
+    access=dict(states=dict(k832='available',x421='granted' if role=='cto' else 'available',p987='unavailable'),
+                writes=[],owner=True,reader=False)
     ram_name='fixture-ram'
     bound_keys=[dict(masked='LTAI****a801',status='Active',created='2025-12-01'),
                 dict(masked='LTAI****b402',status='Inactive',created='2025-12-02')]
@@ -362,6 +573,8 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if path=='/api/ram/key-card':
+            return key_card_request(route,role,access)
         if role=='cto' and path=='/api/ram/removal-preview' and req.method=='POST':
             assert req.post_data_json==dict(uid='900') and req.headers.get('x-csrf-token')=='fixture'
             return route.fulfill(json=dict(name=ram_name,keys=bound_keys[:1],boundKeys=bound_keys,
@@ -417,6 +630,14 @@ def run(browser, role, width):
             if req.method!='GET':
                 errors.append('unexpected write '+path)
                 return route.abort()
+            if path=='/api/ram/archived':
+                account=next(x for x in data['archivedRam'] if url.query=='uid='+x['uid'])
+                reader=role=='developer' and (access['owner'] or access['reader'])
+                return route.fulfill(json=dict(account=dict(account,revision=7),reader=reader,stored=True,
+                    manager=role=='developer' and access['owner'] and 'root' in account,viewers=[],at='2026-12-26',
+                    sources=key_sources(),warnings=[]))
+            if path=='/api/ram/reconciliation' and url.query=='account=program-81':
+                return route.fulfill(json=dict(sources=key_sources(),warnings=[],at='2026-12-26'))
             return route.fulfill(json={
                 '/api/workspace':data,'/api/csrf':dict(token='fixture'),
                 '/api/workspace/version':dict(version=1,pipelineVersion=0),
@@ -575,6 +796,9 @@ def run(browser, role, width):
         page.keyboard.press('Escape')
         assert not errors,errors
         if role in ('cto','developer'):
+            data=fixture(role)
+            key_card_flow(page,data,access,navigate,capture)
+            assert not errors,errors
             data=fixture(role)
             rename_team_flow(page,data,navigate,capture,renames)
             assert not errors,errors

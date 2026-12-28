@@ -23,7 +23,7 @@ class TestRam {
     enum Op {
         ListGroups,UpdateGroup,ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
         DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
-        UpdateUser,CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,SearchResources,DescribeInstanceBill,
+        UpdateUser,CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,GetAccessKeyLastUsedInfo,SearchResources,DescribeInstanceBill,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
@@ -168,9 +168,9 @@ class TestRam {
         boolean sts=op==Op.GetCallerIdentity||op==Op.AssumeRole;
         var p=new TreeMap<String,String>();
         for(int i=0;i<args.length;i+=2)p.put(args[i],args[i+1]);
-        String auditRegion=op==Op.LookupEvents?p.remove("AuditRegion"):"";
+        String auditRegion=op==Op.LookupEvents?p.remove("AuditRegion"):"cn-hangzhou";
         if(op==Op.LookupEvents)require(auditRegion!=null&&auditRegion.matches("[a-z]{2}-[a-z0-9-]{2,28}"),"审计地域无效");
-        boolean search=op==Op.SearchResources,trail=op==Op.LookupEvents,cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
+        boolean search=op==Op.SearchResources,trail=op==Op.LookupEvents||op==Op.GetAccessKeyLastUsedInfo,cms=op==Op.DescribeMetricList,vpc=op==Op.DescribeVpcs;
         boolean bill=op==Op.DescribeInstanceBill;
         boolean ecs=op.name().startsWith("Describe")&&!bill&&!cms&&!vpc||op==Op.AttachInstanceRamRole||op==Op.DetachInstanceRamRole;
         boolean rm=Set.of(Op.ListResourceGroups,Op.ListPolicyAttachments,Op.AttachPolicy,Op.DetachPolicy).contains(op);

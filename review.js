@@ -3816,15 +3816,22 @@ const reviewBridge=(()=>{
   async function usage(box){
    box.textContent='正在核对云端使用记录…';
    try{
-    const data=await postLive(path,{...target,op:'usage'},AbortSignal.timeout(30000));
+    const data=await postLive(path,{...target,op:'usage'},AbortSignal.timeout(45000));
     const rows=[['最后使用时间',keyTime(data.lastUsedAt)],['来源 IP',esc(data.ip||'未提供')]];
     if(data.ip&&(!data.ipAt||Date.parse(data.ipAt)!==Date.parse(data.lastUsedAt)))rows.push(['IP 记录时间',keyTime(data.ipAt)]);
-    box.innerHTML='<strong>云端使用记录</strong> <small>北京时间</small>'+facts(rows)+
+    box.innerHTML='<strong>云端使用记录</strong> '+(data.lastUsedAt?'<small>北京时间</small>'+facts(rows):'')+
      '<small>'+esc(data.notice||'云端审计记录可能延迟数小时。')+'</small>';
-   }catch{
-    box.innerHTML='<p>云端使用记录未核实。</p><button type="button" class="secondary">重新查询使用记录</button>';
-    box.querySelector('button').onclick=()=>usage(box);
+    if(!data.retry&&data.lastUsedAt)return;
+   }catch(error){
+    const message=error.name==='TimeoutError'?'查询云端使用记录超时。':
+     error.status===403?'当前账号无权查询此 AK 的使用记录。':
+     [409,503].includes(error.status)?error.message:'云端使用记录查询失败，请稍后重试。';
+    box.innerHTML='<p>'+esc(message)+'</p>';
    }
+   const retry=document.createElement('button');
+   retry.type='button';retry.className='secondary';retry.textContent='重新查询使用记录';
+   retry.onclick=()=>usage(box);
+   box.append(retry);
   }
   async function refresh(){
    if(card.contains(document.activeElement))card.focus({preventScroll:true});

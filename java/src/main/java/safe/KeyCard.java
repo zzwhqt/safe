@@ -90,7 +90,7 @@ final class KeyCard {
         if(op.equals("usage")){
             allow(canUsage);
             if(program)current(key.equals(ProgramKeys.decrypt(l,vault).path("AccessKeyId").asText()));
-            return KeyUsage.read(l,uid,key);
+            return KeyUsage.read(l,uid,name,key);
         }
 
         int root=item.path("root").asInt();

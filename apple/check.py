@@ -455,6 +455,8 @@ def key_card_request(route,role,access):
         if tail=='p987':
             if access.pop('fail_usage',False):
                 return route.fulfill(status=503,json=dict(message='使用记录暂不可用'))
+            if access.pop('ram_time',False):
+                return route.fulfill(json=dict(lastUsedAt='2026-12-23T03:04:00Z',notice='时间来自 RAM',retry=True))
             return route.fulfill(json=dict(notice='暂无使用记录'))
         return route.fulfill(json=dict(lastUsedAt='2026-12-23T03:04:00Z',ipAt='2026-12-22T02:03:00Z',
                                        ip='192.0.2.81' if tail=='k832' else '192.0.2.42'))
@@ -611,9 +613,14 @@ def key_card_flow(page,data,access,navigate,capture):
         assert not L('[data-vault-op=visibility]').count()
     L('#dialog [data-action=return-dialog]').click()
     access['fail_usage']=cto
+    access['ram_time']=cto
     L('[data-team-keys] [data-key-index="1"]').click()
     card.locator('[data-key-status]').filter(has_text='不可用').wait_for()
     if cto:
+        usage.filter(has_text='使用记录暂不可用').wait_for()
+        usage.get_by_role('button',name='重新查询使用记录').click()
+        usage.filter(has_text='时间来自 RAM').wait_for()
+        assert '11:04' in usage.inner_text() and '未提供' in usage.inner_text()
         usage.get_by_role('button',name='重新查询使用记录').click()
         usage.filter(has_text='暂无使用记录').wait_for()
     else:

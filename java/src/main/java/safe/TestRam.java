@@ -23,7 +23,7 @@ class TestRam {
     enum Op {
         ListGroups,UpdateGroup,ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
         DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
-        UpdateUser,CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,GetAccessKeyLastUsedInfo,SearchResources,DescribeInstanceBill,
+        UpdateUser,CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,GetAccessKeyLastUsedInfo,GetAccessKeyLastUsed,SearchResources,DescribeInstanceBill,
         DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
@@ -199,6 +199,9 @@ class TestRam {
             var result=json.readTree(response.body());
             if(mutation)writeStep(op.name(),object,result.path("RequestId").asText("缺少回执")+" "+result.path("Code").asText(String.valueOf(response.statusCode())));
             String code=result.path("Code").asText("Unknown").replaceAll("[^A-Za-z0-9._-]","");
+            if((op==Op.GetAccessKeyLastUsedInfo||op==Op.GetAccessKeyLastUsed)&&
+                (response.statusCode()==403||code.matches("(?i).*(Forbidden|AccessDenied|Unauthorized).*")))
+                throw new Problem(403,"云端拒绝查询");
             if(response.statusCode()!=200||(result.has("Code")&&!((cms&&code.equals("200")||bill&&code.equals("Success"))&&result.path("Success").asBoolean())))throw blocked(op.name()+" · "+code);
             require(result.hasNonNull("RequestId"),"缺少云端回执");
             if(receiptOwner==Thread.currentThread()&&!ecs&&!cms)receipts.add(op.name()+" "+result.get("RequestId").asText());

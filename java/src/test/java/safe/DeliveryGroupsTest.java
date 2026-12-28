@@ -27,7 +27,7 @@ class DeliveryGroupsTest {
         final Set<String> rotated=new HashSet<>();
         final Map<String,String> keys=new HashMap<>(),originalNames=new HashMap<>(),groupIds=new HashMap<>();
         String failRename,noLogin;
-        boolean readOnly;
+        boolean readOnly,denyTrail,denyRamTime;
         final Set<String> deleted=new HashSet<>(),createdUsers=new HashSet<>();
         String resourcePolicy;
         String instanceRole="";
@@ -54,9 +54,17 @@ class DeliveryGroupsTest {
             switch(op){
                 case GetAccessKeyLastUsedInfo -> {
                     assertEquals("AccessKey",args[0]);
+                    if(denyTrail)throw new Ledger.Problem(403,"private");
                     result.put("AccessKeyId",args[1]).put("AccountId","123").put("AccountType","ram-user")
                         .put("UsedTimestamp",1735200000000L)
                         .put("Detail","{\"sourceIpAddress\":\"192.0.2.1\",\"eventTime\":\"2024-12-26T08:00:00Z\"}");
+                }
+                case GetAccessKeyLastUsed -> {
+                    assertEquals("UserName",args[0]);
+                    assertEquals("UserAccessKeyId",args[2]);
+                    assertFalse(name.isBlank()||args[3].isBlank());
+                    if(denyRamTime)throw new Ledger.Problem(403,"private");
+                    result.putObject("AccessKeyLastUsed").put("LastUsedDate","2024-12-26T08:00:00Z");
                 }
                 case DescribeMetricList -> result.put("Datapoints",args[3].equals("UserInternetSend")
                     ?"[{\"Sum\":1200},{\"Value\":300}]":"[]");
@@ -751,6 +759,15 @@ class DeliveryGroupsTest {
         var deliveryCard=programCard(l.find("program",Integer.parseInt(selectedId)));
         var usage=deliveryCard.deepCopy().put("op","usage");
         assertEquals("192.0.2.1",l.keyCard(()->"zhao",usage.deepCopy()).get("ip").asText());
+        ram.denyTrail=true;
+        var fallback=l.keyCard(()->"zhao",usage.deepCopy());
+        assertEquals("2024-12-26T08:00:00Z",fallback.path("lastUsedAt").asText());
+        assertFalse(fallback.has("ip"));
+        ram.denyRamTime=true;
+        var denied=assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",usage.deepCopy()));
+        assertTrue(denied.getMessage().contains("ram:GetAccessKeyLastUsed"));
+        assertFalse(denied.getMessage().contains("private"));
+        ram.denyTrail=ram.denyRamTime=false;
         var grant=cardCommand(deliveryCard,"grant",cardStatus("wang",deliveryCard));
         assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",grant));
         send("wang","program",change.replace("\"zhao\"",""));

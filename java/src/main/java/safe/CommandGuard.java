@@ -34,11 +34,12 @@ final class CommandGuard {
             ||"program".equals(action)||"projectRole".equals(action)))
             l.db.queryForList("select id from java_requests where id=? for update",data.get("id").asInt());
         if(order&&data.has("orderVersion")){
-            current(locked.size()==1&&data.get("orderVersion").isInt()&&locked.getFirst()==data.get("orderVersion").intValue());
+            if(locked.size()!=1||!data.get("orderVersion").isInt()||locked.getFirst()!=data.get("orderVersion").intValue())
+                throw new Problem(409,"该订单或交付已更新，请重新打开并核对最新进度。");
         }else if(!personalNotice&&!newOrder){
             int currentVersion=l.version();
             if(l.live()&&cmd.version()>=0&&cmd.version()<currentVersion)
-                current(l.db.queryForObject("select count(*) from java_events where seq>? and action not in ('notices','project','飞书登录','绑定飞书')",Integer.class,cmd.version())==0);
+                WorkspaceChanges.verify(l,actor,cmd);
             else current(cmd.version()==currentVersion);
         }
 

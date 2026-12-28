@@ -139,6 +139,65 @@ class TestRamTest {
         ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
         assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
     }
+    @Test void globalOssReadsDoNotBroadenBucketSpecificDeletes() throws Exception {
+        var input=(ObjectNode)json.readTree("""
+            {"notes":["列举","下载","查看桶名","删除"],"document":{"Version":"1","Statement":[
+              {"Effect":"Allow","Action":"oss:ListObjects","Resource":"acs:oss:*:*:*"},
+              {"Effect":"Allow","Action":["oss:GetObject"],"Resource":"acs:oss:*:*:*/*"},
+              {"Effect":"Allow","Action":"oss:ListBuckets","Resource":"*"},
+              {"Effect":"Allow","Action":["oss:DeleteObject"],"Resource":"acs:oss:*:*:sample-bucket/*"}
+            ]}}
+            """);
+        var row=json.createObjectNode();
+        var expected=input.get("document").deepCopy();
+        PolicyDraft.shared(input,row,false);
+        PolicyDraft.shared(input,row,true);
+        assertEquals(expected,row.get("approvedDocument"));
+        assertEquals(expected,PolicyDraft.named("example",row.get("approvedDocument")).get("Custom/example"));
+    }
+    @Test void sharedOssExclusionsKeepDeleteExceptionsAndNeverSplitTheExclusionList() throws Exception {
+        var input=(ObjectNode)json.readTree("""
+            {"notes":["列举","日常操作","清理指定目录","禁止删桶"],"document":{"Version":"1","Statement":[
+              {"Effect":"Allow","Action":"oss:ListBuckets","Resource":"acs:oss:*:*:*"},
+              {"Effect":"Allow","NotAction":["oss:DeleteObject","oss:DeleteObjectVersion","oss:DeleteBucket"],
+               "Resource":["acs:oss:*:*:sample-bucket","acs:oss:*:*:sample-bucket/*"]},
+              {"Effect":"Allow","Action":["oss:DeleteObject","oss:DeleteObjectVersion"],"Resource":"acs:oss:*:*:sample-bucket/tools/*"},
+              {"Effect":"Deny","Action":"oss:DeleteBucket","Resource":"acs:oss:*:*:sample-bucket"}
+            ]}}
+            """);
+        var row=json.createObjectNode();
+        var expected=input.get("document").deepCopy();
+        PolicyDraft.shared(input,row,false);
+        PolicyDraft.shared(input,row,true);
+        assertEquals(expected,row.get("requestedDocument"));
+        assertEquals(expected,row.get("approvedDocument"));
+        assertEquals(expected,PolicyDraft.named("example",expected).get("Custom/example"));
+        assertThrows(Ledger.Problem.class,()->PolicyDraft.save(input,row,false,false));
+        for(var invalid:List.of("Action","Effect","Resource","NotAction","NotResource","ram","guards")){
+            var bad=input.deepCopy();
+            var rule=(ObjectNode)bad.at("/document/Statement/1");
+            switch(invalid){
+                case "Action" -> rule.put("Action","oss:*");
+                case "Effect" -> rule.put("Effect","Deny");
+                case "Resource" -> rule.withArray("Resource").add("acs:oss:*:*:*");
+                case "NotAction" -> rule.withArray("NotAction").remove(0);
+                case "NotResource" -> rule.put("NotResource","*");
+                case "ram" -> rule.withArray("NotAction").add("ram:ListUsers");
+                case "guards" -> bad.putArray("guards").addObject().put("bucket","sample-bucket").put("region","cn-hangzhou").put("prefix","");
+            }
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.shared(bad,row,true),invalid);
+        }
+        var resources=(ArrayNode)expected.at("/Statement/1/Resource");
+        for(int i=0;i<300;i++)resources.add("acs:oss:*:*:sample-bucket-"+i+"/*");
+        var parts=PolicyDraft.named("example",expected);
+        assertTrue(parts.size()>1);
+        var combined=json.createArrayNode();
+        for(var part:parts.values())for(var rule:part.get("Statement"))if(rule.has("NotAction")){
+            assertEquals(expected.at("/Statement/1/NotAction"),rule.get("NotAction"));
+            rule.get("Resource").forEach(combined::add);
+        }
+        assertEquals(resources,combined);
+    }
     @Test void sharedOssListKeepsExplicitRootPrefixThroughApprovalAndSplitting(){
         var input=json.createObjectNode();
         input.putArray("notes").add("列举根目录和指定目录");

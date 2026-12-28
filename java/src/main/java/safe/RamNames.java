@@ -51,9 +51,10 @@ final class RamNames {
         String base=base(project,console,label);
         // Match the common prefix even for the longest "-<int>" suffix.
         int common=Math.min(base.length(),64-1-Integer.toString(Integer.MAX_VALUE).length());
-        var reserved=new java.util.HashSet<>(l.db.queryForList((project||!console)?
-            "select username from program_secrets where username like ?":"select name from test_targets where name like ?",
-            String.class,base.substring(0,common)+"%"));
+        String pattern=base.substring(0,common)+"%";
+        var reserved=new java.util.HashSet<String>();
+        if(l.live())reserved.addAll(l.db.queryForList("select username from program_secrets where username like ?",String.class,pattern));
+        if(!project&&console)reserved.addAll(l.db.queryForList("select name from test_targets where name like ?",String.class,pattern));
         return available(base,name->{
             // Deleted keys retain their unique username in the audit ledger.
             if(reserved.contains(name))return true;
@@ -89,12 +90,12 @@ final class RamNames {
     }
     static boolean program(String name){
         return name.matches("safe-lab-api-[1-9][0-9]*")||
-            name.length()<=64&&name.matches("safe-(member-ak|project-(ram|ak))-[a-z0-9]+(-[a-z0-9]+)*");
+            name.length()<=64&&name.matches("safe-(member|project)-(ram|ak)-[a-z0-9]+(-[a-z0-9]+)*");
     }
     static String recorded(ObjectNode row){
         int id=row.get("id").asInt();
         String name=row.path("name").asText("safe-lab-api-"+id);
-        String type=row.path("root").asInt()==0?"member-ak":row.path("console").asBoolean()?"project-ram":"project-ak";
+        String type=(row.path("root").asInt()==0?"member-":"project-")+(row.path("console").asBoolean()?"ram":"ak");
         require(!row.has("targetKey")&&program(name)&&(name.equals("safe-lab-api-"+id)||name.startsWith("safe-"+type+"-")),"程序身份不匹配");
         return name;
     }

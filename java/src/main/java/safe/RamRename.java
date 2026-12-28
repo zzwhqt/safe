@@ -68,7 +68,7 @@ final class RamRename {
             int id=programs.getFirst();
             var base=l.find("program",id);
             current(RamNames.recorded(base).equals(old));
-            String prefix=base.path("root").asInt()==0?"safe-member-ak-":base.path("console").asBoolean()?"safe-project-ram-":"safe-project-ak-";
+            String prefix=(base.path("root").asInt()==0?"safe-member-":"safe-project-")+(base.path("console").asBoolean()?"ram-":"ak-");
             require(next.startsWith(prefix)&&RamNames.program(next),"请保留 "+prefix+" 前缀");
             require(l.list("program").stream().noneMatch(x->x.path("targetKey").asInt()==id&&"待审批".equals(x.path("status").asText())),"请先处理待审批的账号变更");
             boolean console=base.path("console").asBoolean();

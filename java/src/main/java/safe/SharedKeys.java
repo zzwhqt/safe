@@ -46,7 +46,11 @@ final class SharedKeys {
     }
     static Set<String> desired(Ledger l,List<String> ids,TestRam ram){
         var result=new TreeSet<String>();
-        for(var rec:l.db.queryForList("select request_id,username,owner_login,uid from program_secrets where scope_id is null and state='Active'")){
+        for(var rec:l.db.queryForList("""
+            select k.request_id,k.username,k.owner_login,k.uid from program_secrets k
+            join principals p on p.external_id=k.uid and p.cloud_uid=? and p.kind='PERSON_API' and p.disabled_at is null
+            where k.scope_id is null and k.state='Active'
+            """,ram.pin)){
             int i=PEOPLE.indexOf(rec.get("owner_login"));
             if(i<0||!ids.contains(IDS.get(i)))continue;
             String name=rec.get("username").toString();

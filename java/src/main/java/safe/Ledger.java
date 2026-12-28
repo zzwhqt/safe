@@ -154,8 +154,22 @@ public class Ledger {
         if(live()&&(family.equals("oss")||family.equals(SharedKeys.FAMILY)))CloudTeams.overlay(this,rows,family.equals(SharedKeys.FAMILY));
         if(live()&&family.equals("oss"))IdentityRemoval.filterRoster(this,rows);
         if(live()&&family.equals("program")){
-            var removed=new HashSet<>(db.queryForList("select request_id from program_secrets where state='Deleted'",Integer.class));
-            for(var r:rows)if(removed.contains(r.path("id").asInt()))r.put("keyState","Deleted");
+            var masks=new HashMap<Integer,String>();
+            db.query("""
+                select s.request_id,s.state,s.masked from program_secrets s
+                where s.state='Deleted' or exists(
+                    select 1 from java_events e where e.action='重签 AK'
+                    and e.target=concat('key-card/program/',s.request_id)
+                    and e.snapshot->>'$.uid'=s.uid and e.snapshot->>'$.newMasked'=replace(s.masked,'*','•'))
+                """,rs->{
+                masks.put(rs.getInt(1),"Deleted".equals(rs.getString(2))?null:rs.getString(3));
+            });
+            for(var r:rows){
+                int id=r.path("id").asInt();
+                if(!masks.containsKey(id))continue;
+                if(masks.get(id)==null)r.put("keyState","Deleted");
+                else if(!r.path("console").asBoolean())r.put("masked",masks.get(id));
+            }
             // Preserve signed-off snapshots. Show the current name only on the original managed identity.
             var names=new HashMap<Integer,String>();
             db.query("""
@@ -921,6 +935,27 @@ public class Ledger {
             ProjectAkAdoption.command(this,actor,data,cmd.proof(),confirmation);
             return workspace(p);
         }
+        if("rotateAk".equals(action)){
+            KeyCard.rotate(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
+        // Keep the roster reference stable. Additional logins use independent request IDs.
+        if(live()&&("directRam".equals(action)||"account".equals(action)&&"create".equals(data.path("operation").asText()))){
+            boolean direct="directRam".equals(action);
+            allow(direct?reviewer:person>=0);
+            String member=direct?PersonalIdentity.member(this,data):actor;
+            if(test.targets(db).containsKey(DeliveryGroups.account(member))){
+                var request=mapper.createObjectNode().put("operation","request").put("console",true).put("root",0)
+                    .put("reason",text(data,direct?"reason":"content",500));
+                request.set("requestedPolicies",data.path(direct?"policies":"requestedPolicies"));
+                if(direct){
+                    request.put("member",member).set("document",data.get("document"));
+                    if(data.has("guards"))request.set("guards",data.get("guards"));
+                }else PersonalIdentity.baseline(data,mapper.createObjectNode(),false);
+                ProgramKeys.command(this,actor,request,cmd.proof(),confirmation);
+                return workspace(p);
+            }
+        }
         if("program".equals(action)){
             allow(live()&&(reviewer||person>=0));
             ProgramKeys.command(this,actor,data,cmd.proof(),confirmation);
@@ -971,7 +1006,7 @@ public class Ledger {
         if(action.endsWith("Review")){
             allow(reviewer);
             row=find(family,data.path("id").asInt());
-            current(row.path("status").asText().startsWith("待"));
+            if(!row.path("status").asText().startsWith("待"))throw new Problem(409,"该申请已处理或撤回，请查看最新审批记录。");
             decide(family,row,data);
             if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());

@@ -20,10 +20,6 @@ final class PersonalIdentity {
             java.util.Set.of("ram:CreateAccessKey","ram:CreateLoginProfile","ram:UpdateLoginProfile")))return;
         ((com.fasterxml.jackson.databind.node.ArrayNode)statements).add(deny);
     }
-    static void available(Ledger l,String actor){
-        require(l.db.queryForObject("select count(*) from program_secrets where scope_id is null and owner_login=? and state<>'Deleted'",
-            Integer.class,actor)==0,"已有个人 AK，停用的密钥也占用名额，请先处理原密钥");
-    }
     static void baseline(ObjectNode data,ObjectNode row,boolean approval){
         require(!data.has("document")&&data.path("requestedPolicies").isEmpty()&&data.path("policies").isEmpty()
             &&data.path("guards").isEmpty(),"个人身份仅允许基础配置，业务授权请通过所属组申请");

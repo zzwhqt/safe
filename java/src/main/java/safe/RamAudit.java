@@ -47,19 +47,24 @@ final class RamAudit {
         String name,uid,member;
         List<String> local;
         JsonNode adopted=null;
-        boolean program=account.matches("program-[1-9][0-9]{0,8}");
+        boolean program=account.matches("program-[1-9][0-9]{0,8}"),api=program;
         if(program){
             int id=Integer.parseInt(account.substring(8));
             var base=ProgramKeys.visible(ledger,actor).stream().filter(x->x.path("id").asInt()==id)
                 .findFirst().orElseThrow(()->new Problem(403,"无权查看此凭证"));
             current(!base.has("targetKey")&&Set.of("Active","Inactive").contains(base.path("keyState").asText()));
+            api=!base.path("console").asBoolean();
             var last=ProgramKeys.latest(ledger,base);
             adopted=last.get("adoptedDocuments");
             local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
             name=RamNames.recorded(base);
             uid=ledger.db.queryForObject("select uid from program_secrets where request_id=? and username=? and state=?",String.class,id,name,base.get("keyState").asText());
-            member=base.path("root").asInt()==0&&"Active".equals(base.path("keyState").asText())?
-                TestRam.IDS.get(PEOPLE.indexOf(base.get("applicant").asText())):"";
+            member="";
+            if(base.path("root").asInt()==0&&"Active".equals(base.path("keyState").asText())){
+                int index=PEOPLE.indexOf(base.path("applicant").asText());
+                current(index>=0&&index<TestRam.IDS.size());
+                member=TestRam.IDS.get(index);
+            }
         }else{
             allow(TestRam.IDS.contains(account)&&(cto||PEOPLE.indexOf(actor)==TestRam.IDS.indexOf(account)));
             var t=ram.targets(ledger.db).get(account);
@@ -84,19 +89,21 @@ final class RamAudit {
         }
         expected.put("",new Source("直接授权",direct));
         var seen=new HashSet<Integer>();
-        var ak=program?SharedKeys.active(ledger):Map.<Integer,ObjectNode>of();
+        var ak=api?SharedKeys.active(ledger):Map.<Integer,ObjectNode>of();
         for(var team:ledger.list("oss")){
             int root=team.path("root").asInt();
-            if(!"已批准".equals(team.path("status").asText())||!seen.add(root)||!strings(team.get("ids")).contains(member))continue;
+            if(!"已批准".equals(team.path("status").asText())||!seen.add(root))continue;
+            current(team.path("ids").isArray());
+            if(!strings(team.path("ids")).contains(member))continue;
             if(team.path("personal").asBoolean()){
                 if(!program)addPolicy(direct,team);
-            }else if(!program&&!team.path("localOnly").asBoolean())addGroup(team,team,false);
-            else if(program&&ak.containsKey(root)&&!ak.get(root).path("cloudPolicy").asText().isBlank())addGroup(team,ak.get(root),true);
+            }else if(!api&&!team.path("localOnly").asBoolean())addGroup(team,team,false);
+            else if(api&&ak.containsKey(root)&&!ak.get(root).path("cloudPolicy").asText().isBlank())addGroup(team,ak.get(root),true);
         }
         var report=inspectUser(name);
         labelLinked(actor);
         if(!member.isEmpty()){
-            if(!program)try{
+            if(!api)try{
                 if(!new RamArchive(ledger).keyIds(name,null).isEmpty())
                     report.withArray("issues").add("个人控制台 RAM 名下存在 AK");
             }catch(Problem e){warnings.add("未核实个人 RAM 的 AK 清单");}

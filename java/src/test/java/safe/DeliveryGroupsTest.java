@@ -24,9 +24,10 @@ class DeliveryGroupsTest {
     // This fixture has no network path to RAM. An unexpected API call fails the test.
     class Cloud extends TestRam {
         final Map<String,Set<String>> bindings=new HashMap<>(),people=new HashMap<>();
+        final Set<String> rotated=new HashSet<>();
         final Map<String,String> keys=new HashMap<>(),originalNames=new HashMap<>(),groupIds=new HashMap<>();
         String failRename,noLogin;
-        boolean readOnly;
+        boolean readOnly,denyTrail,denyRamTime;
         final Set<String> deleted=new HashSet<>(),createdUsers=new HashSet<>();
         String resourcePolicy;
         String instanceRole="";
@@ -53,9 +54,17 @@ class DeliveryGroupsTest {
             switch(op){
                 case GetAccessKeyLastUsedInfo -> {
                     assertEquals("AccessKey",args[0]);
+                    if(denyTrail)throw new Ledger.Problem(403,"private");
                     result.put("AccessKeyId",args[1]).put("AccountId","123").put("AccountType","ram-user")
                         .put("UsedTimestamp",1735200000000L)
                         .put("Detail","{\"sourceIpAddress\":\"192.0.2.1\",\"eventTime\":\"2024-12-26T08:00:00Z\"}");
+                }
+                case GetAccessKeyLastUsed -> {
+                    assertEquals("UserName",args[0]);
+                    assertEquals("UserAccessKeyId",args[2]);
+                    assertFalse(name.isBlank()||args[3].isBlank());
+                    if(denyRamTime)throw new Ledger.Problem(403,"private");
+                    result.putObject("AccessKeyLastUsed").put("LastUsedDate","2024-12-26T08:00:00Z");
                 }
                 case DescribeMetricList -> result.put("Datapoints",args[3].equals("UserInternetSend")
                     ?"[{\"Sum\":1200},{\"Value\":300}]":"[]");
@@ -138,10 +147,15 @@ class DeliveryGroupsTest {
                 case AttachInstanceRamRole -> instanceRole=args[3];
                 case DetachInstanceRamRole -> instanceRole="";
                 case DeletePolicy -> assertTrue(name.startsWith("safe-lab-svc-"));
-                case CreateUser -> assertTrue(createdUsers.add(name));
+                case CreateUser -> {
+                    assertTrue(createdUsers.add(name));
+                    // Reusing a renamed user's old login creates a different cloud UID.
+                    if(originalNames.containsValue(name))originalNames.put(name,name+"-new");
+                }
                 case CreateGroup -> assertNull(people.put(name,new HashSet<>()));
                 case CreatePolicy,CreatePolicyVersion -> {
-                    if(name.startsWith("safe-lab-json-"))linkedDocuments.put(name,l.parse(args[3]));
+                    if(name.startsWith("safe-lab-json-")||name.startsWith("safe-lab-p-")||name.startsWith("safe-lab-ak-p-"))
+                        linkedDocuments.put(name,l.parse(args[3]));
                 }
                 case GetUser -> {
                     if(deleted.contains(name)||(name.startsWith("safe-member-")||name.startsWith("safe-project-"))&&!createdUsers.contains(name))throw blocked("GetUser · EntityNotExist.User");
@@ -155,12 +169,19 @@ class DeliveryGroupsTest {
                 case AddUserToGroup -> people.computeIfAbsent(name,x->new HashSet<>()).add(args[3]);
                 case RemoveUserFromGroup -> assertTrue(people.get(name).remove(args[3]));
                 case CreateAccessKey -> {
+                    if("Inactive".equals(keys.get(name))){
+                        assertTrue(rotated.add(name));
+                        result.putObject("AccessKey").put("AccessKeyId","fixture-new-"+name+"-new1").put("AccessKeySecret","fixture-rotated");
+                        break;
+                    }
                     assertNull(keys.put(name,"Active"));
                     result.putObject("AccessKey").put("AccessKeyId","fixture-"+originalNames.getOrDefault(name,name)).put("AccessKeySecret","fixture-sensitive");
                 }
                 case ListAccessKeys -> {
                     if(failKeyList)throw blocked("模拟密钥列表不可读");
                     var entries=result.putObject("AccessKeys").putArray("AccessKey");
+                    if(rotated.contains(name))entries.addObject().put("AccessKeyId","fixture-new-"+name+"-new1")
+                        .put("Status","Active").put("CreateDate","2026-12-28T00:00:00Z");
                     if(name.equals("external"))entries.addObject().put("AccessKeyId","fixture-second-key").put("Status","Inactive");
                     if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+originalNames.getOrDefault(name,name))
                         .put("Status",keys.get(name)).put("CreateDate","2024-01-01T00:00:00Z");
@@ -643,7 +664,6 @@ class DeliveryGroupsTest {
             db.update("insert into program_secrets values(?,?,null,?,?,?,null,null,'Active')",i+1,login,api,"uid-"+api,"masked");
             db.update("insert into principals(cloud_uid,external_id,kind,member_id) select ?,?,'PERSON_API',id from members where login=?",ram.pin,"uid-"+api,login);
         }
-        assertThrows(Ledger.Problem.class,()->send("wang","program","{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[]}"));
         assertThrows(Ledger.Problem.class,()->send("wang","account","{\"operation\":\"change\",\"content\":\"直接授权\"}"));
         send("wang","project","""
             {"name":"交付验收","customer":"客户","deadline":"2030-01-01T10:00:00Z","targetBytes":50000000000,"targetSeconds":36000,"memberIds":["zhao"]}
@@ -740,6 +760,15 @@ class DeliveryGroupsTest {
         var deliveryCard=programCard(l.find("program",Integer.parseInt(selectedId)));
         var usage=deliveryCard.deepCopy().put("op","usage");
         assertEquals("192.0.2.1",l.keyCard(()->"zhao",usage.deepCopy()).get("ip").asText());
+        ram.denyTrail=true;
+        var fallback=l.keyCard(()->"zhao",usage.deepCopy());
+        assertEquals("2024-12-26T08:00:00Z",fallback.path("lastUsedAt").asText());
+        assertFalse(fallback.has("ip"));
+        ram.denyRamTime=true;
+        var denied=assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",usage.deepCopy()));
+        assertTrue(denied.getMessage().contains("ram:GetAccessKeyLastUsed"));
+        assertFalse(denied.getMessage().contains("private"));
+        ram.denyTrail=ram.denyRamTime=false;
         var grant=cardCommand(deliveryCard,"grant",cardStatus("wang",deliveryCard));
         assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",grant));
         send("wang","program",change.replace("\"zhao\"",""));
@@ -838,6 +867,66 @@ class DeliveryGroupsTest {
             t.setRollbackOnly();
             verifyProjectAkAdoption(ram);
         });
+        verifyRotation(ram);
+        send("wang","program","{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[]}");
+        assertEquals("待审批",l.list("program").getFirst().path("status").asText());
+    }
+    void verifyRotation(Cloud ram){
+        String name="rotate-bound",uid="uid-"+name;
+        ram.keys.put(name,"Active");
+        var archive=new RamArchive(l);
+        var binding=json.createObjectNode().put("uid",uid).put("name",name).put("member","wang").put("usage","memberAk");
+        archive.keys(binding);
+        binding.remove("keys");
+        send("cto","archiveRam",binding.toString());
+        var target=boundCard(archive.account(uid,"cto",false),0);
+        var status=cardStatus("cto",target);
+        assertFalse(status.path("canDownload").asBoolean());
+        assertTrue(status.path("canRotate").asBoolean());
+        var cmd=target.deepCopy().put("stamp",status.get("stamp").asText()).put("seq",status.get("seq").asLong());
+        assertThrows(Ledger.Problem.class,()->send("wang","rotateAk",cmd.toString()));
+        assertThrows(Ledger.Problem.class,()->send("cto","rotateAk",cmd.toString(),"company-ram"));
+        assertThrows(Ledger.Problem.class,()->KeyCard.rotate(l,"cto",cmd,"bad","test-ram"));
+        assertThrows(Ledger.Problem.class,()->send("cto","rotateAk",cmd.deepCopy().put("stamp","stale").toString()));
+        assertEquals("Active",ram.keys.get(name));
+        send("cto","rotateAk",cmd.toString());
+        assertEquals("Inactive",ram.keys.get(name));
+        var next=archive.account(uid,"wang",false);
+        assertEquals(1,next.get("keys").size());
+        assertTrue(next.at("/keys/0/masked").asText().endsWith("new1"));
+        var newCard=boundCard(next,0);
+        var newStatus=cardStatus("cto",newCard);
+        assertFalse(newStatus.path("canDownload").asBoolean());
+        var full=newCard.deepCopy().put("stamp",newStatus.get("stamp").asText()).put("seq",newStatus.get("seq").asLong());
+        var limit=assertThrows(Ledger.Problem.class,()->send("cto","rotateAk",full.toString()));
+        assertTrue(limit.getMessage().contains("已有两把 AK"));
+        assertThrows(Ledger.Problem.class,()->send("cto","rotateAk",cmd.toString()));
+        assertEquals("fixture-rotated",BoundCredentials.handle(l,"wang",next.deepCopy().retain("uid","revision")
+            .put("op","download").put("proof","proof")).path("secret").asText());
+        send("cto","program","""
+            {"operation":"request","member":"wang","root":0,"requestedPolicies":[],"reason":"模拟重签","document":{"Version":"1","Statement":[]}}
+            """);
+        var primary=l.list("program").getFirst();
+        var key=programCard(primary);
+        l.keyCard(()->"wang",cardCommand(key,"grant",cardStatus("wang",key)));
+        var prior=cardStatus("cto",key);
+        var rotate=key.deepCopy().put("stamp",prior.get("stamp").asText()).put("seq",prior.get("seq").asLong());
+        String ref="program/"+primary.get("id").asText();
+        assertEquals(1,l.db.update("update credentials set revoked_at=utc_timestamp(6) where vault_ref=?",ref));
+        var mismatch=assertThrows(Ledger.Problem.class,()->send("cto","rotateAk",rotate.toString()));
+        assertTrue(mismatch.getMessage().contains("未执行重签"));
+        assertFalse(ram.rotated.contains(primary.get("name").asText()));
+        assertNotEquals("Inactive",ram.keys.get(primary.get("name").asText()));
+        assertEquals(1,l.db.update("update credentials set revoked_at=null where vault_ref=?",ref));
+        send("cto","rotateAk",rotate.toString());
+        var replacement=l.find("program",primary.get("id").asInt());
+        assertEquals(primary.get("name"),replacement.get("name"));
+        assertEquals(primary.get("approvedDocument"),replacement.get("approvedDocument"));
+        assertEquals("Inactive",ram.keys.get(primary.get("name").asText()));
+        assertFalse(cardStatus("cto",programCard(replacement)).path("canDownload").asBoolean());
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",cardCommand(key,"download",prior)));
+        assertEquals("fixture-rotated",ProgramKeys.reveal(l,"wang",primary.get("id").asText()).path("secret").asText());
+        assertEquals(0,l.db.queryForObject("select count(*) from java_events where snapshot like '%fixture-rotated%'",Integer.class));
     }
     void verifyProjectAkAdoption(Cloud ram){
         send("wang","team","""
@@ -977,11 +1066,22 @@ class DeliveryGroupsTest {
         int root=l.list("oss").getFirst().get("root").asInt();
         String prefix="{\"root\":"+root+",\"base\":";
         String policy="""
-            ,"purpose":"列举","policies":[],"notes":["列举"],"document":{"Version":"1","Statement":[{"Effect":"Allow","Action":"oss:ListBuckets","Resource":"*"}]}}
+            ,"purpose":"组权限同步","policies":[],"notes":["列举","桶内操作","清理工具","禁止删桶"],"document":{"Version":"1","Statement":[
+              {"Effect":"Allow","Action":"oss:ListBuckets","Resource":"*"},
+              {"Effect":"Allow","NotAction":["oss:DeleteObject","oss:DeleteObjectVersion","oss:DeleteBucket"],
+               "Resource":["acs:oss:*:*:sample-bucket","acs:oss:*:*:sample-bucket/*"]},
+              {"Effect":"Allow","Action":["oss:DeleteObject","oss:DeleteObjectVersion"],"Resource":"acs:oss:*:*:sample-bucket/tools/*"},
+              {"Effect":"Deny","Action":"oss:DeleteBucket","Resource":"acs:oss:*:*:sample-bucket"}
+            ]}}
             """;
         send("cto","team",prefix+root+",\"op\":\"shared\""+policy);
         var first=l.latest(root);
         send("cto","sharedAk",prefix+first.get("id")+",\"op\":\"sharedAk\",\"prior\":0"+policy);
+        var expected=l.parse(prefix+root+policy).get("document");
+        for(var record:List.of(first,SharedKeys.active(l).get(root))){
+            assertEquals(expected,record.get("approvedDocument"));
+            assertEquals(List.of(expected),List.copyOf(TestRam.groupDocs(record).values()));
+        }
         String group=TestRam.group(first),api=SharedKeys.group(SharedKeys.active(l).get(root));
         assertTrue(ram.people.get(group).isEmpty());
         assertTrue(ram.people.get(api).isEmpty());
@@ -1389,7 +1489,9 @@ class DeliveryGroupsTest {
         send("cto","directRam",direct);
         assertTrue(ram.createdUsers.contains("safe-member-ram-xiaoyang"));
         assertTrue(l.list("grants").getFirst().path("approvedDocument").toString().contains("ram:CreateAccessKey"));
-        assertThrows(Ledger.Problem.class,()->send("cto","directRam",direct));
+        send("cto","directRam",direct);
+        assertTrue(ram.createdUsers.contains("safe-member-ram-xiaoyang-2"));
+        assertEquals(2,Collections.frequency(Teams.consoles(l).values(),DeliveryGroups.account("xiaoyang")));
         assertEquals(1,db.queryForObject("select count(*) from policy_grants g join approvals a on a.id=g.approval_id where a.request_id=? and a.decision='APPROVED' and g.document->>'$.Statement[0].Action'='oss:GetObject'",Integer.class,l.list("grants").getFirst().path("id").asInt()));
         String apiGrant="{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[],\"member\":\"xiaoyang\",\"reason\":\"独立程序\",\"document\":"+doc+"}";
         assertThrows(Ledger.Problem.class,()->send("wang","program",apiGrant));
@@ -1397,7 +1499,10 @@ class DeliveryGroupsTest {
         assertTrue(ram.createdUsers.contains("safe-member-ak-xiaoyang"));
         assertEquals("xiaoyang",l.list("program").getFirst().path("applicant").asText());
         checkProgramCard("xiaoyang",l.list("program").getFirst());
-        assertThrows(Ledger.Problem.class,()->send("cto","program",apiGrant));
+        send("cto","program",apiGrant);
+        assertTrue(ram.createdUsers.contains("safe-member-ak-xiaoyang-2"));
+        assertEquals(Set.of("safe-member-ak-xiaoyang","safe-member-ak-xiaoyang-2"),
+            SharedKeys.desired(l,List.of(DeliveryGroups.account("xiaoyang")),ram));
         assertDoesNotThrow(()->versionAndConcurrency(db));
         otherCheck(ram,db,other,grant);
         String createTeam="""
@@ -1474,9 +1579,9 @@ class DeliveryGroupsTest {
             send("cto","renameRam",input.toString());
             assertTrue(ram.createdUsers.contains(login+"-renamed"));
             if(type.equals("ak")){
-                var renamed=l.list("program").stream().filter(x->"xiaoyang".equals(x.path("applicant").asText())&&x.path("root").asInt()==0).findFirst().orElseThrow();
+                var renamed=l.list("program").stream().filter(x->(login+"-renamed").equals(x.path("name").asText())).findFirst().orElseThrow();
                 assertEquals(login+"-renamed",RamNames.recorded(renamed));
-                assertEquals(Set.of(login+"-renamed"),SharedKeys.desired(l,List.of("ram-xiaoyang"),ram));
+                assertEquals(Set.of(login+"-renamed",login+"-2"),SharedKeys.desired(l,List.of("ram-xiaoyang"),ram));
             }else assertTrue(ConsoleLogin.reveal(l,"ram-xiaoyang").get("login").asText().startsWith(login+"-renamed@"));
         }
         ram.failDelete=false;
@@ -1495,14 +1600,51 @@ class DeliveryGroupsTest {
             assertTrue(ram.deleted.contains(k.path("name").asText()));
             assertEquals("Deleted",l.find("program",k.path("id").asInt()).path("keyState").asText());
         }
+        for(boolean console:List.of(true,false)){
+            String action=console?"account":"program";
+            String request=console?"{\"operation\":\"create\",\"content\":\"第二个用途\",\"requestedPolicies\":[]}":
+                "{\"operation\":\"request\",\"root\":0,\"requestedPolicies\":[]}";
+            send("xiaoyang",action,request);
+            var personalRequest=l.list("program").getFirst();
+            assertEquals(console,personalRequest.path("console").asBoolean());
+            assertEquals("待审批",personalRequest.path("status").asText());
+            assertThrows(Ledger.Problem.class,()->send("xiaoyang",action,request));
+            int ref=personalRequest.path("id").asInt();
+            send("cto","program","{\"operation\":\"approve\",\"id\":"+ref+",\"policies\":[]}");
+            assertEquals("Active",l.find("program",ref).path("keyState").asText());
+        }
         send("xiaoyang","team","{\"op\":\"create\",\"name\":\"交接验证\",\"purpose\":\"删除人员\"}");
         int held=l.list("oss").getFirst().path("root").asInt();
         send("cto","deleteIdentity","{\"kind\":\"memberAll\",\"ref\":\"xiaoyang\",\"confirm\":\"xiaoyang\"}");
         assertTrue(Teams.owners(l,l.latest(held)).isEmpty());
         assertTrue(ram.deleted.containsAll(List.of("safe-member-ram-xiaoyang-renamed","safe-member-ak-xiaoyang-renamed")));
+        assertTrue(ram.deleted.containsAll(List.of("safe-member-ram-xiaoyang-2","safe-member-ak-xiaoyang-2")));
         assertEquals(0,db.queryForObject("select count(*) from users where id='xiaoyang'",Integer.class));
     }
     void versionAndConcurrency(JdbcTemplate db) throws Exception {
+        tx.executeWithoutResult(t->{
+            t.setRollbackOnly();
+            int base=l.version();
+            var mine=new Ledger.Command(base,"program",l.parse("{\"operation\":\"request\",\"root\":0}"),"proof");
+            var team=new Ledger.Command(base,"team",l.parse("{\"root\":701}"),"proof");
+            String insert="insert into java_events(actor,action,target,at,snapshot) values('cto',?,'fixture',?,?)";
+            String now=java.time.Instant.now().toString();
+            db.update(insert,"查看程序密钥",now,"{}");
+            assertDoesNotThrow(()->CommandGuard.enter(l,"wang",UUID.randomUUID(),mine));
+            db.update(insert,"program-request",now,"{\"applicant\":\"zhao\",\"root\":0}");
+            assertDoesNotThrow(()->CommandGuard.enter(l,"wang",UUID.randomUUID(),mine));
+            assertEquals(409,assertThrows(Ledger.Problem.class,()->CommandGuard.enter(l,"zhao",UUID.randomUUID(),mine)).status);
+            var forged=new Ledger.Command(base,"program",mine.data().deepCopy().put("member","wang"),"proof");
+            assertThrows(Ledger.Problem.class,()->CommandGuard.enter(l,"zhao",UUID.randomUUID(),forged));
+            var future=new Ledger.Command(l.version()+1,"program",mine.data(),"proof");
+            assertThrows(Ledger.Problem.class,()->CommandGuard.enter(l,"wang",UUID.randomUUID(),future));
+            db.update(insert,"team",now,"{\"root\":702}");
+            assertDoesNotThrow(()->WorkspaceChanges.verify(l,"wang",team));
+            db.update(insert,"team",now,"{\"root\":701}");
+            assertEquals(409,assertThrows(Ledger.Problem.class,()->WorkspaceChanges.verify(l,"wang",team)).status);
+            db.update(insert,"unknown",now,"{}");
+            assertThrows(Ledger.Problem.class,()->WorkspaceChanges.verify(l,"wang",mine));
+        });
         var key=UUID.randomUUID();
         int before=l.version();
         String spec="""

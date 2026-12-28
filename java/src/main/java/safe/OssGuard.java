@@ -35,6 +35,7 @@ final class OssGuard {
             boolean upload=false;
             for(var s:doc.path("Statement")){
                 if(!"Allow".equals(s.path("Effect").asText()))continue;
+                require(!s.has("NotAction"),"禁止覆盖不能同时授予 OSS 排除式权限");
                 String resource=s.path("Resource").asText();
                 var acts=s.path("Action");
                 for(var act:acts.isArray()?(Iterable<JsonNode>)acts:List.of(acts)){

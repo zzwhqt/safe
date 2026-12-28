@@ -42,8 +42,8 @@ class SharedKeysTest {
     };
     ram.writing=true;
     var db=new JdbcTemplate(){
-        public List<Map<String,Object>> queryForList(String sql){
-            assertTrue(sql.contains("scope_id is null")&&sql.contains("state='Active'"));
+        @Override public List<Map<String,Object>> queryForList(String sql,Object... args){
+            assertTrue(sql.contains("scope_id is null")&&sql.contains("state='Active'")&&sql.contains("PERSON_API"));
             return List.of(Map.of("username","safe-lab-api-3","uid","safe-lab-api-3","owner_login","wang","request_id",3),
                 Map.of("username","safe-lab-api-4","uid","safe-lab-api-4","owner_login","zhao","request_id",4));
         }

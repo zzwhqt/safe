@@ -59,7 +59,12 @@ final class RamArchive {
         var keys=user.putArray("keys");
         var ids=keyIds(user.get("name").asText(),keys);
         var fingerprints=new TreeSet<String>();
-        for(var key:keys)fingerprints.add(((ObjectNode)key).remove("fingerprint").asText());
+        // Keep retired keys in the cloud comparison, but not in the bound account's cards.
+        for(var it=keys.iterator();it.hasNext();){
+            String fingerprint=((ObjectNode)it.next()).remove("fingerprint").asText();
+            fingerprints.add(fingerprint);
+            if(fingerprint.equals(user.path("retiredFingerprint").asText()))it.remove();
+        }
         user.put("keySet",hash(String.join(",",fingerprints)));
         return ids;
     }

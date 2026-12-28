@@ -469,7 +469,8 @@ dialog .facts dd{white-space:pre-line}
 #toast,#request-progress{position:fixed;inset:0;margin:auto;width:fit-content;max-width:min(420px,90vw);height:fit-content;border:0;border-radius:18px;padding:18px 24px;background:var(--panel);box-shadow:0 10px 46px #10294733;overflow-wrap:anywhere;text-align:center;pointer-events:none}
 #request-progress{padding:19px}
 #request-progress::backdrop{background:#12243a12;pointer-events:none}
-dialog .form-result:not(:empty){display:none}
+dialog .form-result:not(:empty):not([data-conflict]){display:none}
+dialog .form-result[data-conflict]{color:var(--warn);overflow-wrap:anywhere}
 .group-overview>.facts{margin:0;gap:16px 28px;padding:18px;background:var(--wash);border-radius:16px}
 .group-overview>.facts dt{color:var(--muted);font-size:.94rem}
 .group-overview>.facts dd{margin:0}
@@ -503,7 +504,7 @@ dialog .form-result:not(:empty){display:none}
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control" hidden><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
-<script src="ink.js?v=4"></script>
+<script src="ink.js?v=5"></script>
 <script src="workspace-ui.js?v=7"></script>
 <script src="policy-index.js?v=2"></script>
 <script>
@@ -596,8 +597,30 @@ function directoryPeople(){
  if(!ramTest)return people.map((p,i)=>({p,i}));
  return state.teamDirectory.filter(m=>m.supported).flatMap(m=>{
   const i=accountById(m.id)?.person;
-  return people[i]?[{i,p:people[i]}]:[];
+  if(!people[i])return [];
+  const accounts=ownedRamAccounts({person:i}),keys=reviewBridge.personalKeys(m.login);
+  const linked=state.archivedRam.filter(x=>x.member===m.login);
+  const bound=linked.filter(x=>!x.company);
+  const ram=m.console||accounts.length>0||keys.some(k=>k.console)||bound.some(x=>x.usage!=='memberAk');
+  const ak=m.ak||keys.some(k=>!k.console)||bound.some(x=>x.usage==='memberAk');
+  const mixed=bound.filter(x=>x.usage!=='memberAk'&&x.keys?.length).map(x=>x.name);
+  const status=ram&&ak?'RAM 与 AK':ram?'个人 RAM':ak?'个人 AK':linked.length?'仅公司只读':'未登记';
+  const fields=[m.name,m.login,...accounts.map(a=>a.name),...keys.flatMap(k=>[k.name,k.masked]),
+   ...linked.flatMap(x=>[x.name,...(x.keys||[]).map(k=>k.masked)])];
+  return [{i,p:people[i],m,ram,ak,mixed,status,lookup:fields.join(' ').replaceAll('•','*')}];
  });
+}
+function matchingPeople(rows){
+ const term=state.query.trim().toLowerCase().replaceAll('•','*');
+ return rows.filter(({p,lookup})=>(lookup||[p.name,p.cloud,p.identity,p.key].join(' ')).toLowerCase().includes(term));
+}
+function memberDetail(rows){
+ if(!rows.length)return '<p class="panel muted" role="status">请更换搜索词或清空搜索。</p>';
+ const selected=rows.find(r=>r.i===state.person)||rows[0];
+ state.person=selected.i;
+ const actions=ramTest?(reviewBridge.directMember()?'<div class="oss-buttons"><button class="secondary decision-rejected-text" data-remove-member>删除人员</button><button class="primary" data-direct-grant>直接授权</button></div>':''):'<button class="secondary" data-activity>查看模拟活动</button>';
+ return '<div class="head"><div><h2>'+escapeHtml(selected.p.name)+'</h2>'+(selected.m?'<small>'+escapeHtml(selected.m.login)+'</small>':'')+'</div>'+actions+'</div>'+
+  (selected.mixed?.length?'<p class="warning">个人 RAM「'+escapeHtml(selected.mixed.join('、'))+'」下还有 AK，请核对用途。这里仅统计独立登记的个人 AK。</p>':'')+rightsBoard();
 }
 function access(){
  if(state.role==='developer')return developerAccess();
@@ -610,11 +633,10 @@ function access(){
  if(archive)return header+'<section class="panel" data-inventory aria-label="阿里云账号归属"></section>';
  const rows=directoryPeople();
  if(!rows.length)return header+'<section class="panel"><h2>暂无成员</h2><p class="muted">点击「新建成员账号」，或在「云身份与绑定」中创建成员并绑定已有账号。</p></section>';
- if(!rows.some(({i})=>i===state.person))state.person=rows[0].i;
- const selected=people[state.person];
+ const matches=matchingPeople(rows),detail=memberDetail(matches);
  return header+
- '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2></div><input id="search" aria-label="搜索人员或账号" placeholder="搜索人员、平台或 AK" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList(rows)+'</div></section>'+
- '<div><div class="head"><h2>'+escapeHtml(selected.name)+'</h2>'+(ramTest?(reviewBridge.directMember()?'<div class="oss-buttons"><button class="secondary decision-rejected-text" data-remove-member>删除人员</button><button class="primary" data-direct-grant>直接授权</button></div>':''):'<button class="secondary" data-activity>查看模拟活动</button>')+'</div>'+rightsBoard()+'</div></div>';
+ '<div class="split"><section class="panel"><div class="head"><h2>人员与业务身份</h2><small id="people-count" aria-live="polite">'+matches.length+' 人</small></div><input type="search" id="search" aria-label="搜索人员或账号" placeholder="姓名、登录名或 AK 尾号" value="'+escapeHtml(state.query)+'"><div class="list section-space" id="people">'+peopleList(matches)+'</div></section>'+
+ '<div id="member-detail">'+detail+'</div></div>';
 }
 function openActivity(){
  if(state.role!=='cto')return;
@@ -623,9 +645,8 @@ function openActivity(){
  ['拉取权限','上传权限'].map((label,i)=>'<details class="branch" '+(i===0?'open':'')+'><summary><strong>'+label+'</strong>　<small>今日 '+(i?p.write:p.read)+' GB</small></summary><div class="branch-body">'+facts([['资源范围','<span class="mono">'+p.scope+'</span>'],['授权来源',i?'项目角色':'直接授权'],['最近请求',i?'14:16':'14:28'],['监控状态','模拟采集 · 14:30']])+'<button class="secondary" data-action="rule" data-scope="'+label+'">设置'+label.slice(0,2)+'告警</button></div></details>').join('')+
  state.grants.filter(request=>request.person===state.person).map(request=>renderAccountRequest(request,state.grants.indexOf(request))).join(''));
 }
-function peopleList(rows=directoryPeople()){
- const matches=rows.filter(({p})=>[p.name,p.cloud,p.identity,p.key].join(' ').toLowerCase().includes(state.query.toLowerCase()));
- return matches.map(({p,i})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+escapeHtml(p.name[0])+'</span><span><strong>'+escapeHtml(p.name)+'</strong><small>'+escapeHtml(p.cloud)+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
+function peopleList(rows){
+ return rows.map(({p,i,m,status})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+escapeHtml(p.name[0])+'</span><span><strong>'+escapeHtml(p.name)+'</strong><small>'+escapeHtml(m?m.login+' · '+status:p.cloud)+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
 }
 function alerts(){
  if(state.corporate)return reviewBridge.companyDashboard(true);
@@ -1481,7 +1502,7 @@ function notify(message,tone=''){
 new MutationObserver(changes=>{
  for(const {target} of changes){
   const result=target.closest?.('.form-result');
-  if(result?.isConnected&&result.textContent.trim())notify(result.textContent.trim(),'bad');
+  if(result?.isConnected&&!result.hasAttribute('data-conflict')&&result.textContent.trim())notify(result.textContent.trim(),'bad');
  }
 }).observe(dialog,{subtree:true,childList:true});
 const dialogHistory=[];
@@ -1914,9 +1935,8 @@ function ramCard(account){
 }
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- const bound=ramTest?state.archivedRam.filter(x=>x.member===state.loginId&&!x.company):[];
- const applyRam=bound.some(x=>x.usage!=='memberAk')||currentCards().some(c=>c.service==='ram')?'':'<button class="secondary" data-action="grant">RAM 申请</button>';
- const applyAk=ramTest&&(reviewBridge.personalKeys().length||bound.some(x=>x.usage==='memberAk'))?'':'<button class="secondary" data-personal-ak>个人 AK 申请</button>';
+ const applyRam='<button class="secondary" data-action="grant">RAM 申请</button>';
+ const applyAk='<button class="secondary" data-personal-ak>个人 AK 申请</button>';
  return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。',applyRam||applyAk?'<div class="oss-buttons">'+applyRam+applyAk+'</div>':'')+
  rightsBoard()+(javaMode?reviewBridge.myHistory():personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>');
@@ -2156,9 +2176,9 @@ function openAccessDetail(id){
   accountSections(card)+'<section class="section-space" aria-label="凭据"><h3>账号与凭据</h3>'+credentialGroup(credentials)+'</section>',{credentials,wide:true});
 }
 
-function openAccountRequest(){
+function openAccountRequest(close=false){
  if(state.role!=='developer')return;
- if(ramTest)return reviewBridge.ramApply();
+ if(ramTest)return reviewBridge.ramApply(null,close);
  const pending=state.grants.filter(g=>g.person===demoDeveloper().person&&g.status==='待 CTO 审批');
  const notice=pending.map(g=>'<div class="row"><strong>申请 #'+escapeHtml(String(g.id))+' · '+escapeHtml(accountRequestTypes[g.operation])+'</strong><p class="request-note">'+escapeHtml(g.content)+'</p><small>等待 CTO 审批，请勿重复提交。</small></div>').join('');
  openDialog('提交账号或权限申请',notice+'<form class="rule" data-form="account-request"><label>申请类型<select name="operation" required><option value="">请选择申请类型</option>'+
@@ -3224,7 +3244,7 @@ function action(button){
   if(record.status==='待分派'){record.status='核查中';record.entries.push({label:'CTO 分派调查',note:'负责人 周明',when:demoTime()});}
   render();showInvestigation(period,{replace:true});return;
  }
- if(type==='grant'){openAccountRequest();return;}
+ if(type==='grant'){openAccountRequest(button.hasAttribute('data-ram-close'));return;}
  if(type==='rule'){
   const label=button.dataset.scope?people[state.person].name+' · '+button.dataset.scope:'公网流量差额';
   openDialog('设置告警','<form class="rule" data-form="rule"><label>规则名称<input name="name" value="'+label+'" required></label><label>阈值（GB）<input name="limit" type="number" min=".1" step=".1" required value="2"></label><label>通知渠道<select name="channel"><option>钉钉</option><option>邮件</option><option>企业微信</option></select></label><label>接收人<input name="owner" value="周明" required></label><button class="primary">保存模拟规则</button></form>');
@@ -3355,12 +3375,23 @@ document.addEventListener('click',event=>{
    document.querySelector('#permission-requests')?.scrollIntoView();
   }
  }
- else if(button.dataset.person!==undefined&&state.role==='cto'){state.person=Number(button.dataset.person);render();app.querySelector('[aria-pressed=true]').focus();}
+ else if(button.dataset.person!==undefined&&state.role==='cto'){
+  state.person=Number(button.dataset.person);
+  if(!ramTest){render();app.querySelector('[data-person][aria-pressed=true]')?.focus();return}
+  document.querySelector('#member-detail').innerHTML=memberDetail(matchingPeople(directoryPeople()));
+  for(const entry of app.querySelectorAll('[data-person]'))entry.setAttribute('aria-pressed',String(entry===button));
+ }
  else if(button.dataset.action)action(button);
 });
 if(!javaMode)document.querySelector('#demo-account').addEventListener('change',event=>switchDemoAccount(event.target.value));
 app.addEventListener('input',event=>{
- if(event.target.id==='search'){state.query=event.target.value;document.querySelector('#people').innerHTML=peopleList();}
+ if(event.target.id==='search'){
+  state.query=event.target.value;
+  const rows=matchingPeople(directoryPeople());
+  if(ramTest)document.querySelector('#member-detail').innerHTML=memberDetail(rows);
+  document.querySelector('#people').innerHTML=peopleList(rows);
+  document.querySelector('#people-count').textContent=rows.length+' 人';
+ }
  if(event.target.hasAttribute('data-work-search')&&workFilters[state.page]){
   workFilterState[state.page].query=event.target.value;refreshWorkFilter();
  }
@@ -3500,7 +3531,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=key-card-1';
+ bridge.src='/review.js?v=oss-global-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

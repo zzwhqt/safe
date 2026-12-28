@@ -37,12 +37,36 @@ final class Teams {
     record Candidate(String id,String name,String login,boolean console,boolean ak,boolean supported){
         boolean eligible(){return supported;}
     }
-    static List<Candidate> directory(Ledger l){
-        var logins=l.db.queryForList("""
-            select distinct t.id from test_targets t join console_logins c on t.uid=c.uid
+    // Team rosters contain member IDs. One member may now have several managed logins.
+    static Map<String,String> consoles(Ledger l){
+        var accounts=new LinkedHashMap<String,String>();
+        l.db.query("""
+            select t.id,t.id from test_targets t join console_logins c on t.uid=c.uid
             where t.created=1 and c.active=1
-            """,String.class);
-        var keys=l.db.queryForList("select distinct owner_login from program_secrets where scope_id is null and state='Active'",String.class);
+            union all
+            select concat('program-',k.request_id),m.account_ref from program_secrets k
+            join principals p on p.external_id=k.uid and p.kind='PERSON_CONSOLE' and p.disabled_at is null and p.cloud_uid=?
+            join member_accounts m on m.id=p.member_id and m.login=k.owner_login
+            where k.scope_id is null and k.state='Active'
+            """,rs->{accounts.put(rs.getString(1),rs.getString(2));},l.test.pin);
+        return accounts;
+    }
+    static String consoleName(Ledger l,String id){
+        if(!id.startsWith("program-"))return l.test.checkUser(l,id);
+        var row=l.find("program",Integer.parseInt(id.substring(8)));
+        current(row.path("console").asBoolean()&&row.path("root").asInt()==0);
+        String name=RamNames.recorded(row);
+        String uid=l.db.queryForObject("select uid from program_secrets where request_id=? and username=? and state='Active' and scope_id is null",
+            String.class,row.get("id").asInt(),name);
+        new RamArchive(l).checkUser(name,uid);
+        return name;
+    }
+    static List<Candidate> directory(Ledger l){
+        var logins=consoles(l).values();
+        var keys=l.db.queryForList("""
+            select distinct k.owner_login from program_secrets k join principals p on p.external_id=k.uid
+            where p.kind='PERSON_API' and p.cloud_uid=? and p.disabled_at is null and k.scope_id is null and k.state='Active'
+            """,String.class,l.test.pin);
         return l.db.query("select id,login,display_name from members where enabled=1 order by id",(rs,i)->{
             String login=rs.getString("login");
             int index=PEOPLE.indexOf(login);
@@ -189,8 +213,9 @@ final class Teams {
     // The approved roster may contain members who did not yet have a console login.
     static List<String> boundConsoles(Ledger l,ObjectNode team){
         return l.db.queryForList("""
-            select t.id from principal_bindings b join principals g on g.id=b.group_or_role_id
-            join principals p on p.id=b.account_id join test_targets t on t.uid=p.external_id
+            select coalesce(t.id,concat('program-',k.request_id)) from principal_bindings b join principals g on g.id=b.group_or_role_id
+            join principals p on p.id=b.account_id left join test_targets t on t.uid=p.external_id
+            left join program_secrets k on k.uid=p.external_id and k.scope_id is null
             join permission_projects s on s.id=b.scope_id
             where b.target_kind='CONSOLE_GROUP' and g.cloud_uid=? and g.external_id=? and s.root_request=?
             """,String.class,l.test.pin,TestRam.group(team),team.get("root").asInt());
@@ -246,12 +271,12 @@ final class Teams {
         var summary=new ArrayList<String>();
         if(console){
             int count=ram.syncOss(l,team.deepCopy(),true);
-            summary.add("个人 RAM "+count+"/"+ids.size());
+            summary.add("个人 RAM "+count+" 个");
         }
         if(ak){
             int count=SharedKeys.reconcile(l,ram,grant,ids,false,true);
             SharedKeys.record(l,grant,false);
-            summary.add("个人 AK "+count+"/"+ids.size());
+            summary.add("个人 AK "+count+" 把");
         }
         event.put("note","已同步 "+String.join("，",summary)+"，未开通的身份已跳过");
     }

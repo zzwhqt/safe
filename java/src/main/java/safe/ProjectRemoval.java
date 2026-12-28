@@ -137,7 +137,7 @@ final class ProjectRemoval {
         }
         for(var item:archive.imported().values())if(item.path("root").asInt()==root)
             archive.planRemoval(item,actions);
-        if(!team.path("localOnly").asBoolean())for(String id:Teams.boundConsoles(l,team))users.add(ram.checkUser(l,id));
+        if(!team.path("localOnly").asBoolean())for(String id:Teams.boundConsoles(l,team))users.add(Teams.consoleName(l,id));
         if(!team.path("localOnly").asBoolean())group(l,actions,team,TestRam.group(team),"group-"+root,users);
         var shared=SharedKeys.active(l).get(root);
         if(shared!=null){

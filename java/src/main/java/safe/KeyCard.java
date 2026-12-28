@@ -13,6 +13,14 @@ final class KeyCard {
     static final String DOWNLOAD="CTO 验密下载 AK";
 
     static ObjectNode handle(Ledger l,String actor,ObjectNode d){
+        return handle(l,actor,d,false);
+    }
+    static void rotate(Ledger l,String actor,ObjectNode data,String proof,String confirmation){
+        allow(l.live()&&"cto".equals(actor)&&l.test.confirmation().equals(confirmation));
+        fields(data,"kind ref masked revision created stamp seq");
+        handle(l,actor,data.deepCopy().put("op","rotate").put("proof",proof),true);
+    }
+    private static ObjectNode handle(Ledger l,String actor,ObjectNode d,boolean rotate){
         boolean admin="cto".equals(actor);
         allow(l.live()&&(admin||PEOPLE.contains(actor)));
         String op=text(d,"op",12),kind=text(d,"kind",10),ref=text(d,"ref",128);
@@ -20,8 +28,8 @@ final class KeyCard {
         check(program||kind.equals("bound"));
         fields(d,"kind ref masked op"+(program?"":" revision created")+(write?" stamp seq proof":""));
         if(write){
-            check(Set.of("grant","revoke","download").contains(op));
-            allow(admin==op.equals("download"));
+            check(rotate||Set.of("grant","revoke","download").contains(op));
+            allow(admin==(rotate||op.equals("download")));
             // Take the same lock as key rotation, reimport, ownership changes and removal before reading.
             l.lockCloud();
             l.recheck(actor,text(d,"proof",128));
@@ -70,7 +78,8 @@ final class KeyCard {
             active=true;
         }
         String name=item.get("name").asText();
-        var cloud=selected(archive.cloudKeys(name),masked,program?null:d.get("created").asText());
+        var keys=archive.cloudKeys(name);
+        var cloud=selected(keys,masked,program?null:d.get("created").asText());
         String key=cloud.get("AccessKeyId").asText();
         active&="Active".equals(cloud.get("Status").asText());
         boolean stored=vault.get("fingerprint")!=null;
@@ -81,7 +90,7 @@ final class KeyCard {
         if(op.equals("usage")){
             allow(canUsage);
             if(program)current(key.equals(ProgramKeys.decrypt(l,vault).path("AccessKeyId").asText()));
-            return KeyUsage.read(l,uid,key);
+            return KeyUsage.read(l,uid,name,key);
         }
 
         int root=item.path("root").asInt();
@@ -94,6 +103,7 @@ final class KeyCard {
                 """,String.class,root);
         boolean manager=!admin&&reader&&owners.contains(actor);
         boolean ready=active&&stored&&!owners.isEmpty();
+        boolean canRotate=admin&&active&&(root>0||!owners.isEmpty());
         // A change back to the prior leadership must not revive an earlier authorization.
         int ownerVersion=root==0?0:l.db.queryForObject("""
             select coalesce(max(id),0) from java_requests where family='oss' and data->>'$.root'=?
@@ -124,10 +134,31 @@ final class KeyCard {
             if(!active)out.put("reason","AK 已停用或过期。");
             else if(!stored)out.put("reason","未核实这把 AK 的托管凭据。");
             else if(owners.isEmpty())out.put("reason","请先指定负责人。");
-            return out.put("seq",seq).put("stamp",stamp).put("state",state).put("canGrant",canGrant)
+            return out.put("seq",seq).put("stamp",stamp).put("state",state).put("canGrant",canGrant).put("canRotate",canRotate)
                 .put("canRevoke",canRevoke).put("canDownload",canDownload).put("canUsage",canUsage);
         }
         current(d.path("seq").isIntegralNumber()&&seq==d.get("seq").asLong()&&stamp.equals(text(d,"stamp",64)));
+        if(rotate){
+            allow(canRotate);
+            if(program){
+                current(key.equals(ProgramKeys.decrypt(l,vault).path("AccessKeyId").asText()));
+                // Verify the second local record before the irreversible cloud step.
+                var credentials=l.db.queryForList("""
+                    select c.masked_id,p.external_id,p.cloud_uid,c.kind from credentials c
+                    join principals p on p.id=c.principal_id
+                    where c.vault_ref=? and c.revoked_at is null for update
+                    ""","program/"+ref);
+                require(credentials.size()==1&&masked.equals(credentials.getFirst().get("masked_id"))
+                    &&uid.equals(credentials.getFirst().get("external_id"))&&l.test.pin.equals(credentials.getFirst().get("cloud_uid"))
+                    &&"AK".equals(credentials.getFirst().get("kind")),"平台凭据与当前 AK 不一致，未执行重签。");
+            }else current(vault.isEmpty()||stored);
+            var row=l.mapper.createObjectNode().put("status","已批准").put("name",name).put("uid",uid)
+                .put("kind",kind).put("ref",ref).put("masked",masked).put("previousHash",RamArchive.hash(key));
+            l.test.apply(l,"rotateAk",row);
+            l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
+                actor,"重签 AK",target,Instant.now().toString(),row.toString());
+            return out;
+        }
         String action=switch(op){
             case "grant" -> {allow(canGrant);yield GRANT;}
             case "revoke" -> {allow(canRevoke);yield REVOKE;}

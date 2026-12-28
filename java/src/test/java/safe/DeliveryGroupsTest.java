@@ -154,7 +154,8 @@ class DeliveryGroupsTest {
                 }
                 case CreateGroup -> assertNull(people.put(name,new HashSet<>()));
                 case CreatePolicy,CreatePolicyVersion -> {
-                    if(name.startsWith("safe-lab-json-"))linkedDocuments.put(name,l.parse(args[3]));
+                    if(name.startsWith("safe-lab-json-")||name.startsWith("safe-lab-p-")||name.startsWith("safe-lab-ak-p-"))
+                        linkedDocuments.put(name,l.parse(args[3]));
                 }
                 case GetUser -> {
                     if(deleted.contains(name)||(name.startsWith("safe-member-")||name.startsWith("safe-project-"))&&!createdUsers.contains(name))throw blocked("GetUser · EntityNotExist.User");
@@ -1058,11 +1059,22 @@ class DeliveryGroupsTest {
         int root=l.list("oss").getFirst().get("root").asInt();
         String prefix="{\"root\":"+root+",\"base\":";
         String policy="""
-            ,"purpose":"列举","policies":[],"notes":["列举"],"document":{"Version":"1","Statement":[{"Effect":"Allow","Action":"oss:ListBuckets","Resource":"*"}]}}
+            ,"purpose":"组权限同步","policies":[],"notes":["列举","桶内操作","清理工具","禁止删桶"],"document":{"Version":"1","Statement":[
+              {"Effect":"Allow","Action":"oss:ListBuckets","Resource":"*"},
+              {"Effect":"Allow","NotAction":["oss:DeleteObject","oss:DeleteObjectVersion","oss:DeleteBucket"],
+               "Resource":["acs:oss:*:*:sample-bucket","acs:oss:*:*:sample-bucket/*"]},
+              {"Effect":"Allow","Action":["oss:DeleteObject","oss:DeleteObjectVersion"],"Resource":"acs:oss:*:*:sample-bucket/tools/*"},
+              {"Effect":"Deny","Action":"oss:DeleteBucket","Resource":"acs:oss:*:*:sample-bucket"}
+            ]}}
             """;
         send("cto","team",prefix+root+",\"op\":\"shared\""+policy);
         var first=l.latest(root);
         send("cto","sharedAk",prefix+first.get("id")+",\"op\":\"sharedAk\",\"prior\":0"+policy);
+        var expected=l.parse(prefix+root+policy).get("document");
+        for(var record:List.of(first,SharedKeys.active(l).get(root))){
+            assertEquals(expected,record.get("approvedDocument"));
+            assertEquals(List.of(expected),List.copyOf(TestRam.groupDocs(record).values()));
+        }
         String group=TestRam.group(first),api=SharedKeys.group(SharedKeys.active(l).get(root));
         assertTrue(ram.people.get(group).isEmpty());
         assertTrue(ram.people.get(api).isEmpty());

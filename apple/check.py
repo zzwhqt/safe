@@ -366,6 +366,31 @@ def rename_team_flow(page,data,navigate,capture,renames):
     assert new in regular.inner_text()
     assert renames==[(dict(root=90,base=91,name=old,newName=new),'company-ram')]*2
     local=L('.access-card[data-group-detail="92"]')
+    for channel in ('shared','sharedAk'):
+        local.click()
+        L(f'[data-team-menu="{channel}"]').click()
+        form_json=L('#team-form')
+        form_json.locator('[data-json-open]').click()
+        area=form_json.locator('[data-document]')
+        warn=form_json.locator('[data-json-error]')
+        rule=dict(Effect='Allow',NotAction=['oss:DeleteObject','oss:DeleteObjectVersion','oss:DeleteBucket'],
+                  Resource=['acs:oss:*:*:sample-bucket','acs:oss:*:*:sample-bucket/*'])
+        for bad in (dict(rule,Action='oss:*'),dict(rule,Resource='*'),dict(rule,NotAction=[])):
+            area.fill(json.dumps(dict(Version='1',Statement=[bad])))
+            assert form_json.locator('button.primary').last.is_disabled()
+            assert 'NotAction' in warn.inner_text()
+        draft=dict(Version='1',Statement=[rule,dict(Effect='Allow',Action='oss:DeleteObject',
+                                                     Resource='acs:oss:*:*:sample-bucket/tools/*')])
+        area.fill(json.dumps(draft,indent=2))
+        assert '未列出的操作' in warn.inner_text(),warn.inner_text()
+        assert json.loads(area.input_value())==draft
+        capture('oss-exclusion-'+channel)
+        page.keyboard.press('Escape')
+        assert '含排除操作' in form_json.inner_text()
+        page.keyboard.press('Escape')
+        L('.group-overview').wait_for()
+        page.keyboard.press('Escape')
+        local.wait_for()
     local.click()
     L('[data-rename-team]').click()
     assert '仅修改工作台组名' in groups.inner_text()
@@ -667,6 +692,8 @@ def key_card_flow(page,data,access,navigate,capture):
 
 def run(browser, role, width):
     context=browser.new_context(viewport=dict(width=width,height=940),service_workers='block')
+    # The isolated browser has no external network. Its mocked workspace is online.
+    context.add_init_script("Object.defineProperty(navigator, 'onLine', {get: () => true})")
     page=context.new_page()
     page.set_default_timeout(3200)
     errors=[]

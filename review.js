@@ -1763,9 +1763,19 @@ const reviewBridge=(()=>{
      if(statementKey(s)!==statementKey(scopedRule(s,tags)))throw Error('JSON 与整份申请标签不符，请检查授权条件。');
      if(data.deliveryExpiry&&s?.Condition?.DateLessThan?.['acs:CurrentTime']!==data.deliveryExpiry)
       throw Error('请保留交付到期条件 '+data.deliveryExpiry+'，如需延期请提交交付延期申请。');
-     if(!['Allow','Deny'].includes(s?.Effect)||![s.Action,s.Resource].every(v=>[v].flat().length&&[v].flat().every(x=>typeof x==='string'&&x.trim())))throw Error('每条语句都需要 Effect、Action 和 Resource。');
+     if(Object.hasOwn(s,'NotAction')){
+      if(Object.hasOwn(s,'Action'))throw Error('同一条规则不能同时填写 Action 和 NotAction。');
+      if(!shared||s.Effect!=='Allow'||!values(s.Resource).length||!values(s.Resource).every(r=>typeof r==='string'&&/^acs:oss:\*:\*:[a-z0-9][a-z0-9-]{1,61}[a-z0-9](\/\*)?$/.test(r)))
+       throw Error('NotAction 仅支持组共享权限中的 Allow 规则，请指定具体 OSS 桶或桶下全部对象。');
+      const excluded=s.NotAction;
+      if(!Array.isArray(excluded)||excluded.length>100||new Set(excluded).size!==excluded.length||
+         !excluded.every(a=>typeof a==='string'&&/^oss:[A-Za-z][A-Za-z0-9]*$/.test(a))||
+         !['oss:DeleteBucket','oss:DeleteObject','oss:DeleteObjectVersion'].every(a=>excluded.includes(a)))
+       throw Error('NotAction 请填写不重复的 OSS 操作名，至少排除删除桶、对象及对象版本。');
+     }else if(!['Allow','Deny'].includes(s?.Effect)||![s.Action,s.Resource].every(v=>[v].flat().length&&[v].flat().every(x=>typeof x==='string'&&x.trim())))throw Error('每条语句都需要 Effect、Action 和 Resource。');
     }
-    warning.textContent=!d.Statement.length?(old.length&&f.id!=='imported-account'?'将撤销本单管理的全部直接授权。':f.creatingIdentity?'只创建账号，不授予直接业务权限。':'本次无新增权限。'):d.Statement.some(s=>s.Effect==='Allow'&&[s.Action].flat().some(a=>a==='*'||a.endsWith(':*')||a.startsWith('ram:')))?'含管理或通配权限，请核对操作和资源范围。':'';
+    warning.textContent=d.Statement.some(s=>s.NotAction)?'NotAction 允许指定范围内未列出的操作。其他规则仍可单独允许被排除的操作。':
+     !d.Statement.length?(old.length&&f.id!=='imported-account'?'将撤销本单管理的全部直接授权。':f.creatingIdentity?'只创建账号，不授予直接业务权限。':'本次无新增权限。'):d.Statement.some(s=>s.Effect==='Allow'&&[s.Action].flat().some(a=>a==='*'||a.endsWith(':*')||a.startsWith('ram:')))?'含管理或通配权限，请核对操作和资源范围。':'';
     compare(d);
     button.disabled=busy;
     return d;

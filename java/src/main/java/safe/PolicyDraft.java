@@ -11,7 +11,7 @@ final class PolicyDraft {
         shared(input,row,approved,null);
     }
     static void shared(ObjectNode input,ObjectNode row,boolean approved,JsonNode prior){
-        save(input,row,approved,true,prior);
+        save(input,row,approved,true,prior,true);
         var notes=input.path("notes");
         var statements=input.at("/document/Statement");
         if(!notes.isArray()||notes.size()!=statements.size())
@@ -24,6 +24,9 @@ final class PolicyDraft {
         save(input,row,approved,empty,null);
     }
     static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty,JsonNode prior){
+        save(input,row,approved,empty,prior,false);
+    }
+    private static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty,JsonNode prior,boolean shared){
         var doc=input.path("document").deepCopy();
         String key=approved?"approvedScope":"requestedScope";
         if(doc instanceof ObjectNode obj&&obj.has("applicationTags")){
@@ -32,7 +35,7 @@ final class PolicyDraft {
             row.set(key,tags);
         }
         if(row.has(key))InstanceTags.validateScope(doc,row.get(key));
-        parts(doc,empty);
+        parts(doc,empty,shared);
         for(var rule:doc.path("Statement")){
             if(prior!=null&&prior.path("Statement").valueStream().anyMatch(rule::equals))continue;
             var actions=rule.path("Action");
@@ -60,7 +63,10 @@ final class PolicyDraft {
     private static final int LIMIT=6144;
     private static int bytes(JsonNode doc){return doc.toString().getBytes(UTF_8).length;}
     static List<JsonNode> parts(JsonNode doc,boolean empty){
-        validate(doc,empty);
+        return parts(doc,empty,false);
+    }
+    private static List<JsonNode> parts(JsonNode doc,boolean empty,boolean shared){
+        validate(doc,empty,shared);
         if(doc.path("Statement").isEmpty())return List.of();
         if(bytes(doc)<=LIMIT)return List.of(doc);
         var result=new ArrayList<JsonNode>();
@@ -115,7 +121,8 @@ final class PolicyDraft {
     }
     static Map<String,JsonNode> named(String name,JsonNode doc){
         var named=new LinkedHashMap<String,JsonNode>();
-        for(var part:parts(doc,true))
+        // Approved group policies must also round-trip during reconciliation and revocation.
+        for(var part:parts(doc,true,true))
             named.put("Custom/"+name+(named.isEmpty()?"":"-"+(named.size()+1)),part);
         return named;
     }
@@ -124,14 +131,26 @@ final class PolicyDraft {
             parts.get(key).path("Statement").valueStream().noneMatch(s->"Deny".equals(s.path("Effect").asText())))).toList();
     }
     static void validate(JsonNode doc,boolean empty){
+        validate(doc,empty,false);
+    }
+    private static void validate(JsonNode doc,boolean empty,boolean shared){
         fields(doc,"Version Statement");
         if(!"1".equals(doc.path("Version").textValue())||!doc.path("Statement").isArray()
                 ||(!empty&&doc.path("Statement").isEmpty()))
             throw new Problem(422,"请提供 Version 为字符串 1 的策略及有效 Statement 列表");
         for(var s:doc.path("Statement")){
-            fields(s,"Effect Action Resource Condition");
-            check(java.util.Set.of("Allow","Deny").contains(s.path("Effect").asText()));
-            values(s.path("Action"),false);
+            if(s.has("NotAction")){
+                fields(s,"Effect NotAction Resource Condition");
+                check(shared&&"Allow".equals(s.path("Effect").asText()));
+                var excluded=strings(s.get("NotAction"));
+                check(excluded.containsAll(List.of("oss:DeleteObject","oss:DeleteObjectVersion","oss:DeleteBucket"))
+                    &&excluded.stream().allMatch(a->a.matches("oss:[A-Za-z][A-Za-z0-9]*")));
+                check(TestRam.matchesAll(s.path("Resource"),"acs:oss:\\*:\\*:[a-z0-9][a-z0-9-]{1,61}[a-z0-9](/\\*)?"));
+            }else{
+                fields(s,"Effect Action Resource Condition");
+                check(Set.of("Allow","Deny").contains(s.path("Effect").asText()));
+                values(s.path("Action"),false);
+            }
             values(s.path("Resource"),false);
             if(s.has("Condition")){
                 var conditions=s.get("Condition");

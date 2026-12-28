@@ -173,7 +173,7 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
 :where(.panel,.metric,.dialog-content) :is(h2,h3,strong,dd,small,code){overflow-wrap:anywhere}
 .oss-buttons>button,.head>button,.archive-tabs>button,.dashboard-row-end .chip{white-space:nowrap}
 .oss-buttons{gap:var(--s2);flex-wrap:wrap}
-.apple-dark .ink-access .ink-black :is(.access-card,.rights-card){color:var(--label)}
+.ink-access .ink-black :is(.access-card,.rights-card){color:var(--label)}
 .apple-dark :is(.warning,.chip.warn){background:var(--warn-bg);color:var(--warn)}
 
 /* Production dashboard */

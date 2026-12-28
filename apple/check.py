@@ -234,6 +234,59 @@ def feishu_flow(browser):
     page.close()
 
 
+def oss_form_flow(page,capture,queries):
+    page.evaluate("()=>reviewBridge.teamForm('shared',ossRequests[0])")
+    form=page.locator('#team-form')
+    form.locator('[data-oss-add]').click()
+    sheet=form.locator('.oss-sheet')
+    bucket=sheet.locator('[data-bucket]')
+    result=sheet.locator('[data-bucket-result]')
+    append=sheet.locator('[data-append]')
+    protect=sheet.locator('[data-no-overwrite]')
+    document=form.locator('[data-document]')
+    cards=form.locator('.grant-tile')
+    reads=[sheet.locator(f'[data-op][value={op}]') for op in ('GetBucketInfo','ListObjects','GetObject')]
+    writes=[sheet.locator(f'[data-op][value={op}]') for op in ('PutObject','DeleteObject')]
+    for op in reads+writes:
+        op.check()
+    protect.check()
+    assert all(op.is_enabled() and op.is_checked() for op in reads)
+    assert all(op.is_disabled() and not op.is_checked() for op in writes)
+    protect.uncheck()
+    assert all(op.is_enabled() for op in writes)
+    assert all(op.is_checked() for op in reads)
+    for op in reads:
+        op.uncheck()
+    protect.check()
+    for op in reads:
+        op.check()
+
+    bucket.fill('11')
+    append.click()
+    assert result.inner_text()=='桶名需要 3 至 63 个字符，当前为 2 个。'
+    assert not queries and not cards.count()
+    capture('oss-bucket-length')
+    bucket.fill('example-guard')
+    sheet.locator('[data-prefix]').fill('camera/raw')
+    append.click()
+    result.filter(has_text='桶地域查询失败').wait_for()
+    assert not cards.count() and not form.evaluate('f=>f.ossGuards')
+    assert not json.loads(document.input_value())['Statement']
+    capture('oss-region-error')
+    append.click()
+    cards.filter(has_text='cn-shanghai').scroll_into_view_if_needed()
+    assert queries==['bucket=example-guard']*2
+    assert form.evaluate('f=>f.ossGuards')==[dict(bucket='example-guard',prefix='camera/raw/',region='cn-shanghai')]
+    arn='acs:oss:*:*:example-guard'
+    assert json.loads(document.input_value())['Statement']==[
+        dict(Effect='Allow',Action='oss:GetBucketInfo',Resource=arn),
+        dict(Effect='Allow',Action='oss:ListObjects',Resource=arn,Condition={'StringLike':{'oss:Prefix':'camera/raw/*'}}),
+        dict(Effect='Allow',Action=['oss:GetObject','oss:PutObject'],Resource=arn+'/camera/raw/*'),
+        dict(Effect='Allow',Action='oss:ListBuckets',Resource='*')]
+    capture('oss-guard')
+    page.keyboard.press('Escape')
+
+
 def rename_team_flow(page,data,navigate,capture,renames):
     old='多视角采集与视频水印质量核验项目华东区域联合工作组'
     new='视频水印质量核验组'
@@ -384,7 +437,7 @@ def key_card_request(route,role,access):
                  download=cto and state=='granted')
     if op=='status':
         assert body==target
-        return route.fulfill(json=dict(seq=seq,stamp=stamp,state=state,canUsage=usage,
+        return route.fulfill(json=dict(seq=seq,stamp=stamp,state=state,canUsage=usage,canRotate=cto and state!='unavailable',
             canGrant=allowed['grant'],canRevoke=allowed['revoke'],canDownload=allowed['download'],
             reason='AK 已停用或过期。' if state=='unavailable' else ''))
     if op=='usage':
@@ -501,6 +554,21 @@ def key_card_flow(page,data,access,navigate,capture):
     check_card('192.0.2.81',None if cto else 'grant')
     assert '未授权' in card.locator('[data-key-status]').inner_text()
     capture('key-personal')
+    assert card.locator('[data-rotate-ak]').count()==int(cto)
+    if cto:
+        card.locator('[data-rotate-ak]').click()
+        form=L('[data-rotate-proof]')
+        assert 'k832' in form.inner_text() and '旧 AK 将立即停用' in form.inner_text()
+        capture('rotate')
+        form.locator('[data-proof]').fill('fixture-proof')
+        form.locator('button.primary').click()
+        form.wait_for(state='detached')
+        assert access.get('rotated')
+        access_page()
+        L('.access-card[data-personal-key="81"]').click()
+        check_card('192.0.2.81')
+    else:
+        assert not L('[data-rotate-ak]').count()
     key_json_flow(page,capture,'personal')
     if not cto:
         grant_and_revoke('192.0.2.81')
@@ -509,6 +577,7 @@ def key_card_flow(page,data,access,navigate,capture):
     check_card('192.0.2.42','download' if cto else 'grant')
     assert 'p987' not in card.inner_text()
     capture('key-project')
+    assert card.locator('[data-rotate-ak]').count()==int(cto)
     key_json_flow(page,capture,'project')
     if cto:
         submit('download','incorrect')
@@ -543,6 +612,7 @@ def key_card_flow(page,data,access,navigate,capture):
     assert '已停用或过期' in card.inner_text()
     card.scroll_into_view_if_needed()
     capture('key-unavailable')
+    assert not card.locator('[data-rotate-ak]').count()
     if not cto:
         access['reader']=False
         access_page()
@@ -550,6 +620,32 @@ def key_card_flow(page,data,access,navigate,capture):
         card.locator('[data-key-refresh]').wait_for()
         assert not usage.inner_text().strip() and not card.locator('[data-key-op]').count()
         assert not L('[data-vault-op=download]').count()
+
+    # Existing logins and keys must not hide the new-account actions.
+    data['programKeys'].extend([
+        dict(id=82,applicant='linqing',console=True,keyState='Active',status='已批准',
+             name='safe-member-ram-linqing-2',masked='safe-member-ram-linqing-2'),
+        dict(id=83,applicant='linqing',keyState='Active',status='已批准',
+             name='safe-member-ak-linqing-2',masked='LTAI****k833')])
+    access_page()
+    for ref,kind in [(81,'AK'),(82,'RAM'),(83,'AK')]:
+        L(f'.access-card[data-personal-key="{ref}"]').filter(has_text='个人 '+kind).wait_for()
+    if not cto:
+        icons=[L(f'.access-card[data-personal-key="{i}"] .access-icon').inner_html() for i in (81,82,83)]
+        assert icons[0]==icons[2] and icons[0]!=icons[1]
+        assert L('.access-card[data-personal-key="82"] strong').evaluate(
+            "el=>getComputedStyle(el).color!==getComputedStyle(el.closest('.ink-black')).backgroundColor")
+    capture('multi-account')
+    if cto:
+        L('[data-direct-grant]').click()
+        for kind in ['ak','ram']:
+            assert L(f'[data-grant-kind="{kind}"]').is_enabled()
+    else:
+        L('main [data-action="grant"]').click()
+        L('#ram-create').wait_for()
+        page.keyboard.press('Escape')
+        L('[data-personal-ak]').click()
+        L('#dialog-title').filter(has_text='AK').wait_for()
 
 
 def run(browser, role, width):
@@ -566,6 +662,7 @@ def run(browser, role, width):
     resets=[]
     removals=[]
     renames=[]
+    region_queries=[]
     inventory=dict(calls=0,mode='normal')
     access=dict(states=dict(k832='available',x421='granted' if role=='cto' else 'available',p987='unavailable'),
                 writes=[],owner=True,reader=False)
@@ -588,6 +685,12 @@ def run(browser, role, width):
                                            changed=True,ticket='fixture-token'))
         if role=='cto' and path=='/api/workspace/commands' and req.method=='POST':
             body=req.post_data_json
+            if body['action']=='rotateAk':
+                assert req.headers.get('x-confirm-cloud')=='company-ram' and req.headers.get('idempotency-key')
+                assert req.headers.get('x-csrf-token')=='fixture' and body['proof']=='fixture-proof'
+                assert body['data']==dict(kind='program',ref='81',masked='LTAI****k832',seq=1,stamp='fixture-k832-1')
+                access['rotated']=True
+                return route.fulfill(json=data)
             if body['action']=='renameTeam':
                 assert body['proof']=='fixture-proof' and req.headers.get('x-csrf-token')=='fixture'
                 change=body['data']
@@ -637,6 +740,11 @@ def run(browser, role, width):
             if req.method!='GET':
                 errors.append('unexpected write '+path)
                 return route.abort()
+            if path=='/api/ram/oss-region':
+                region_queries.append(url.query)
+                if len(region_queries)==1:
+                    return route.fulfill(status=409,json=dict(message='桶地域查询失败'))
+                return route.fulfill(json=dict(region='cn-shanghai'))
             if path=='/api/ram/archived':
                 account=next(x for x in data['archivedRam'] if url.query=='uid='+x['uid'])
                 reader=role=='developer' and (access['owner'] or access['reader'])
@@ -650,6 +758,7 @@ def run(browser, role, width):
                 '/api/workspace/version':dict(version=1,pipelineVersion=0),
                 '/api/cto/events':[dict(actor='cto',action='createTeam',project='视频水印项目',seq=51,at=1798156800000)],
                 '/api/ram/groups':[],
+                '/api/ram/policies':dict(catalog=[],available=[]),
                 '/api/cloud/oss-metrics':dict(UserInternetSend=37100000000,UserIntranetSend=95400000000,
                                              through=1798156800000)
             }.get(path,{}))
@@ -817,6 +926,7 @@ def run(browser, role, width):
             L('#people .pick').first.click()
             L('[data-direct-grant]').click()
             L('[data-grant-kind="ram"]').wait_for()
+            assert L('[data-grant-kind="ram"]').is_enabled() and L('[data-grant-kind="ak"]').is_enabled()
             capture('grant')
             page.keyboard.press('Escape')
             page.keyboard.press('Control+k')
@@ -865,6 +975,7 @@ def run(browser, role, width):
             L('#dialog[open]').wait_for()
             capture('create')
             page.keyboard.press('Escape')
+            oss_form_flow(page,capture,region_queries)
             navigate('[data-page="overview"]')
             L('.apple-item').first.click()
             L('#dialog[open]').wait_for()

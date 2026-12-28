@@ -503,7 +503,7 @@ dialog .form-result:not(:empty){display:none}
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control" hidden><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog><div id="toast" popover="manual" class="toast" role="status"></div><div id="request-progress" popover="manual" class="policy-loader" role="status" aria-label="处理中"></div>
-<script src="ink.js?v=4"></script>
+<script src="ink.js?v=5"></script>
 <script src="workspace-ui.js?v=7"></script>
 <script src="policy-index.js?v=2"></script>
 <script>
@@ -600,8 +600,8 @@ function directoryPeople(){
   const accounts=ownedRamAccounts({person:i}),keys=reviewBridge.personalKeys(m.login);
   const linked=state.archivedRam.filter(x=>x.member===m.login);
   const bound=linked.filter(x=>!x.company);
-  const ram=m.console||accounts.length>0||bound.some(x=>x.usage!=='memberAk');
-  const ak=m.ak||keys.length>0||bound.some(x=>x.usage==='memberAk');
+  const ram=m.console||accounts.length>0||keys.some(k=>k.console)||bound.some(x=>x.usage!=='memberAk');
+  const ak=m.ak||keys.some(k=>!k.console)||bound.some(x=>x.usage==='memberAk');
   const mixed=bound.filter(x=>x.usage!=='memberAk'&&x.keys?.length).map(x=>x.name);
   const status=ram&&ak?'RAM 与 AK':ram?'个人 RAM':ak?'个人 AK':linked.length?'仅公司只读':'未登记';
   const fields=[m.name,m.login,...accounts.map(a=>a.name),...keys.flatMap(k=>[k.name,k.masked]),
@@ -1934,9 +1934,8 @@ function ramCard(account){
 }
 function developerAccess(){
  const requests=state.grants.filter(request=>request.person===demoDeveloper().person);
- const bound=ramTest?state.archivedRam.filter(x=>x.member===state.loginId&&!x.company):[];
- const applyRam=bound.some(x=>x.usage!=='memberAk')||currentCards().some(c=>c.service==='ram')?'':'<button class="secondary" data-action="grant">RAM 申请</button>';
- const applyAk=ramTest&&(reviewBridge.personalKeys().length||bound.some(x=>x.usage==='memberAk'))?'':'<button class="secondary" data-personal-ak>个人 AK 申请</button>';
+ const applyRam='<button class="secondary" data-action="grant">RAM 申请</button>';
+ const applyAk='<button class="secondary" data-personal-ak>个人 AK 申请</button>';
  return intro('我的权限与密钥','RAM 账号用于登录阿里云控制台，个人 AK 用于程序调用。',applyRam||applyAk?'<div class="oss-buttons">'+applyRam+applyAk+'</div>':'')+
  rightsBoard()+(javaMode?reviewBridge.myHistory():personalHistory()+ossHistory()+
  '<section id="permission-requests" class="panel section-space"><div class="head"><h2>申请记录</h2></div>'+(requests.length?requests.map(request=>renderAccountRequest(request)).join(''):'<p class="muted">暂无申请。</p>')+'</section>');
@@ -2176,9 +2175,9 @@ function openAccessDetail(id){
   accountSections(card)+'<section class="section-space" aria-label="凭据"><h3>账号与凭据</h3>'+credentialGroup(credentials)+'</section>',{credentials,wide:true});
 }
 
-function openAccountRequest(){
+function openAccountRequest(close=false){
  if(state.role!=='developer')return;
- if(ramTest)return reviewBridge.ramApply();
+ if(ramTest)return reviewBridge.ramApply(null,close);
  const pending=state.grants.filter(g=>g.person===demoDeveloper().person&&g.status==='待 CTO 审批');
  const notice=pending.map(g=>'<div class="row"><strong>申请 #'+escapeHtml(String(g.id))+' · '+escapeHtml(accountRequestTypes[g.operation])+'</strong><p class="request-note">'+escapeHtml(g.content)+'</p><small>等待 CTO 审批，请勿重复提交。</small></div>').join('');
  openDialog('提交账号或权限申请',notice+'<form class="rule" data-form="account-request"><label>申请类型<select name="operation" required><option value="">请选择申请类型</option>'+
@@ -3244,7 +3243,7 @@ function action(button){
   if(record.status==='待分派'){record.status='核查中';record.entries.push({label:'CTO 分派调查',note:'负责人 周明',when:demoTime()});}
   render();showInvestigation(period,{replace:true});return;
  }
- if(type==='grant'){openAccountRequest();return;}
+ if(type==='grant'){openAccountRequest(button.hasAttribute('data-ram-close'));return;}
  if(type==='rule'){
   const label=button.dataset.scope?people[state.person].name+' · '+button.dataset.scope:'公网流量差额';
   openDialog('设置告警','<form class="rule" data-form="rule"><label>规则名称<input name="name" value="'+label+'" required></label><label>阈值（GB）<input name="limit" type="number" min=".1" step=".1" required value="2"></label><label>通知渠道<select name="channel"><option>钉钉</option><option>邮件</option><option>企业微信</option></select></label><label>接收人<input name="owner" value="周明" required></label><button class="primary">保存模拟规则</button></form>');
@@ -3531,7 +3530,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=key-card-1';
+ bridge.src='/review.js?v=rotate-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

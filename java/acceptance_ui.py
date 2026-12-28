@@ -1677,13 +1677,10 @@ with sync_playwright() as playwright:
                     check_merged_policy(page)
                     check_preset_card(page)
                     ak_apply=page.get_by_role("button",name="个人 AK 申请",exact=True)
-                    if page.locator('[data-personal-key]').count():
-                        assert not ak_apply.count()
-                    else:
-                        ak_apply.click()
-                        page.locator("#dialog-title").wait_for()
-                        assert not page.locator("#dialog [data-document],#dialog [name=reason]").count()
-                        page.keyboard.press("Escape")
+                    ak_apply.click()
+                    page.locator("#dialog-title").wait_for()
+                    assert not page.locator("#dialog [data-document],#dialog [name=reason]").count()
+                    page.keyboard.press("Escape")
                     assert not page.locator('[data-personal-edit]').count()
                     if page.locator('[data-access-card]').count():
                         page.locator('[data-access-card]').first.click()
@@ -1692,7 +1689,7 @@ with sync_playwright() as playwright:
                         assert not audit.locator('[data-toggle],[data-pick]').count()
                         assert audit.locator('.grant-grid').count()<=1
                         assert audit.locator('.grant-tile:visible').count()<=4
-                        assert not page.locator('main [data-action="grant"]').count()
+                        assert page.locator('main [data-action="grant"]').count()==1
                         audit.locator('[data-recheck]').click()
                         audit.locator('.audit-head').wait_for(timeout=30000)
                         page.keyboard.press("Escape")

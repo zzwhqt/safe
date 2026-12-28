@@ -84,12 +84,11 @@ final class ProgramKeys {
             int root=base==null?d.path("root").asInt():base.path("root").asInt();
             if(root==0){
                 require(direct||base==null,"个人 AK 权限由所属组管理");
-                if(base==null)PersonalIdentity.available(l,owner);
                 if(direct)PersonalIdentity.protect(d);
             }
-            String purpose=root==0&&!direct?"个人 AK":text(d,"reason",500);
             boolean console=(base==null?d:base).path("console").asBoolean();
-            check(!console||root>0);
+            String purpose=root==0&&!direct&&!console?"个人 AK":text(d,"reason",500);
+            if(console&&root==0&&base==null)current(l.test.targets(l.db).containsKey(DeliveryGroups.account(owner)));
             check(root>=0);
             if(root>0)owned(l,root,owner);
             for(var r:visible(l,actor))current((root==0&&!owner.equals(r.path("applicant").asText()))||r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText())
@@ -143,7 +142,6 @@ final class ProgramKeys {
                         var policies=strings(d.path("policies"));
                         if(root==0&&!row.path("direct").asBoolean()){
                             require(!row.has("targetKey"),"个人 AK 权限由所属组管理");
-                            PersonalIdentity.available(l,row.get("applicant").asText());
                             PersonalIdentity.baseline(d,row,true);
                         }else{
                             PolicyDraft.save(d,row,true,!row.has("targetKey")||!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
@@ -206,16 +204,21 @@ final class ProgramKeys {
         var list=check.at("/AccessKeys/AccessKey");
         require(!check.path("IsTruncated").asBoolean()&&list.isArray()&&list.isEmpty(),"原密钥状态不确定，暂停补发");
         var next=ram.call(CreateAccessKey,"UserName",name).path("AccessKey");
+        replaceCredential(ram,l,key,uid,next);
+        return true;
+    }
+    static void replaceCredential(TestRam ram,Ledger l,ObjectNode key,String uid,com.fasterxml.jackson.databind.JsonNode next){
+        int id=key.get("id").asInt();
+        String name=key.get("name").asText();
         String kid=next.path("AccessKeyId").asText();
         require(kid.length()>8&&!next.path("AccessKeySecret").asText().isBlank()&&"Active".equals(status(ram,name,kid)),"新 AK 回读失败");
         String mask=kid.substring(0,4)+"****"+kid.substring(kid.length()-4);
         byte[] nonce=ConsoleLogin.random(12);
         byte[] cipher=ConsoleLogin.crypt(ram.home,Cipher.ENCRYPT_MODE,"api:"+uid,nonce,next.toString().getBytes(StandardCharsets.UTF_8));
-        l.db.update("update program_secrets set masked=?,nonce=?,ciphertext=? where request_id=?",mask,nonce,cipher,id);
+        current(l.db.update("update program_secrets set masked=?,nonce=?,ciphertext=? where request_id=? and uid=? and state='Active'",mask,nonce,cipher,id,uid)==1);
         current(l.db.update("update credentials set masked_id=?,issued_at=utc_timestamp(6) where vault_ref=? and revoked_at is null",mask,"program/"+id)==1);
         key.put("masked",mask).put("reissuedAt",time());
         if(key.has("batch"))l.ossMeter.issued(id,kid);
-        return true;
     }
     static void execute(TestRam ram,Ledger l,ObjectNode row){
         String name=row.get("name").asText(),owner=row.get("applicant").asText();
@@ -261,7 +264,8 @@ final class ProgramKeys {
                 var pair=l.mapper.createObjectNode().put("login",login).put("password",password);
                 byte[] cipher=ConsoleLogin.crypt(ram.home,Cipher.ENCRYPT_MODE,"api:"+uid,iv,pair.toString().getBytes(StandardCharsets.UTF_8));
                 l.db.update("insert into program_secrets values(?,?,?,?,?,?,?,?,'Active')",id,owner,scope,name,uid,name,iv,cipher);
-                l.db.update("insert into principals(cloud_uid,external_id,kind,scope_id) values(?,?,'PROJECT_CONSOLE',?)",ram.pin,uid,scope);
+                if(scope==null)l.db.update("insert into principals(cloud_uid,external_id,kind,member_id) values(?,?,'PERSON_CONSOLE',?)",ram.pin,uid,LiveProjects.member(l,owner));
+                else l.db.update("insert into principals(cloud_uid,external_id,kind,scope_id) values(?,?,'PROJECT_CONSOLE',?)",ram.pin,uid,scope);
                 l.db.update("insert into credentials(principal_id,principal_kind,kind,masked_id,vault_ref,issued_at) select id,kind,'PASSWORD',?,?,utc_timestamp(6) from principals where external_id=? and cloud_uid=?",name,"program/"+id,uid,ram.pin);
                 row.put("keyState","Active").put("masked",name);
                 return;

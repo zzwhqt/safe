@@ -455,13 +455,13 @@ class TestRam {
         boolean personal=row.get("personal").asBoolean(),membership=repair||row.path("membership").asBoolean();
         boolean team=ledger.live()&&!personal;
         if(team){
-            var ready=Teams.directory(ledger).stream().filter(Teams.Candidate::console).map(Teams.Candidate::id).toList();
-            ids=ids.stream().filter(ready::contains).toList();
+            var roster=ids;
+            ids=Teams.consoles(ledger).entrySet().stream().filter(e->roster.contains(e.getValue())).map(Map.Entry::getKey).toList();
         }
         var oldIds=before==null?List.<String>of():team?Teams.boundConsoles(ledger,before):strings(before.get("ids"));
         var users=new HashMap<String,String>();
         for(String id:new HashSet<>(java.util.stream.Stream.concat(ids.stream(),oldIds.stream()).toList()))
-            users.put(id,checkUser(ledger,id));
+            users.put(id,team?Teams.consoleName(ledger,id):checkUser(ledger,id));
 
         String target=personal?users.get(ids.getFirst()):before==null?RamNames.team(ledger,this,row.get("name").asText(),true):group(before);
         String kind=personal?"UserName":"GroupName";
@@ -517,8 +517,10 @@ class TestRam {
                 from principals g join approvals a on a.scope_id=g.scope_id and a.request_id=? and a.decision='APPROVED'
                 join permission_members m on m.scope_id=g.scope_id
                 join principals p on p.member_id=m.member_id and p.cloud_uid=g.cloud_uid and p.kind='PERSON_CONSOLE' and p.disabled_at is null
-                join test_targets t on t.uid=p.external_id and t.created=1 join console_logins c on c.uid=t.uid and c.active=1
+                left join test_targets t on t.uid=p.external_id and t.created=1 left join console_logins c on c.uid=t.uid and c.active=1
+                left join program_secrets k on k.uid=p.external_id and k.scope_id is null and k.state='Active' and k.owner_login=(select login from members where id=p.member_id)
                 where g.cloud_uid=? and g.external_id=? and g.kind='CONSOLE_GROUP' and g.disabled_at is null
+                and (c.uid is not null or k.uid is not null)
                 and not exists(select 1 from principal_bindings b where b.group_or_role_id=g.id and b.account_id=p.id)
                 """,row.get("id").asInt(),pin,target);
             require(new HashSet<>(Teams.boundConsoles(ledger,row)).equals(new HashSet<>(ids)),"共享 RAM 绑定记录不一致");
@@ -783,9 +785,12 @@ class TestRam {
                 OssGuard.preflight(this,row);
             if(family.equals("program")){
                 ProgramKeys.execute(this,ledger,row);
-                if(row.path("root").asInt()==0&&!row.has("targetKey")&&!row.path("operation").asText().equals("delete"))
-                    SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
+                if(row.path("root").asInt()==0&&!row.has("targetKey")&&!row.path("operation").asText().equals("delete")){
+                    if(row.path("console").asBoolean())Teams.inheritConsole(ledger,DeliveryGroups.account(row.get("applicant").asText()));
+                    else SharedKeys.keyChanged(ledger,this,row.get("applicant").asText());
+                }
             }
+            else if(family.equals("rotateAk"))AkRotation.apply(ledger,row);
             else if(family.equals("syncTeam"))Teams.applySync(ledger,row);
             else if(family.equals(TeamRename.ACTION))TeamRename.apply(this,row);
             else if(family.equals("renameCloudTeam"))CloudTeams.rename(ledger,row);

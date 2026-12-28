@@ -157,9 +157,16 @@ class DeliveryGroupsTest {
                     if(name.startsWith("safe-lab-json-")||name.startsWith("safe-lab-p-")||name.startsWith("safe-lab-ak-p-"))
                         linkedDocuments.put(name,l.parse(args[3]));
                 }
+                case LookupEvents -> {
+                    int attr=List.of(args).indexOf("LookupAttribute.1.Key");
+                    assertTrue(attr>=0&&Set.of("EventAccessKeyId","EventName").contains(args[attr+1]));
+                    if("EventName".equals(args[attr+1]))assertEquals("ConsoleSignin",args[attr+3]);
+                    result.putArray("Events");
+                }
                 case GetUser -> {
                     if(deleted.contains(name)||(name.startsWith("safe-member-")||name.startsWith("safe-project-"))&&!createdUsers.contains(name))throw blocked("GetUser · EntityNotExist.User");
-                    result.putObject("User").put("UserName",name).put("UserId","uid-"+originalNames.getOrDefault(name,name));
+                    result.putObject("User").put("UserName",name).put("UserId","uid-"+originalNames.getOrDefault(name,name))
+                        .put("LastLoginDate","2026-12-22T12:00:00Z");
                 }
                 case AttachPolicyToGroup,AttachPolicyToRole,AttachPolicyToUser -> {
                     bindings.computeIfAbsent(name,x->new HashSet<>()).add("Custom/"+args[5]);
@@ -760,6 +767,7 @@ class DeliveryGroupsTest {
         var deliveryCard=programCard(l.find("program",Integer.parseInt(selectedId)));
         var usage=deliveryCard.deepCopy().put("op","usage");
         assertEquals("192.0.2.1",l.keyCard(()->"zhao",usage.deepCopy()).get("ip").asText());
+        assertTrue(l.keyCard(()->"zhao",usage.deepCopy().put("op","ips")).get("ips").isEmpty());
         ram.denyTrail=true;
         var fallback=l.keyCard(()->"zhao",usage.deepCopy());
         assertEquals("2024-12-26T08:00:00Z",fallback.path("lastUsedAt").asText());
@@ -774,18 +782,26 @@ class DeliveryGroupsTest {
         send("wang","program",change.replace("\"zhao\"",""));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",selectedId));
         assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",usage));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",usage.deepCopy().put("op","ips")));
         String doc="{\"Version\":\"1\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"oss:GetObject\",\"Resource\":\"*\"}]}";
         send("wang","program","{\"operation\":\"request\",\"console\":true,\"root\":"+root+
             ",\"reason\":\"测试控制台\",\"requestedPolicies\":[],\"document\":"+doc+"}");
         String console=l.list("program").getFirst().get("id").asText();
         send("cto","program","{\"operation\":\"approve\",\"id\":"+console+",\"policies\":[],\"document\":"+doc+"}");
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",console));
+        var loginQuery=json.createObjectNode().put("kind","program").put("ref",console).put("op","login");
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",loginQuery));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"zhao",loginQuery.deepCopy().put("op","loginIps")));
         String share=change.replace("\"id\":"+selectedId,"\"id\":"+console);
         assertThrows(Ledger.Problem.class,()->ProgramKeys.command(l,"wang",l.parse(share),"wrong",null));
         send("wang","program",share);
         assertTrue(ProgramKeys.reveal(l,"zhao",console).path("id").asText().endsWith("@fixture.onaliyun.com"));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhao",selectedId));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.active(l,Integer.parseInt(console),"zhao"));
+        assertEquals("2026-12-22T12:00:00Z",l.keyCard(()->"wang",loginQuery).path("lastLoginAt").asText());
+        assertEquals("2026-12-22T12:00:00Z",l.keyCard(()->"zhao",loginQuery).path("lastLoginAt").asText());
+        assertTrue(l.keyCard(()->"cto",loginQuery.put("op","loginIps")).get("ips").isEmpty());
+        assertTrue(l.keyCard(()->"zhao",loginQuery).get("ips").isEmpty());
         assertFalse(l.find("program",Integer.parseInt(console)).has("viewers"));
         assertEquals("fixture-sensitive",ProgramKeys.reveal(l,"zhao",roles.getLast().get("programId").asText()).path("secret").asText());
         String edit="""

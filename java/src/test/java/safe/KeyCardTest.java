@@ -39,6 +39,26 @@ class KeyCardTest {
         assertThrows(Ledger.Problem.class,this::usage);
     }
 
+    @Test void historySeparatesIdentitiesKeysAndSuccessfulLogins(){
+        var end=java.time.Instant.parse("2026-12-27T10:00:00Z");
+        var start=end.minusSeconds(3600);
+        var events=mapper.createArrayNode();
+        var a=events.addObject().put("eventTime",end.toString()).put("sourceIpAddress","192.0.2.4");
+        a.putObject("userIdentity").put("type","ram-user").put("accountId","account").put("principalId","uid").put("accessKeyId",id);
+        events.add(a.deepCopy().put("eventTime",start.toString()));
+        events.add(a.deepCopy().put("sourceIpAddress","192.0.2.5")).get(2).withObject("/userIdentity").put("accessKeyId","another");
+        var login=events.addObject().put("eventName","ConsoleSignin").put("sourceIpAddress","2001:db8::1").put("eventTime",start.toString());
+        login.putObject("userIdentity").put("type","ram-user").put("accountId","account").put("principalId","uid");
+        events.add(login.deepCopy().put("sourceIpAddress","192.0.2.6").put("errorCode","Authentication.Failed"));
+        events.add(login.deepCopy().put("sourceIpAddress","192.0.2.7")).get(5).withObject("/userIdentity").put("principalId","other");
+        events.add(login.deepCopy().put("sourceIpAddress","192.0.2.8").put("eventTime",start.minusSeconds(1).toString()));
+        var ips=new java.util.HashMap<String,java.time.Instant>();
+        IdentityActivity.collect(events,"account","uid",id,start,end,ips);
+        assertEquals(java.util.Map.of("192.0.2.4",end),ips);
+        ips.clear();
+        IdentityActivity.collect(events,"account","uid",null,start,end,ips);
+        assertEquals(java.util.Map.of("2001:db8::1",start),ips);
+    }
     @Test void matchingSuffixAloneCannotSelectACredential(){
         var rows=mapper.createArrayNode();
         rows.addObject().put("AccessKeyId",id).put("CreateDate","a");

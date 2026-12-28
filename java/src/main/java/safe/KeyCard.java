@@ -24,7 +24,9 @@ final class KeyCard {
         boolean admin="cto".equals(actor);
         allow(l.live()&&(admin||PEOPLE.contains(actor)));
         String op=text(d,"op",12),kind=text(d,"kind",10),ref=text(d,"ref",128);
-        boolean program=kind.equals("program"),write=!Set.of("status","usage").contains(op);
+        if(!rotate&&Set.of("login","loginIps").contains(op))
+            return IdentityActivity.console(l,actor,d,kind,ref,op.equals("loginIps"));
+        boolean program=kind.equals("program"),write=!Set.of("status","usage","ips").contains(op);
         check(program||kind.equals("bound"));
         fields(d,"kind ref masked op"+(program?"":" revision created")+(write?" stamp seq proof":""));
         if(write){
@@ -87,9 +89,10 @@ final class KeyCard {
         if((admin||reader)&&stored&&!program&&!op.equals("download"))
             stored=key.equals(BoundCredentials.decrypt(l,item,vault).path("id").asText());
         boolean canUsage=admin||reader&&active&&stored;
-        if(op.equals("usage")){
+        if(op.equals("usage")||op.equals("ips")){
             allow(canUsage);
             if(program)current(key.equals(ProgramKeys.decrypt(l,vault).path("AccessKeyId").asText()));
+            if(op.equals("ips"))return IdentityActivity.history(l,uid,key);
             return KeyUsage.read(l,uid,name,key);
         }
 

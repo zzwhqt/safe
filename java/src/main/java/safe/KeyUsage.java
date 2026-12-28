@@ -59,13 +59,17 @@ final class KeyUsage {
             String ip=detail.path("sourceIpAddress").asText("");
             try{
                 var at=detail.hasNonNull("eventTime")?Instant.parse(detail.get("eventTime").asText()):last;
-                // Only parse numeric literals, never resolve a hostname from an audit record.
-                if(ip.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}|(?=[0-9a-fA-F.]*:)[0-9a-fA-F:.]{2,45}")){
-                    InetAddress.getByName(ip);
+                if(numericIp(ip)){
                     return out.put("ip",ip).put("ipAt",at.toString());
                 }
-            }catch(UnknownHostException|DateTimeParseException ignored){}
+            }catch(DateTimeParseException ignored){}
         }
         return out.put("notice","云端未提供可核实的来源 IP，记录可能延迟数小时。");
+    }
+    static boolean numericIp(String ip){
+        // Never resolve hostnames supplied by audit events.
+        if(!ip.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}|(?=[0-9a-fA-F.]*:)[0-9a-fA-F:.]{2,45}"))return false;
+        try{InetAddress.getByName(ip);return true;}
+        catch(UnknownHostException e){return false;}
     }
 }

@@ -479,6 +479,10 @@ def key_card_request(route,role,access):
     assert req.method=='POST' and req.headers.get('x-csrf-token')=='fixture'
     body=req.post_data_json
     op=body.pop('op')
+    if op in ('login','loginIps'):
+        if op=='login':
+            return route.fulfill(json=dict(lastLoginAt='2026-12-23T04:15:00Z'))
+        return route.fulfill(json=dict(days=7,ips=[dict(ip='2001:db8::12',at='2026-12-23T04:15:00Z')]))
     tail=body['masked'][-4:]
     state=access['states'][tail]
     if tail=='k832':
@@ -497,6 +501,10 @@ def key_card_request(route,role,access):
         return route.fulfill(json=dict(seq=seq,stamp=stamp,state=state,canUsage=usage,canRotate=cto and state!='unavailable',
             canGrant=allowed['grant'],canRevoke=allowed['revoke'],canDownload=allowed['download'],
             reason='AK 已停用或过期。' if state=='unavailable' else ''))
+    if op=='ips':
+        assert usage and body==target
+        return route.fulfill(json=dict(days=7,start='2026-12-17T00:00:00Z',partial=True,
+                                       ips=[dict(ip='192.0.2.33',at='2026-12-21T02:02:00Z')]))
     if op=='usage':
         assert usage and body==target
         if tail=='p987':
@@ -571,7 +579,13 @@ def key_card_flow(page,data,access,navigate,capture):
         L('[data-team-menu="api"]').click()
         L('[data-team-keys] [data-key-index="0"]').click()
     def check_card(ip,operation=None):
+        usage.filter(has_text='11:04').wait_for()
+        history=usage.locator('[data-ip-history]')
+        if not history.evaluate('el=>el.open'):
+            assert ip not in usage.inner_text()
+            history.locator('summary').click()
         usage.filter(has_text=ip).wait_for()
+        assert '192.0.2.33' in usage.inner_text() and '部分记录' in usage.inner_text()
         assert '11:04' in usage.inner_text() and '10:03' in usage.inner_text()
         assert card.locator('[data-key-op]').count()==int(bool(operation))
         if operation:
@@ -667,7 +681,7 @@ def key_card_flow(page,data,access,navigate,capture):
         usage.filter(has_text='使用记录暂不可用').wait_for()
         usage.get_by_role('button',name='重新查询使用记录').click()
         usage.filter(has_text='时间来自 RAM').wait_for()
-        assert '11:04' in usage.inner_text() and '未提供' in usage.inner_text()
+        assert '11:04' in usage.inner_text() and '来源 IP 列表' in usage.inner_text()
         usage.get_by_role('button',name='重新查询使用记录').click()
         usage.filter(has_text='暂无使用记录').wait_for()
     else:
@@ -700,6 +714,14 @@ def key_card_flow(page,data,access,navigate,capture):
         assert L('.access-card[data-personal-key="82"] strong').evaluate(
             "el=>getComputedStyle(el).color!==getComputedStyle(el.closest('.ink-black')).backgroundColor")
     capture('multi-account')
+    L('.access-card[data-personal-key="82"]').click()
+    activity=L('[data-login-activity]')
+    activity.filter(has_text='12:15').wait_for()
+    assert not activity.locator('details').evaluate('el=>el.open')
+    activity.locator('summary').click()
+    activity.filter(has_text='2001:db8::12').wait_for()
+    capture('login-history')
+    page.keyboard.press('Escape')
     if cto:
         L('[data-direct-grant]').click()
         for kind in ['ak','ram']:
@@ -818,7 +840,7 @@ def run(browser, role, width):
                 return route.fulfill(json=dict(account=dict(account,revision=7),reader=reader,stored=True,
                     manager=role=='developer' and access['owner'] and 'root' in account,viewers=[],at='2026-12-26',
                     sources=key_sources(),warnings=[]))
-            if path=='/api/ram/reconciliation' and url.query=='account=program-81':
+            if path=='/api/ram/reconciliation' and url.query in ('account=program-81','account=program-82'):
                 return route.fulfill(json=dict(sources=key_sources(),warnings=[],at='2026-12-26'))
             return route.fulfill(json={
                 '/api/workspace':data,'/api/csrf':dict(token='fixture'),

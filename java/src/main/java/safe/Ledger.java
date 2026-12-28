@@ -243,6 +243,7 @@ public class Ledger {
                 var event=mapper.createObjectNode().put("seq",rs.getLong("seq")).put("actor",rs.getString("actor"))
                     .put("action",rs.getString("action")).put("target",rs.getString("target")).put("at",rs.getString("at"));
                 var row=parse(rs.getString("snapshot"));
+                if(KeyCard.DOWNLOAD.equals(event.path("action").asText()))event.put("masked",row.path("masked").asText());
                 for(String field:List.of("name","displayName","project","teamOp","ramName","account","applicant","member",
                     "status","purpose","reason","note","operation","direct","console","root","targetKey","membership"))
                     if(row.path(field).isValueNode())event.set(field,row.get(field));
@@ -600,6 +601,11 @@ public class Ledger {
     @Transactional
     ObjectNode boundCredential(Principal p,@RequestBody ObjectNode input){
         return BoundCredentials.handle(this,p.getName(),input);
+    }
+    @PostMapping("/api/ram/key-card")
+    @Transactional
+    ObjectNode keyCard(Principal p,@RequestBody ObjectNode input){
+        return KeyCard.handle(this,p.getName(),input);
     }
     @GetMapping("/api/ram/archived")
     ObjectNode archived(Principal p,@RequestParam String uid,@RequestParam(defaultValue="") String name,

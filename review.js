@@ -1375,7 +1375,7 @@ const reviewBridge=(()=>{
    resources.length?resources.length+' 项资源':'资源范围见规则';
   return [summary,guard?guard+' · '+scope:scope];
  }
- function policyTile(c,{key,description,heading,status='',tone='',control='',guard='',source='',extras=''}={}){
+ function policyTile(c,{key,description,heading,status='',tone='',control='',guard='',source='',extras='',showJson=true}={}){
   const esc=escapeHtml,rows=c.rows;
   const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
   const full=fullBundle(rows),all=rows.some(listsAll),sg=securitySize(rows)===rows.length&&rows.length>0;
@@ -1408,7 +1408,7 @@ const reviewBridge=(()=>{
    (deny||limited||guard?'<small class="rule-flags">'+(deny?'<b>含拒绝规则</b>':'')+(limited?'有条件限制':'')+esc(guard)+'</small>':'')+
    '</div>'+(c.aliases?'<p data-preset>'+esc(c.aliases.join('、'))+'</p>':'')+
    (c.resourceGroup?'<p>仅限资源组 '+esc(c.resourceGroup)+' 内的匹配资源。</p>':'')+
-   ruleBreakdown(rows)+policySummary(c.document||rows,c.document?'查看策略 JSON':'查看规则 JSON');
+   ruleBreakdown(rows)+(showJson?policySummary(rows,'查看规则 JSON'):'');
   return '<article class="grant-tile policy-tile '+tone+'" data-key="'+esc(key||c.k||c.path||'custom')+'">'+
    '<div class="between"><small>'+(status||'预览')+'</small>'+control+'</div>'+
    '<button type="button" class="tile-open" data-rule-view aria-label="查看'+esc(title)+'的 '+rows.length+' 条规则，'+esc(summary+'，'+scope+'，'+expiry)+'">'+
@@ -1620,6 +1620,7 @@ const reviewBridge=(()=>{
     const upgrade=legacyCreate || editable&&c.rows.length===1&&values(last.Action).some(a=>['ecs:DescribeInstances','ecs:CreateInstance','ecs:RunInstances'].includes(a))&&
      Object.keys(last.Condition||{}).every(k=>['StringEquals','DateLessThan'].includes(k))&&Object.keys(last.Condition?.DateLessThan||{}).every(k=>k==='acs:CurrentTime');
     return policyTile(shown,{
+     showJson:!audit&&!data.readOnly,
      description:catalog.find(p=>p.key===c.k)?.description,
      tone:c.removed?'removed':c.added?'added':'',
      status:c.removed?'待删除':c.added?'新增':badges||'已有',
@@ -1631,7 +1632,8 @@ const reviewBridge=(()=>{
   }
   const mapNotice=library.incomplete?'<small class="muted">系统策略库尚未完整加载，部分规则可能未识别。授权内容不变。</small>':'';
   if(data.readOnly){
-   box.innerHTML=mapNotice+'<h3>'+esc(data.detailTitle||'当前共享权限')+' · '+cards.length+'</h3><div class="grant-grid">'+(cards.length?tiles():'<p class="muted">暂无直接授权</p>')+'</div>'+policySummary(data.groupBase||{Version:'1',Statement:old},'查看授权 JSON');
+   box.innerHTML=mapNotice+'<h3>'+esc(data.detailTitle||'当前共享权限')+' · '+cards.length+'</h3><div class="grant-grid">'+(cards.length?tiles():'<p class="muted">暂无直接授权</p>')+'</div>'+
+    (audit?'':policySummary(data.groupBase||{Version:'1',Statement:old},'查看授权 JSON'));
    audit?.updateCards();
    return;
   }
@@ -2028,13 +2030,11 @@ const reviewBridge=(()=>{
   else button.disabled=true;
   return validate;
  }
- function programSummary(k){
+ function programSummary(k,recordLink=false){
   return (k.batch?deliveryTags(k,groupTag(k)):'')+(k.batch?'<p>交付编号　'+escapeHtml(k.batch)+(k.targetKey?'':'　·　有效期至'+(k.until?timelineTimeFormat.format(k.until):'停传或完成'))+'</p>':'<p>申请模板　'+escapeHtml(k.requestedPolicies?.join('、')||'自定义或历史申请')+'</p>')+
-   policySummary(k.requestedDocument,'申请 JSON')+policySummary(k.approvedDocument,'批准 JSON')+
+   (recordLink?(k.requestedDocument||k.approvedDocument?'<button type="button" class="rights-link" data-program="record" data-id="'+k.id+'">查看申请记录</button>':''):
+    policySummary(k.requestedDocument,'申请 JSON')+policySummary(k.approvedDocument,'批准 JSON'))+
    (!k.approvedDocument&&k.policies?'<p>批准策略　'+escapeHtml(k.policies.join('、')||'无')+'</p>':'');
- }
- function latestProgram(k){
-  return state.programKeys.filter(r=>r.targetKey===k.id&&r.bindings).sort((a,b)=>b.id-a.id)[0]||k;
  }
  function removeIdentityButton(kind,ref,name){
   if(state.role!=='cto'||!name)return '';
@@ -2642,7 +2642,7 @@ const reviewBridge=(()=>{
      const changes=items.filter(k=>k.targetKey===key.id);
      openDialog(escapeHtml(key.masked||key.name||title),'<div data-account-detail></div>',{wide:true});
      const detail=dialog.querySelector('[data-account-detail]');
-     detail.append(keyPanel([key],r,consoleMode,readOnly));
+     detail.append(keyPanel([key],{group:r,consoleMode,readOnly}));
      if(key.keyState){
       const scope=document.createElement('section');
       detail.append(scope);
@@ -2652,7 +2652,7 @@ const reviewBridge=(()=>{
       const history=document.createElement('details');
       history.innerHTML='<summary>权限变更记录（'+changes.length+'）</summary>';
       history.open=changes.some(k=>k.status==='待审批');
-      history.append(keyPanel(changes,r,consoleMode,readOnly));
+      history.append(keyPanel(changes,{group:r,consoleMode,readOnly}));
       detail.append(history);
      }
     };
@@ -3072,18 +3072,19 @@ const reviewBridge=(()=>{
     (Number.isFinite(at)?'<small>创建于 '+timelineTimeFormat.format(at).slice(0,16)+'（北京时间）</small>':'')+'</div>';
   }).join('')+'</section>';
  }
- function inventoryPolicies(sources){
+ function inventoryPolicies(data){
+  const {sources}=data;
   const cards=sources.flatMap(source=>source.policies.map(p=>{
    const origin=source.group?'继承自 '+source.group:'直接授权';
    const rows=values(p.document?.Statement);
    if(!rows.length)return auditTiles(p,origin);
    const system=p.key.startsWith('System/'),name=p.key.slice(p.key.indexOf('/')+1);
-   return policyTile({rows,document:p.document,k:system?name:undefined},{
-    key:p.key,heading:system?undefined:name,status:system?'系统策略':'自定义策略',source:origin
+   return policyTile({rows,k:system?name:undefined},{
+    key:p.key,heading:system?undefined:name,status:system?'系统策略':'自定义策略',source:origin,showJson:false
    });
   }));
   const warning=sources.some(s=>s.complete===false)?'<p class="warning">授权清单未核实</p>':'';
-  return warning+(cards.length?'<div class="grant-grid">'+cards.join('')+'</div>':'<p class="muted">暂无授权策略</p>');
+  return warning+(cards.length?'<div class="grant-grid">'+cards.join('')+'</div>':'<p class="muted">暂无授权策略</p>')+auditPolicies(data);
  }
  async function previewAccount(item){
   const esc=escapeHtml;
@@ -3096,7 +3097,7 @@ const reviewBridge=(()=>{
    box.innerHTML='<div><small>'+(item.company?'公司阿里云':cloudLabel())+'　UID '+esc(item.uid)+'</small>'+
     '<p>当前归属　'+esc(item.owner||'未绑定')+'</p></div>'+
     accountKeys(data.account.keys)+data.warnings.map(w=>'<p class="warning" role="status">'+esc(w)+'</p>').join('')+
-    '<section data-direct><h3>账号权限</h3>'+inventoryPolicies(data.sources)+'</section>';
+    '<section data-direct><h3>账号权限</h3>'+inventoryPolicies(data)+'</section>';
    if(!item.owner&&!item.warning&&data.account.keySet){
     const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='绑定归属';
     b.onclick=()=>archiveForm(data.account);box.append(b);
@@ -3214,7 +3215,7 @@ const reviewBridge=(()=>{
  dialog.addEventListener('click',importedClick);
  const multipleBoundKeys=(item,data)=>['memberAk','projectAk'].includes(item.usage)&&
   (data.account.keys.length>1||item.keys?.length>1);
- const vaultScope='每个 RAM 账号只能托管一份凭据。验密下载会返回该账号已托管的 AK，可能与所选 AK 不同。';
+ const vaultScope='每个 RAM 账号只能托管一份凭据。通过账号入口验密下载的 AK 可能与所选 AK 不同。';
  function boundCredential(item,data,op){
   const key=!boundIdentity(item).console,store=op==='store',download=op==='download';
   const title=store?'导入已有凭据':download?'验密下载':'设置可见成员';
@@ -3307,14 +3308,18 @@ const reviewBridge=(()=>{
     const multi=multipleBoundKeys(item,data);
     const current=boundIdentity({...item,...data.account},matches[0]);
     const changed=selected&&matches.length!==1;
+    const keyAccount=!item.company&&['memberAk','projectAk'].includes(item.usage);
+    const choose=keyAccount&&!selected&&keys.length>1;
     const change=item.canApply&&!importPending(item.uid)?'<button type="button" class="secondary" data-import-change="'+esc(item.uid)+'">'+(state.role==='cto'?'编辑权限':'申请权限变更')+'</button>':'';
-    area.innerHTML=(changed?'<p class="warning">无法唯一核对所选 AK，请核对所属 RAM 的最新密钥清单。</p>'+keyList(keys):identitySummary(current,title))+
+    area.innerHTML=(choose?'<label>选择 AK<select data-key-select><option value="">请选择要核对的 AK</option>'+
+     keys.map((key,i)=>'<option value="'+i+'">'+esc(key.masked)+'　'+keyTime(key.created)+' 创建</option>').join('')+'</select></label>':
+     changed?'<p class="warning">无法唯一核对所选 AK，请核对所属 RAM 的最新密钥清单。</p>'+keyList(keys):identitySummary(current,title))+
      (multi?'<p class="muted">这些 AK 共用 '+esc(item.name)+' 的权限。删除该 RAM 账号会一并删除名下所有 AK。</p>'+
       (item.company?'':'<p class="warning">'+vaultScope+'</p>')+
       '<details data-ram-actions><summary>管理所属 RAM 账号 · '+esc(item.name)+'</summary>':'')+
      '<div class="oss-buttons">'+change+
      (!item.company&&state.role==='cto'?'<button type="button" class="secondary" data-vault-op="store">'+(data.stored?'重新导入凭据':'导入已有凭据')+'</button>':'')+
-     (data.reader?'<button class="secondary" type="button" data-vault-op="download" '+(data.stored?'':'disabled')+'>'+(multi?'验密下载账号托管凭据':'验密下载')+'</button>':'')+
+     (data.reader&&(current.console||state.role!=='cto')?'<button class="secondary" type="button" data-vault-op="download" '+(data.stored?'':'disabled')+'>'+(multi?'验密下载账号托管凭据':'验密下载')+'</button>':'')+
      (data.manager&&data.stored?'<button class="secondary" type="button" data-vault-op="visibility">设置可见成员</button>':'')+
      (item.company?'':removeIdentityButton('bound',item.uid,item.name))+'</div>'+
      (item.company?'<p class="muted">公司只读</p>':data.stored?'<small>凭据已托管</small>':'<small>尚未托管，请联系 CTO 导入已有凭据。</small>')+
@@ -3323,6 +3328,14 @@ const reviewBridge=(()=>{
      '<section class="ram-audit" data-direct></section>';
     area.querySelectorAll('[data-vault-op]').forEach(b=>b.onclick=()=>boundCredential(item,data,b.dataset.vaultOp));
     const box=area.querySelector('[data-direct]');
+    if(choose)area.querySelector('[data-key-select]').onchange=e=>{
+     const key=keys[e.target.value];
+     if(key)importedDetail(item,false,null,true,key);
+    };
+    if(keyAccount&&!changed){
+     const key=selected?matches[0]:keys.length===1?keys[0]:null;
+     if(key)keyCard(box,item.name,{kind:'bound',ref:item.uid,revision:data.account.revision,masked:key.masked,created:key.created});
+    }
     renderAudit(box,{...data,external:true},false);
     box.querySelector('[data-recheck]').onclick=()=>importedDetail(item,false,null,true,selected);
     return;
@@ -3332,14 +3345,13 @@ const reviewBridge=(()=>{
     (item.company?'<p class="muted">公司阿里云 · 只读</p>':'<p class="muted">权限变更影响该 RAM 用户及所有 AK。移除只解除该用户的策略绑定。</p>'))+
     (stale?'<p class="warning">云端授权、成员或 AK 已变化，请驳回后重新申请。以下为申请时的直接授权。</p>':'')+
     data.warnings.map(w=>'<p role="alert">'+esc(w)+'</p>').join('')+
-    '<h3>'+(linked?'云组权限':'账号权限')+'</h3><div data-direct></div>'+
-    (groups.length?'<details><summary>用户组授权来源（只读）</summary>'+groups.map(auditSource).join('')+'</details>':'');
+    '<h3>'+(linked?'云组权限':'账号权限')+'</h3><div data-direct></div>';
    const list=area.querySelector('[data-direct]');
    function draw(){
     const sources=[{...direct,policies:direct.policies.map(p=>removed.has(p.key)?{...p,detaching:true}:p)},...groups];
     list.innerHTML=auditCards(sources)+'<h3>直接授权策略</h3>'+(direct.policies.map((p,i)=>'<section class="archive-policy '+(removed.has(p.key)?'removed':'')+'"><div class="between"><strong>'+
      (removed.has(p.key)?'待移除　':'')+esc(p.key)+'</strong>'+(editable?'<button type="button" class="secondary" data-detach="'+i+'">'+(removed.has(p.key)?'恢复':'移除')+'</button>':'')+
-     '</div>'+policySummary(p.document,'查看策略 JSON')+'</section>').join('')||'<p class="muted">暂无直接授权</p>');
+     '</div></section>').join('')||'<p class="muted">暂无直接授权</p>')+auditPolicies(data,linked);
    }
    draw();
    list.onclick=e=>{
@@ -3362,7 +3374,7 @@ const reviewBridge=(()=>{
   const actions={'credential-store':'导入凭据','credential-download':'验密下载','credential-visibility':'设置可见成员',deleteIdentity:'删除人员或云账号',syncTeam:'权限同步',createTeam:'创建项目组',renameTeam:'修改项目组名称',bindCloudTeam:'绑定云用户组',renameCloudTeam:'修改云用户组名称',renameRam:'修改 RAM 登录名',createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
   function row(e){
    const label=e.membership?'组人员变更':e.action==='program-approve'?(e.targetKey?'变更':'创建')+(e.root?'项目':'个人')+(e.console?'账号':' AK'):actions[e.action]||e.action;
-   const target=[...new Set([e.project,e.displayName,e.ramName||e.name||e.account,e.member||e.applicant,e.target].filter(Boolean))].join(' · ');
+   const target=[...new Set([e.project,e.displayName,e.ramName||e.name||e.account,e.masked,e.member||e.applicant,e.target].filter(Boolean))].join(' · ');
    const lines=[e.note||e.reason||e.purpose];
    if(e.action==='renameTeam'&&e.note&&e.purpose)lines.push(e.purpose);
    if(e.membership)lines.push(...rosterLines(e));
@@ -3600,50 +3612,56 @@ const reviewBridge=(()=>{
  function auditTiles(p,origin=""){
   const esc=escapeHtml,status=p.detaching?'待移除':auditMark(p.status);
   if(!p.cards?.length){
-   const note=p.status==='missing'?'仅平台有记录，未从此来源获得权限':!p.document?'正文未核实，不能判断具体授权':values(p.document.Statement).length?'查看策略原文':'空策略';
+   const note=p.status==='missing'?'仅平台有记录，未从此来源获得权限':!p.document?'正文未核实，不能判断具体授权':values(p.document.Statement).length?'查看策略规则':'空策略';
    return '<article class="grant-tile policy-tile '+p.status+'" data-key="'+esc(p.key)+'"><div class="between"><small>'+status+'</small></div>'+
     '<button type="button" class="tile-open" data-rule-view><strong>'+esc(p.key)+'</strong><small>'+note+'</small></button>'+
-    sheet(p.key,'<p>'+esc(origin)+'</p><p>'+note+'</p>'+policySummary(p.raw||p.approved||p.document,'查看原文'),'rule-sheet')+'</article>';
+    sheet(p.key,'<p>'+esc(origin)+'</p><p>'+note+'</p>'+ruleBreakdown(values(p.document?.Statement)),'rule-sheet')+'</article>';
   }
-  return p.cards.map(c=>policyTile({...c,resourceGroup:p.resourceGroup},{key:p.key,description:c.description,status,tone:p.detaching?'removed':p.status,source:[origin,p.key,p.version].filter(Boolean).join(' / ')})).join('');
+  return p.cards.map(c=>policyTile({...c,resourceGroup:p.resourceGroup},{key:p.key,description:c.description,status,tone:p.detaching?'removed':p.status,source:[origin,p.key,p.version].filter(Boolean).join(' / '),showJson:false})).join('');
  }
  function auditDifference(p){
   if(!['changed','missing','extra'].includes(p.status))return '';
-  const json=doc=>'<pre class="access-json">'+escapeHtml(JSON.stringify(doc,null,2))+'</pre>';
+  const rules=doc=>values(doc.Statement).length?ruleBreakdown(values(doc.Statement)):'<p>无规则</p>';
   return '<details class="audit-diff"><summary>查看差异 · '+escapeHtml(p.key)+'</summary>'+
-   '<strong>平台批准</strong>'+(p.approved?json(p.approved):p.status==='extra'?'<p>无此授权</p>':'<p>仅记录策略绑定</p>')+
-   '<strong>阿里云实际</strong>'+(p.document?json(p.document):p.status==='missing'?'<p>无此授权</p>':'<p>正文未核实</p>')+'</details>';
+   '<strong>平台批准</strong>'+(p.approved?rules(p.approved):p.status==='extra'?'<p>无此授权</p>':'<p>仅记录策略绑定</p>')+
+   '<strong>阿里云实际</strong>'+(p.document?rules(p.document):p.status==='missing'?'<p>无此授权</p>':'<p>正文未核实</p>')+'</details>';
  }
+ const orderedPolicies=s=>[...s.policies].sort((a,b)=>a.key.localeCompare(b.key,'en',{numeric:true}));
  function auditCards(sources){
-  const tiles=sources.flatMap(s=>{
-   const ordered=[...s.policies].sort((a,b)=>a.key.localeCompare(b.key,'en',{numeric:true}));
-   return ordered.map(p=>auditTiles(p,s.group?'继承自 '+(s.label||s.group):'直接授权'));
-  }).join('');
+  const tiles=sources.flatMap(s=>orderedPolicies(s).map(p=>auditTiles(p,s.group?'继承自 '+(s.label||s.group):'直接授权'))).join('');
   return tiles?'<div class="grant-grid">'+tiles+'</div>':'';
  }
- function auditSource(src){
+ function auditPolicies({sources,warnings=[]},groupOnly=false){
   const esc=escapeHtml;
-  const title=src.group?esc(src.label)+(src.group===src.label?'':' · '+esc(src.group)):'直接授权';
-  const head='<div class="audit-title"><strong>'+title+'</strong>'+(src.membership==='normal'?'':auditMark(src.membership))+'</div>';
-  const seen=new Set();
-  const readable=p=>p&&!p.resourceGroup&&['normal','changed'].includes(p.status)&&
-   p.document?.Version==='1'&&Array.isArray(p.document.Statement)&&p.document.Statement.length;
-  const label=p=>esc(p.key)+' '+esc(p.version||'');
-  return head+(src.policies.map(p=>{
-   if(seen.has(p.key))return '';
-   const base=policyBase(p.key),parts=policyParts(src.policies,base);
-   if(!p.resourceGroup&&parts.length>1&&parts.every((part,i)=>readable(part)&&part.key===base+(i?'-'+(i+1):''))){
-    const doc={Version:'1',Statement:parts.flatMap(part=>part.document.Statement)};
-    parts.forEach(part=>seen.add(part.key));
-    return '<section class="combined-policy"><div class="audit-title"><small>'+parts.length+' 份云端策略，合计 '+doc.Statement.length+' 条规则</small>'+
-     '<button type="button" class="secondary" data-copy-policy>复制合并 JSON</button></div>'+
-     policySummary(doc,'查看合并 JSON')+parts.map(auditDifference).join('')+
-     '<details><summary>云端原始策略（'+parts.length+' 份）</summary>'+parts.map(part=>policySummary(part.document,label(part))).join('')+'</details></section>';
-   }
-   return '<div class="audit-title"><small>'+label(p)+'</small>'+
-    (p.status==='binding'?'<small>按策略名核对</small>':'')+'</div>'+
-    (auditDifference(p)||policySummary(p.document,'查看云端策略 JSON'));
-  }).join('')||'<p class="muted">此来源未读取到授权策略</p>');
+  return [false,true].map(group=>{
+   const scope=sources.filter(s=>(groupOnly||!!s.group)===group);
+   if(!scope.some(s=>s.policies.length||s.complete===false||s.membership&&s.membership!=='normal'))return '';
+   const doc={Version:'1',Statement:[]},title=group?'组授权':'直接授权';
+   let partial=group&&warnings.some(w=>w.includes('所属用户组未完整读取'));
+   const origins=scope.map(s=>{
+    const absent=['missing','unknown'].includes(s.membership);
+    if(absent||s.complete===false)partial=true;
+    const label=group?[...new Set([s.label,s.group].filter(Boolean))].join(' · '):'';
+    const heading=(label?'<strong>'+esc(label)+'</strong>':'')+
+     (s.membership&&s.membership!=='normal'?auditMark(s.membership):'');
+    const names=orderedPolicies(s).map(p=>{
+     const rows=p.document?.Statement;
+     // Resource-group bindings restrict scope outside the policy document.
+     const include=!absent&&!p.resourceGroup&&p.status!=='missing'&&p.document?.Version==='1'&&Array.isArray(rows)&&rows.length;
+     if(include)doc.Statement.push(...rows);
+     else partial=true;
+     const note=p.resourceGroup?'仅限资源组 '+p.resourceGroup+'，未合并':!include?'未合并':p.status==='binding'?'按策略名核对':'';
+     return '<div><small>'+esc([p.key,p.version,note].filter(Boolean).join(' '))+'</small></div>'+auditDifference(p);
+    }).join('');
+    return heading+names;
+   }).join('');
+   const count=doc.Statement.length;
+   return '<section class="combined-policy" data-policy-scope="'+(group?'group':'direct')+'">'+
+    '<div class="audit-title"><strong>'+title+' · '+count+' 条规则</strong>'+
+    (count&&!partial?'<button type="button" class="secondary" aria-label="复制'+title+' JSON" data-copy-policy>复制合并 JSON</button>':'')+'</div>'+
+    (partial?'<p class="warning">授权未完整合并，请核对下方来源。</p>':'')+
+    (count?policySummary(doc,'查看'+(partial?'已核实的':'')+title+' JSON'):'')+origins+'</section>';
+  }).join('');
  }
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-copy-policy],[data-copy-json]');
@@ -3701,7 +3719,7 @@ const reviewBridge=(()=>{
     node.querySelectorAll('.grant-grid').forEach(g=>grids.add(g));
     const blocks=node.matches('pre')?[node]:node.querySelectorAll('pre');
     for(const pre of blocks){
-     if(!pre.isConnected||!pre.matches('.access-json,[data-policy-diff] pre,pre[aria-label="授权 JSON"]')||pre.closest('.policy-json')||pre.nextElementSibling?.hasAttribute('data-copy-json'))continue;
+     if(!pre.isConnected||!pre.matches('.access-json,[data-policy-diff] pre,pre[aria-label="授权 JSON"]')||pre.closest('.policy-json,.combined-policy')||pre.nextElementSibling?.hasAttribute('data-copy-json'))continue;
      pre.insertAdjacentHTML('afterend','<button type="button" class="secondary" data-copy-json>复制 JSON</button>');
     }
    }
@@ -3730,9 +3748,8 @@ const reviewBridge=(()=>{
    (!data.linkedGroup&&!groupOnly?sources.filter(s=>s.group&&s.membership==='normal'&&s.policies.some(p=>p.document)).map(s=>
     '<p class="muted">继承自 '+escapeHtml(s.label||s.group)+(s.label&&s.label!==s.group?'（'+escapeHtml(s.group)+'）':'')+'</p>').join(''):'')+
    data.warnings.map(w=>'<p class="audit-tone unknown">'+escapeHtml(w)+'</p>').join('')+
-   (groupOnly?sources.flatMap(s=>s.policies):bound).map(auditDifference).join('')+
    (auditCards(displayed)||(box.keys?'':'<p class="muted">'+(partial?'授权未完全核实':'暂无授权策略')+'</p>'))+
-   (groupOnly?'':displayed.map(auditSource).join(''));
+   auditPolicies(data,groupOnly||data.linkedGroup);
  }
  async function auditPanel(box,account){
   const finish=loadingPolicies();
@@ -3757,7 +3774,96 @@ const reviewBridge=(()=>{
    box.querySelector('[data-recheck]').onclick=()=>auditPanel(box,account);
   }finally{finish();box.refreshDiff?.()}
  }
+ function keyTime(iso){
+  const at=Date.parse(iso);
+  return Number.isFinite(at)?timelineTimeFormat.format(at):'未核实';
+ }
+ function keyCard(anchor,name,target){
+  const card=document.createElement('section');
+  card.className='row';card.dataset.keyCard='';
+  card.tabIndex=-1;
+  card.setAttribute('aria-label','AK 使用记录与 CTO 下载授权');
+  anchor.before(card);
+  if(!target.masked||!target.ref||(target.kind==='bound'&&(!target.revision||target.created==null))){
+   card.textContent='无法核对具体 AK，请重新核对账号。';
+   return;
+  }
+  const path='/api/ram/key-card';
+  const states={available:'未授权',granted:'已授权',revoked:'已撤回',unavailable:'不可用'};
+  const titles={grant:'授权 CTO 下载',revoke:'撤回 CTO 授权',download:'验密下载'};
+  const esc=escapeHtml;
+  async function usage(box){
+   box.textContent='正在核对云端使用记录…';
+   try{
+    const data=await postLive(path,{...target,op:'usage'},AbortSignal.timeout(30000));
+    const rows=[['最后使用时间',keyTime(data.lastUsedAt)],['来源 IP',esc(data.ip||'未提供')]];
+    if(data.ip&&(!data.ipAt||Date.parse(data.ipAt)!==Date.parse(data.lastUsedAt)))rows.push(['IP 记录时间',keyTime(data.ipAt)]);
+    box.innerHTML='<strong>云端使用记录</strong> <small>北京时间</small>'+facts(rows)+
+     '<small>'+esc(data.notice||'云端审计记录可能延迟数小时。')+'</small>';
+   }catch{
+    box.innerHTML='<p>云端使用记录未核实。</p><button type="button" class="secondary">重新查询使用记录</button>';
+    box.querySelector('button').onclick=()=>usage(box);
+   }
+  }
+  async function refresh(){
+   if(card.contains(document.activeElement))card.focus({preventScroll:true});
+   card.innerHTML='<div data-key-status role="status">正在核对 CTO 下载授权…</div><div data-key-usage role="status" hidden></div>';
+   const status=card.querySelector('[data-key-status]'),records=card.querySelector('[data-key-usage]');
+   try{
+    const info=await postLive(path,{...target,op:'status'},AbortSignal.timeout(20000));
+    if(!Object.hasOwn(states,info.state)||!Number.isSafeInteger(info.seq)||!info.stamp)throw Error();
+    const controls=[];
+    if(info.canGrant)controls.push('grant');
+    if(info.canRevoke)controls.push('revoke');
+    if(info.canDownload&&state.role==='cto'&&info.state==='granted')controls.push('download');
+    status.innerHTML='<div class="between"><strong>CTO 下载授权</strong>'+chip(states[info.state],info.state==='granted'?'good':'')+'</div>'+
+     (info.reason?'<p class="muted">'+esc(info.reason)+'</p>':'')+
+     '<div class="oss-buttons">'+controls.map(op=>'<button type="button" class="secondary" data-key-op="'+op+'">'+titles[op]+'</button>').join('')+
+     '<button type="button" class="secondary" data-key-refresh>刷新状态</button></div>';
+    status.querySelector('[data-key-refresh]').onclick=refresh;
+    status.querySelectorAll('[data-key-op]').forEach(b=>b.onclick=()=>confirmKey(b.dataset.keyOp,info));
+    if(info.canUsage){records.hidden=false;usage(records)}
+   }catch{
+    status.innerHTML='<p>CTO 下载授权未核实。</p><button type="button" class="secondary">重新核对授权</button>';
+    status.querySelector('button').onclick=refresh;
+   }
+  }
+  function confirmKey(op,{seq,stamp}){
+   const help={grant:'仅授权 CTO 下载这把 AK，直到撤回、换钥或归属变化。每次下载都须复验工作台密码。',
+    revoke:'撤回后，CTO 无法再通过此授权下载这把 AK。已下载的文件无法收回。',
+    download:'每次下载都须复验工作台密码。JSON 文件未加密，请妥善保管。'};
+   const rows=[['RAM 登录名',esc(name||'未核实')],['AK',esc(target.masked)]];
+   if(target.created)rows.push(['创建时间（北京时间）',keyTime(target.created)]);
+   openDialog(titles[op],'<form class="rule" data-key-proof>'+facts(rows)+'<p>'+help[op]+'</p>'+roleProof()+
+    '<p class="form-result" role="alert"></p>'+accessActions('<button type="submit" class="primary">'+titles[op]+'</button>')+'</form>');
+   const form=dialog.querySelector('[data-key-proof]');
+   form.onsubmit=async e=>{
+    e.preventDefault();e.stopPropagation();
+    const submit=form.querySelector('.primary');
+    if(submit.disabled)return;
+    submit.disabled=true;
+    const field=form.querySelector('[data-proof]'),proof=field.value;
+    field.value='';field.disabled=true;
+    card.querySelectorAll('button').forEach(b=>b.disabled=true);
+    try{
+     const result=await postLive(path,{...target,op,seq,stamp,proof});
+     if(result?.version===version+1)version=result.version;
+     if(!form.isConnected)return;
+     if(op==='download')downloadCredentials('ak',{AccessKeyId:result.id,AccessKeySecret:result.secret});
+     else notify(op==='grant'?'已授权 CTO 下载这把 AK':'已撤回 CTO 下载授权','good');
+     returnDialog();
+    }catch(error){
+     const reason=error instanceof SyntaxError?'响应不完整，操作结果未核实。':error.message;
+     form.querySelector('.form-result').textContent=reason+' 请返回核对最新状态。';
+    }finally{refresh()}
+   };
+  }
+  refresh();
+ }
  function keyDetails(box,account,key){
+  if(key&&!key.console&&!key.targetKey&&['Active','Inactive'].includes(key.keyState)){
+   keyCard(box,key.name,{kind:'program',ref:String(key.id),masked:key.masked});
+  }
   return auditPanel(box,key?'program-'+key.id:account.id);
  }
  function addAudit(anchor,id){
@@ -3790,7 +3896,7 @@ const reviewBridge=(()=>{
    '<div class="group-overview" data-key-detail></div>',{wide:true});
   const detail=dialog.querySelector('[data-key-detail]');
   const scope=document.createElement('section');
-  detail.append(scope,keyPanel([key],null,false,true));
+  detail.append(scope,keyPanel([key],{readOnly:true}));
   keyDetails(scope,null,key);
   if(changes.length){
    const history=document.createElement('details');
@@ -3807,7 +3913,7 @@ const reviewBridge=(()=>{
   if(!k)return;
   openDialog(escapeHtml(permissionItem(k,'program').type)+' · #'+k.id,'<div data-program-detail></div>',{wide:true});
   const detail=dialog.querySelector('[data-program-detail]');
-  detail.append(keyPanel([k]));
+  detail.append(keyPanel([k],{review:true}));
   if(k.status==='待审批'&&k.requestedDocument){
    const prior=k.targetKey?state.programKeys.find(x=>x.id===k.previousGrant)?.approvedDocument:{Version:'1',Statement:[]};
    if(!prior)return;
@@ -3817,7 +3923,7 @@ const reviewBridge=(()=>{
    if(diff.childElementCount)detail.querySelector('details pre').replaceWith(diff);
   }
  });
- function keyPanel(items,group,consoleMode=false,readOnly=false){
+ function keyPanel(items,{group,consoleMode=false,readOnly=false,review=false}={}){
   const cto=state.role==='cto',panel=document.createElement('section');
   panel.className='section-space';
   const login=id=>state.teamDirectory.find(m=>m.id===id)?.login;
@@ -3828,7 +3934,7 @@ const reviewBridge=(()=>{
      const scope=group&&status==='使用中'&&!k.targetKey?'<p>允许下载　'+viewerSummary(roster,k.viewers)+'</p>':'';
      const controls=status==='已到期'&&!cto?'请在交付中申请延期':readOnly?(!cto&&k.keyState==='Active'?btn('show','验密下载'):''):cto?(k.status==='待审批'?btn('approve','批准并下发')+btn('reject','驳回'):k.console?'':k.keyState==='Active'?btn('disable','停用密钥'):k.keyState==='Inactive'?btn('delete','删除密钥'):''):k.keyState==='Active'?btn('show','验密下载')+(k.root?btn('change',k.console?'账号权限变更':'AK 权限变更'):''):'';
      const edit=cto&&k.keyState==='Active'&&!k.targetKey?btn('change','编辑权限'):'';
-     const info=programSummary(k)+(k.keyState&&latestProgram(k)!==k?policySummary(latestProgram(k).approvedDocument,'当前生效 JSON'):'')+
+     const info=programSummary(k,!review&&!!(k.keyState||k.targetKey))+
       '<small>'+escapeHtml([nameOf(k.applicant),k.created,k.by||k.status,k.note].filter(Boolean).join('　'))+'</small>';
      return '<article class="row">'+(k.keyState&&!k.targetKey?identitySummary(k,k.root?(k.console?'项目专用 RAM 账号':'项目专用 AK'):'个人 AK'):'<div class="between"><strong>'+escapeHtml(k.targetKey?'权限变更 #'+k.id:k.project||'个人 AK')+'</strong>'+chip(escapeHtml(status),status==='使用中'?'good':'')+'</div>')+
       '<p>'+escapeHtml(k.purpose||'')+'</p>'+scope+
@@ -3838,6 +3944,7 @@ const reviewBridge=(()=>{
   panel.onclick=e=>{
    const b=e.target.closest('[data-program]');if(!b)return;
    const operation=b.dataset.program,id=Number(b.dataset.id);
+   if(operation==='record')return viewApplication({...permissionItem(items.find(k=>k.id===id),'program'),pending:false});
    if(operation==='visibility'){
     const key=items.find(k=>k.id===id);
     openDialog('设置可见成员','<form class="rule"><strong>'+escapeHtml(key.project+' · '+key.masked)+'</strong>'+
@@ -3884,8 +3991,8 @@ const reviewBridge=(()=>{
   };
   return panel;
  }
- function postLive(path,data){
-  return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
+ function postLive(path,data,signal){
+  return api(path,{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
  return {companyDashboard,pipeline:input=>postLive('/api/pipeline/batches',input),directMember,permissionHistory,myHistory,keyDetails,personalKeys,personalKeyCards,archivedCards,identitySummary,removeIdentityButton,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();

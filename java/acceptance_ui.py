@@ -615,6 +615,10 @@ def check_delivery_group(page,version):
             dict(group='',membership='normal',policies=policies[:3]),
             dict(group='mock',label='测试组',membership='normal',policies=policies[3:])]))
     page.route('**/api/ram/reconciliation?account=program-98762',audit)
+    def status(route):
+        assert route.request.post_data_json==dict(kind='program',ref='98762',masked='mock****0001',op='status')
+        route.fulfill(json=dict(state='available',seq=0,stamp='fixture',canUsage=False,canGrant=False,canDownload=False,canRevoke=False))
+    page.route('**/api/ram/key-card',status)
     page.evaluate("""()=>{
       const g={id:98761,root:98761,owner:'王熠明',creator:1,owners:['ram-zhao-yu'],
        ids:['ram-zhao-yu','ram-lin-xiao'],lockedIds:['ram-lin-xiao'],deliveryProject:'group-check',
@@ -766,6 +770,7 @@ def check_delivery_group(page,version):
           closeDialog();ossRequests.shift();state.programKeys.shift();state.projectRoles.shift();render();
         }""")
         page.unroute('**/api/ram/reconciliation?account=program-98762',audit)
+        page.unroute('**/api/ram/key-card',status)
 
 def check_group_cards(page):
     """仅使用隔离组与只读接口桩，核对时不能覆盖编辑草稿。"""
@@ -805,7 +810,9 @@ def check_group_cards(page):
         assert tile.locator('.audit-tone.changed').count()==1
         assert json.loads(draft.input_value())==approved
         form.locator('.audit-diff summary').click()
-        assert form.locator('.audit-diff pre').count()==2
+        assert not form.locator('.audit-diff pre').count()
+        assert form.locator('.audit-diff .rule-breakdown').count()==2
+        assert json.loads(form.locator('[data-policy-scope=group] pre').text_content())==policy['document']
         policy.update(status='missing')
         policy.pop('document')
         form.locator('[data-recheck]').click()
@@ -998,8 +1005,8 @@ def check_preset_card(page):
             body=page.locator('.rule-sheet[open]').inner_text()
             assert '创建服务关联角色' in body and 'hcs-hgw.aliyuncs.com' in body
             assert 'StringEquals' not in body and 'ram:CreateServiceLinkedRole' not in body
-            page.locator('.rule-sheet[open] summary').click()
-            assert json.loads(page.locator('.rule-sheet[open] pre').inner_text())==approved['Statement']
+            assert not page.locator('.rule-sheet[open] pre').count()
+            assert json.loads(page.locator('#dialog [data-policy-scope=group] pre').text_content())==approved
             page.keyboard.press('Escape')
         inspect()
         assert not page.locator('#team-form [data-document]').is_visible()
@@ -1041,12 +1048,14 @@ def check_merged_policy(page):
           await reviewBridge.keyDetails(dialog.querySelector('#merge-test'),null,{id:98765});
         }""")
         box=page.locator('#merge-test')
-        copy=box.locator('[data-copy-policy]')
+        copy=box.locator('[data-copy-policy]:enabled')
         assert box.locator('.grant-grid').count()==1
         assert box.locator('.grant-tile').count()==2
         copy.click()
         assert json.loads(page.evaluate('window.testCopy'))==dict(Version='1',Statement=rows)
-        assert box.locator('.combined-policy > details:last-child details').count()==2
+        assert box.locator('[data-policy-scope=direct] pre.access-json').count()==1
+        assert not box.locator('[data-policy-scope=group],[data-policy-scope] [data-copy-json]').count()
+        assert '云端原始策略' not in box.text_content()
         page.evaluate('()=>{navigator.clipboard.writeText=async()=>{throw Error()}}')
         copy.click()
         assert json.loads(page.evaluate('getSelection().toString()'))['Statement']==rows
@@ -1058,7 +1067,10 @@ def check_merged_policy(page):
         assert box.locator('.audit-diff').count()==1 and copy.count()==1
         sources.append(dict(group='another',label='其他组',membership='normal',policies=[sources[0]['policies'].pop()]))
         refresh()
-        assert copy.count()==0
+        assert copy.count()==2
+        for scope,row in [('direct',rows[1]),('group',rows[0])]:
+            view=box.locator(f'[data-policy-scope={scope}] pre.access-json')
+            assert json.loads(view.text_content())==dict(Version='1',Statement=[row])
         assert box.locator('.grant-grid').count()==1
         assert box.locator('.grant-tile').count()==2
         sources[0]['policies'].append(sources.pop()['policies'][0])
@@ -1089,7 +1101,10 @@ def check_merged_policy(page):
         copy=box.locator('[data-copy-policy]')
         assert box.locator('.grant-grid').count()==1 and box.locator('.policy-tile').count()==2
         assert '空策略' not in box.inner_text() and '授权来源与策略 JSON' not in box.inner_text()
-        assert not box.locator('[data-ecs-groups],.combined-policy,[data-copy-policy]').count()
+        assert not box.locator('[data-ecs-groups],[data-policy-scope=direct]').count()
+        assert box.locator('[data-policy-scope=group]').count()==1
+        copy.click()
+        assert json.loads(page.evaluate('window.testCopy'))==dict(Version='1',Statement=rows)
         title=box.locator('.scope-title strong').filter(has_text='为项目申请可用标签')
         title.click()
         assert not box.locator('[data-tag-key]').count()
@@ -1104,7 +1119,9 @@ def check_merged_policy(page):
         edited=draft.input_value()
         parts[1].update(status='changed',document=dict(Version='1',Statement=[rows[0]]))
         refresh()
-        assert box.locator('.audit-diff').count()==1 and copy.count()==0
+        assert box.locator('.audit-diff').count()==1 and copy.count()==1
+        copy.click()
+        assert json.loads(page.evaluate('window.testCopy'))['Statement']==[rows[0],rows[0]]
         assert box.locator('.policy-tile').last.locator('.audit-tone.changed').count()==1
         assert draft.input_value()==edited
         parts[1].pop('document')
@@ -1118,7 +1135,7 @@ def check_merged_policy(page):
         assert copy.count()==0 and box.locator('.policy-tile').last.locator('.audit-tone.unknown').count()==1
         parts[1].update(status='extra',document=parts[1].pop('approved'))
         refresh()
-        assert copy.count()==0 and box.locator('.ram-audit .policy-tile').count()==1
+        assert copy.count()==1 and box.locator('.ram-audit .policy-tile').count()==1
         assert box.locator('.audit-diff').count()==1 and draft.input_value()==edited
         print('Shared grant split, cloud order, tags, changes, missing, unknown and extra PASS')
     finally:

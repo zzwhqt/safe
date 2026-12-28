@@ -28,6 +28,10 @@ final class BoundCredentials {
         result.put("stored",!rows.isEmpty()).put("reader",reader).put("manager",manager);
         if(manager)result.set("viewers",l.mapper.valueToTree(viewers));
     }
+    static ObjectNode decrypt(Ledger l,ObjectNode item,Map<String,Object> rec){
+        return l.parse(new String(ConsoleLogin.crypt(l.test.home,Cipher.DECRYPT_MODE,context(l,item),
+            (byte[])rec.get("nonce"),(byte[])rec.get("ciphertext")),UTF_8));
+    }
     static ObjectNode handle(Ledger l,String actor,ObjectNode d){
         allow(l.live()&&("cto".equals(actor)||PEOPLE.contains(actor)));
         String op=text(d,"op",20),uid=text(d,"uid",128);
@@ -66,8 +70,7 @@ final class BoundCredentials {
             allow(permission.path("reader").asBoolean());
             require(permission.path("stored").asBoolean(),"此账号尚未托管凭据");
             var rec=l.db.queryForMap("select nonce,ciphertext from bound_credentials where uid=? for update",uid);
-            var pair=l.parse(new String(ConsoleLogin.crypt(l.test.home,Cipher.DECRYPT_MODE,aad,
-                (byte[])rec.get("nonce"),(byte[])rec.get("ciphertext")),UTF_8));
+            var pair=decrypt(l,item,rec);
             if(ak(item)){
                 String id=pair.path("id").asText();
                 require("Active".equals(ProgramKeys.status(l.test,name,id)),"密钥已停用或被移除");

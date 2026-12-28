@@ -25,7 +25,8 @@ class DeliveryGroupsTest {
     class Cloud extends TestRam {
         final Map<String,Set<String>> bindings=new HashMap<>(),people=new HashMap<>();
         final Map<String,String> keys=new HashMap<>(),originalNames=new HashMap<>(),groupIds=new HashMap<>();
-        String failRename;
+        String failRename,noLogin;
+        boolean readOnly;
         final Set<String> deleted=new HashSet<>(),createdUsers=new HashSet<>();
         String resourcePolicy;
         String instanceRole="";
@@ -46,6 +47,7 @@ class DeliveryGroupsTest {
             return new HashSet<>((op==Op.ListUsersForGroup?people:bindings).getOrDefault(value,Set.of()));
         }
         @Override JsonNode call(Op op,String... args){
+            if(readOnly)assertTrue(op.name().matches("(Get|List|Describe).*"),op.name());
             var result=json.createObjectNode();
             String name=args.length>1?args[1]:"";
             switch(op){
@@ -109,7 +111,7 @@ class DeliveryGroupsTest {
                     resourcePolicy=null;
                 }
                 case GetLoginProfile -> {
-                    if(!loginCreated&&name.equals("safe-member-ram-xiaoyang"))throw blocked("GetLoginProfile · EntityNotExist.LoginProfile");
+                    if(name.equals(noLogin)||!loginCreated&&name.equals("safe-member-ram-xiaoyang"))throw blocked("GetLoginProfile · EntityNotExist.LoginProfile");
                     result.putObject("LoginProfile").put("MFABindRequired",true);
                 }
                 case CreateLoginProfile -> {
@@ -832,6 +834,88 @@ class DeliveryGroupsTest {
         assertFalse(ram.deleted.contains("safe-lab-late"));
         assertEquals(0,db.queryForObject("select count(*) from users where id='fixture-new'",Integer.class));
         verifyBoundRemoval(ram);
+        tx.executeWithoutResult(t->{
+            t.setRollbackOnly();
+            verifyProjectAkAdoption(ram);
+        });
+    }
+    void verifyProjectAkAdoption(Cloud ram){
+        send("wang","team","""
+            {"op":"create","name":"adoption","purpose":"项目 AK 转换"}
+            """);
+        int root=l.list("oss").getFirst().get("root").asInt();
+        send("cto","team","""
+            {"root":%d,"base":%d,"op":"members","purpose":"指定可见成员",
+             "ids":["ram-zhao-yu","ram-lin-xiao","ram-zhou-ming"],"owners":["ram-zhao-yu"]}
+            """.formatted(root,root),"local-members");
+        String old="legacy-project",uid="uid-"+old,name="safe-project-ak-adoption";
+        ram.createdUsers.add(old);
+        ram.noLogin=old;
+        ram.keys.put(old,"Active");
+        var policies=Set.of("Custom/legacy-list","Custom/legacy-read");
+        ram.bindings.put(old,policies);
+        ram.linkedDocuments.put("legacy-read",l.parse("""
+            {"Version":"1","Statement":[{"Effect":"Allow","Action":"oss:GetObject","Resource":"acs:oss:*:*:demo/data/*"}]}
+            """));
+        var archive=new RamArchive(l);
+        var binding=json.createObjectNode().put("uid",uid).put("name",old).put("root",root).put("usage","projectAk");
+        archive.keys(binding);
+        binding.remove("keys");
+        send("cto","archiveRam",binding.toString());
+        var account=archive.account(uid,"wang",false);
+        var input=account.deepCopy().retain("uid","revision").put("proof","proof");
+        BoundCredentials.handle(l,"cto",input.deepCopy().put("op","store").put("accessKeyId","fixture-"+old).put("secret","fixture-original"));
+        var visibility=input.deepCopy().put("op","visibility");
+        visibility.putArray("viewers").add("zhao");
+        BoundCredentials.handle(l,"wang",visibility);
+        var before=BoundCredentials.handle(l,"zhao",input.deepCopy().put("op","download"));
+        var bound=boundCard(account,0);
+        l.keyCard(()->"wang",cardCommand(bound,"grant",cardStatus("wang",bound)));
+        var granted=cardStatus("cto",bound);
+        assertTrue(granted.get("canDownload").asBoolean());
+
+        // The rename happened outside the platform. Adoption must only read the cloud.
+        ram.call(TestRam.Op.UpdateUser,"UserName",old,"NewUserName",name);
+        ram.readOnly=true;
+        var data=account.deepCopy().retain("uid","root","revision","keySet").put("name",name)
+            .put("base",l.latest(root).get("id").asInt());
+        data.putObject("versions").put("Custom/legacy-list","v1").put("Custom/legacy-read","v1");
+        String action="adoptProjectAk";
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString())); // Console login enabled.
+        ram.noLogin=name;
+        assertThrows(Ledger.Problem.class,()->send("wang",action,data.toString()));
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString(),"company-ram"));
+        assertThrows(Ledger.Problem.class,()->ProjectAkAdoption.command(l,"cto",data,"wrong","test-ram"));
+        var stale=data.deepCopy();
+        stale.withObject("/versions").put("Custom/legacy-read","v2");
+        for(var invalid:List.of(stale,data.deepCopy().put("base",root),data.deepCopy().put("revision",0),
+                data.deepCopy().put("keySet","stale")))
+            assertThrows(Ledger.Problem.class,()->send("cto",action,invalid.toString()));
+        assertTrue(archive.imported().containsKey(uid));
+        send("cto",action,data.toString());
+        var row=l.list("program").getFirst();
+        String id=row.get("id").asText();
+        assertEquals(root,row.get("root").asInt());
+        assertEquals(name,RamNames.recorded(row));
+        assertEquals(policies,Set.copyOf(Ledger.strings(row.get("bindings"))));
+        assertEquals(2,row.at("/approvedDocument/Statement").size());
+        assertFalse(row.toString().contains("fixture-original"));
+        var audited=new RamAudit(l).read("cto","program-"+id).at("/sources/0/policies");
+        assertEquals(2,audited.size());
+        for(var policy:audited)assertEquals("normal",policy.path("status").asText());
+        assertFalse(archive.imported().containsKey(uid));
+        assertTrue(archive.managed().containsKey(uid));
+        assertEquals(0,l.db.queryForObject("select count(*) from bound_credentials where uid=?",Integer.class,uid));
+        for(String actor:List.of("wang","zhao")){
+            var after=ProgramKeys.reveal(l,actor,id);
+            assertEquals(before.get("id"),after.get("id"));
+            assertEquals(before.get("secret"),after.get("secret"));
+        }
+        assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhou",id));
+        assertThrows(Ledger.Problem.class,()->l.keyCard(()->"cto",cardCommand(bound,"download",granted)));
+        checkProgramCard("wang",row);
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString()));
+        ram.readOnly=false;
     }
     void verifyBoundRemoval(Cloud ram){
         String name="removal-check",uid="uid-"+name;

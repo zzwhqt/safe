@@ -46,6 +46,7 @@ final class RamAudit {
         }
         String name,uid,member;
         List<String> local;
+        JsonNode adopted=null;
         boolean program=account.matches("program-[1-9][0-9]{0,8}");
         if(program){
             int id=Integer.parseInt(account.substring(8));
@@ -53,6 +54,7 @@ final class RamAudit {
                 .findFirst().orElseThrow(()->new Problem(403,"无权查看此凭证"));
             current(!base.has("targetKey")&&Set.of("Active","Inactive").contains(base.path("keyState").asText()));
             var last=ProgramKeys.latest(ledger,base);
+            adopted=last.get("adoptedDocuments");
             local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
             name=RamNames.recorded(base);
             uid=ledger.db.queryForObject("select uid from program_secrets where request_id=? and username=? and state=?",String.class,id,name,base.get("keyState").asText());
@@ -70,8 +72,8 @@ final class RamAudit {
         current(uid.equals(ram.call(GetUser,"UserName",name).at("/User/UserId").asText()));
         var direct=new TreeMap<String,JsonNode>();
         for(String key:local){
-            JsonNode doc=null;
-            if(key.matches("Custom/safe-lab-json-[0-9]+(-[0-9]+)?")){
+            JsonNode doc=adopted==null?null:adopted.get(key);
+            if(doc==null&&key.matches("Custom/safe-lab-json-[0-9]+(-[0-9]+)?")){
                 int id=Integer.parseInt(key.substring("Custom/safe-lab-json-".length()).split("-")[0]);
                 for(String f:program?List.of("program"):List.of("personal","grants"))
                     for(var r:ledger.list(f))if(r.path("id").asInt()==id&&r.has("approvedDocument")

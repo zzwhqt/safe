@@ -917,6 +917,10 @@ public class Ledger {
             ProjectRemoval.delete(this,actor,data,cmd.proof(),confirmation);
             return workspace(p);
         }
+        if("adoptProjectAk".equals(action)){
+            ProjectAkAdoption.command(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
+        }
         if("program".equals(action)){
             allow(live()&&(reviewer||person>=0));
             ProgramKeys.command(this,actor,data,cmd.proof(),confirmation);

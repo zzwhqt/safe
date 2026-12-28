@@ -91,8 +91,9 @@ final class ProgramKeys {
             if(console&&root==0&&base==null)current(l.test.targets(l.db).containsKey(DeliveryGroups.account(owner)));
             check(root>=0);
             if(root>0)owned(l,root,owner);
-            for(var r:visible(l,actor))current((root==0&&!owner.equals(r.path("applicant").asText()))||r.path("root").asInt()!=root||!"待审批".equals(r.path("status").asText())
-                ||r.path("console").asBoolean()!=console||r.path("targetKey").asInt()!=d.path("targetKey").asInt());
+            for(var r:visible(l,actor))if((root>0||owner.equals(r.path("applicant").asText()))&&r.path("root").asInt()==root&&"待审批".equals(r.path("status").asText())
+                &&r.path("console").asBoolean()==console&&r.path("targetKey").asInt()==d.path("targetKey").asInt())
+                throw new Problem(409,"已有同类申请待审批，请先查看审批进度。");
             var requested=strings(d.path("requestedPolicies"));
             int id=l.db.queryForObject("select coalesce(max(id),0)+1 from java_requests",Integer.class);
             row=l.mapper.createObjectNode().put("id",id).put("applicant",owner).put("purpose",purpose)

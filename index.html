@@ -469,7 +469,8 @@ dialog .facts dd{white-space:pre-line}
 #toast,#request-progress{position:fixed;inset:0;margin:auto;width:fit-content;max-width:min(420px,90vw);height:fit-content;border:0;border-radius:18px;padding:18px 24px;background:var(--panel);box-shadow:0 10px 46px #10294733;overflow-wrap:anywhere;text-align:center;pointer-events:none}
 #request-progress{padding:19px}
 #request-progress::backdrop{background:#12243a12;pointer-events:none}
-dialog .form-result:not(:empty){display:none}
+dialog .form-result:not(:empty):not([data-conflict]){display:none}
+dialog .form-result[data-conflict]{color:var(--warn);overflow-wrap:anywhere}
 .group-overview>.facts{margin:0;gap:16px 28px;padding:18px;background:var(--wash);border-radius:16px}
 .group-overview>.facts dt{color:var(--muted);font-size:.94rem}
 .group-overview>.facts dd{margin:0}
@@ -1501,7 +1502,7 @@ function notify(message,tone=''){
 new MutationObserver(changes=>{
  for(const {target} of changes){
   const result=target.closest?.('.form-result');
-  if(result?.isConnected&&result.textContent.trim())notify(result.textContent.trim(),'bad');
+  if(result?.isConnected&&!result.hasAttribute('data-conflict')&&result.textContent.trim())notify(result.textContent.trim(),'bad');
  }
 }).observe(dialog,{subtree:true,childList:true});
 const dialogHistory=[];
@@ -3530,7 +3531,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=rotate-1';
+ bridge.src='/review.js?v=scope-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

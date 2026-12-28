@@ -1586,6 +1586,29 @@ class DeliveryGroupsTest {
         assertEquals(0,db.queryForObject("select count(*) from users where id='xiaoyang'",Integer.class));
     }
     void versionAndConcurrency(JdbcTemplate db) throws Exception {
+        tx.executeWithoutResult(t->{
+            t.setRollbackOnly();
+            int base=l.version();
+            var mine=new Ledger.Command(base,"program",l.parse("{\"operation\":\"request\",\"root\":0}"),"proof");
+            var team=new Ledger.Command(base,"team",l.parse("{\"root\":701}"),"proof");
+            String insert="insert into java_events(actor,action,target,at,snapshot) values('cto',?,'fixture',?,?)";
+            String now=java.time.Instant.now().toString();
+            db.update(insert,"查看程序密钥",now,"{}");
+            assertDoesNotThrow(()->CommandGuard.enter(l,"wang",UUID.randomUUID(),mine));
+            db.update(insert,"program-request",now,"{\"applicant\":\"zhao\",\"root\":0}");
+            assertDoesNotThrow(()->CommandGuard.enter(l,"wang",UUID.randomUUID(),mine));
+            assertEquals(409,assertThrows(Ledger.Problem.class,()->CommandGuard.enter(l,"zhao",UUID.randomUUID(),mine)).status);
+            var forged=new Ledger.Command(base,"program",mine.data().deepCopy().put("member","wang"),"proof");
+            assertThrows(Ledger.Problem.class,()->CommandGuard.enter(l,"zhao",UUID.randomUUID(),forged));
+            var future=new Ledger.Command(l.version()+1,"program",mine.data(),"proof");
+            assertThrows(Ledger.Problem.class,()->CommandGuard.enter(l,"wang",UUID.randomUUID(),future));
+            db.update(insert,"team",now,"{\"root\":702}");
+            assertDoesNotThrow(()->WorkspaceChanges.verify(l,"wang",team));
+            db.update(insert,"team",now,"{\"root\":701}");
+            assertEquals(409,assertThrows(Ledger.Problem.class,()->WorkspaceChanges.verify(l,"wang",team)).status);
+            db.update(insert,"unknown",now,"{}");
+            assertThrows(Ledger.Problem.class,()->WorkspaceChanges.verify(l,"wang",mine));
+        });
         var key=UUID.randomUUID();
         int before=l.version();
         String spec="""

@@ -7,6 +7,18 @@ const reviewBridge=(()=>{
  const initialPolicies=ramAccounts.map(a=>({id:a.id,policies:[...a.policies],grants:{...a.policyGrants}}));
  const nameOf=id=>members.find(m=>m.account===aliases[id])?.name||id;
  let waiting=0;
+ let channel;
+ try{channel=new BroadcastChannel('workspace-refresh')}catch{}
+ function commandError(err,form){
+  const result=err.status===409&&form?.isConnected&&form.querySelector('.form-result');
+  if(!result)return notify(err.message,'bad');
+  result.dataset.conflict='';
+  result.setAttribute('role','alert');
+  result.textContent=err.message;
+  result.scrollIntoView({block:'nearest'});
+  form.addEventListener('input',()=>{result.textContent='';delete result.dataset.conflict},{once:true});
+  if(!dialog.contains(result))notify(err.message,'bad');
+ }
  async function api(path,options={}){
   const foreground=!options.signal;
   const loader=document.querySelector('#request-progress');
@@ -21,8 +33,9 @@ const reviewBridge=(()=>{
    if(response.status===401){location.replace('/login.html');throw Error('请重新登录')}
    if(!response.ok){
     const info=await response.json().catch(()=>({}));
-    throw Error(info.message||'操作未完成，请刷新并检查登录状态');
+    throw Object.assign(Error(info.message||'操作未完成，请刷新并检查登录状态'),{status:response.status});
    }
+   if(options.method==='POST'&&path==='/api/workspace/commands')channel?.postMessage('refresh');
    return response.status===204?null:await response.json();
   }finally{
    if(foreground&&--waiting===0)loader.hidePopover();
@@ -198,7 +211,7 @@ const reviewBridge=(()=>{
    }
    notify(['new-delivery','revise-delivery','ak-extension-request'].includes(op)?'申请已提交':op==='delivery-approval'?'交付审批已通过':op==='withdraw-application'?'申请已撤回':'操作已完成');
   }catch(err){
-   notify(err.message,'bad');
+   commandError(err,form);
   }finally{busy=false}
  }
  let savedNotices={},noticeSaving=false,noticeChanged=false;
@@ -230,7 +243,6 @@ const reviewBridge=(()=>{
   submit.disabled=true;
   try{
    const data=await api('/api/console-login',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify({account:owner.account,proof})});
-   version=data.version;
    if(!form.isConnected||owner!==dialogHistory.at(-1))return;
    downloadCredentials('ram',{login:data.login,password:data.password});
    returnDialog();
@@ -330,7 +342,7 @@ const reviewBridge=(()=>{
    notify(result.syncResult||successMessage(action,data,cloud),'good');
    if(unchanged)form.afterCreate?.();
   }catch(err){
-   notify(err.message,'bad');
+   commandError(err,form);
   }finally{busy=false;buttons.forEach(b=>b.disabled=false)}
  }
  function newPasswordFields(){
@@ -377,7 +389,7 @@ const reviewBridge=(()=>{
    try{
     const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
     if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion&&current.meterVersion===state.meterVersion){status.textContent='自动同步中';return}
-    if(blocked()){status.textContent='有更新，结束编辑后同步';return}
+    if(blocked()){status.textContent='有更新，可继续编辑，提交时核对';return}
     const since=version;
     const data=await api('/api/workspace',{signal:AbortSignal.timeout(20000)});
     if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion&&data.pipelineVersion===state.pipelineVersion&&data.meterVersion===state.meterVersion)return;
@@ -406,6 +418,9 @@ const reviewBridge=(()=>{
   }
   setInterval(sync,2000);
   document.addEventListener('visibilitychange',sync);
+  window.addEventListener('focus',sync);
+  channel?.addEventListener('message',sync);
+  app.addEventListener('focusout',()=>{if(status.textContent.startsWith('有更新'))setTimeout(sync,0)});
   dialog.addEventListener('close',sync);
   window.addEventListener('online',sync);
   window.addEventListener('offline',()=>{status.textContent='网络已断开'});
@@ -3866,7 +3881,6 @@ const reviewBridge=(()=>{
     card.querySelectorAll('button').forEach(b=>b.disabled=true);
     try{
      const result=await postLive(path,{...target,op,seq,stamp,proof});
-     if(result?.version===version+1)version=result.version;
      if(!form.isConnected)return;
      if(op==='download')downloadCredentials('ak',{AccessKeyId:result.id,AccessKeySecret:result.secret});
      else notify(op==='grant'?'已授权 CTO 下载这把 AK':'已撤回 CTO 下载授权','good');
@@ -3999,7 +4013,6 @@ const reviewBridge=(()=>{
     submit.disabled=true;
     try{
      const r=await postLive('/api/program/reveal',{account:String(id),proof});
-     version=r.version;
      if(!f.isConnected)return;
      if(items.find(k=>k.id===id)?.console)downloadCredentials('ram',{login:r.id,password:r.secret});
      else downloadCredentials('ak',{AccessKeyId:r.id,AccessKeySecret:r.secret});

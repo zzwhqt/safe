@@ -1006,7 +1006,7 @@ public class Ledger {
         if(action.endsWith("Review")){
             allow(reviewer);
             row=find(family,data.path("id").asInt());
-            current(row.path("status").asText().startsWith("待"));
+            if(!row.path("status").asText().startsWith("待"))throw new Problem(409,"该申请已处理或撤回，请查看最新审批记录。");
             decide(family,row,data);
             if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
             db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());

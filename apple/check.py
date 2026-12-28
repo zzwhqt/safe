@@ -348,7 +348,17 @@ def rename_team_flow(page,data,navigate,capture,renames):
             page.keyboard.press('Escape')
             assert L('#dialog-title').inner_text()==old
             page.keyboard.press('Escape')
-    L('#toast').filter(has_text='云组名同步失败').wait_for()
+    form.locator('.form-result').filter(has_text='云组名同步失败').wait_for()
+    data['version']=2
+    peer=page.context.new_page()
+    peer.route('**/*',lambda route:route.fulfill(content_type='text/html',body='<title>peer</title>'))
+    peer.goto(base)
+    peer.evaluate("new BroadcastChannel('workspace-refresh').postMessage('refresh')")
+    peer.close()
+    page.bring_to_front()
+    page.get_by_text('有更新，可继续编辑，提交时核对',exact=True).wait_for(state='attached')
+    assert not L('#toast').filter(has_text='云组名同步失败').count()
+    capture('conflict')
     assert name.input_value().strip()==new and not proof.input_value() and old in regular.inner_text()
     proof.fill('fixture-proof')
     submit.click()
@@ -649,7 +659,8 @@ def key_card_flow(page,data,access,navigate,capture):
 
 
 def run(browser, role, width):
-    page=browser.new_page(viewport=dict(width=width,height=940),service_workers='block')
+    context=browser.new_context(viewport=dict(width=width,height=940),service_workers='block')
+    page=context.new_page()
     page.set_default_timeout(3200)
     errors=[]
     data=fixture(role)
@@ -755,7 +766,7 @@ def run(browser, role, width):
                 return route.fulfill(json=dict(sources=key_sources(),warnings=[],at='2026-12-26'))
             return route.fulfill(json={
                 '/api/workspace':data,'/api/csrf':dict(token='fixture'),
-                '/api/workspace/version':dict(version=1,pipelineVersion=0),
+                '/api/workspace/version':dict(version=data['version'],pipelineVersion=0),
                 '/api/cto/events':[dict(actor='cto',action='createTeam',project='视频水印项目',seq=51,at=1798156800000)],
                 '/api/ram/groups':[],
                 '/api/ram/policies':dict(catalog=[],available=[]),
@@ -1031,7 +1042,7 @@ def run(browser, role, width):
         print('Failed',role,width,errors,L('#app').inner_text()[:140],flush=True)
         raise
     finally:
-        page.close()
+        context.close()
 
 
 with sync_playwright() as p:

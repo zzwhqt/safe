@@ -59,8 +59,12 @@ final class RamAudit {
             local=strings(last.has("bindings")?last.get("bindings"):last.get("policies"));
             name=RamNames.recorded(base);
             uid=ledger.db.queryForObject("select uid from program_secrets where request_id=? and username=? and state=?",String.class,id,name,base.get("keyState").asText());
-            member=base.path("root").asInt()==0&&"Active".equals(base.path("keyState").asText())?
-                TestRam.IDS.get(PEOPLE.indexOf(base.get("applicant").asText())):"";
+            member="";
+            if(base.path("root").asInt()==0&&"Active".equals(base.path("keyState").asText())){
+                int index=PEOPLE.indexOf(base.path("applicant").asText());
+                current(index>=0&&index<TestRam.IDS.size());
+                member=TestRam.IDS.get(index);
+            }
         }else{
             allow(TestRam.IDS.contains(account)&&(cto||PEOPLE.indexOf(actor)==TestRam.IDS.indexOf(account)));
             var t=ram.targets(ledger.db).get(account);
@@ -88,7 +92,9 @@ final class RamAudit {
         var ak=api?SharedKeys.active(ledger):Map.<Integer,ObjectNode>of();
         for(var team:ledger.list("oss")){
             int root=team.path("root").asInt();
-            if(!"已批准".equals(team.path("status").asText())||!seen.add(root)||!strings(team.get("ids")).contains(member))continue;
+            if(!"已批准".equals(team.path("status").asText())||!seen.add(root))continue;
+            current(team.path("ids").isArray());
+            if(!strings(team.path("ids")).contains(member))continue;
             if(team.path("personal").asBoolean()){
                 if(!program)addPolicy(direct,team);
             }else if(!api&&!team.path("localOnly").asBoolean())addGroup(team,team,false);

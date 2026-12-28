@@ -809,7 +809,7 @@ const reviewBridge=(()=>{
   for(const s of next){
    if(s.Effect!=='Allow')continue;
    for(const arn of [s.Resource].flat()){
-    const m=/^acs:oss:\*:\*:([a-z0-9-]+)(?:\/(.*)\*)?$/.exec(arn);
+    const m=/^acs:oss:\*:\*:([a-z0-9-]+|\*)(?:\/(.*)\*)?$/.exec(arn);
     if(!m)continue;
     const prefix=m[2]??String([s.Condition?.StringLike?.['oss:Prefix']||''].flat()[0]||'').replace(/\*$/,'');
     const scope=m[1]+'/'+prefix;
@@ -819,7 +819,7 @@ const reviewBridge=(()=>{
   }
   for(const [scope,ops] of scopes){
    const group=document.createElement('div');
-   group.innerHTML='<p>OSS 范围　'+escapeHtml(scope)+'</p><div class="oss-buttons">'+
+   group.innerHTML='<p>OSS 范围　'+escapeHtml(ossLabel(scope))+'</p><div class="oss-buttons">'+
     [['GetObject','下载'],['ListObjects','列举'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([k,label])=>
     '<label><input type="checkbox" disabled '+(ops.has('oss:'+k)?'checked':'')+'> '+label+'</label>').join('')+'</div>';
    panel.insertBefore(group,delta);
@@ -1372,6 +1372,9 @@ const reviewBridge=(()=>{
   const ms=Date.parse(dates[0]);
   return Number.isFinite(ms)?'到期 '+timelineTimeFormat.format(ms).slice(0,16):'到期时间见规则';
  }
+ function ossLabel(path){
+  return path==='*/'?'全部桶':path.startsWith('*/')?'全部桶 / '+path.slice(2):path;
+ }
  function policyBrief(c,actions,guard){
   const rows=c.rows,effects=new Set(rows.map(s=>s?.Effect));
   const excluded=rows.some(s=>s?.NotAction);
@@ -1395,7 +1398,7 @@ const reviewBridge=(()=>{
   const actions=rows.flatMap(s=>values(s?.Action??s?.NotAction)),service=String(actions[0]).split(':')[0];
   const full=fullBundle(rows),all=rows.some(listsAll),sg=securitySize(rows)===rows.length&&rows.length>0;
   const title=heading||(rows.length===1&&statementKey(actions)===statementKey(keyPairOps)&&'SSH 密钥对 · 创建和导入')||(sg&&ecsLabel(rows[1]))||(all&&rows.at(-1).Action===listInstances?'查看所有实例':'')||(full?'标签范围内完整管理 / '+Object.entries(rows[3].Condition.StringEquals).map(([k,v])=>k.slice(16)+' = '+values(v).join('、')).join(' + '):'')||(rows.length>=2&&isCreationRead(rows[0])&&ecsLabel(rows.at(-1)))|| (c.resourceGroup?'资源组 · '+c.resourceGroup:c.aliases?'多项预设规则相同':c.k?(Object.hasOwn(titles,c.k)?titles[c.k]:description||c.k):
-   actions.length===1&&actions[0]==='oss:ListBuckets'?'OSS 全部桶名':c.path?'OSS · '+c.path+(rows.some(s=>values(s.Resource).includes('acs:oss:*:*:'+c.path+'*'))&&/^[^/]+\/$/.test(c.path)?'（整桶）':''):(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限');
+   actions.length===1&&actions[0]==='oss:ListBuckets'?'OSS 全部桶名':c.path?'OSS · '+ossLabel(c.path)+(!c.path.startsWith('*/')&&rows.some(s=>values(s.Resource).includes('acs:oss:*:*:'+c.path+'*'))&&/^[^/]+\/$/.test(c.path)?'（整桶）':''):(rows.length===1&&ecsLabel(rows[0]))||(Object.hasOwn(services,service)?services[service]:/^[a-z][\w-]*$/.test(service)?service.toUpperCase()+' ':'')+'自定义权限');
   const deny=rows.some(s=>s?.Effect==='Deny'),limited=rows.some(s=>s?.Condition);
   const expiry=expiryLabel(rows);
   const [summary,scope]=policyBrief(c,actions,guard);
@@ -1508,7 +1511,7 @@ const reviewBridge=(()=>{
     last.rows.push(s);continue;
    }
    const arn=Array.isArray(s.Resource)&&s.Resource.length===1?s.Resource[0]:s.Resource;
-   const scope=typeof arn==='string'&&arn.match(/^acs:oss:\*:\*:([a-z0-9-]+)(?:\/(.*)\*)?$/);
+   const scope=typeof arn==='string'&&arn.match(/^acs:oss:\*:\*:([a-z0-9-]+|\*)(?:\/(.*)\*)?$/);
    const path=scope&&scope[1]+'/'+(scope[2]??String([s.Condition?.StringLike?.['oss:Prefix']||''].flat()[0]||'').replace(/\*$/,''));
    const prior=path&&scope[2]!==undefined&&s.Action&&!s.NotAction&&groups.find(g=>g.path===path&&g.rows.length===1&&values(g.rows[0].Action).includes('oss:ListObjects')&&values(g.rows[0].Action).every(a=>['oss:ListObjects','oss:GetBucketInfo'].includes(a))&&g.index===i-1&&g.rows[0].Effect===s.Effect);
    if(prior)prior.rows.push(s);else groups.push({rows:[s],index:i,path});
@@ -1679,13 +1682,13 @@ const reviewBridge=(()=>{
   const ossTitle='添加指定 OSS 桶或目录权限',jsonTitle='查看或编辑授权 JSON';
   panel.innerHTML='<div class="policy-tools"><button type="button" class="secondary" data-ecs-add>按标签管理 ECS 实例</button>'+
    '<button type="button" class="secondary" data-oss-add>'+ossTitle+'</button><button type="button" class="secondary" data-json-open>'+jsonTitle+'</button></div>'+
-   sheet(ossTitle,'<div class="oss-target"><label>桶名<input data-bucket placeholder="填写桶名" autocomplete="off"></label>'+
+   sheet(ossTitle,'<div class="oss-target"><label>桶名（可选）<input data-bucket placeholder="留空表示全部桶" autocomplete="off"></label>'+
     '<label>目录前缀（可选）<input data-prefix placeholder="填写目录前缀" autocomplete="off"></label></div>'+
     '<fieldset class="access-options"><legend>操作权限</legend><div class="option-grid">'+
     [['GetBucketInfo','查看桶信息'],['ListObjects','列举文件'],['GetObject','下载'],['PutObject','上传或覆盖'],['DeleteObject','删除']].map(([v,t])=>
      '<label><input type="checkbox" data-op value="'+v+'">'+t+'</label>').join('')+
     '<label><input type="checkbox" data-no-overwrite>仅上传不覆盖</label></div></fieldset>'+
-    '<small>添加后可列出本账号全部桶名。文件操作仅限所填范围，其他授权仍然有效。</small>'+
+    '<small>桶名留空时，所选操作适用于全部桶，包括以后新建的桶。添加后可列出本账号全部桶名。其他授权仍然有效。</small>'+
     '<small data-region-row hidden>可同时查看桶信息、列举和下载，不能同时允许覆盖或删除。系统自动查询桶地域。保护按用户和目录生效，不支持已开启或暂停版本控制的桶。撤销上传授权不会删除桶侧保护。</small>'+
     '<p role="status" data-bucket-result></p>'+
     '<footer class="access-actions"><button type="button" data-append>添加权限卡片</button>'+
@@ -1827,7 +1830,7 @@ const reviewBridge=(()=>{
    bucketResult.textContent='';
    appendButton.disabled=false;
   };
-  ossSheet.querySelector('[data-oss-cancel]').onclick=()=>{
+  function clearOssForm(){
    for(const field of ossSheet.querySelectorAll('input')){
     if(field.type==='checkbox')field.checked=false;
     else field.value='';
@@ -1835,6 +1838,7 @@ const reviewBridge=(()=>{
    protect.onchange();
    ossSheet.close();
   };
+  ossSheet.querySelector('[data-oss-cancel]').onclick=clearOssForm;
   appendButton.onclick=async()=>{
    bucketResult.textContent='';
    const request=new AbortController();
@@ -1844,14 +1848,15 @@ const reviewBridge=(()=>{
     let path=prefix.trim().replace(/^\/+|\/+$/g,'');
     const ops=[...ossSheet.querySelectorAll('[data-op]:checked:enabled')].map(i=>'oss:'+i.value);
     if(protect.checked)ops.push('oss:PutObject');
-    if(!bucket)return invalidOssField(bucketField,'请填写桶名。');
-    if(bucket.length<3||bucket.length>63)return invalidOssField(bucketField,'桶名需要 3 至 63 个字符，当前为 '+bucket.length+' 个。');
-    if(!/^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(bucket))return invalidOssField(bucketField,'桶名只能包含小写字母、数字和短横线，首尾不能是短横线。');
+    if(!bucket&&protect.checked)return invalidOssField(bucketField,'仅上传不覆盖需要指定桶名，以便核对桶地域和保护规则。');
+    if(bucket&&(bucket.length<3||bucket.length>63))return invalidOssField(bucketField,'桶名需要 3 至 63 个字符，当前为 '+bucket.length+' 个。');
+    if(bucket&&!/^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(bucket))return invalidOssField(bucketField,'桶名只能包含小写字母、数字和短横线，首尾不能是短横线。');
     if(/[*?$]/.test(path))return invalidOssField(prefixField,'目录前缀不能包含 *、? 或 $。');
     if(!ops.length)throw Error('请至少选择一项操作权限。');
     if(path)path+='/';
-    const scope=bucket+'/'+path;
-    const d={Statement:[]},arn='acs:oss:*:*:'+bucket;
+    const targetBucket=bucket||'*';
+    const scope=targetBucket+'/'+path;
+    const d={Statement:[]},arn='acs:oss:*:*:'+targetBucket;
     const info=ops.includes('oss:GetBucketInfo'),listing=ops.includes('oss:ListObjects');
     if(info&&(!listing||path))d.Statement.push({Effect:'Allow',Action:'oss:GetBucketInfo',Resource:arn});
     if(listing){
@@ -1874,12 +1879,12 @@ const reviewBridge=(()=>{
     }
     if(info&&path){
      const meta=d.Statement.shift();
-     if(!cards.some(c=>!c.removed&&c.rows.some(s=>statementKey(s)===statementKey(meta))))append({path:bucket+'/',browserScope:true,rows:[meta]});
+     if(!cards.some(c=>!c.removed&&c.rows.some(s=>statementKey(s)===statementKey(meta))))append({path:targetBucket+'/',browserScope:true,rows:[meta]});
     }
     if(d.Statement.length)append({path:scope,browserScope:true,rows:d.Statement});
     ensureBucketList();
     bucketResult.textContent='';
-    ossSheet.close();
+    clearOssForm();
     notify('已添加 OSS 权限，请核对卡片');
    }catch(e){
     if(!request.signal.aborted)bucketResult.textContent=e.message;

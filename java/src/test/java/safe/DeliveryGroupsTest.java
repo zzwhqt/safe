@@ -911,6 +911,13 @@ class DeliveryGroupsTest {
         l.keyCard(()->"wang",cardCommand(key,"grant",cardStatus("wang",key)));
         var prior=cardStatus("cto",key);
         var rotate=key.deepCopy().put("stamp",prior.get("stamp").asText()).put("seq",prior.get("seq").asLong());
+        String ref="program/"+primary.get("id").asText();
+        assertEquals(1,l.db.update("update credentials set revoked_at=utc_timestamp(6) where vault_ref=?",ref));
+        var mismatch=assertThrows(Ledger.Problem.class,()->send("cto","rotateAk",rotate.toString()));
+        assertTrue(mismatch.getMessage().contains("未执行重签"));
+        assertFalse(ram.rotated.contains(primary.get("name").asText()));
+        assertNotEquals("Inactive",ram.keys.get(primary.get("name").asText()));
+        assertEquals(1,l.db.update("update credentials set revoked_at=null where vault_ref=?",ref));
         send("cto","rotateAk",rotate.toString());
         var replacement=l.find("program",primary.get("id").asInt());
         assertEquals(primary.get("name"),replacement.get("name"));

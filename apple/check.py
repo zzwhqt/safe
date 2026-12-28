@@ -261,6 +261,9 @@ def oss_form_flow(page,capture,queries):
     for op in reads:
         op.check()
 
+    append.click()
+    assert '仅上传不覆盖需要指定桶名' in result.inner_text()
+    assert not queries and not cards.count()
     bucket.fill('11')
     append.click()
     assert result.inner_text()=='桶名需要 3 至 63 个字符，当前为 2 个。'
@@ -284,6 +287,25 @@ def oss_form_flow(page,capture,queries):
         dict(Effect='Allow',Action=['oss:GetObject','oss:PutObject'],Resource=arn+'/camera/raw/*'),
         dict(Effect='Allow',Action='oss:ListBuckets',Resource='*')]
     capture('oss-guard')
+    page.keyboard.press('Escape')
+    page.evaluate("()=>reviewBridge.teamForm('shared',ossRequests[0])")
+    form.locator('[data-oss-add]').click()
+    reads[1].check()
+    reads[2].check()
+    append.click()
+    cards.filter(has_text='OSS · 全部桶').first.wait_for()
+    form.locator('[data-oss-add]').click()
+    assert not any(op.is_checked() for op in reads+writes)
+    bucket.fill('example-v3')
+    writes[1].check()
+    append.click()
+    assert json.loads(document.input_value())['Statement']==[
+        dict(Effect='Allow',Action='oss:ListObjects',Resource='acs:oss:*:*:*'),
+        dict(Effect='Allow',Action=['oss:GetObject'],Resource='acs:oss:*:*:*/*'),
+        dict(Effect='Allow',Action='oss:ListBuckets',Resource='*'),
+        dict(Effect='Allow',Action=['oss:DeleteObject'],Resource='acs:oss:*:*:example-v3/*')]
+    assert queries==['bucket=example-guard']*2
+    capture('oss-global')
     page.keyboard.press('Escape')
 
 

@@ -140,8 +140,18 @@ final class KeyCard {
         current(d.path("seq").isIntegralNumber()&&seq==d.get("seq").asLong()&&stamp.equals(text(d,"stamp",64)));
         if(rotate){
             allow(canRotate);
-            if(program)current(key.equals(ProgramKeys.decrypt(l,vault).path("AccessKeyId").asText()));
-            else current(vault.isEmpty()||stored);
+            if(program){
+                current(key.equals(ProgramKeys.decrypt(l,vault).path("AccessKeyId").asText()));
+                // Verify the second local record before the irreversible cloud step.
+                var credentials=l.db.queryForList("""
+                    select c.masked_id,p.external_id,p.cloud_uid,c.kind from credentials c
+                    join principals p on p.id=c.principal_id
+                    where c.vault_ref=? and c.revoked_at is null for update
+                    ""","program/"+ref);
+                require(credentials.size()==1&&masked.equals(credentials.getFirst().get("masked_id"))
+                    &&uid.equals(credentials.getFirst().get("external_id"))&&l.test.pin.equals(credentials.getFirst().get("cloud_uid"))
+                    &&"AK".equals(credentials.getFirst().get("kind")),"平台凭据与当前 AK 不一致，未执行重签。");
+            }else current(vault.isEmpty()||stored);
             var row=l.mapper.createObjectNode().put("status","已批准").put("name",name).put("uid",uid)
                 .put("kind",kind).put("ref",ref).put("masked",masked).put("previousHash",RamArchive.hash(key));
             l.test.apply(l,"rotateAk",row);

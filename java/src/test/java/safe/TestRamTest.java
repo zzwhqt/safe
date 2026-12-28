@@ -139,6 +139,22 @@ class TestRamTest {
         ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
         assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
     }
+    @Test void globalOssReadsDoNotBroadenBucketSpecificDeletes() throws Exception {
+        var input=(ObjectNode)json.readTree("""
+            {"notes":["列举","下载","查看桶名","删除"],"document":{"Version":"1","Statement":[
+              {"Effect":"Allow","Action":"oss:ListObjects","Resource":"acs:oss:*:*:*"},
+              {"Effect":"Allow","Action":["oss:GetObject"],"Resource":"acs:oss:*:*:*/*"},
+              {"Effect":"Allow","Action":"oss:ListBuckets","Resource":"*"},
+              {"Effect":"Allow","Action":["oss:DeleteObject"],"Resource":"acs:oss:*:*:sample-bucket/*"}
+            ]}}
+            """);
+        var row=json.createObjectNode();
+        var expected=input.get("document").deepCopy();
+        PolicyDraft.shared(input,row,false);
+        PolicyDraft.shared(input,row,true);
+        assertEquals(expected,row.get("approvedDocument"));
+        assertEquals(expected,PolicyDraft.named("example",row.get("approvedDocument")).get("Custom/example"));
+    }
     @Test void sharedOssExclusionsKeepDeleteExceptionsAndNeverSplitTheExclusionList() throws Exception {
         var input=(ObjectNode)json.readTree("""
             {"notes":["列举","日常操作","清理指定目录","禁止删桶"],"document":{"Version":"1","Statement":[

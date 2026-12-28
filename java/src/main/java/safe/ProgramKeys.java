@@ -269,17 +269,7 @@ final class ProgramKeys {
             var key=ram.call(CreateAccessKey,"UserName",name).path("AccessKey");
             String kid=key.path("AccessKeyId").asText();
             require(kid.length()>8&&!key.path("AccessKeySecret").asText().isBlank()&&status(ram,name,kid).equals("Active"),"密钥回读不一致");
-            byte[] nonce=ConsoleLogin.random(12);
-            byte[] ciphertext=ConsoleLogin.crypt(ram.home,Cipher.ENCRYPT_MODE,"api:"+uid,nonce,key.toString().getBytes(StandardCharsets.UTF_8));
-            String mask=kid.substring(0,4)+"****"+kid.substring(kid.length()-4);
-            l.db.update("insert into program_secrets values(?,?,?,?,?,?,?,?,'Active')",id,owner,scope,name,uid,mask,nonce,ciphertext);
-            l.db.update("insert into principals(cloud_uid,external_id,kind,member_id,scope_id) values(?,?,?,?,?)",
-                ram.pin,uid,root==0?"PERSON_API":"PROJECT_API",root==0?LiveProjects.member(l,owner):null,scope);
-            l.db.update("""
-                insert into credentials(principal_id,principal_kind,kind,masked_id,vault_ref,issued_at)
-                select id,kind,'AK',?,?,utc_timestamp(6) from principals where external_id=? and cloud_uid=?
-                """,mask,"program/"+id,uid,ram.pin);
-            row.put("keyState","Active").put("masked",mask);
+            storeAk(l,row,uid,scope,key);
             if(row.has("batch"))l.ossMeter.issued(id,kid);
         }else{
             var rec=l.db.queryForMap("select * from program_secrets where request_id=? for update",id);
@@ -296,6 +286,21 @@ final class ProgramKeys {
             l.db.update("update credentials set revoked_at=coalesce(revoked_at,utc_timestamp(6)) where vault_ref=?","program/"+id);
             row.put("keyState",next);
         }
+    }
+    static void storeAk(Ledger l,ObjectNode row,String uid,Long scope,com.fasterxml.jackson.databind.JsonNode key){
+        int id=row.get("id").asInt();
+        String owner=row.get("applicant").asText(),name=row.get("name").asText(),kid=key.get("AccessKeyId").asText();
+        byte[] nonce=ConsoleLogin.random(12);
+        byte[] ciphertext=ConsoleLogin.crypt(l.test.home,Cipher.ENCRYPT_MODE,"api:"+uid,nonce,key.toString().getBytes(StandardCharsets.UTF_8));
+        String mask=kid.substring(0,4)+"****"+kid.substring(kid.length()-4);
+        l.db.update("insert into program_secrets values(?,?,?,?,?,?,?,?,'Active')",id,owner,scope,name,uid,mask,nonce,ciphertext);
+        l.db.update("insert into principals(cloud_uid,external_id,kind,member_id,scope_id) values(?,?,?,?,?)",
+            l.test.pin,uid,scope==null?"PERSON_API":"PROJECT_API",scope==null?LiveProjects.member(l,owner):null,scope);
+        current(l.db.update("""
+            insert into credentials(principal_id,principal_kind,kind,masked_id,vault_ref,issued_at)
+            select id,kind,'AK',?,?,utc_timestamp(6) from principals where external_id=? and cloud_uid=?
+            """,mask,"program/"+id,uid,l.test.pin)==1);
+        row.put("keyState","Active").put("masked",mask);
     }
     static ObjectNode decrypt(Ledger l,Map<String,Object> rec){
         return l.parse(new String(ConsoleLogin.crypt(l.test.home,Cipher.DECRYPT_MODE,"api:"+rec.get("uid"),

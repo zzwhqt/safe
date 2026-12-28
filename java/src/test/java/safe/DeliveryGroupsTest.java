@@ -892,8 +892,25 @@ class DeliveryGroupsTest {
                 data.deepCopy().put("keySet","stale")))
             assertThrows(Ledger.Problem.class,()->send("cto",action,invalid.toString()));
         assertTrue(archive.imported().containsKey(uid));
+        var db=l.db;
+        int prior=DeliveryGroups.next(l);
+        long scope=ProgramKeys.owned(l,root,"wang");
+        var former=json.createObjectNode().put("id",prior).put("root",root).put("name",name)
+            .put("applicant","wang").put("status","已批准");
+        db.update("insert into java_requests values(?,'program',?)",prior,former.toString());
+        db.update("insert into program_secrets values(?,'wang',?,?,?,'masked',null,null,'Inactive')",prior,scope,name,"uid-removed");
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString()));
+        db.update("update program_secrets set state='Deleted',scope_id=null where request_id=?",prior);
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString()));
+        db.update("update program_secrets set scope_id=?,ciphertext='fixture' where request_id=?",scope,prior);
+        assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString()));
+        db.update("update program_secrets set ciphertext=null where request_id=?",prior);
+        assertEquals(name,db.queryForObject("select username from program_secrets where request_id=?",String.class,prior));
         send("cto",action,data.toString());
         var row=l.list("program").getFirst();
+        assertEquals(prior,row.path("archivedRequest").asInt());
+        assertEquals("deleted/"+prior,db.queryForObject("select username from program_secrets where request_id=? and state='Deleted'",String.class,prior));
+        assertEquals(former,l.parse(db.queryForObject("select data from java_requests where id=?",String.class,prior)));
         String id=row.get("id").asText();
         assertEquals(root,row.get("root").asInt());
         assertEquals(name,RamNames.recorded(row));

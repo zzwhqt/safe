@@ -75,6 +75,21 @@ final class ProjectAkAdoption {
         row.set("adoptedVersions",versions);
         row.set("requestedDocument",doc);
         row.putArray("requestedPolicies");
+        // Keep the historical request and its original name. Only the vault's unique slot is reused.
+        var previous=l.db.queryForList("select request_id from program_secrets where username=? for update",Integer.class,name);
+        if(!previous.isEmpty()){
+            int prior=previous.getFirst();
+            require(l.db.update("""
+                update program_secrets s join java_requests r on r.id=s.request_id
+                set s.username=concat('deleted/',s.request_id)
+                where s.request_id=? and s.scope_id=? and s.uid<>? and s.state='Deleted'
+                  and s.nonce is null and s.ciphertext is null and r.family='program'
+                  and r.data->>'$.root'=? and r.data->>'$.name'=? and s.username=?
+                  and not exists (select 1 from principals p join credentials c on c.principal_id=p.id
+                                  where p.external_id=s.uid and c.revoked_at is null)
+                """,prior,scope,uid,Integer.toString(root),name,name)==1,"同名记录未满足本项目已删除且凭据已清空的条件");
+            row.put("archivedRequest",prior);
+        }
         l.db.update("insert into java_requests values(?,'program',?)",id,row.toString());
         var key=l.mapper.createObjectNode().put("AccessKeyId",keys.getFirst()).put("AccessKeySecret",pair.get("secret").textValue());
         ProgramKeys.storeAk(l,row,uid,scope,key);

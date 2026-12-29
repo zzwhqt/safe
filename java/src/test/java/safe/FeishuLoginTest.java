@@ -1,5 +1,6 @@
 package safe;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.http.HttpRequest;
 import java.nio.file.*;
@@ -35,22 +36,36 @@ class FeishuLoginTest {
     @Autowired ObjectMapper json;
     @MockitoSpyBean FeishuClient client;
     String tenant="company",identity="ou_fixture";
+    final java.util.Set<String> challenges=new java.util.HashSet<>();
 
     @Test void providerFailuresDistinguishTokenAndProfileWithoutEchoingPayloads() throws Exception{
         var app=new FeishuClient.Settings("cli_test","tenant","fixture");
         doReturn(json.readTree("{\"error\":\"invalid_grant\",\"error_description\":\"private\"}"),
-            json.readTree("{\"access_token\":\"fixture\"}"),
+            json.readTree("{\"code\":0,\"access_token\":\"fixture\"}"),
             json.readTree("{\"code\":99991672,\"msg\":\"private\"}"),
             json.readTree("{\"error\":\"invalid_grant\",\"code\":20010,\"error_description\":\"private\"}"),
             json.readTree("{\"error\":\"invalid_grant\",\"error_code\":20049}"),
+            json.readTree("{\"code\":20049,\"access_token\":\"private\"}"),
             json.readTree("{\"error\":\"invalid_grant\",\"error_description\":\"invalid redirect_uri private\"}"),
             json.readTree("{\"error\":\"private\"}")).when(client).request(any());
-        for(String ref:new String[]{"F1","F2-99991672","F1-20010","F1-20049","回调地址校验失败","F1"}){
+        for(String ref:new String[]{"F1","F2-99991672","F1-20010","F1-20049","F1-20049","回调地址校验失败","F1"}){
             var err=assertThrows(Ledger.Problem.class,()->client.identity(app,"private","private"));
             assertEquals(502,err.status);
             assertTrue(err.getMessage().contains(ref));
             assertFalse(err.getMessage().contains("private"));
         }
+        verify(client,times(8)).request(any());
+    }
+
+    private JsonNode requestBody(HttpRequest req) throws Exception {
+        var body=java.net.http.HttpResponse.BodySubscribers.ofByteArray();
+        req.bodyPublisher().orElseThrow().subscribe(new java.util.concurrent.Flow.Subscriber<java.nio.ByteBuffer>(){
+            public void onSubscribe(java.util.concurrent.Flow.Subscription s){body.onSubscribe(s);}
+            public void onNext(java.nio.ByteBuffer data){body.onNext(java.util.List.of(data));}
+            public void onError(Throwable e){body.onError(e);}
+            public void onComplete(){body.onComplete();}
+        });
+        return json.readTree(body.getBody().toCompletableFuture().join());
     }
 
     @Test void robotUsesTenantTokenAndPerMessageDeduplication() throws Exception{
@@ -60,14 +75,7 @@ class FeishuLoginTest {
             HttpRequest req=invocation.getArgument(0);
             assertEquals("POST",req.method());
             assertEquals("open.feishu.cn",req.uri().getHost());
-            var body=java.net.http.HttpResponse.BodySubscribers.ofByteArray();
-            req.bodyPublisher().orElseThrow().subscribe(new java.util.concurrent.Flow.Subscriber<java.nio.ByteBuffer>(){
-                public void onSubscribe(java.util.concurrent.Flow.Subscription s){body.onSubscribe(s);}
-                public void onNext(java.nio.ByteBuffer data){body.onNext(java.util.List.of(data));}
-                public void onError(Throwable e){body.onError(e);}
-                public void onComplete(){body.onComplete();}
-            });
-            var document=json.readTree(body.getBody().toCompletableFuture().join());
+            var document=requestBody(req);
             if(req.uri().getPath().equals("/open-apis/auth/v3/tenant_access_token/internal")){
                 assertEquals("cli_test",document.path("app_id").asText());
                 calls.add("token");
@@ -100,6 +108,8 @@ class FeishuLoginTest {
         assertEquals(ORIGIN+"/apple/login.html",java.net.URLDecoder.decode(params.getFirst("redirect_uri"),java.nio.charset.StandardCharsets.UTF_8));
         assertEquals("S256",params.getFirst("code_challenge_method"));
         assertEquals(43,params.getFirst("code_challenge").length());
+        assertTrue(challenges.add(params.getFirst("code_challenge")));
+        assertFalse(params.containsKey("code_verifier"));
         assertFalse(url.contains("client_secret"));
         return params.getFirst("state");
     }
@@ -157,8 +167,20 @@ class FeishuLoginTest {
         doAnswer(invocation->{
             HttpRequest req=invocation.getArgument(0);
             if(req.method().equals("POST")){
-                assertEquals("https://accounts.feishu.cn/oauth/v3/token",req.uri().toString());
-                return json.createObjectNode().put("access_token","fixture");
+                assertEquals("https://open.feishu.cn/open-apis/authen/v2/oauth/token",req.uri().toString());
+                assertEquals("application/json; charset=utf-8",req.headers().firstValue("Content-Type").orElseThrow());
+                var fields=requestBody(req);
+                assertEquals("authorization_code",fields.path("grant_type").asText());
+                assertEquals("cli_fixture",fields.path("client_id").asText());
+                assertEquals("fixture",fields.path("client_secret").asText());
+                assertEquals("fixture",fields.path("code").asText());
+                assertEquals(ORIGIN+"/apple/login.html",fields.path("redirect_uri").asText());
+                String verifier=fields.path("code_verifier").asText();
+                assertTrue(verifier.matches("[a-zA-Z0-9_-]{43}"));
+                byte[] digest=java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(verifier.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                assertTrue(challenges.remove(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)));
+                return json.createObjectNode().put("code",0).put("access_token","fixture");
             }
             assertEquals("https://open.feishu.cn/open-apis/authen/v1/user_info",req.uri().toString());
             assertEquals("Bearer fixture",req.headers().firstValue("Authorization").orElseThrow());

@@ -105,9 +105,9 @@ class FeishuClient {
             case "invalid_grant" -> "飞书未接受此次授权，请管理员核对应用可用范围和回调配置。";
             case "20003","20004","20007","used","expired" -> "飞书授权码已失效或无法验证，请重新扫码。";
             case "app_scope","20010" -> "当前飞书账号无权使用此应用，请管理员核对应用可用范围。";
-            case "redirect" -> "飞书回调地址校验失败，请管理员核对本环境的回调地址。";
+            case "redirect","20071" -> "飞书回调地址校验失败，请管理员核对本环境的回调地址。";
             case "20024" -> "授权码与当前飞书应用不匹配，请管理员核对应用配置。";
-            case "pkce","20049" -> "飞书登录校验未通过，请在原浏览器重新发起登录。";
+            case "pkce","20049" -> "飞书登录校验未通过，请重新发起飞书授权。若仍失败，请联系管理员。";
             case "invalid_client","unauthorized_client","20002" -> "飞书未接受应用身份，请管理员核对应用配置。";
             case "invalid_scope","99991672" -> "飞书应用权限不足，请管理员核对已发布的权限。";
             case "access_denied" -> "飞书未允许此次登录，请确认应用可用范围。";
@@ -154,14 +154,16 @@ class FeishuClient {
     String identity(Settings s,String code,String verifier){
         String step="token";
         try{
-            String body=form(Map.of("grant_type","authorization_code","client_id",s.appId(),
+            // V3 returned 20049 with S256 (larksuite/oapi-sdk-go#230). Keep PKCE and exchange once via V2.
+            byte[] body=json.writeValueAsBytes(Map.of("grant_type","authorization_code","client_id",s.appId(),
                 "client_secret",s.appSecret(),"redirect_uri",redirect,"code",code,"code_verifier",verifier));
-            var token=request(HttpRequest.newBuilder(URI.create("https://accounts.feishu.cn/oauth/v3/token"))
-                .timeout(Duration.ofSeconds(10)).header("Content-Type","application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(body)).build());
+            var token=request(HttpRequest.newBuilder(URI.create("https://open.feishu.cn/open-apis/authen/v2/oauth/token"))
+                .timeout(Duration.ofSeconds(10)).header("Content-Type","application/json; charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build());
             if(token==null)throw new ProviderError(200,null);
             String access=token.path("access_token").textValue();
-            if(token.hasNonNull("error")||access==null||access.isBlank())throw new ProviderError(200,token);
+            if(token.path("code").asInt(-1)!=0||token.hasNonNull("error")||access==null||access.isBlank())
+                throw new ProviderError(200,token);
             step="profile";
             var profile=request(HttpRequest.newBuilder(URI.create("https://open.feishu.cn/open-apis/authen/v1/user_info"))
                 .timeout(Duration.ofSeconds(10)).header("Authorization","Bearer "+access).GET().build());

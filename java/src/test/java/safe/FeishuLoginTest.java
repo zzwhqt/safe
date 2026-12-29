@@ -36,6 +36,20 @@ class FeishuLoginTest {
     @MockitoSpyBean FeishuClient client;
     String tenant="company",identity="ou_fixture";
 
+    @Test void providerFailuresDistinguishTokenAndProfileWithoutEchoingPayloads() throws Exception{
+        var app=new FeishuClient.Settings("cli_test","tenant","fixture");
+        doReturn(json.readTree("{\"error\":\"invalid_grant\",\"error_description\":\"private\"}"),
+            json.readTree("{\"access_token\":\"fixture\"}"),
+            json.readTree("{\"code\":99991672,\"msg\":\"private\"}"),
+            json.readTree("{\"error\":\"private\"}")).when(client).request(any());
+        for(String ref:new String[]{"F1","F2-99991672","F1"}){
+            var err=assertThrows(Ledger.Problem.class,()->client.identity(app,"private","private"));
+            assertEquals(502,err.status);
+            assertTrue(err.getMessage().contains(ref));
+            assertFalse(err.getMessage().contains("private"));
+        }
+    }
+
     @Test void robotUsesTenantTokenAndPerMessageDeduplication() throws Exception{
         var app=new FeishuClient.Settings("cli_test","tenant","fixture");
         var calls=new java.util.ArrayList<String>();

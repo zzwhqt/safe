@@ -64,8 +64,42 @@ class FeishuClient {
     }
     JsonNode request(HttpRequest req) throws IOException,InterruptedException{
         var response=http.send(req,HttpResponse.BodyHandlers.ofByteArray());
-        if(response.statusCode()!=200)throw new IOException();
+        if(response.statusCode()!=200){
+            JsonNode error=null;
+            try{error=json.readTree(response.body());}catch(IOException ignored){/* Non-JSON gateway response. */}
+            throw new ProviderError(response.statusCode(),error);
+        }
         return json.readTree(response.body());
+    }
+    private static final class ProviderError extends IOException {
+        final int status;
+        final String reason;
+        ProviderError(int status,JsonNode body){
+            this.status=status;
+            // Only use documented error names or a numeric provider code. Never log response text.
+            String error=body==null?"":body.path("error").asText("");
+            String code=body==null?"":body.path("code").asText("");
+            reason=switch(error){
+                case "invalid_client","invalid_grant","invalid_request","invalid_scope","access_denied",
+                    "unauthorized_client","temporarily_unavailable","server_error" -> error;
+                default -> code.matches("[1-9][0-9]{3,7}")?code:"unexpected_response";
+            };
+        }
+    }
+    private Ledger.Problem loginFailure(String step,int status,String reason){
+        org.slf4j.LoggerFactory.getLogger(FeishuClient.class).warn(
+            "飞书登录失败 stage={} http={} reason={}",step,status,reason);
+        String message=switch(reason){
+            case "invalid_grant","20003","20004","20007" -> "飞书授权码已失效或无法验证，请重新扫码。";
+            case "invalid_client","unauthorized_client","20002" -> "飞书未接受应用身份，请管理员核对应用配置。";
+            case "invalid_scope","99991672" -> "飞书应用权限不足，请管理员核对已发布的权限。";
+            case "access_denied" -> "飞书未允许此次登录，请确认应用可用范围。";
+            case "timeout" -> "连接飞书超时，请稍后重试。";
+            default -> "token".equals(step)?"无法向飞书兑换登录凭证。":"未能从飞书获取用户身份。";
+        };
+        String ref="token".equals(step)?"F1":"F2";
+        if(reason.matches("[0-9]+"))ref+="-"+reason;
+        return new Ledger.Problem(502,message+"可先使用工作台账号密码登录。（"+ref+"）");
     }
     private Settings tokenApp;
     private String tenantToken;
@@ -101,26 +135,30 @@ class FeishuClient {
         }
     }
     String identity(Settings s,String code,String verifier){
+        String step="token";
         try{
             String body=form(Map.of("grant_type","authorization_code","client_id",s.appId(),
                 "client_secret",s.appSecret(),"redirect_uri",redirect,"code",code,"code_verifier",verifier));
             var token=request(HttpRequest.newBuilder(URI.create("https://accounts.feishu.cn/oauth/v3/token"))
                 .timeout(Duration.ofSeconds(10)).header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build());
-            if(token==null)throw new IOException();
+            if(token==null)throw new ProviderError(200,null);
             String access=token.path("access_token").textValue();
-            if(token.hasNonNull("error")||access==null||access.isBlank())throw new IOException();
+            if(token.hasNonNull("error")||access==null||access.isBlank())throw new ProviderError(200,token);
+            step="profile";
             var profile=request(HttpRequest.newBuilder(URI.create("https://open.feishu.cn/open-apis/authen/v1/user_info"))
                 .timeout(Duration.ofSeconds(10)).header("Authorization","Bearer "+access).GET().build());
-            if(profile==null)throw new IOException();
+            if(profile==null)throw new ProviderError(200,null);
             JsonNode user=profile.path("data");
             String id=user.path("open_id").textValue();
-            if(profile.path("code").asInt(-1)!=0||id==null||!id.matches("ou_[a-zA-Z0-9_-]{1,125}"))throw new IOException();
+            if(profile.path("code").asInt(-1)!=0||id==null||!id.matches("ou_[a-zA-Z0-9_-]{1,125}"))
+                throw new ProviderError(200,profile);
             if(!s.tenantKey().equals(user.path("tenant_key").textValue()))
                 throw new Ledger.Problem(403,"请使用本公司的飞书账号。");
             return id;
-        }catch(InterruptedException e){Thread.currentThread().interrupt();}
-        catch(IOException|IllegalArgumentException ignored){/* Never echo provider responses or codes. */}
-        throw new Ledger.Problem(502,"飞书授权未完成，请重新发起。");
+        }catch(ProviderError e){throw loginFailure(step,e.status,e.reason);}
+        catch(HttpTimeoutException e){throw loginFailure(step,0,"timeout");}
+        catch(InterruptedException e){Thread.currentThread().interrupt();throw loginFailure(step,0,"interrupted");}
+        catch(IOException|IllegalArgumentException e){throw loginFailure(step,0,e.getClass().getSimpleName());}
     }
 }

@@ -36,6 +36,41 @@ class FeishuLoginTest {
     @MockitoSpyBean FeishuClient client;
     String tenant="company",identity="ou_fixture";
 
+    @Test void robotUsesTenantTokenAndPerMessageDeduplication() throws Exception{
+        var app=new FeishuClient.Settings("cli_test","tenant","fixture");
+        var calls=new java.util.ArrayList<String>();
+        doAnswer(invocation->{
+            HttpRequest req=invocation.getArgument(0);
+            assertEquals("POST",req.method());
+            assertEquals("open.feishu.cn",req.uri().getHost());
+            var body=java.net.http.HttpResponse.BodySubscribers.ofByteArray();
+            req.bodyPublisher().orElseThrow().subscribe(new java.util.concurrent.Flow.Subscriber<java.nio.ByteBuffer>(){
+                public void onSubscribe(java.util.concurrent.Flow.Subscription s){body.onSubscribe(s);}
+                public void onNext(java.nio.ByteBuffer data){body.onNext(java.util.List.of(data));}
+                public void onError(Throwable e){body.onError(e);}
+                public void onComplete(){body.onComplete();}
+            });
+            var document=json.readTree(body.getBody().toCompletableFuture().join());
+            if(req.uri().getPath().equals("/open-apis/auth/v3/tenant_access_token/internal")){
+                assertEquals("cli_test",document.path("app_id").asText());
+                calls.add("token");
+                return json.createObjectNode().put("code",0).put("tenant_access_token","fixture").put("expire",7200);
+            }
+            assertEquals("/open-apis/im/v1/messages",req.uri().getPath());
+            assertEquals("receive_id_type=open_id",req.uri().getQuery());
+            assertEquals("Bearer fixture",req.headers().firstValue("Authorization").orElseThrow());
+            assertEquals("ou_fixture",document.path("receive_id").asText());
+            assertEquals("text",document.path("msg_type").asText());
+            assertEquals("审批\n已提交",json.readTree(document.path("content").textValue()).path("text").textValue());
+            calls.add(document.path("uuid").asText());
+            return json.createObjectNode().put("code",calls.size()==3?99991672:0);
+        }).when(client).request(any());
+        client.sendMessage(app,identity,"first","审批\n已提交");
+        assertThrows(java.io.IOException.class,()->client.sendMessage(app,identity,"second","审批\n已提交"));
+        client.sendMessage(app,identity,"second","审批\n已提交");
+        assertEquals(java.util.List.of("token","first","second","token","second"),calls);
+    }
+
     ResultActions send(MockHttpSession session,String path,Map<String,String> data) throws Exception {
         return mvc.perform(post(API+path).session(session).header("Host",HOST).header("Origin",ORIGIN)
             .with(csrf()).contentType("application/json").content(json.writeValueAsBytes(data)));
@@ -101,7 +136,7 @@ class FeishuLoginTest {
     @Test void companyIdentityBoundOnlyByPasswordAndCheckedAtEachLogin() throws Exception {
         db.execute("create table members(id integer primary key, login text unique, enabled int)");
         db.execute("insert into members values(1,'zhou',1),(2,'cto',1),(3,'ceo',1)");
-        db.execute("create table feishu_bindings(member_id integer primary key,app_id text,tenant_key text,open_id text,unique(app_id,tenant_key,open_id))");
+        db.execute("create table feishu_bindings(member_id integer primary key,app_id text,tenant_key text,open_id text,created_at text default current_timestamp,unique(app_id,tenant_key,open_id))");
         doAnswer(invocation->{
             HttpRequest req=invocation.getArgument(0);
             if(req.method().equals("POST")){
@@ -150,6 +185,20 @@ class FeishuLoginTest {
         var signed=(MockHttpSession)result.getRequest().getSession(false);
         mvc.perform(get("/api/session").session(signed).header("Host",HOST)).andExpect(jsonPath("$.id").value("zhou"));
         send(signed,"start",Map.of("action","bind")).andExpect(status().isForbidden());
+        var response=mvc.perform(get(API+"status").session(signed).header("Host",HOST))
+            .andExpect(jsonPath("$.bound").value(true)).andExpect(jsonPath("$.canBind").value(false))
+            .andReturn().getResponse();
+        String binding=json.readTree(response.getContentAsString()).get("binding").asText();
+        send(signed,"unbind",Map.of("proof","wrong","binding",binding)).andExpect(status().isForbidden());
+        send(signed,"unbind",Map.of("proof",pass("zhou"),"binding","stale")).andExpect(status().isConflict());
+        assertEquals(3,db.queryForObject("select count(*) from feishu_bindings",Integer.class));
+        send(signed,"unbind",Map.of("proof",pass("zhou"),"binding",binding)).andExpect(status().isOk());
+        assertEquals(2,db.queryForObject("select count(*) from feishu_bindings",Integer.class));
+        assertEquals(1,db.queryForObject("select count(*) from java_events where action='解绑飞书' and actor='zhou'",Integer.class));
+        mvc.perform(get("/api/session").session(signed).header("Host",HOST)).andExpect(jsonPath("$.id").value("zhou"));
+        var after=new MockHttpSession();
+        finish(after,start(after,"login")).andExpect(jsonPath("$.result").value("needsBinding"));
+        finish(signed,start(signed,"bind")).andExpect(jsonPath("$.result").value("bound"));
         db.update("update users set password=? where id='zhou'",SafeApplication.initialPassword("fixture-only"));
         mvc.perform(get("/api/session").session(signed).header("Host",HOST)).andExpect(status().isUnauthorized());
         var initial=new MockHttpSession();

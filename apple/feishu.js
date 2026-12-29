@@ -57,10 +57,45 @@ async function appleFeishu(button,login=false){
     }
   }
   const status=await api('status').catch(()=>({}))
-  if(!login&&!status.canBind)return
+  if(!login&&!status.canBind&&!status.bound)return
   button.hidden=false
   if(!login&&status.bound){
-    button.textContent='已绑定飞书'
+    button.textContent='解绑飞书'
+    button.disabled=false
+    button.onclick=()=>{
+      button.closest('details')?.removeAttribute('open')
+      openDialog('解绑飞书','<form class="rule" id="feishu-unbind">'+
+        '<p>解绑后将停止飞书登录和审批通知。当前登录保留，可重新绑定。</p>'+
+        '<label>复验工作台密码<input type="password" required maxlength="128" autocomplete="current-password"></label>'+
+        '<p class="form-result" data-conflict role="alert"></p>'+
+        '<footer class="access-actions"><button type="submit" class="secondary decision-rejected-text">确认解绑</button>'+
+        '<button type="button" class="secondary" data-action="close">取消</button></footer></form>')
+      const form=document.querySelector('#feishu-unbind')
+      const input=form.querySelector('input')
+      const submit=form.querySelector('[type=submit]')
+      input.focus()
+      form.onsubmit=async event=>{
+        event.preventDefault()
+        event.stopPropagation()
+        if(submit.disabled)return
+        submit.disabled=true
+        const proof=input.value
+        input.value=''
+        try{
+          await api('unbind',{proof,binding:status.binding})
+          if(form.isConnected)closeDialog()
+          button.disabled=true
+          button.textContent='绑定飞书'
+          button.onclick=null
+          appleFeishu(button)
+          notify('飞书已解绑，当前登录保留','good')
+        }catch(err){
+          form.querySelector('[role=alert]').textContent=err instanceof TypeError?'连接失败，请刷新确认绑定状态。':err.message
+          submit.disabled=false
+          input.focus()
+        }
+      }
+    }
     if(params.get('feishu')==='bound'){
       history.replaceState(null,'','/apple/'+location.hash)
       notify('飞书已绑定，下次可使用飞书登录','good')

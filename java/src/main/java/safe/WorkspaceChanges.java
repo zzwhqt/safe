@@ -123,7 +123,7 @@ final class WorkspaceChanges {
         // These events never mutate the object being edited. Their audit rows remain visible.
         var events=l.db.query("""
             select action,target,snapshot from java_events where seq>? and action not in
-            ('notices','project','飞书登录','绑定飞书','查看账号密码','查看程序密钥','credential-download','CTO 验密下载 AK')
+            ('notices','project','飞书登录','绑定飞书','解绑飞书','查看账号密码','查看程序密钥','credential-download','CTO 验密下载 AK')
             order by seq limit 101
             """,(rs,i)->new String[]{rs.getString(1),rs.getString(2),rs.getString(3)},cmd.version());
         if(events.isEmpty())return;

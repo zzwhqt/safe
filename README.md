@@ -21,6 +21,13 @@
 3. 通过 `GET /api/feishu/status` 检查配置是否已启用。缺配置时仍可密码登录。授权由 `POST /api/feishu/start` 发起，返回 Apple 登录页后通过 `POST /api/feishu/finish` 完成。所有提交都需要同源会话和 CSRF 校验。两个环境各自绑定，互不复制。
 4. 飞书身份尚未绑定时，回调返回 `needsBinding` 及仅当前会话有效的一次性票据。本人在五分钟内确认「绑定并登录」，通过 `POST /api/login` 表单一起提交工作台账号、密码和 `feishuBinding` 票据。验密后检查双方唯一性，绑定失败不建立登录会话。普通密码登录不附票据，仍可在个人菜单自愿绑定。已绑定用户直接飞书登录。
 
+### 飞书审批通知和解绑
+
+- 在企业自建应用启用机器人，开通 [以应用的身份发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create) 权限 `im:message:send_as_bot`，将收件人纳入应用可用范围，发布应用版本。沿用本环境飞书登录配置。消息只包含环境、审批类别、编号、状态和本环境的 Apple 工作台入口。
+- 测试、生产分别备份并执行新版 `db/mysql/feishu.sql`，即使已有绑定表也要执行。新增队列表和两个审批触发器。服务账号需要绑定表的查询、新增、删除权限及队列表的查询和更新权限。分别在服务环境设置 `SAFE_FEISHU_NOTIFICATIONS=true`，再更新服务。默认关闭。检查 `GET /api/feishu/status` 的 `notificationsEnabled`，它表示已配置投递，不保证机器人权限或实际送达。
+- 查询 `SELECT state,COUNT(*) FROM feishu_outbox GROUP BY state` 核对当前投递。SENT 表示飞书接口接受，SKIPPED 表示状态或收件人不再匹配、超时等，FAILED 表示已重试到上限。回退时关闭投递并恢复原程序，保留绑定表；需要停用入队时移除本次新增的 `feishu_submit` 和 `feishu_decide` 触发器。
+- 已绑定用户在个人菜单点击「解绑飞书」，复验本人工作台密码。解绑后保留当前会话，停止后续通知，可重新绑定。测试、生产的绑定互不影响。
+
 ### 测试与生产环境的 Pipeline 交付
 
 订单在工作台创建，一个订单可多次交付。申请交付时直接从 Pipeline 批次列表按名称或编号搜索，勾选一个或多个批次。无需选择客户或项目。只有选中的批次计入该次交付。仅测试环境保留模拟批次入口。生产的 Pipeline 未配置、读取失败或没有可用批次时，不能改用手填或模拟清单。

@@ -67,6 +67,39 @@ class FeishuClient {
         if(response.statusCode()!=200)throw new IOException();
         return json.readTree(response.body());
     }
+    private Settings tokenApp;
+    private String tenantToken;
+    private long refreshAt;
+
+    private JsonNode botPost(String path,Map<String,String> body,String bearer) throws IOException,InterruptedException{
+        var req=HttpRequest.newBuilder(URI.create("https://open.feishu.cn/open-apis/"+path))
+            .timeout(Duration.ofSeconds(5)).header("Content-Type","application/json; charset=utf-8");
+        if(bearer!=null)req.header("Authorization","Bearer "+bearer);
+        var result=request(req.POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build());
+        if(result==null||result.path("code").asInt(-1)!=0)throw new IOException();
+        return result;
+    }
+
+    // Never reuse a user's login token for bot messages. A changed app also invalidates the cache.
+    synchronized void sendMessage(Settings app,String openId,String uuid,String text) throws IOException,InterruptedException{
+        long now=System.currentTimeMillis();
+        if(!app.equals(tokenApp)||now>=refreshAt){
+            var result=botPost("auth/v3/tenant_access_token/internal",
+                Map.of("app_id",app.appId(),"app_secret",app.appSecret()),null);
+            String token=result.path("tenant_access_token").textValue();
+            if(token==null||token.isBlank())throw new IOException();
+            tenantToken=token;
+            tokenApp=app;
+            refreshAt=now+1000L*Math.max(0,Math.min(7200,result.path("expire").asInt())-120);
+        }
+        try{
+            botPost("im/v1/messages?receive_id_type=open_id",Map.of("receive_id",openId,"uuid",uuid,
+                "msg_type","text","content",json.writeValueAsString(Map.of("text",text))),tenantToken);
+        }catch(IOException e){
+            refreshAt=0;
+            throw e;
+        }
+    }
     String identity(Settings s,String code,String verifier){
         try{
             String body=form(Map.of("grant_type","authorization_code","client_id",s.appId(),

@@ -1,9 +1,12 @@
 package safe;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import static safe.OssGuard.*;
 import static org.junit.jupiter.api.Assertions.*;
 class OssGuardTest {
+    final ObjectMapper json=new ObjectMapper();
     final Scope s=new Scope("example-bucket","images/","cn-hangzhou");
     final String uid="123456789012345678";
     @Test void ossSessionTokenIsSentAndSignedForReadsAndWrites()throws Exception{
@@ -65,7 +68,6 @@ class OssGuardTest {
         assertThrows(Ledger.Problem.class,()->ensure(m,s,"*"));
     }
     @Test void requiresMatchingUpload()throws Exception{
-        var json=new com.fasterxml.jackson.databind.ObjectMapper();
         var guards=json.readTree("""
             [{"bucket":"example-bucket","region":"cn-hangzhou","prefix":"images/"}]
             """);
@@ -74,6 +76,48 @@ class OssGuardTest {
             """);
         assertEquals(java.util.List.of(s),scopes(guards,doc));
         assertThrows(Ledger.Problem.class,()->scopes(guards,json.createObjectNode()));
+    }
+    @Test void wholeBucketGuardAllowsDeletesAndManagementOnOtherBuckets()throws Exception{
+        var protectedBucket=new Scope("example-v3","","cn-hangzhou");
+        var guards=json.valueToTree(List.of(protectedBucket));
+        var doc=json.readTree("""
+            {"Version":"1","Statement":[
+              {"Effect":"Allow","Action":["oss:Get*","oss:List*"],"Resource":"*"},
+              {"Effect":"Allow","Action":["oss:PutObject","oss:DeleteObject"],"Resource":["acs:oss:*:*:example-tasks/*","acs:oss:*:*:example-deliver/*"]},
+              {"Effect":"Allow","Action":"oss:PutBucketPolicy","Resource":"acs:oss:*:*:example-tasks"},
+              {"Effect":"Allow","Action":"ecs:*","Resource":"*"},
+              {"Effect":"Allow","Action":"oss:PutObject","Resource":["acs:oss:*:*:example-extra/*","acs:oss:*:*:example-v3/*"]}
+            ]}
+            """);
+        assertEquals(List.of(protectedBucket),scopes(guards,doc));
+        var other=json.valueToTree(List.of(new Scope("example-v4","","cn-hangzhou")));
+        assertThrows(Ledger.Problem.class,()->scopes(other,doc));
+    }
+    @Test void checksEveryResourceAgainstProtectedDirectory(){
+        var guards=json.valueToTree(List.of(s));
+        var doc=json.createObjectNode().put("Version","1");
+        var rules=doc.putArray("Statement");
+        String bucket="acs:oss:*:*:example-bucket";
+        rules.addObject().put("Effect","Allow").put("Action","oss:PutObject").put("Resource",bucket+"/images/*");
+        var rule=rules.addObject().put("Effect","Allow").put("Action","oss:DeleteObject");
+        var resources=rule.putArray("Resource").add(bucket+"/images-old/*").add("acs:oss:*:*:*/video/*");
+        assertEquals(List.of(s),scopes(guards,doc));
+        for(String conflict:List.of("*",bucket+"/*",bucket+"/images/*",bucket+"/images/raw/*",
+                bucket+"/images/file.png","acs:oss:*:*:*/images/*","acs:oss:*:*:example-*/im?ges/*")){
+            resources.remove(1);
+            resources.add(conflict);
+            var problem=assertThrows(Ledger.Problem.class,()->scopes(guards,doc),conflict);
+            assertTrue(problem.getMessage().contains("oss://example-bucket/images/"));
+            assertTrue(problem.getMessage().contains("oss:DeleteObject"));
+        }
+        for(String action:List.of("oss:DeleteObjectVersion","oss:Del*","oss:Put*","oss:*","ram:*","*")){
+            rule.put("Action",action);
+            assertThrows(Ledger.Problem.class,()->scopes(guards,doc),action);
+        }
+        rule.put("Action","oss:PutBucketOverwriteConfig").put("Resource",bucket);
+        assertThrows(Ledger.Problem.class,()->scopes(guards,doc));
+        rule.put("Effect","Deny");
+        assertEquals(List.of(s),scopes(guards,doc));
     }
     @Test void refusesVersioningAndFailedReadback()throws Exception{
         Mock m=new Mock();m.versioned=true;

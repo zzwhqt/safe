@@ -3251,7 +3251,7 @@ const reviewBridge=(()=>{
  dialog.addEventListener('click',importedClick);
  const multipleBoundKeys=(item,data)=>['memberAk','projectAk'].includes(item.usage)&&
   (data.account.keys.length>1||item.keys?.length>1);
- const vaultScope='每个 RAM 账号只能托管一份凭据。通过账号入口验密下载的 AK 可能与所选 AK 不同。';
+ const vaultScope='每个 RAM 只能托管一份凭据，下载的密钥可能与所选 AK 不同。';
  function boundCredential(item,data,op){
   const key=!boundIdentity(item).console,store=op==='store',download=op==='download';
   const title=store?'导入已有凭据':download?'验密下载':'设置可见成员';
@@ -3349,10 +3349,10 @@ const reviewBridge=(()=>{
     const change=item.canApply&&!importPending(item.uid)?'<button type="button" class="secondary" data-import-change="'+esc(item.uid)+'">'+(state.role==='cto'?'编辑权限':'申请权限变更')+'</button>':'';
     area.innerHTML=(choose?'<label>选择 AK<select data-key-select><option value="">请选择要核对的 AK</option>'+
      keys.map((key,i)=>'<option value="'+i+'">'+esc(key.masked)+'　'+keyTime(key.created)+' 创建</option>').join('')+'</select></label>':
-     changed?'<p class="warning">无法唯一核对所选 AK，请核对所属 RAM 的最新密钥清单。</p>'+keyList(keys):identitySummary(current,title))+
-     (multi?'<p class="muted">这些 AK 共用 '+esc(item.name)+' 的权限。删除该 RAM 账号会一并删除名下所有 AK。</p>'+
+     changed?'<p class="warning">无法唯一核对所选 AK，请核对所属 RAM 的最新密钥清单。</p>'+keyList(keys):identitySummary(current,edit?title:'账号信息'))+
+     (multi?'<p class="muted">同一账号的 AK 共用权限。删除 '+esc(item.name)+' 会同时删除全部关联 AK。</p>'+
       (item.company?'':'<p class="warning">'+vaultScope+'</p>')+
-      '<details data-ram-actions><summary>管理所属 RAM 账号 · '+esc(item.name)+'</summary>':'')+
+      '<details data-ram-actions><summary>管理所属 RAM 账号</summary>':'')+
      '<div class="oss-buttons">'+change+
      (!item.company&&state.role==='cto'?'<button type="button" class="secondary" data-vault-op="store">'+(data.stored?'重新导入凭据':'导入已有凭据')+'</button>':'')+
      (data.reader&&(current.console||state.role!=='cto')?'<button class="secondary" type="button" data-vault-op="download" '+(data.stored?'':'disabled')+'>'+(multi?'验密下载账号托管凭据':'验密下载')+'</button>':'')+
@@ -3861,7 +3861,7 @@ const reviewBridge=(()=>{
    const latest=await summary;
    const date=login?latest.lastLoginAt:latest.lastUsedAt;
    header.innerHTML='<div class="activity-time"><strong>'+label+' <small>北京时间</small></strong>'+
-    (date?'<time>'+keyTime(date)+'</time>':'暂无记录')+'</div>'+
+    (date?'<time>'+keyTime(date)+'</time>':latest.notice?'':'暂无记录')+'</div>'+
     (latest.notice?'<p class="muted">'+escapeHtml(latest.notice)+'</p>':'');
    if(date&&!latest.retry)return;
   }catch(e){
@@ -3898,8 +3898,8 @@ const reviewBridge=(()=>{
     status.innerHTML='<div class="between"><strong>CTO 下载授权</strong>'+chip(states[info.state],info.state==='granted'?'good':'')+'</div>'+
      (info.reason?'<p class="muted">'+esc(info.reason)+'</p>':'')+
      '<div class="oss-buttons">'+controls.map(op=>'<button type="button" class="secondary" data-key-op="'+op+'">'+titles[op]+'</button>').join('')+
-     '<button type="button" class="secondary" data-key-refresh>刷新状态</button></div>'+
-     (info.canRotate&&state.role==='cto'?'<button type="button" class="secondary decision-rejected-text" data-rotate-ak>重签 AK</button>':'');
+     '<button type="button" class="secondary" data-key-refresh>刷新状态</button>'+
+     (info.canRotate&&state.role==='cto'?'<button type="button" class="secondary decision-rejected-text" data-rotate-ak>重签 AK</button>':'')+'</div>';
     const rotate=status.querySelector('[data-rotate-ak]');
     if(rotate)rotate.onclick=()=>{
      openDialog('重签 AK','<form class="rule" data-rotate-proof>'+facts([['RAM 登录名',esc(name)],['当前 AK',esc(target.masked)]])+

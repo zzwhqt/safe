@@ -592,6 +592,11 @@ def key_card_flow(page,data,access,navigate,capture):
             assert card.locator(f'[data-key-op="{operation}"]').is_enabled()
         assert card.evaluate("""node=>[node,node.closest('.dialog-content'),node.closest('dialog')].every(
             el=>el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1)""")
+        assert card.locator('[data-key-status]').evaluate("""el=>{
+            const buttons=[...el.querySelectorAll('button')].map(b=>b.getBoundingClientRect())
+            return buttons.every((a,i)=>buttons.slice(i+1).every(b=>
+                Math.max(b.left-a.right,a.left-b.right,b.top-a.bottom,a.top-b.bottom)>=11))
+        }""")
         card.scroll_into_view_if_needed()
     def submit(operation,proof_value='fixture-proof'):
         card.locator(f'[data-key-op="{operation}"]').click()

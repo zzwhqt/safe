@@ -392,3 +392,38 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
  #member-detail .rights-actions{padding:0 var(--s3) var(--s3)}
  #member-detail .access-card-heading strong::after{display:inline;margin-left:var(--s2)}
 }
+
+/* 账号和权限详情 */
+#dialog :is([data-key-status],[data-key-usage]>[role=status],[data-login-activity]>[role=status]){
+ display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3)
+}
+#dialog :is([data-key-card],[data-login-activity],[data-key-usage]:not([hidden])){
+ border-top:1px solid var(--line);padding-top:var(--s4);margin-top:var(--s4)
+}
+#dialog :is([data-bound],[data-account-detail],[data-key-card],.rule-sheet) .oss-buttons{
+ display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);width:100%;margin:0
+}
+#dialog :is([data-bound],[data-account-detail]) .oss-buttons:not(:empty){margin-block:var(--s3)}
+#dialog [data-key-status] .oss-buttons:not(:empty){margin:0}
+#dialog :is([data-key-card],[data-login-activity],[data-bound],[data-account-detail],.ram-audit,.rule-sheet) button.secondary{
+ min-height:var(--tap);justify-self:start;padding-inline:var(--s4)
+}
+#dialog [data-rotate-ak]{margin-inline-start:auto}
+#dialog .activity-time{justify-content:space-between;gap:var(--s2);font-variant-numeric:tabular-nums}
+#dialog :is([data-key-status],.activity-time) small{font-size:var(--caption)}
+#dialog [data-ip-history] summary{display:list-item;padding-block:var(--s3);color:var(--blue);min-height:var(--tap)}
+#dialog [data-ip-history] button{display:block;margin-top:var(--s3)}
+#dialog .ram-audit>.audit-head{gap:var(--s3);margin-bottom:var(--s3)}
+#dialog .audit-head>div{flex:1 1 12em}
+#dialog .ram-audit>.muted{margin-block:var(--s2);overflow-wrap:anywhere}
+#dialog .rule-sheet .dialog-content{gap:var(--s4);font-size:var(--body-size)}
+#dialog .rule-sheet .rule-title{display:flex;align-items:center;justify-content:space-between;gap:var(--s3)}
+#dialog .rule-sheet .rule-breakdown dl{gap:var(--s3)}
+#dialog .rule-sheet .policy-fields{gap:var(--s3)}
+@media(max-width:600px){
+ #dialog :is([data-bound],[data-account-detail],[data-key-card]) .oss-buttons button{flex:1 1 auto;white-space:normal}
+ #dialog .activity-time{align-items:baseline}
+}
+@media(min-width:861px){
+ #dialog :is([data-bound],[data-account-detail] article)>.facts{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:var(--s4)}
+}

@@ -160,6 +160,10 @@ def feishu_flow(browser):
                     return route.fulfill(json=dict(bound=False))
                 if path=='/api/feishu/finish':
                     assert page.url==base+'login.html',page.url
+                    if req.post_data_json['state']=='expired':
+                        return route.fulfill(status=403,body='')
+                    if req.post_data_json['state']=='profile':
+                        return route.fulfill(status=502,json=dict(message='未能从飞书获取用户身份。（F2）'))
                     if not req.post_data_json['code']:
                         return route.fulfill(status=400,json=dict(message='未完成飞书授权。'))
                     assert req.post_data_json==dict(code='fixture',state='test')
@@ -223,6 +227,10 @@ def feishu_flow(browser):
     page.goto(base+'login.html?error=access_denied&state=test')
     page.get_by_text('未完成飞书授权。').wait_for()
     assert L('form button').is_enabled() and page.url==base+'login.html'
+    for state,reason in [('expired','工作台会话校验失败'),('profile','未能从飞书获取用户身份')]:
+        page.goto(base+'login.html?code=fixture&state='+state)
+        L('#message').filter(has_text=reason).wait_for()
+        assert L('form button').is_enabled() and page.url==base+'login.html'
     status['bound']=False
     for i,(width,scheme) in enumerate([(320,'light'),(1280,'dark')]):
         page.set_viewport_size(dict(width=width,height=820))

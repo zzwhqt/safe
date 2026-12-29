@@ -15,7 +15,13 @@ async function appleFeishu(button,login=false){
     }
     const response=await fetch('/api/feishu/'+path,options)
     const data=await response.json().catch(()=>({}))
-    if(!response.ok)throw Error(data.message||'飞书授权未完成，请重新发起。')
+    if(!response.ok){
+      if(data.message)throw Error(data.message)
+      if(response.status===401||response.status===403)
+        throw Error('工作台会话校验失败，请在同一浏览器打开登录页后重试。')
+      const label={start:'发起授权',finish:'确认飞书身份',unbind:'解绑飞书',status:'查询飞书状态'}[path]
+      throw Error(label+'失败（HTTP '+response.status+'），请稍后重试。')
+    }
     return data
   }
   const params=new URLSearchParams(location.search)

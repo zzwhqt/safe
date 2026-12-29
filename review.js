@@ -1518,6 +1518,32 @@ const reviewBridge=(()=>{
   }
   return groups.sort((a,b)=>a.index-b.index);
  }
+ // Mirror PolicyDraft.needsNote. Only the bucket and object parts of an OSS ARN describe its scope.
+ const riskActions=[
+  /[*?]|:(?:Batch)?(?:Delete|Release|Grant|Revoke|Authorize)|^ecs:ModifyInstanceAutoReleaseTime|^sts:AssumeRole/i,
+  /^ram:(?:Attach|Detach|PassRole|AddUserToGroup|RemoveUserFromGroup|SetDefaultPolicyVersion|SetSecurityPreference|UpdateAssumeRolePolicy|CreateVirtualMFADevice|(?:Create|Update)(?:User|Group|Role|Policy))/i,
+  /:(?:Create|Update|Modify|Change|Set|Reset|Import|Rotate|Attach|Detach|Bind|Unbind|Enable|Disable|Put)(?:AccessKey|LoginProfile|Password|KeyPair|MFADevice|Secret|Credential)/i,
+  /^oss:Put(?:BucketPolicy|BucketAcl|ObjectAcl|BucketPublicAccessBlock|BucketOverwriteConfig)/i
+ ];
+ function needsNote(rule){
+  if(rule.Effect!=='Allow')return false;
+  const actions=values(rule.Action).map(a=>a.trim());
+  if(rule.NotAction||actions.some(a=>riskActions.some(pattern=>pattern.test(a))))return true;
+  const listing=actions.some(a=>/^oss:List(Objects|ObjectVersions|MultipartUploads)$/i.test(a));
+  const scoped=listing&&['StringLike','StringEquals'].some(op=>{
+   const prefixes=values(rule.Condition?.[op]?.['oss:Prefix']);
+   return prefixes.length&&prefixes.every(p=>typeof p==='string'&&p.trim()&&!/^[*?]/.test(p));
+  });
+  const buckets=new Set();
+  return values(rule.Resource).some(resource=>{
+   const arn=resource.trim();
+   if(arn==='*')return true;
+   const oss=arn.match(/^acs:oss:[^:]*:[^:]*:([^/]+)(?:\/(.*))?$/i);
+   if(!oss)return false;
+   buckets.add(oss[1]);
+   return buckets.size>1||/[*?]/.test(oss[1])||(oss[2]===undefined?listing&&!scoped:/^[*?]*$/.test(oss[2]));
+  });
+ }
  async function cardForm(f,box,data,review,field){
   if(f.instanceTag&&!f.querySelector('.instance-scope'))box.insertAdjacentHTML('beforebegin',tagInfo(f.instanceTag));
   const before=review?.before||data.attached||[],requested=review?.requestedPolicies||review?.requested||[];
@@ -1588,26 +1614,38 @@ const reviewBridge=(()=>{
   rebuild(target);
   const shared=f.id==='team-form',notes=new Map();
   const saved=review?.requestedNotes||data.savedNotes||[];
-  const noteOf=s=>notes.get(statementKey(s))||'';
+  const noteOf=s=>notes.get(ruleKey(s))||'';
+  function cardNote(c){
+   if(c.note!=null)return c.note;
+   if(!data.readOnly&&c.rows.some(s=>needsNote(s)&&!noteOf(s)))return '';
+   return [...new Set(c.rows.map(noteOf).filter(Boolean))].join(' / ');
+  }
+  function noteEntries(){
+   return cards.flatMap(c=>{
+    if(c.removed)return [];
+    const text=cardNote(c);
+    return outputRows(c).map(s=>[ruleKey(s),c.note??notes.get(ruleKey(s))??text]);
+   });
+  }
   if(shared){
-   target.forEach((s,i)=>notes.set(statementKey(s),saved[i]||''));
+   target.forEach((s,i)=>notes.set(ruleKey(s),saved[i]?.trim()||''));
    f.policyNotes=doc=>{
-    const ordered=cards.flatMap(c=>c.removed?[]:outputRows(c).map(s=>[statementKey(s),c.note??noteOf(c.rows.at(-1))]));
+    const ordered=noteEntries();
     return doc.Statement.map(s=>{
-     const i=ordered.findIndex(([k])=>k===statementKey(s));
+     const key=ruleKey(s),i=ordered.findIndex(([k])=>k===key);
      return i<0?noteOf(s):ordered.splice(i,1)[0][1];
     });
    };
   }
-  function annotations(c,i){
+  function annotations(c,i,required){
    if(!shared||c.removed)return '';
-   const text=c.note??[...new Set(c.rows.map(noteOf))].join(' / ');
+   const text=cardNote(c);
    const dates=new Set(c.rows.map(s=>s.Condition?.DateLessThan?.['acs:CurrentTime']??''));
    const raw=[...dates][0],ms=Date.parse(raw);
    const editable=dates.size===1&&typeof raw==='string'&&(!raw||Number.isFinite(ms))&&(fullBundle(c.rows)||securitySize(c.rows)===c.rows.length||c.rows.every(s=>s.Effect==='Allow'));
    const date=Number.isFinite(ms)?new Date(ms+28800000).toISOString().slice(0,16):'';
    if(data.readOnly)return '<small>用途　'+esc(text||'未记录用途')+'</small>';
-   return '<label>授权用途<input data-note="'+i+'" maxlength="300" required placeholder="说明需要这项权限的原因" value="'+esc(text)+'"></label>'+
+   return '<label>授权用途（'+(required?'必填':'可选')+'）<input data-note="'+i+'" maxlength="300" '+(required?'required ':'')+'placeholder="说明需要这项权限的原因" value="'+esc(text)+'"></label>'+
     (editable?'<label>到期时间 · 北京时间（可选）<input type="datetime-local" data-expire="'+i+'" value="'+date+'"></label>':'<small>拒绝规则或复杂条件请在 JSON 中设置时间</small>');
   }
   const effective=new Map();
@@ -1625,6 +1663,8 @@ const reviewBridge=(()=>{
    return cards.map((c,i)=>{
     const badges=audit&&!c.added?'<span data-policy-status="'+i+'"></span>':'';
     const shown=c.removed?c:{...c,rows:outputRows(c),purpose:shared?null:review?.purpose};
+    const required=shared&&!data.readOnly&&!c.removed&&shown.rows.some(needsNote);
+    const flag=required?'<span class="note-flag" title="高危或通配权限需要填写授权用途">待填用途</span>':'';
     const last=c.rows.at(-1);
     const editable=!data.readOnly&&!c.removed&&!listsAll(last)&&last?.Effect==='Allow'&&ecsLabel(last)&&
      (c.rows.length===1||c.rows.length>=2&&isCreationRead(c.rows[0]))&&
@@ -1641,10 +1681,10 @@ const reviewBridge=(()=>{
      showJson:!audit&&!data.readOnly,
      description:catalog.find(p=>p.key===c.k)?.description,
      tone:c.removed?'removed':c.added?'added':'',
-     status:c.removed?'待删除':c.added?'新增':badges||'已有',
+     status:flag+(c.removed?'待删除':c.added?'新增':badges||'已有'),
      guard:guarded(c)?'禁止覆盖 '+protections.get(c.path).region:'',
      control:data.readOnly?'':'<button type="button" class="secondary" data-toggle="'+i+'">'+(c.removed?'恢复':'删除')+'</button>',
-     extras:releaseControl+(!data.readOnly&&!c.removed&&[12,13,14].includes(c.rows.length)&&fullBundle(c.rows)&&(c.rows.length<14||!c.rows[0].Action.includes(agentChat))?'<button type="button" class="secondary" data-workbench="'+i+'">补齐 Workbench 和 Agent 对话</button>':'')+(upgradeTags?'<button type="button" class="secondary" data-tag-reads="'+i+'">补齐标签查看</button>':'')+(upgradeList?'<button type="button" class="secondary" data-upgrade-list="'+i+'">补齐查看所有实例</button>':'')+(upgrade?'<button type="button" class="secondary" data-add-reads="'+i+'">'+(legacyCreate?'补齐协议与查询权限':'补齐辅助查询')+'</button>':'')+(editable?'<button type="button" class="rights-link" data-card-tags="'+i+'">编辑标签</button>':'')+annotations(c,i)
+     extras:releaseControl+(!data.readOnly&&!c.removed&&[12,13,14].includes(c.rows.length)&&fullBundle(c.rows)&&(c.rows.length<14||!c.rows[0].Action.includes(agentChat))?'<button type="button" class="secondary" data-workbench="'+i+'">补齐 Workbench 和 Agent 对话</button>':'')+(upgradeTags?'<button type="button" class="secondary" data-tag-reads="'+i+'">补齐标签查看</button>':'')+(upgradeList?'<button type="button" class="secondary" data-upgrade-list="'+i+'">补齐查看所有实例</button>':'')+(upgrade?'<button type="button" class="secondary" data-add-reads="'+i+'">'+(legacyCreate?'补齐协议与查询权限':'补齐辅助查询')+'</button>':'')+(editable?'<button type="button" class="rights-link" data-card-tags="'+i+'">编辑标签</button>':'')+annotations(c,i,required)
     });
    }).join('')||(data.readOnly?'<p class="muted">该组尚未授予共享权限。</p>':'<p class="muted">从下方列表添加权限，或指定 OSS 桶和目录。</p>');
   }
@@ -1787,7 +1827,10 @@ const reviewBridge=(()=>{
   area.oninput=()=>{
    editing=true;
    const doc=validate();
-   if(doc){rebuild(doc.Statement);render(false)}
+   if(doc){
+    if(shared)for(const [key,text] of noteEntries())notes.set(key,text);
+    rebuild(doc.Statement);render(false);
+   }
   };
   panel.querySelector('[data-pretty]').onclick=()=>{try{show(parse())}catch(e){warning.textContent=e.message}};
   panel.querySelector('[data-ecs-add]').onclick=()=>{
@@ -1922,6 +1965,7 @@ const reviewBridge=(()=>{
    area.readOnly=!!f.ossGuards.length;
    if(area.readOnly)editing=false;
    grid.innerHTML=tiles();
+   grid.querySelectorAll('[data-note][required]').forEach(markNote);
    audit?.updateCards();
    box.querySelector('[data-inputs]').innerHTML=[...new Set(active.filter(c=>!c.inferred).map(c=>c.k).filter(Boolean))].map(k=>'<input type="hidden" name="'+field+'" value="'+esc(k)+'">').join('');
    choices();
@@ -1946,11 +1990,18 @@ const reviewBridge=(()=>{
    if(cards.length>4)grid.classList.add('expanded');
    render();
   }
+  function markNote(input){
+   const missing=!input.value.trim();
+   input.closest('.policy-tile').querySelector('.note-flag').hidden=!missing;
+   input.setAttribute('aria-invalid',String(missing));
+   input.setCustomValidity(missing?'高危或通配权限需要填写授权用途。':'');
+  }
   grid.oninput=e=>{
    if(e.target.hasAttribute('data-note')){
     const c=cards[e.target.dataset.note];
     c.note=e.target.value.trim();
-    for(const row of c.rows)notes.set(statementKey(row),c.note);
+    if(e.target.required)markNote(e.target);
+    for(const row of c.rows)notes.set(ruleKey(row),c.note);
    }
   };
   function setRelease(i,enabled){
@@ -1971,7 +2022,7 @@ const reviewBridge=(()=>{
     else delete dates['acs:CurrentTime'];
     if(!Object.keys(dates).length)delete condition.DateLessThan;
     if(!Object.keys(condition).length)delete s.Condition;
-    notes.set(statementKey(s),noteOf(original));
+    notes.set(ruleKey(s),noteOf(original));
     return s;
    });
    render();
@@ -2033,7 +2084,7 @@ const reviewBridge=(()=>{
      try{
       const next=scopedRule(scopedRule(copy,read()),f.instanceTag?{SafeProject:values(f.instanceTag)}:{});
       scopedRule(next,f.applicationTags());
-      notes.set(statementKey(next),noteOf(row));
+      notes.set(ruleKey(next),noteOf(row));
       if(filtered(row)||filtered(c.rows[1])){
        const bounded=hasInstanceTags(next)?next:scopedRule(next,f.applicationTags()),query=taggedList(bounded);
        c.rows=filtered(row)?[c.rows[0],query]:[c.rows[0],query,bounded];

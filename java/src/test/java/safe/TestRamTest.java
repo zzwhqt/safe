@@ -139,6 +139,86 @@ class TestRamTest {
         ((ObjectNode)doc.at("/Statement/0")).put("Effect","typo");
         assertThrows(Ledger.Problem.class,()->PolicyDraft.validate(doc,false));
     }
+    @Test void optionalSharedNotesStayAlignedThroughApproval() throws Exception {
+        var input=(ObjectNode)json.readTree("""
+            {"document":{"Version":"1","Statement":[
+              {"Effect":"Allow","Action":"ecs:StartInstance","Resource":"acs:ecs:cn-hangzhou:123:instance/i-demo"},
+              {"Effect":"Allow","Action":"oss:ListObjects","Resource":"acs:oss:*:*:sample-bucket",
+               "Condition":{"StringLike":{"oss:Prefix":"test/*"}}},
+              {"Effect":"Allow","Action":"oss:GetObject","Resource":"acs:oss:*:*:sample-bucket/test/*"},
+              {"Effect":"Deny","Action":"*","Resource":"*"}
+            ]}}
+            """);
+        var row=json.createObjectNode();
+        var empty=json.createArrayNode().add("").add("").add("").add("");
+        PolicyDraft.shared(input,row,false);
+        PolicyDraft.shared(input,row,true);
+        assertEquals(empty,row.get("requestedNotes"));
+        assertEquals(empty,row.get("approvedNotes"));
+        var old=json.createArrayNode().add("").add("列举测试目录").add("核对交付").add("");
+        input.set("notes",old.deepCopy());
+        PolicyDraft.shared(input,row,false);
+        PolicyDraft.shared(input,row,true);
+        assertEquals(old,row.get("requestedNotes"));
+        assertEquals(old,row.get("approvedNotes"));
+        assertEquals(input.get("document"),row.get("approvedDocument"));
+    }
+    @Test void optionalSharedNotesStillValidateShapeAndLength() throws Exception {
+        var input=(ObjectNode)json.readTree("""
+            {"document":{"Version":"1","Statement":[
+              {"Effect":"Allow","Action":"oss:GetObject","Resource":"acs:oss:*:*:sample-bucket/test/file"}
+            ]}}
+            """);
+        for(boolean approved:List.of(false,true)){
+            input.putArray("notes").add("字".repeat(300));
+            PolicyDraft.shared(input,json.createObjectNode(),approved);
+            input.put("notes","不是数组");
+            assertThrows(Ledger.Problem.class,()->PolicyDraft.shared(input,json.createObjectNode(),approved));
+            for(var bad:List.of(json.createArrayNode(),json.createArrayNode().add("").add(""),
+                    json.createArrayNode().add("字".repeat(301)),json.createArrayNode().add(7),json.createArrayNode().addNull())){
+                input.set("notes",bad);
+                assertThrows(Ledger.Problem.class,()->PolicyDraft.shared(input,json.createObjectNode(),approved),bad.toString());
+            }
+        }
+    }
+    @Test void broadAndSensitiveSharedAllowsNeedTheirOwnNote() throws Exception {
+        var rules=json.readTree("""
+            [
+              {"Action":"*","Resource":"acs:oss:*:*:sample-bucket/test/file"},
+              {"Action":"oss:Get*","Resource":"acs:oss:*:*:sample-bucket/test/file"},
+              {"Action":"oss:GetObjec?","Resource":"acs:oss:*:*:sample-bucket/test/file"},
+              {"Action":"ecs:DescribeInstances","Resource":"*"},
+              {"Action":"oss:GetObject","Resource":"acs:oss:*:*:sample-bucket/*"},
+              {"Action":"oss:GetObject","Resource":"acs:oss:*:*:*/test/*"},
+              {"Action":"oss:GetObject","Resource":["acs:oss:*:*:one-bucket/test/*","acs:oss:*:*:two-bucket/test/*"]},
+              {"Action":"oss:ListObjects","Resource":"acs:oss:*:*:sample-bucket"},
+              {"Action":"oss:ListObjects","Resource":"acs:oss:*:*:sample-bucket","Condition":{"StringLike":{"oss:Prefix":["test/*","*"]}}},
+              {"NotAction":["oss:DeleteObject","oss:DeleteObjectVersion","oss:DeleteBucket"],"Resource":"acs:oss:*:*:sample-bucket"},
+              {"Action":"ram:AttachPolicyToUser","Resource":"acs:ram::123:user/demo"},
+              {"Action":"ram:CreateAccessKey","Resource":"acs:ram::123:user/demo"},
+              {"Action":["oss:GetObject","oss:DeleteObject"],"Resource":"acs:oss:*:*:sample-bucket/test/file"},
+              {"Action":"vpc:ReleaseEipAddress","Resource":"acs:vpc:cn-hangzhou:123:eip/eip-demo"},
+              {"Action":"ecs:ModifyInstanceAutoReleaseTime","Resource":"acs:ecs:cn-hangzhou:123:instance/i-demo"},
+              {"Action":"oss:PutBucketPolicy","Resource":"acs:oss:*:*:sample-bucket"}
+            ]
+            """);
+        for(var rule:rules){
+            var input=json.createObjectNode().put("purpose","整单用途");
+            var statements=input.putObject("document").put("Version","1").putArray("Statement");
+            statements.addObject().put("Effect","Deny").put("Action","*").put("Resource","*");
+            statements.addObject().put("Effect","Allow").setAll((ObjectNode)rule);
+            var row=json.createObjectNode();
+            for(boolean approved:List.of(false,true)){
+                input.remove("notes");
+                assertThrows(Ledger.Problem.class,()->PolicyDraft.shared(input,row,approved),rule.toString());
+                input.putArray("notes").add("其他规则").add("  ");
+                assertThrows(Ledger.Problem.class,()->PolicyDraft.shared(input,row,approved),rule.toString());
+                var notes=input.putArray("notes").add("").add("本条用途");
+                PolicyDraft.shared(input,row,approved);
+                assertEquals(notes,row.get(approved?"approvedNotes":"requestedNotes"),rule.toString());
+            }
+        }
+    }
     @Test void globalOssReadsDoNotBroadenBucketSpecificDeletes() throws Exception {
         var input=(ObjectNode)json.readTree("""
             {"notes":["列举","下载","查看桶名","删除"],"document":{"Version":"1","Statement":[

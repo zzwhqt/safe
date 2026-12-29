@@ -319,6 +319,11 @@ def oss_form_flow(page,capture,queries):
         dict(Effect='Allow',Action='oss:ListObjects',Resource=arn,Condition={'StringLike':{'oss:Prefix':'camera/raw/*'}}),
         dict(Effect='Allow',Action=['oss:GetObject','oss:PutObject'],Resource=arn+'/camera/raw/*'),
         dict(Effect='Allow',Action='oss:ListBuckets',Resource='*')]
+    # Bucket metadata and the scoped directory are optional. The generated list card has a purpose.
+    assert form.locator('[data-note]').evaluate_all('xs=>xs.map(x=>x.required)')==[False,False,True]
+    assert not form.locator('.note-flag:visible').count()
+    purposes=form.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")
+    assert purposes[:3]==['','',''] and purposes[3]
     capture('oss-guard')
     page.keyboard.press('Escape')
     page.evaluate("()=>reviewBridge.teamForm('shared',ossRequests[0])")
@@ -339,6 +344,16 @@ def oss_form_flow(page,capture,queries):
         dict(Effect='Allow',Action=['oss:DeleteObject'],Resource='acs:oss:*:*:example-v3/*')]
     assert queries==['bucket=example-guard']*2
     capture('oss-global')
+    notes="f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))"
+    original=form.evaluate(notes)
+    assert original[2] and form.locator('.note-flag:visible').count()==2
+    form.locator('[data-json-open]').click()
+    if not document.is_visible():
+        form.locator('[data-edit-json]').click()
+    document.fill(document.input_value()+' ')
+    page.keyboard.press('Escape')
+    assert form.evaluate(notes)==original
+    assert form.locator('.note-flag:visible').count()==2
     page.keyboard.press('Escape')
 
 
@@ -442,6 +457,22 @@ def rename_team_flow(page,data,navigate,capture,renames):
         capture('oss-exclusion-'+channel)
         page.keyboard.press('Escape')
         assert '含排除操作' in form_json.inner_text()
+        tiles=form_json.locator('.policy-tile')
+        assert form_json.locator('.note-flag:visible').count()==2
+        capture('shared-note-missing-'+channel)
+        assert not form_json.evaluate('f=>f.checkValidity()')
+        note=tiles.first.locator('[data-note]')
+        note.wait_for()
+        note.fill('   ')
+        assert note.get_attribute('aria-invalid')=='true'
+        note.fill('限定桶内操作')
+        assert note.get_attribute('aria-invalid')=='false'
+        page.keyboard.press('Escape')
+        assert not tiles.first.locator('.note-flag').is_visible()
+        assert tiles.last.locator('.note-flag').is_visible()
+        assert form_json.evaluate("f=>f.policyNotes(JSON.parse(f.querySelector('[data-document]').value))")==['限定桶内操作','']
+        tiles.last.locator('[data-toggle]').click()
+        assert not form_json.locator('.note-flag:visible').count()
         page.keyboard.press('Escape')
         L('.group-overview').wait_for()
         page.keyboard.press('Escape')

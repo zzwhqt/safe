@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static safe.Ledger.*;
 import java.util.*;
+import java.util.regex.Pattern;
 
 final class PolicyDraft {
     static void shared(ObjectNode input,ObjectNode row,boolean approved){
@@ -12,13 +13,65 @@ final class PolicyDraft {
     }
     static void shared(ObjectNode input,ObjectNode row,boolean approved,JsonNode prior){
         save(input,row,approved,true,prior,true);
-        var notes=input.path("notes");
         var statements=input.at("/document/Statement");
-        if(!notes.isArray()||notes.size()!=statements.size())
-            throw new Problem(422,"请为每张共享权限卡片填写用途");
-        for(var note:notes)if(!note.isTextual()||note.asText().isBlank()||note.asText().length()>300)
-            throw new Problem(422,"每张共享权限卡片需要 1 到 300 字的用途");
-        row.set(approved?"approvedNotes":"requestedNotes",notes.deepCopy());
+        var notes=input.path("notes");
+        if(input.has("notes")&&(!notes.isArray()||notes.size()!=statements.size()))
+            throw new Problem(422,"共享权限用途与规则数量不一致，请重新核对");
+        var saved=row.arrayNode();
+        for(int i=0;i<statements.size();i++){
+            String text=input.has("notes")?notes.get(i).textValue():"";
+            if(text==null||text.length()>300)
+                throw new Problem(422,"第 "+(i+1)+" 条共享权限规则的用途须为 300 字以内的文本");
+            if(text.isBlank()&&needsNote(statements.get(i)))
+                throw new Problem(422,"第 "+(i+1)+" 条规则涉及高危或通配权限，请填写对应卡片的授权用途");
+            saved.add(text.isBlank()?"":text);
+        }
+        row.set(approved?"approvedNotes":"requestedNotes",saved);
+    }
+    // Keep the editor's needsNote in review.js in sync. Check the submitted rules, never the card title.
+    private static final Pattern RISK_ACTION=Pattern.compile(
+        "[*?]|:(?:Batch)?(?:Delete|Release|Grant|Revoke|Authorize)|^ecs:ModifyInstanceAutoReleaseTime|^sts:AssumeRole"+
+        "|^ram:(?:Attach|Detach|PassRole|AddUserToGroup|RemoveUserFromGroup|SetDefaultPolicyVersion|SetSecurityPreference|UpdateAssumeRolePolicy|CreateVirtualMFADevice|(?:Create|Update)(?:User|Group|Role|Policy))"+
+        "|:(?:Create|Update|Modify|Change|Set|Reset|Import|Rotate|Attach|Detach|Bind|Unbind|Enable|Disable|Put)(?:AccessKey|LoginProfile|Password|KeyPair|MFADevice|Secret|Credential)"+
+        "|^oss:Put(?:BucketPolicy|BucketAcl|ObjectAcl|BucketPublicAccessBlock|BucketOverwriteConfig)",Pattern.CASE_INSENSITIVE);
+    private static final Pattern OSS_RESOURCE=Pattern.compile("^acs:oss:[^:]*:[^:]*:([^/]+)(?:/(.*))?$",Pattern.CASE_INSENSITIVE);
+    private static Iterable<JsonNode> entries(JsonNode value){
+        return value.isArray()?value:List.of(value);
+    }
+    private static boolean scopedListing(JsonNode rule){
+        for(String op:List.of("StringLike","StringEquals")){
+            var prefixes=rule.path("Condition").path(op).path("oss:Prefix");
+            if(prefixes.isMissingNode())continue;
+            boolean scoped=true;
+            for(var prefix:entries(prefixes)){
+                var value=prefix.asText();
+                if(value.isBlank()||value.startsWith("*")||value.startsWith("?"))scoped=false;
+            }
+            if(scoped)return true;
+        }
+        return false;
+    }
+    private static boolean needsNote(JsonNode rule){
+        if(!"Allow".equals(rule.path("Effect").asText()))return false;
+        if(rule.has("NotAction"))return true;
+        boolean listing=false;
+        for(var action:entries(rule.get("Action"))){
+            String name=action.asText().strip();
+            if(RISK_ACTION.matcher(name).find())return true;
+            if(name.matches("(?i)oss:List(Objects|ObjectVersions|MultipartUploads)"))listing=true;
+        }
+        String bucket=null;
+        for(var resource:entries(rule.get("Resource"))){
+            String arn=resource.asText().strip();
+            if("*".equals(arn))return true;
+            var oss=OSS_RESOURCE.matcher(arn);
+            if(!oss.matches())continue;
+            String name=oss.group(1),path=oss.group(2);
+            if(name.contains("*")||name.contains("?")||bucket!=null&&!name.equals(bucket))return true;
+            bucket=name;
+            if(path==null?listing&&!scopedListing(rule):path.matches("[*?]*"))return true;
+        }
+        return false;
     }
     static void save(ObjectNode input,ObjectNode row,boolean approved,boolean empty){
         save(input,row,approved,empty,null);

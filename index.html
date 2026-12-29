@@ -315,6 +315,9 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .ram-audit .grant-tile{min-height:145px}
 .grant-grid .policy-tile{min-height:188px;gap:7px;align-items:stretch}
 .policy-tile>.between{min-height:32px}
+.policy-tile .note-flag:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin-inline-end:6px;color:var(--danger);font-weight:600;vertical-align:middle}
+.policy-tile .note-flag::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.policy-tile [data-note][aria-invalid=true]{border-color:var(--danger)}
 .policy-tile>strong,.policy-tile .policy-summary{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.4}
 .policy-tile>strong{font-size:16px;font-weight:650}
 .policy-tile .policy-summary{font-size:13px;color:var(--muted)}
@@ -3540,7 +3543,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=detail-2';
+ bridge.src='/review.js?v=shared-notes-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

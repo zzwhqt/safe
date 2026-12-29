@@ -34,8 +34,8 @@ final class PolicyDraft {
         "|^ram:(?:Attach|Detach|PassRole|AddUserToGroup|RemoveUserFromGroup|SetDefaultPolicyVersion|SetSecurityPreference|UpdateAssumeRolePolicy|CreateVirtualMFADevice|(?:Create|Update)(?:User|Group|Role|Policy))"+
         "|:(?:Create|Update|Modify|Change|Set|Reset|Import|Rotate|Attach|Detach|Bind|Unbind|Enable|Disable|Put)(?:AccessKey|LoginProfile|Password|KeyPair|MFADevice|Secret|Credential)"+
         "|^oss:Put(?:BucketPolicy|BucketAcl|ObjectAcl|BucketPublicAccessBlock|BucketOverwriteConfig)",Pattern.CASE_INSENSITIVE);
-    private static final Pattern OSS_RESOURCE=Pattern.compile("^acs:oss:[^:]*:[^:]*:([^/]+)(?:/(.*))?$",Pattern.CASE_INSENSITIVE);
-    private static Iterable<JsonNode> entries(JsonNode value){
+    static final Pattern OSS_RESOURCE=Pattern.compile("^acs:oss:[^:]*:[^:]*:([^/]+)(?:/(.*))?$",Pattern.CASE_INSENSITIVE);
+    static Iterable<JsonNode> entries(JsonNode value){
         return value.isArray()?value:List.of(value);
     }
     private static boolean scopedListing(JsonNode rule){

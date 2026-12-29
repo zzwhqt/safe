@@ -21,6 +21,33 @@ import static safe.TestRam.*;
 
 final class OssGuard {
     record Scope(String bucket,String prefix,String region){}
+    // Match a complete bucket name, or any object/action starting with a fixed prefix.
+    private static boolean matches(String pattern,String text,boolean prefix){
+        int p=0,i=0,star=-1,retry=0;
+        while(i<text.length()){
+            if(p<pattern.length()&&pattern.charAt(p)=='*'){
+                star=p++;
+                retry=i;
+            }else if(p<pattern.length()&&(pattern.charAt(p)=='?'||pattern.charAt(p)==text.charAt(i))){
+                p++;
+                i++;
+            }else if(star>=0){
+                p=star+1;
+                i=++retry;
+            }else return false;
+        }
+        if(prefix)return true;
+        while(p<pattern.length()&&pattern.charAt(p)=='*')p++;
+        return p==pattern.length();
+    }
+    private static boolean overlaps(Scope scope,String resource,boolean bucketWide){
+        var oss=PolicyDraft.OSS_RESOURCE.matcher(resource);
+        // Only exclude resources that can be proved disjoint.
+        if(!oss.matches()||!oss.group(1).matches("[a-z0-9*?-]+"))return true;
+        if(!matches(oss.group(1),scope.bucket(),false))return false;
+        String key=oss.group(2);
+        return bucketWide||key==null||key.contains("$")||matches(key,scope.prefix(),true);
+    }
     static List<Scope> scopes(JsonNode input,JsonNode doc){
         if(input.isMissingNode())return List.of();
         Ledger.check(input.isArray()&&input.size()<=10);
@@ -32,21 +59,25 @@ final class OssGuard {
                 &&prefix!=null&&prefix.length()<=1023&&(prefix.isEmpty()||prefix.endsWith("/"))
                 &&prefix.chars().noneMatch(c->c<32||"*?$".indexOf(c)>=0));
             String arn="acs:oss:*:*:"+bucket+"/"+prefix+"*";
+            var scope=new Scope(bucket,prefix,region);
             boolean upload=false;
             for(var s:doc.path("Statement")){
                 if(!"Allow".equals(s.path("Effect").asText()))continue;
                 require(!s.has("NotAction"),"禁止覆盖不能同时授予 OSS 排除式权限");
-                String resource=s.path("Resource").asText();
-                var acts=s.path("Action");
-                for(var act:acts.isArray()?(Iterable<JsonNode>)acts:List.of(acts)){
-                    String a=act.asText().toLowerCase(Locale.ROOT);
-                    if(a.equals("oss:putobject")&&arn.equals(resource))upload=true;
-                    require(!a.equals("*")&&!a.equals("ram:*")&&!a.equals("oss:*")&&!a.startsWith("oss:delete")
-                        &&!a.startsWith("oss:putbucket")&&!a.startsWith("oss:put*"),"禁止覆盖不能同时授予删除或桶管理权限");
+                var resources=PolicyDraft.entries(s.path("Resource"));
+                for(var act:PolicyDraft.entries(s.path("Action"))){
+                    String a=act.asText().strip().toLowerCase(Locale.ROOT);
+                    require(!a.equals("*")&&!a.equals("ram:*"),"禁止覆盖不能同时授予全权或 RAM 管理全权");
+                    if(a.equals("oss:putobject")){
+                        for(var r:resources)if(arn.equals(r.asText()))upload=true;
+                    }else if(matches(a,"oss:delete",true)||matches(a,"oss:putbucket",true)){
+                        boolean bucketWide=!a.startsWith("oss:deleteobject");
+                        for(var r:resources)if(overlaps(scope,r.asText(),bucketWide))
+                            throw blocked("禁止覆盖范围 oss://"+bucket+"/"+prefix+" 与 "+act.asText()+" 冲突，请核对删除或桶管理权限");
+                    }
                 }
             }
             require(upload,"禁止覆盖须保留对应桶和目录的上传授权");
-            var scope=new Scope(bucket,prefix,region);
             Ledger.check(!scopes.contains(scope));scopes.add(scope);
         }
         return scopes;

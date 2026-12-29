@@ -21,6 +21,8 @@
 3. 通过 `GET /api/feishu/status` 检查配置是否已启用。缺配置时仍可密码登录。授权由 `POST /api/feishu/start` 发起，返回 Apple 登录页后通过 `POST /api/feishu/finish` 完成。所有提交都需要同源会话和 CSRF 校验。两个环境各自绑定，互不复制。
 4. 飞书身份尚未绑定时，回调返回 `needsBinding` 及仅当前会话有效的一次性票据。本人在五分钟内确认「绑定并登录」，通过 `POST /api/login` 表单一起提交工作台账号、密码和 `feishuBinding` 票据。验密后检查双方唯一性，绑定失败不建立登录会话。普通密码登录不附票据，仍可在个人菜单自愿绑定。已绑定用户直接飞书登录。
 
+测试站通过 V3 兑换授权码时出现 `F1-20049`，表示飞书未通过 PKCE 校验。登录与绑定暂用[飞书 V2 接口](https://open.feishu.cn/document/authentication-management/access-token/get-user-access-token)提交 JSON，保留 S256 和一次性回调校验。禁止重放授权码。V2 属于历史版本，参见[同类问题记录](https://github.com/larksuite/oapi-sdk-go/issues/230)。迁回 V3 前，使用不同的新授权分别验证扫码登录、快捷登录和绑定，再核对错误提示与原有绑定。机器人通知独立使用应用身份。
+
 ### 飞书审批通知和解绑
 
 - 在企业自建应用启用机器人，开通 [以应用的身份发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create) 权限 `im:message:send_as_bot`，将收件人纳入应用可用范围，发布应用版本。沿用本环境飞书登录配置。消息只包含环境、审批类别、编号、状态和本环境的 Apple 工作台入口。

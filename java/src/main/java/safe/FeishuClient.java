@@ -122,20 +122,20 @@ class FeishuClient {
     private String tenantToken;
     private long refreshAt;
 
-    private JsonNode botPost(String path,Map<String,String> body,String bearer) throws IOException,InterruptedException{
+    private JsonNode botRequest(String method,String path,Map<String,String> body,String bearer) throws IOException,InterruptedException{
         var req=HttpRequest.newBuilder(URI.create("https://open.feishu.cn/open-apis/"+path))
             .timeout(Duration.ofSeconds(5)).header("Content-Type","application/json; charset=utf-8");
         if(bearer!=null)req.header("Authorization","Bearer "+bearer);
-        var result=request(req.POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build());
+        var result=request(req.method(method,HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(body))).build());
         if(result==null||result.path("code").asInt(-1)!=0)throw new IOException();
         return result;
     }
 
     // Never reuse a user's login token for bot messages. A changed app also invalidates the cache.
-    synchronized void sendMessage(Settings app,String openId,String uuid,String text) throws IOException,InterruptedException{
+    private synchronized JsonNode bot(Settings app,String method,String path,Map<String,String> body) throws IOException,InterruptedException{
         long now=System.currentTimeMillis();
         if(!app.equals(tokenApp)||now>=refreshAt){
-            var result=botPost("auth/v3/tenant_access_token/internal",
+            var result=botRequest("POST","auth/v3/tenant_access_token/internal",
                 Map.of("app_id",app.appId(),"app_secret",app.appSecret()),null);
             String token=result.path("tenant_access_token").textValue();
             if(token==null||token.isBlank())throw new IOException();
@@ -144,12 +144,26 @@ class FeishuClient {
             refreshAt=now+1000L*Math.max(0,Math.min(7200,result.path("expire").asInt())-120);
         }
         try{
-            botPost("im/v1/messages?receive_id_type=open_id",Map.of("receive_id",openId,"uuid",uuid,
-                "msg_type","text","content",json.writeValueAsString(Map.of("text",text))),tenantToken);
+            return botRequest(method,path,body,tenantToken);
         }catch(IOException e){
             refreshAt=0;
             throw e;
         }
+    }
+    void sendMessage(Settings app,String openId,String uuid,String text) throws IOException,InterruptedException{
+        bot(app,"POST","im/v1/messages?receive_id_type=open_id",Map.of("receive_id",openId,"uuid",uuid,
+            "msg_type","text","content",json.writeValueAsString(Map.of("text",text))));
+    }
+    String sendCard(Settings app,String openId,String uuid,String content) throws IOException,InterruptedException{
+        var sent=bot(app,"POST","im/v1/messages?receive_id_type=open_id",Map.of("receive_id",openId,
+            "uuid",uuid,"msg_type","interactive","content",content));
+        String id=sent.at("/data/message_id").asText("");
+        if(!id.matches("om_[a-zA-Z0-9_-]{1,125}"))throw new IOException();
+        return id;
+    }
+    void updateCard(Settings app,String id,String content) throws IOException,InterruptedException{
+        if(!id.matches("om_[a-zA-Z0-9_-]{1,125}"))throw new IOException();
+        bot(app,"PATCH","im/v1/messages/"+id,Map.of("content",content));
     }
     String identity(Settings s,String code,String verifier){
         String step="token";

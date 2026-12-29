@@ -128,41 +128,56 @@ final class ProgramKeys {
             allow(actor.equals("cto"));
             l.recheck(actor,proof);
             row=l.find("program",d.path("id").asInt());
-            current(!"Deleted".equals(row.path("keyState").asText()));
-            if(row.path("console").asBoolean())allow(action.equals("approve")||action.equals("reject"));
-            int root=row.path("root").asInt();
-            if(action.equals("reject")){
-                current(row.path("status").asText().equals("待审批"));
-                row.put("status","已驳回").put("note",text(d,"reason",400));
-            }else{
-                allow(l.test.confirmation().equals(confirm));
-                switch(action){
-                    case "approve" -> {
-                        current(row.path("status").asText().equals("待审批"));
-                        if(root>0)owned(l,root,row.get("applicant").asText());
-                        var policies=strings(d.path("policies"));
-                        if(root==0&&!row.path("direct").asBoolean()){
-                            require(!row.has("targetKey"),"个人 AK 权限由所属组管理");
-                            PersonalIdentity.baseline(d,row,true);
-                        }else{
-                            PolicyDraft.save(d,row,true,!row.has("targetKey")||!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
-                            if(root>0)InstanceTags.validate(l,l.latest(root),row,true);
-                        }
-                        if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
-                        l.test.validateSelection(policies,row.has("targetKey")?strings(row.get("before")):List.of());
-                        row.set("policies",d.get("policies"));
-                    }
-                    case "disable" -> current(row.path("keyState").asText().equals("Active"));
-                    case "delete" -> current(row.path("keyState").asText().equals("Inactive"));
-                    default -> throw new Problem(422,"不支持的密钥操作");
-                }
-                row.put("status","已批准").put("operation",action);
-                l.test.apply(l,"program",row);
+            if(!action.equals("reject"))allow(l.test.confirmation().equals(confirm));
+            if(action.equals("approve")||action.equals("reject")){
+                review(l,row,d);
+                return;
             }
-            row.put("by",CTO).put("at",time());
-            l.db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
-            if("approve".equals(action))recordParts(l,row);
+            current(!"Deleted".equals(row.path("keyState").asText()));
+            allow(!row.path("console").asBoolean());
+            switch(action){
+                case "disable" -> current(row.path("keyState").asText().equals("Active"));
+                case "delete" -> current(row.path("keyState").asText().equals("Inactive"));
+                default -> throw new Problem(422,"不支持的密钥操作");
+            }
+            applyDecision(l,row,action);
+            return;
         }
+        event(l,row,actor,action);
+    }
+    static void review(Ledger l,ObjectNode row,ObjectNode d){
+        String action=text(d,"operation",20);
+        current(!"Deleted".equals(row.path("keyState").asText())&&row.path("status").asText().equals("待审批"));
+        if(action.equals("reject"))row.put("status","已驳回").put("note",text(d,"reason",400));
+        else{
+            check(action.equals("approve"));
+            int root=row.path("root").asInt();
+            if(root>0)owned(l,root,row.get("applicant").asText());
+            var policies=strings(d.path("policies"));
+            if(root==0&&!row.path("direct").asBoolean()){
+                require(!row.has("targetKey"),"个人 AK 权限由所属组管理");
+                PersonalIdentity.baseline(d,row,true);
+            }else{
+                PolicyDraft.save(d,row,true,!row.has("targetKey")||!row.path("before").isEmpty(),DeliveryGroups.previousPolicy(l,row));
+                if(root>0)InstanceTags.validate(l,l.latest(root),row,true);
+            }
+            if(row.has("targetKey"))DeliveryGroups.checkExpiry(l.find("program",row.get("targetKey").asInt()),row);
+            l.test.validateSelection(policies,row.has("targetKey")?strings(row.get("before")):List.of());
+            row.set("policies",d.get("policies"));
+        }
+        applyDecision(l,row,action);
+    }
+    private static void applyDecision(Ledger l,ObjectNode row,String action){
+        if(!action.equals("reject")){
+            row.put("status","已批准").put("operation",action);
+            l.test.apply(l,"program",row);
+        }
+        row.put("by",CTO).put("at",time());
+        l.db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
+        if("approve".equals(action))recordParts(l,row);
+        event(l,row,"cto",action);
+    }
+    private static void event(Ledger l,ObjectNode row,String actor,String action){
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"program-"+action,row.get("id").asText(),Instant.now().toString(),row.toString());
     }

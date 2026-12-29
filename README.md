@@ -25,10 +25,16 @@
 
 ### 飞书审批通知和解绑
 
-- 在企业自建应用启用机器人，开通 [以应用的身份发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create) 权限 `im:message:send_as_bot`，将收件人纳入应用可用范围，发布应用版本。沿用本环境飞书登录配置。消息只包含环境、审批类别、编号、状态和本环境的 Apple 工作台入口。
-- 测试、生产分别备份并执行新版 `db/mysql/feishu.sql`，即使已有绑定表也要执行。新增队列表和两个审批触发器。服务账号需要绑定表的查询、新增、删除权限及队列表的查询和更新权限。分别在服务环境设置 `SAFE_FEISHU_NOTIFICATIONS=true`，再更新服务。默认关闭。检查 `GET /api/feishu/status` 的 `notificationsEnabled`，它表示已配置投递，不保证机器人权限或实际送达。
-- 查询 `SELECT state,COUNT(*) FROM feishu_outbox GROUP BY state` 核对当前投递。SENT 表示飞书接口接受，SKIPPED 表示状态或收件人不再匹配、超时等，FAILED 表示已重试到上限。回退时关闭投递并恢复原程序，保留绑定表；需要停用入队时移除本次新增的 `feishu_submit` 和 `feishu_decide` 触发器。
-- 已绑定用户在个人菜单点击「解绑飞书」，复验本人工作台密码。解绑后保留当前会话，停止后续通知，可重新绑定。测试、生产的绑定互不影响。
+员工提交申请后，飞书机器人向本人发送回执。已绑定的 CTO 可在卡片中审批能完整展示的普通权限申请。交付和交付 AK 延期仍由 CEO 收到提醒后到工作台审批。仅使用飞书私信。
+
+1. **各环境分别升级。** 先备份本环境 MySQL 库，再在该库执行新版 [db/mysql/feishu.sql](db/mysql/feishu.sql)。已启用旧通知的库也要补执行，新增 `feishu_reviews` 和 `feishu_notices`。服务账号需要两表的查询、新增和更新权限。沿用各环境独立的 `feishu.json`、绑定表、审批队列和触发器。
+2. **先开测试。** 两个开关默认关闭。`SAFE_FEISHU_NOTIFICATIONS=true` 启用普通通知，同时设置 `SAFE_FEISHU_CARDS=true` 才启用官方 SDK 长连接和卡片处理。更新并重启测试服务，确认日志出现「飞书审批长连接已就绪」。无需新增公网回调入口。`GET /api/feishu/status` 的 `notificationsEnabled` 只表示已配置投递。
+3. **飞书侧一起发布。** 在企业自建应用添加机器人，开通[以应用身份发消息](https://open.feishu.cn/document/server-docs/im-v1/message/create)权限 `im:message:send_as_bot`，将收件人纳入应用可用范围。在「事件与回调 → 回调配置」选择长连接，[添加新版卡片回传交互](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/event-subscription-guide/callback-subscription/add-callback) `card.action.trigger`，创建版本并完成审核发布。用测试账号分别验证提交、同意、驳回、重复点击和结果更新。
+4. **再切生产。** 两站共用一个飞书应用，同一时间只允许一个环境接收卡片回调。先核对测试队列，确认没有待执行或执行中的决策。将测试的 `SAFE_FEISHU_CARDS` 设为 `false` 并重启，保留普通通知。经发布确认后，在已备份并升级的生产库上启用生产双开关。需要停用卡片时，先核对在途任务，关闭卡片开关并重启，保留数据和工作台审批。
+
+按状态汇总 `feishu_outbox` 和 `feishu_notices` 可检查投递。`SENT` 表示飞书已接受请求，阅读与业务执行结果另行核对。卡片决策查 `feishu_reviews` 和工作台操作记录。用户可在个人菜单复验工作台密码后解绑，保留当前会话，停止后续通知。
+
+新增通知可复用[飞书审批与通知](成员职责开发设计.md#飞书审批与通知)中的主题和队列。仅调整服务端消息内容或增加现有权限下的业务提醒，通常无需重新发布飞书应用。若新增权限、应用能力或事件与回调订阅，需按[飞书发布与审核要求](https://open.feishu.cn/document/best-practices/intro-to-custom-app-review?lang=zh-CN)办理。
 
 ### 测试与生产环境的 Pipeline 交付
 

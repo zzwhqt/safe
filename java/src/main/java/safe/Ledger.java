@@ -1005,11 +1005,8 @@ public class Ledger {
         ObjectNode row;
         if(action.endsWith("Review")){
             allow(reviewer);
-            row=find(family,data.path("id").asInt());
-            if(!row.path("status").asText().startsWith("待"))throw new Problem(409,"该申请已处理或撤回，请查看最新审批记录。");
-            decide(family,row,data);
-            if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
-            db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
+            review(action,family,find(family,data.path("id").asInt()),data);
+            return workspace(p);
         }else if("project".equals(action)){
 
             row=addProject(actor,data);
@@ -1107,6 +1104,23 @@ public class Ledger {
                     row.get("approvedDocument").toString(),next);
             }
         }
+        recordRequest(actor,action,family,row);
+        return workspace(p);
+    }
+
+    void reviewFromCard(String family,ObjectNode row,int version,UUID key,boolean approve,String reason) throws Exception{
+        FeishuReview.decide(this,family,row,version,key,approve,reason);
+    }
+
+    void review(String action,String family,ObjectNode row,ObjectNode data){
+        if(!row.path("status").asText().startsWith("待"))throw new Problem(409,"该申请已处理或撤回，请查看最新审批记录。");
+        decide(family,row,data);
+        if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
+        db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
+        recordRequest("cto",action,family,row);
+    }
+
+    private void recordRequest(String actor,String action,String family,ObjectNode row){
         if(live()&&family.equals("grants")&&!action.equals("directRam")&&TestRam.IDS.get(row.path("person").asInt()).startsWith("ram-user-")&&"已批准".equals(row.path("status").asText())&&"create".equals(row.path("operation").asText())){
             String account=TestRam.IDS.get(row.path("person").asInt());
             var target=test.targets(db).get(account);
@@ -1125,7 +1139,6 @@ public class Ledger {
         }
         db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
                 actor,action,row.get("id").asText(),Instant.now().toString(),row.toString());
-        return workspace(p);
     }
 
 

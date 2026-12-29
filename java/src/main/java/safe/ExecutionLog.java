@@ -5,12 +5,20 @@ import java.time.Instant;
 import java.util.*;
 import static safe.Ledger.*;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW;
 import static safe.TestRam.require;
 
 // Independent commits retain the last acknowledged operation when the business transaction rolls back.
 final class ExecutionLog {
+    // Audit attribution only. Card decisions do not create a login or change the web security context.
+    private static final Object CARD_ACTOR=new Object();
+    static void feishuReview(Runnable decision){
+        TransactionSynchronizationManager.bindResource(CARD_ACTOR,"cto");
+        try{decision.run();}
+        finally{TransactionSynchronizationManager.unbindResource(CARD_ACTOR);}
+    }
     final Ledger ledger;
     final String id=UUID.randomUUID().toString();
     final ArrayNode steps;
@@ -21,13 +29,15 @@ final class ExecutionLog {
         independent=new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(l.db.getDataSource())));
         independent.setPropagationBehavior(PROPAGATION_REQUIRES_NEW);
         var auth=org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        var reviewer=(String)TransactionSynchronizationManager.getResource(CARD_ACTOR);
+        String actor=reviewer!=null?reviewer:auth==null?"system":auth.getName();
         String ref=row.path("batch").asText(row.path("id").asText(row.path("root").asText("")));
         String target=row.path("target").asText(row.path("account").asText(row.path("name").asText(ref)));
         independent.executeWithoutResult(t->{
             require(l.db.queryForObject("select count(*) from execution_log where state in ('进行中','需核对')",Integer.class)==0,
                 "有云端任务未完成核对，请由 CTO 查看云端执行记录");
             l.db.update("insert into execution_log(task,family,request_ref,actor,subject,started,state,steps) values(?,?,?,?,?,utc_timestamp(6),'进行中','[]')",
-                id,family,ref,auth==null?"system":auth.getName(),target);
+                id,family,ref,actor,target);
         });
     }
     void step(String op,String target,String receipt){

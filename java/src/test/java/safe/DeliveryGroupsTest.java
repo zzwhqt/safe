@@ -631,7 +631,7 @@ class DeliveryGroupsTest {
         assertTrue(new SafeApplication().passwords().matches("fixture-replacement",hash));
         assertEquals("{}",db.queryForObject("select snapshot from java_events where actor='cto' and action='重置员工工作台密码' and target='fixture-new'",String.class));
     }
-    private FeishuNotifications verifyNotifications(JdbcTemplate db,Cloud ram){
+    private FeishuNotifications verifyNotifications(JdbcTemplate db,Cloud ram) throws Exception{
         db.update("insert into member_roles select id,upper(login) from members where login in ('ceo','cto')");
         db.update("""
             insert into feishu_bindings(member_id,app_id,tenant_key,open_id)
@@ -642,6 +642,19 @@ class DeliveryGroupsTest {
             final List<String> messages=new ArrayList<>();
             boolean fail=true;
             String retry;
+            String ref,message,patch;
+            @Override String sendCard(Settings app,String openId,String uuid,String content) throws java.io.IOException{
+                assertEquals("ou_cto",openId);
+                assertTrue(content.contains("同意并下发")&&content.contains("个人 AK"));
+                ref=json.readTree(content).findValue("ref").asText();
+                message="om_"+uuid;
+                return message;
+            }
+            @Override void updateCard(Settings app,String id,String content){
+                assertEquals(message,id);
+                assertFalse(content.contains("callback"));
+                patch=content;
+            }
             @Override Optional<Settings> settings(){return Optional.of(new Settings("cli_test","tenant","fixture"));}
             @Override synchronized void sendMessage(Settings app,String openId,String uuid,String text) throws java.io.IOException{
                 assertTrue(text.startsWith("【测试工作台】")&&text.endsWith("https://isolated.invalid/apple/"));
@@ -652,7 +665,9 @@ class DeliveryGroupsTest {
             }
         }
         var bot=new Bot();
-        var job=new FeishuNotifications(db,bot,ram,"https://isolated.invalid",true);
+        var cards=new FeishuActions(db,tx,l,json,bot,ram,"https://isolated.invalid",true,true);
+        var job=new FeishuNotifications(db,bot,ram,"https://isolated.invalid",true,cards,
+            new FeishuListener(bot,cards,false,true));
         tx.executeWithoutResult(s->{
             s.setRollbackOnly();
             db.update("""
@@ -680,6 +695,79 @@ class DeliveryGroupsTest {
             assertEquals(3,bot.messages.size());
         });
         assertEquals(0,db.queryForObject("select count(*) from feishu_outbox",Integer.class));
+        class CardCloud extends Cloud {
+            CardCloud() throws Exception{super(temp.resolve("ram-test"));}
+            int calls;
+            boolean unavailable;
+            @Override void apply(Ledger ledger,String family,ObjectNode row){
+                assertEquals("program",family);
+                assertTrue(row.path("policies").isEmpty());
+                calls++;
+                if(unavailable)throw new Ledger.Problem(502,"private");
+                db.update("insert into program_secrets values(8891,'wang',null,'fixture-card','fixture-uid','masked',null,null,'Active')");
+                db.update("insert into principals(cloud_uid,external_id,kind,member_id) select ?,'fixture-uid','PERSON_API',id from members where login='wang'",ram.pin);
+            }
+        }
+        var cloud=new CardCloud();
+        var ledger=new Ledger(db,json,null,null,cloud);
+        ledger.mysql=true;
+        var actions=new FeishuActions(db,tx,ledger,json,bot,cloud,"https://isolated.invalid",true,true);
+        var socket=org.mockito.Mockito.mock(FeishuListener.class);
+        org.mockito.Mockito.when(socket.ready()).thenReturn(true);
+        var interactive=new FeishuNotifications(db,bot,cloud,"https://isolated.invalid",true,actions,socket);
+        for(String scenario:List.of("approve","reject","web","withdraw","changed","unbind","fail","rebind")){
+            tx.executeWithoutResult(t->{
+                t.setRollbackOnly();
+                bot.ref=bot.patch=null;
+                bot.messages.clear();
+                cloud.calls=0;
+                cloud.unavailable=scenario.equals("fail")||scenario.equals("rebind");
+                db.update("""
+                    insert into java_requests values(8891,'program',json_object('applicant','wang','id',8891,
+                      'status','待审批','purpose','个人 AK','basic',true,'root',0,'requestedPolicies',json_array()))""");
+                interactive.dispatch();
+                assertNotNull(bot.ref,scenario);
+                assertEquals(1,bot.messages.size());
+                assertTrue(bot.messages.getFirst().contains("已提交"));
+                assertFalse(actions.accept("cli_test","tenant","ou_wang",bot.message,"e",bot.ref,"approve",""));
+                assertFalse(actions.accept("cli_test","other","ou_cto",bot.message,"e",bot.ref,"approve",""));
+                assertFalse(actions.accept("cli_test","tenant","ou_cto","om_other","e",bot.ref,"approve",""));
+                boolean reject=scenario.equals("reject");
+                assertTrue(actions.accept("cli_test","tenant","ou_cto",bot.message,"e",bot.ref,
+                    reject?"reject":"approve",reject?"请缩小范围":""));
+                assertFalse(actions.accept("cli_test","tenant","ou_cto",bot.message,"e2",bot.ref,"approve",""));
+                switch(scenario){
+                    case "unbind" -> db.update("delete from feishu_bindings where open_id='ou_cto'");
+                    case "rebind" -> {
+                        db.update("delete from feishu_bindings where open_id='ou_wang'");
+                        db.update("insert into feishu_bindings(member_id,app_id,tenant_key,open_id) select id,'cli_test','tenant','ou_rebound' from members where login='wang'");
+                    }
+                    case "changed" -> db.update("update java_requests set data=json_set(data,'$.purpose','变更') where id=8891");
+                    case "web" -> db.update("update java_requests set data=json_set(data,'$.status','已驳回') where id=8891");
+                    case "withdraw" -> db.update("update java_requests set data=json_set(data,'$.status','已撤回') where id=8891");
+                }
+                actions.process();
+                actions.process();
+                interactive.dispatch();
+                assertEquals(switch(scenario){
+                    case "approve","reject" -> "DONE";
+                    case "fail","rebind" -> "FAILED";
+                    default -> "STALE";
+                },db.queryForObject("select state from feishu_reviews where ref=?",String.class,bot.ref),scenario);
+                assertEquals(scenario.equals("approve")||cloud.unavailable?1:0,cloud.calls);
+                if(reject)assertEquals("请缩小范围",db.queryForObject("select reason from approvals where request_id=8891",String.class));
+                if(scenario.equals("unbind"))assertNull(bot.patch);
+                else if(scenario.equals("changed"))assertTrue(bot.patch.contains("申请已变化"));
+                else if(scenario.equals("withdraw"))assertTrue(bot.patch.contains("已撤回"));
+                else if(scenario.equals("rebind"))assertEquals(1,bot.messages.size());
+                else{
+                    String outcome=switch(scenario){case "approve" -> "已通过";case "fail" -> "下发异常";default -> "已驳回";};
+                    assertTrue(bot.patch.contains(outcome));
+                    assertEquals(2,bot.messages.size(),scenario);
+                    assertTrue(bot.messages.getLast().startsWith("ou_wang【测试工作台】权限申请 #8891 "+outcome));
+                }
+            });
+        }
         return job;
     }
 
@@ -895,7 +983,8 @@ class DeliveryGroupsTest {
         send("cto","ossReview",editPolicy.put("id",editId).put("approve",true).put("note","通过").toString());
         assertEquals(changed,l.latest(root).get("approvedDocument"));
         assertEquals(original,l.find("program",Integer.parseInt(selectedId)).get("approvedDocument"));
-        String flow="{\"project\":\""+pid+"\",\"batch\":\"REQ-2\",\"op\":\"";
+        String earlierBatch=roles.getLast().get("batch").asText();
+        String flow="{\"project\":\""+pid+"\",\"batch\":\""+earlierBatch+"\",\"op\":\"";
         send("zhao","flow",flow+"progress\",\"gb\":2.5,\"sent\":1}");
         send("zhou","flow",flow+"ak-extension-request\",\"hours\":2,\"reason\":\"延期\"}");
         assertEquals(1,db.queryForObject("""
@@ -927,7 +1016,7 @@ class DeliveryGroupsTest {
         assertEquals(1,Collections.frequency(ram.keys.values(),"Active"));
         assertThrows(Ledger.Problem.class,()->ProgramKeys.reveal(l,"zhou",""+key));
         assertEquals(0,((List<?>)l.workspace(()->"wang").get("projects")).size());
-        String second=flow.replace("REQ-2",roles.getFirst().get("batch").asText());
+        String second=flow.replace(earlierBatch,firstBatch);
         send("cto","flow",second+"stop-delivery\",\"reason\":\"停止测试\"}");
         assertEquals(0,Collections.frequency(ram.keys.values(),"Active"));
         send("zhao","flow",second+"confirm-stop\"}");

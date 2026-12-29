@@ -631,6 +631,58 @@ class DeliveryGroupsTest {
         assertTrue(new SafeApplication().passwords().matches("fixture-replacement",hash));
         assertEquals("{}",db.queryForObject("select snapshot from java_events where actor='cto' and action='重置员工工作台密码' and target='fixture-new'",String.class));
     }
+    private FeishuNotifications verifyNotifications(JdbcTemplate db,Cloud ram){
+        db.update("insert into member_roles select id,upper(login) from members where login in ('ceo','cto')");
+        db.update("""
+            insert into feishu_bindings(member_id,app_id,tenant_key,open_id)
+            select id,'cli_test','tenant',concat('ou_',login) from members where login in ('ceo','cto','wang','zhou')
+            """);
+        class Bot extends FeishuClient {
+            Bot(){super(DeliveryGroupsTest.this.json,ram,"https://isolated.invalid");}
+            final List<String> messages=new ArrayList<>();
+            boolean fail=true;
+            String retry;
+            @Override Optional<Settings> settings(){return Optional.of(new Settings("cli_test","tenant","fixture"));}
+            @Override synchronized void sendMessage(Settings app,String openId,String uuid,String text) throws java.io.IOException{
+                assertTrue(text.startsWith("【测试工作台】")&&text.endsWith("https://isolated.invalid/apple/"));
+                assertFalse(text.contains("private"));
+                if(fail&&openId.equals("ou_cto")){retry=uuid;throw new java.io.IOException();}
+                if(retry!=null&&openId.equals("ou_cto")){assertEquals(retry,uuid);retry=null;}
+                messages.add(openId+text);
+            }
+        }
+        var bot=new Bot();
+        var job=new FeishuNotifications(db,bot,ram,"https://isolated.invalid",true);
+        tx.executeWithoutResult(s->{
+            s.setRollbackOnly();
+            db.update("""
+                insert into java_requests values(8888,'program',
+                json_object('applicant','wang','status','待审批','purpose','private','id',8888))""");
+            job.dispatch();
+            assertEquals(1,bot.messages.size());
+            assertTrue(bot.messages.getFirst().startsWith("ou_wang【测试工作台】权限申请 #8888 已提交"));
+            assertNotNull(bot.retry);
+            bot.fail=false;
+            db.update("update feishu_outbox set next_at=utc_timestamp(6)");
+            job.dispatch();
+            job.dispatch();
+            assertEquals(2,bot.messages.size());
+            assertTrue(bot.messages.getLast().startsWith("ou_cto【测试工作台】权限申请 #8888 待你审批"));
+            db.update("update java_requests set data=json_set(data,'$.status','已驳回','$.note','private') where id=8888");
+            job.dispatch();
+            assertEquals(3,bot.messages.size());
+            assertTrue(bot.messages.getLast().startsWith("ou_wang【测试工作台】权限申请 #8888 已驳回"));
+            db.update("insert into java_requests values(8889,'program',json_object('applicant','zhou','status','待审批','id',8889))");
+            db.update("delete from feishu_bindings where open_id='ou_zhou'");
+            db.update("insert into feishu_bindings(member_id,app_id,tenant_key,open_id) select id,'cli_test','tenant','ou_new' from members where login='zhou'");
+            db.update("update members set enabled=0 where login='cto'");
+            job.dispatch();
+            assertEquals(3,bot.messages.size());
+        });
+        assertEquals(0,db.queryForObject("select count(*) from feishu_outbox",Integer.class));
+        return job;
+    }
+
     @Test @EnabledIfEnvironmentVariable(named="SAFE_DELIVERY_TEST_PASSWORD",matches=".+")
     void twoDeliveries() throws Exception{
         var dbSource=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:33987/safe_delivery_test?connectionTimeZone=UTC","fixture",System.getenv("SAFE_DELIVERY_TEST_PASSWORD"));
@@ -661,6 +713,7 @@ class DeliveryGroupsTest {
         assertTrue(new SystemPolicies(l,ram,db).matching(Map.of()).isEmpty());
         db.update("insert into cloud_context values(1,?)",ram.pin);
         Ledger.NAMES.forEach((login,n)->db.update("insert into members(login,display_name,password_hash) values(?,?,'fixture')",login,n));
+        var messages=verifyNotifications(db,ram);
         for(int i=0;i<3;i++){
             String login=Ledger.PEOPLE.get(i),id=TestRam.IDS.get(i),name="safe-lab-"+login,uid="uid-"+name;
             db.update("insert into test_targets values(?,?,?,1,'[]')",id,name,uid);
@@ -685,6 +738,10 @@ class DeliveryGroupsTest {
                 """.formatted(pid,i==0?"oss://egoscale-v4/":"oss://source/data1/",viewers);
             if(i==0)assertThrows(Ledger.Problem.class,()->send("wang","flow",create.replace("[\"*\"]","[\"zhou\"]")));
             send("wang","flow",create);
+            messages.dispatch();
+            assertEquals(i+1,db.queryForObject("""
+                select count(*) from feishu_outbox o join members m on m.id=o.member_id
+                where o.phase='REVIEW' and m.login='ceo' and o.state='SENT'""",Integer.class));
             assertEquals(i,ram.keys.size());
             String approval="""
                 {"project":"%s","batch":"REQ-%d","op":"delivery-approval","hours":"4","ossAccess":"delivery-shared-v4","viewers":%s}
@@ -714,6 +771,10 @@ class DeliveryGroupsTest {
             }
         }
         assertEquals(2,ram.keys.size());
+        messages.dispatch();
+        assertEquals(2,db.queryForObject("""
+            select count(*) from feishu_outbox o join members m on m.id=o.member_id
+            where o.phase='APPROVED' and m.login='wang' and o.state='SENT'""",Integer.class));
         assertEquals(6,ram.protectedIds.size());
         assertEquals(0,ram.protectedIds.stream().filter(x->x.startsWith("arn:sts::123:assumed-role/safe-delivery-")&&x.endsWith("/*")).count());
         assertTrue(l.list(ProjectRoles.FAMILY).isEmpty());
@@ -837,7 +898,13 @@ class DeliveryGroupsTest {
         String flow="{\"project\":\""+pid+"\",\"batch\":\"REQ-2\",\"op\":\"";
         send("zhao","flow",flow+"progress\",\"gb\":2.5,\"sent\":1}");
         send("zhou","flow",flow+"ak-extension-request\",\"hours\":2,\"reason\":\"延期\"}");
+        assertEquals(1,db.queryForObject("""
+            select count(*) from feishu_outbox o join approvals a on a.id=o.approval_id join members m on m.id=o.member_id
+            where a.kind='EXTENSION' and o.phase='REVIEW' and m.login='ceo'""",Integer.class));
         send("ceo","flow",flow+"ak-extension-review\",\"decision\":\"approve\"}");
+        assertEquals(1,db.queryForObject("""
+            select count(*) from feishu_outbox o join approvals a on a.id=o.approval_id join members m on m.id=o.member_id
+            where a.kind='EXTENSION' and o.phase='APPROVED' and m.login='zhou'""",Integer.class));
         var r=roles.getLast();
         int key=r.get("programId").asInt();
         assertEquals(l.latest(r.get("root").asInt()).get("approvedDocument"),ProgramKeys.latest(l,l.find("program",key)).get("approvedDocument"));

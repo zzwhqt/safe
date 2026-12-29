@@ -27,11 +27,16 @@ class FeishuLogin {
     private final UserDetailsService users;
     private final FeishuClient client;
     private final TransactionTemplate tx;
-    FeishuLogin(JdbcTemplate db,UserDetailsService users,FeishuClient client,TransactionTemplate tx){
+    private final Ledger ledger;
+    private final FeishuNotifications notifications;
+    FeishuLogin(JdbcTemplate db,UserDetailsService users,FeishuClient client,TransactionTemplate tx,Ledger ledger,
+                FeishuNotifications notifications){
         this.db=db;
         this.users=users;
         this.client=client;
         this.tx=tx;
+        this.ledger=ledger;
+        this.notifications=notifications;
     }
     static void passwordLogin(HttpSession session,String login){
         session.removeAttribute(PENDING);
@@ -53,13 +58,33 @@ class FeishuLogin {
         return p!=null&&p.getName().equals(session.getAttribute(PASSWORD))?p.getName():null;
     }
     @GetMapping("/status")
-    Map<String,Boolean> status(Principal p,HttpSession session){
-        String member=owner(p,session);
+    Map<String,Object> status(Principal p,HttpSession session){
         boolean enabled=client.settings().isPresent();
-        boolean bound=member!=null&&enabled&&db.queryForObject("""
-            select count(*) from feishu_bindings f join members m on m.id=f.member_id
-            where m.login=? and m.enabled=1""",Integer.class,member)>0;
-        return Map.of("enabled",enabled,"canBind",member!=null,"bound",bound);
+        String binding=p==null||(!enabled&&!ledger.usesMySql())?"":db.query("""
+            select f.created_at from feishu_bindings f join members m on m.id=f.member_id
+            where m.login=? and m.enabled=1""",(r,n)->r.getString(1),p.getName()).stream().findFirst().orElse("");
+        return Map.of("enabled",enabled,"canBind",owner(p,session)!=null,"bound",!binding.isEmpty(),"binding",binding,
+                      "notificationsEnabled",enabled&&notifications.enabled());
+    }
+    record Unbind(String proof,String binding){
+        @Override public String toString(){return "Feishu unbind";}
+    }
+    @PostMapping("/unbind")
+    Map<String,Boolean> unbind(Principal p,HttpSession session,@RequestBody Unbind input){
+        String login=p.getName();
+        ledger.recheck(login,input.proof());
+        if(input.binding()==null||input.binding().isBlank())throw new Problem(409,"请刷新后确认当前绑定。");
+        synchronized(client){
+            tx.executeWithoutResult(transaction->{
+                int removed=db.update("""
+                    delete from feishu_bindings where member_id=(select id from members where login=? and enabled=1)
+                    and created_at=?""",login,input.binding());
+                if(removed!=1)throw new Problem(409,"飞书绑定已变化，请刷新后重试。");
+                event(login,"解绑飞书");
+            });
+        }
+        passwordLogin(session,login);
+        return Map.of("bound",false);
     }
     private FeishuClient.Settings settings(){
         return client.settings().orElseThrow(()->new Problem(503,"本环境尚未启用飞书登录，请使用账号密码登录。"));

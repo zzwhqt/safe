@@ -129,7 +129,7 @@ def feishu_flow(browser):
     errors=[]
     data=fixture('cto')
     data['name']='技术负责人'
-    status=dict(enabled=True,canBind=True,bound=False)
+    status=dict(enabled=True,canBind=True,bound=False,binding='fixture-version')
     actions=[]
     submissions=[]
     page.on('pageerror',lambda e:errors.append(e.stack))
@@ -152,6 +152,12 @@ def feishu_flow(browser):
                 if path=='/api/feishu/start':
                     actions.append(req.post_data_json['action'])
                     return route.fulfill(json=dict(url='https://accounts.feishu.cn/open-apis/authen/v1/authorize'))
+                if path=='/api/feishu/unbind':
+                    assert status['bound'] and req.post_data_json['binding']=='fixture-version'
+                    if req.post_data_json['proof']!='fixture':
+                        return route.fulfill(status=403,json=dict(message='工作台登录密码错误'))
+                    status.update(bound=False,canBind=True)
+                    return route.fulfill(json=dict(bound=False))
                 if path=='/api/feishu/finish':
                     assert page.url==base+'login.html',page.url
                     if not req.post_data_json['code']:
@@ -188,13 +194,32 @@ def feishu_flow(browser):
         print('Binding flow failed',urlsplit(page.url).path,actions,errors,flush=True)
         raise
     L('.ink-user summary').click()
-    assert L('#feishu-bind:disabled').inner_text()=='已绑定飞书'
+    assert L('#feishu-bind:enabled').inner_text()=='解绑飞书'
     status['canBind']=False
     page.goto(base+'login.html')
     L('#feishu-login:enabled').click()
     L('.apple-ready').wait_for()
     L('.ink-user summary').click()
-    assert not L('#feishu-bind').is_visible()
+    L('#feishu-bind:enabled').click()
+    form=L('#feishu-unbind')
+    form.get_by_text('取消').click()
+    assert status['bound'] and not form.count()
+    L('.ink-user summary').click()
+    L('#feishu-bind').click()
+    page.set_viewport_size(dict(width=390,height=820))
+    form.locator('input').fill('wrong')
+    form.get_by_text('确认解绑').click()
+    form.get_by_text('工作台登录密码错误').wait_for()
+    assert not form.locator('input').input_value() and status['bound']
+    assert form.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+    if os.getenv('CAPTURE'):
+        page.screenshot(path='feishu-unbind.jpg',quality=88)
+    form.locator('input').fill('fixture')
+    form.get_by_text('确认解绑').click()
+    page.get_by_text('飞书已解绑，当前登录保留').wait_for()
+    assert page.url.startswith(base) and not status['bound'] and not form.count()
+    L('#feishu-bind:enabled').wait_for(state='attached')
+    assert L('#feishu-bind').inner_text()=='绑定飞书'
     page.goto(base+'login.html?error=access_denied&state=test')
     page.get_by_text('未完成飞书授权。').wait_for()
     assert L('form button').is_enabled() and page.url==base+'login.html'
@@ -227,8 +252,8 @@ def feishu_flow(browser):
         else:
             L('.apple-ready').wait_for()
             L('.ink-user summary').click()
-            L('#feishu-bind:disabled').wait_for()
-            assert L('#feishu-bind').inner_text()=='已绑定飞书'
+            L('#feishu-bind:enabled').wait_for()
+            assert L('#feishu-bind').inner_text()=='解绑飞书'
     assert actions==['bind','login','login','login'] and len(submissions)==3 and not errors,(actions,errors)
     print('OK Feishu binding, sign-in and cancellation (simulated)',flush=True)
     page.close()

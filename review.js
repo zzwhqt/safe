@@ -3368,6 +3368,8 @@ const reviewBridge=(()=>{
      const key=keys[e.target.value];
      if(key)importedDetail(item,false,null,true,key);
     };
+    if(!item.company&&current.console&&!keyAccount&&(state.role==='cto'||data.reader&&data.stored))
+     loginActivity(box,{kind:'bound',ref:item.uid,revision:data.account.revision});
     if(keyAccount&&!changed){
      const key=selected?matches[0]:keys.length===1?keys[0]:null;
      if(key)keyCard(box,item.name,{kind:'bound',ref:item.uid,revision:data.account.revision,masked:key.masked,created:key.created});
@@ -3814,6 +3816,60 @@ const reviewBridge=(()=>{
   const at=Date.parse(iso);
   return Number.isFinite(at)?timelineTimeFormat.format(at):'未核实';
  }
+ function loginActivity(anchor,target){
+  const box=document.createElement('section');
+  box.className='row';box.dataset.loginActivity='';
+  anchor.before(box);
+  activity(box,target,true);
+ }
+ async function activity(box,target,login=false){
+  const query=op=>postLive('/api/ram/key-card',{...target,op},AbortSignal.timeout(55000));
+  const label=login?'最后密码登录':'最后使用时间';
+  box.innerHTML='<div role="status">正在查询'+label+'…</div><details data-ip-history><summary>来源 IP 列表</summary><div role="status"></div></details>';
+  const header=box.firstElementChild,details=box.lastElementChild,list=details.lastElementChild;
+  const retry=(area,fn,text)=>{
+   const button=document.createElement('button');
+   button.type='button';button.className='secondary';button.textContent=text;button.onclick=fn;
+   area.append(button);
+  };
+  const summary=query(login?'login':'usage');
+  let loaded=false;
+  const load=async()=>{
+   if(loaded||!details.open)return;
+   loaded=true;
+   list.textContent='正在核对操作审计…';
+   try{
+    const [data,latest]=await Promise.all([query(login?'loginIps':'ips'),summary.catch(()=>null)]);
+    const rows=new Map(data.ips.map(x=>[x.ip,x.at]));
+    const at=latest?.ipAt||latest?.lastUsedAt;
+    if(latest?.ip&&Date.parse(at)>=Date.parse(data.start)&&Date.parse(at)>Date.parse(rows.get(latest.ip)||'1970-01-01'))
+     rows.set(latest.ip,at);
+    const ordered=[...rows].sort((a,b)=>Date.parse(b[1])-Date.parse(a[1]));
+    list.innerHTML='<small>近 '+Number(data.days)+' 天 · 每个 IP 最近一次'+(login?'登录':'使用')+'（北京时间）</small>'+
+     (ordered.length?facts(ordered.map(([ip,time])=>[escapeHtml(ip),keyTime(time)])):'<p>未查到可核实的来源 IP。</p>')+
+     (data.partial?'<small>仅显示已查到的部分记录。</small>':'');
+   }catch(e){
+    const latest=await summary.catch(()=>null);
+    list.textContent=e.status===503?e.message:'未能查询 IP 列表，请刷新账号后重试。';
+    if(latest?.ip&&e.status===503)
+     list.insertAdjacentHTML('afterbegin',facts([['最近核实的 IP',escapeHtml(latest.ip)],['记录时间（北京时间）',keyTime(latest.ipAt||latest.lastUsedAt)]]));
+    retry(list,()=>{loaded=false;load()},'重新查询 IP');
+   }
+  };
+  details.ontoggle=load;
+  try{
+   const latest=await summary;
+   const date=login?latest.lastLoginAt:latest.lastUsedAt;
+   header.innerHTML='<div class="activity-time"><strong>'+label+' <small>北京时间</small></strong>'+
+    (date?'<time>'+keyTime(date)+'</time>':'暂无记录')+'</div>'+
+    (latest.notice?'<p class="muted">'+escapeHtml(latest.notice)+'</p>':'');
+   if(date&&!latest.retry)return;
+  }catch(e){
+   if(e.status===403){box.remove();return}
+   header.textContent=e.name==='TimeoutError'?'查询超时。':e.status===503?e.message:'未能核实'+label+'，请刷新后重试。';
+  }
+  retry(header,()=>activity(box,target,login),login?'重新查询登录记录':'重新查询使用记录');
+ }
  function keyCard(anchor,name,target){
   const card=document.createElement('section');
   card.className='row';card.dataset.keyCard='';
@@ -3828,26 +3884,6 @@ const reviewBridge=(()=>{
   const states={available:'未授权',granted:'已授权',revoked:'已撤回',unavailable:'不可用'};
   const titles={grant:'授权 CTO 下载',revoke:'撤回 CTO 授权',download:'验密下载'};
   const esc=escapeHtml;
-  async function usage(box){
-   box.textContent='正在核对云端使用记录…';
-   try{
-    const data=await postLive(path,{...target,op:'usage'},AbortSignal.timeout(45000));
-    const rows=[['最后使用时间',keyTime(data.lastUsedAt)],['来源 IP',esc(data.ip||'未提供')]];
-    if(data.ip&&(!data.ipAt||Date.parse(data.ipAt)!==Date.parse(data.lastUsedAt)))rows.push(['IP 记录时间',keyTime(data.ipAt)]);
-    box.innerHTML='<strong>云端使用记录</strong> '+(data.lastUsedAt?'<small>北京时间</small>'+facts(rows):'')+
-     '<small>'+esc(data.notice||'云端审计记录可能延迟数小时。')+'</small>';
-    if(!data.retry&&data.lastUsedAt)return;
-   }catch(error){
-    const message=error.name==='TimeoutError'?'查询云端使用记录超时。':
-     error.status===403?'当前账号无权查询此 AK 的使用记录。':
-     [409,503].includes(error.status)?error.message:'云端使用记录查询失败，请稍后重试。';
-    box.innerHTML='<p>'+esc(message)+'</p>';
-   }
-   const retry=document.createElement('button');
-   retry.type='button';retry.className='secondary';retry.textContent='重新查询使用记录';
-   retry.onclick=()=>usage(box);
-   box.append(retry);
-  }
   async function refresh(){
    if(card.contains(document.activeElement))card.focus({preventScroll:true});
    card.innerHTML='<div data-key-status role="status">正在核对 CTO 下载授权…</div><div data-key-usage role="status" hidden></div>';
@@ -3878,7 +3914,7 @@ const reviewBridge=(()=>{
     };
     status.querySelector('[data-key-refresh]').onclick=refresh;
     status.querySelectorAll('[data-key-op]').forEach(b=>b.onclick=()=>confirmKey(b.dataset.keyOp,info));
-    if(info.canUsage){records.hidden=false;usage(records)}
+    if(info.canUsage){records.hidden=false;activity(records,target)}
    }catch{
     status.innerHTML='<p>CTO 下载授权未核实。</p><button type="button" class="secondary">重新核对授权</button>';
     status.querySelector('button').onclick=refresh;
@@ -3916,6 +3952,8 @@ const reviewBridge=(()=>{
   refresh();
  }
  function keyDetails(box,account,key){
+  if(!key)loginActivity(box,{kind:'console',ref:account.id});
+  else if(key.console&&!key.targetKey&&key.keyState==='Active')loginActivity(box,{kind:'program',ref:String(key.id)});
   if(key&&!key.console&&!key.targetKey&&['Active','Inactive'].includes(key.keyState)){
    keyCard(box,key.name,{kind:'program',ref:String(key.id),masked:key.masked});
   }

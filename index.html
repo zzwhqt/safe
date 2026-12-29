@@ -459,6 +459,15 @@ dialog button.policy-loader{display:grid;place-items:center;width:100%;height:10
 }
 dialog .dialog-content{font-size:1.0625rem}
 dialog .dialog-content .facts dt{font-size:1rem;font-weight:600;margin-bottom:4px}
+dialog [data-key-usage]{margin-top:16px}
+dialog [data-ip-history]{margin-top:8px;min-width:0}
+dialog [data-ip-history] summary{padding:8px 0;cursor:pointer}
+dialog [data-ip-history] .facts{max-height:18rem;overflow:auto;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+dialog [data-ip-history] .facts>div{min-width:0}
+dialog [data-ip-history] .facts{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+dialog .activity-time{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap}
+dialog .activity-time small{white-space:nowrap}
+dialog .activity-time time{font-variant-numeric:tabular-nums;white-space:nowrap}
 dialog .dialog-content .facts dd,dialog .dialog-content label{font-size:1.0625rem}
 dialog .dialog-content small,dialog .dialog-content .meta{font-size:.94rem}
 dialog .facts>div{min-width:0;overflow-wrap:anywhere}
@@ -3531,7 +3540,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=oss-global-1';
+ bridge.src='/review.js?v=ip-history-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

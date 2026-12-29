@@ -96,6 +96,48 @@ class FeishuLoginTest {
         assertEquals(java.util.List.of("token","first","second","token","second"),calls);
     }
 
+    @Test void robotSendsInteractiveCardAndUpdatesOnlyTheReturnedMessage() throws Exception{
+        var app=new FeishuClient.Settings("cli_card","tenant","fixture");
+        String pending="{\"header\":{\"title\":{\"tag\":\"plain_text\",\"content\":\"待审批\"}}}";
+        String resolved=pending.replace("待审批","已通过");
+        doAnswer(invocation->{
+            HttpRequest req=invocation.getArgument(0);
+            assertEquals("open.feishu.cn",req.uri().getHost());
+            if(req.uri().getPath().equals("/open-apis/auth/v3/tenant_access_token/internal"))
+                return json.createObjectNode().put("code",0).put("tenant_access_token","fixture").put("expire",7200);
+            assertEquals("Bearer fixture",req.headers().firstValue("Authorization").orElseThrow());
+            if(req.method().equals("POST")){
+                assertEquals("/open-apis/im/v1/messages",req.uri().getPath());
+                assertEquals("receive_id_type=open_id",req.uri().getQuery());
+                assertEquals(json.valueToTree(Map.of("receive_id",identity,"uuid","request-1",
+                    "msg_type","interactive","content",pending)),requestBody(req));
+                return json.readTree("{\"code\":0,\"data\":{\"message_id\":\"om_card_1\"}}");
+            }
+            assertEquals("PATCH",req.method());
+            assertEquals("/open-apis/im/v1/messages/om_card_1",req.uri().getPath());
+            assertEquals(json.valueToTree(Map.of("content",resolved)),requestBody(req));
+            return json.createObjectNode().put("code",0);
+        }).when(client).request(any());
+        String id=client.sendCard(app,identity,"request-1",pending);
+        assertEquals("om_card_1",id);
+        client.updateCard(app,id,resolved);
+        verify(client,times(3)).request(any());
+    }
+
+    @Test void robotRejectsFailedCardRequestsAndMissingOrInvalidMessageIds() throws Exception{
+        var app=new FeishuClient.Settings("cli_card_errors","tenant","fixture");
+        var token=json.createObjectNode().put("code",0).put("tenant_access_token","fixture").put("expire",7200);
+        var failed=json.readTree("{\"code\":99991672,\"data\":{\"message_id\":\"om_card_1\"}}");
+        doReturn(token,json.readTree("{\"code\":0,\"data\":{}}"),
+            json.readTree("{\"code\":0,\"data\":{\"message_id\":\"invalid\"}}"),failed,token,failed)
+            .when(client).request(any());
+        for(String id:new String[]{"missing","invalid","denied"})
+            assertThrows(java.io.IOException.class,()->client.sendCard(app,identity,id,"{}"));
+        assertThrows(java.io.IOException.class,()->client.updateCard(app,"om_card_1","{}"));
+        assertThrows(java.io.IOException.class,()->client.updateCard(app,"invalid","{}"));
+        verify(client,times(6)).request(any());
+    }
+
     ResultActions send(MockHttpSession session,String path,Map<String,String> data) throws Exception {
         return mvc.perform(post(API+path).session(session).header("Host",HOST).header("Origin",ORIGIN)
             .with(csrf()).contentType("application/json").content(json.writeValueAsBytes(data)));

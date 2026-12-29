@@ -9,6 +9,47 @@ CREATE TABLE IF NOT EXISTS feishu_bindings (
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
+-- 解绑时由 outbox 的级联删除立即切断卡片操作。保留处理记录用于审计，不留飞书身份明文。
+CREATE TABLE IF NOT EXISTS feishu_reviews (
+  ref CHAR(36) PRIMARY KEY,
+  outbox_id BIGINT NOT NULL UNIQUE,
+  approval_id BIGINT NOT NULL,
+  reviewer_id BIGINT NOT NULL,
+  request_id INT NOT NULL,
+  site VARCHAR(12) NOT NULL,
+  binding_hash CHAR(64) NOT NULL,
+  request_hash CHAR(64) NOT NULL,
+  sent_version INT NOT NULL,
+  message_id VARCHAR(128) UNIQUE,
+  event_id VARCHAR(128) UNIQUE,
+  action_name ENUM('approve','reject'),
+  reason VARCHAR(400),
+  state ENUM('OPEN','QUEUED','RUNNING','DONE','FAILED','STALE') NOT NULL DEFAULT 'OPEN',
+  created_at DATETIME(6) NOT NULL,
+  clicked_at DATETIME(6),
+  finished_at DATETIME(6),
+  updated_card BOOLEAN NOT NULL DEFAULT FALSE,
+  patch_attempts INT NOT NULL DEFAULT 0,
+  patch_after DATETIME(6) NOT NULL,
+  INDEX review_queue(state,clicked_at),
+  INDEX review_result(updated_card,patch_after)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+-- 扩展通知使用受控的主题和业务编号。禁止直接保存外发原文、授权文档或凭据。
+CREATE TABLE IF NOT EXISTS feishu_notices (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  member_id BIGINT NOT NULL,
+  topic VARCHAR(48) NOT NULL,
+  source_id BIGINT NOT NULL,
+  state ENUM('PENDING','SENT','SKIPPED','FAILED') NOT NULL DEFAULT 'PENDING',
+  attempts INT NOT NULL DEFAULT 0,
+  created_at DATETIME(6) NOT NULL,
+  next_at DATETIME(6) NOT NULL,
+  UNIQUE KEY topic_once(member_id,topic,source_id),
+  KEY notice_due(state,next_at,id),
+  FOREIGN KEY(member_id) REFERENCES feishu_bindings(member_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
 -- 仅追加新事件。收件人由审批和绑定关系确定，不把飞书身份或审批原文写入队列。
 CREATE TABLE IF NOT EXISTS feishu_outbox (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,

@@ -391,26 +391,35 @@ final class ProjectRoles {
                 activate(r);
                 r.remove("editRole");
             }else if(op.equals("revoke"))revoke(r);
-            else if(op.equals("reject")){
-                current("待审批".equals(r.get("status").asText()));
-                r.put("status","已驳回").put("note",text(d,"note",400)).put("by",CTO);
+            else if(op.equals("approve")||op.equals("reject")){
+                review(r,d);
+                return;
             }else{
-                if(op.equals("approve")){
-                    current("待审批".equals(r.get("status").asText())&&!r.has("batch"));
-                    r.set("permissions",d.path("permissions"));r.put("by",CTO);
-                }else check(op.equals("retry")&&Set.of("待绑定账号","待连接").contains(r.get("status").asText()));
+                check(op.equals("retry")&&Set.of("待绑定账号","待连接").contains(r.get("status").asText()));
                 if(r.has("root"))current(strings(l.latest(r.get("root").asInt()).get("ids")).contains(r.get("target").asText()));
                 activate(r);
             }
         }
         save(r,actor,switch(op){
             case "request" -> cto?"直接创建":"申请创建";
-            case "approve" -> "批准创建";
             case "edit" -> "修改角色权限";
-            case "reject" -> "驳回";
             case "retry" -> "重新下发";
             default -> "撤销角色";
         });
+    }
+    void review(ObjectNode r,ObjectNode d){
+        String op=text(d,"operation",16);
+        current("待审批".equals(r.path("status").asText()));
+        if(op.equals("reject")){
+            r.put("status","已驳回").put("note",text(d,"note",400)).put("by",CTO);
+        }else{
+            check(op.equals("approve"));
+            current(!r.has("batch"));
+            r.set("permissions",d.path("permissions"));r.put("by",CTO);
+            if(r.has("root"))current(strings(l.latest(r.get("root").asInt()).get("ids")).contains(r.get("target").asText()));
+            activate(r);
+        }
+        save(r,"cto",op.equals("approve")?"批准创建":"驳回");
     }
     boolean blocksChange(ObjectNode role){
         if(!live(role))return false;

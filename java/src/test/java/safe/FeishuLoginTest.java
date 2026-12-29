@@ -41,8 +41,11 @@ class FeishuLoginTest {
         doReturn(json.readTree("{\"error\":\"invalid_grant\",\"error_description\":\"private\"}"),
             json.readTree("{\"access_token\":\"fixture\"}"),
             json.readTree("{\"code\":99991672,\"msg\":\"private\"}"),
+            json.readTree("{\"error\":\"invalid_grant\",\"code\":20010,\"error_description\":\"private\"}"),
+            json.readTree("{\"error\":\"invalid_grant\",\"error_code\":20049}"),
+            json.readTree("{\"error\":\"invalid_grant\",\"error_description\":\"invalid redirect_uri private\"}"),
             json.readTree("{\"error\":\"private\"}")).when(client).request(any());
-        for(String ref:new String[]{"F1","F2-99991672","F1"}){
+        for(String ref:new String[]{"F1","F2-99991672","F1-20010","F1-20049","回调地址校验失败","F1"}){
             var err=assertThrows(Ledger.Problem.class,()->client.identity(app,"private","private"));
             assertEquals(502,err.status);
             assertTrue(err.getMessage().contains(ref));

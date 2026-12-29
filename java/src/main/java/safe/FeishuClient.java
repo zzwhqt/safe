@@ -78,19 +78,36 @@ class FeishuClient {
             this.status=status;
             // Only use documented error names or a numeric provider code. Never log response text.
             String error=body==null?"":body.path("error").asText("");
+            // OAuth errors can carry both a broad error name and a more useful provider subcode.
             String code=body==null?"":body.path("code").asText("");
-            reason=switch(error){
-                case "invalid_client","invalid_grant","invalid_request","invalid_scope","access_denied",
+            if(body!=null&&!code.matches("[1-9][0-9]{3,7}"))code=body.path("error_code").asText("");
+            reason=code.matches("[1-9][0-9]{3,7}")?code:switch(error){
+                case "invalid_grant" -> grantReason(body.path("error_description").asText(""));
+                case "invalid_client","invalid_request","invalid_scope","access_denied",
                     "unauthorized_client","temporarily_unavailable","server_error" -> error;
-                default -> code.matches("[1-9][0-9]{3,7}")?code:"unexpected_response";
+                default -> "unexpected_response";
             };
+        }
+        private static String grantReason(String description){
+            String text=description.toLowerCase(Locale.ROOT);
+            if(text.contains("pkce")||text.contains("code_verifier"))return "pkce";
+            if(text.contains("redirect_uri")||text.contains("redirect uri"))return "redirect";
+            if(text.contains("permission to use")||text.contains("app usage")||text.contains("可用范围"))return "app_scope";
+            if(text.contains("already used")||text.contains("already been used"))return "used";
+            if(text.contains("expired")&&!text.contains("invalid or expired"))return "expired";
+            return "invalid_grant";
         }
     }
     private Ledger.Problem loginFailure(String step,int status,String reason){
         org.slf4j.LoggerFactory.getLogger(FeishuClient.class).warn(
             "飞书登录失败 stage={} http={} reason={}",step,status,reason);
         String message=switch(reason){
-            case "invalid_grant","20003","20004","20007" -> "飞书授权码已失效或无法验证，请重新扫码。";
+            case "invalid_grant" -> "飞书未接受此次授权，请管理员核对应用可用范围和回调配置。";
+            case "20003","20004","20007","used","expired" -> "飞书授权码已失效或无法验证，请重新扫码。";
+            case "app_scope","20010" -> "当前飞书账号无权使用此应用，请管理员核对应用可用范围。";
+            case "redirect" -> "飞书回调地址校验失败，请管理员核对本环境的回调地址。";
+            case "20024" -> "授权码与当前飞书应用不匹配，请管理员核对应用配置。";
+            case "pkce","20049" -> "飞书登录校验未通过，请在原浏览器重新发起登录。";
             case "invalid_client","unauthorized_client","20002" -> "飞书未接受应用身份，请管理员核对应用配置。";
             case "invalid_scope","99991672" -> "飞书应用权限不足，请管理员核对已发布的权限。";
             case "access_denied" -> "飞书未允许此次登录，请确认应用可用范围。";

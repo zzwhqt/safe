@@ -1708,7 +1708,7 @@ const reviewBridge=(()=>{
    '<div class="catalog-rows"></div><div class="catalog-nav"><small></small><button type="button" class="secondary">上一页</button><span></span><button type="button" class="secondary">下一页</button></div></section>';
   const grid=box.querySelector('.grant-grid'),list=box.querySelector('.catalog-rows'),nav=box.querySelector('.catalog-nav');
   if(audit){if(!data.groupBase)box.querySelector('h3').textContent='受管直接权限';grid.after(audit)}
-  const query=box.querySelector('input'),type=box.querySelector('select');
+  const query=box.querySelector('.catalog-tools input'),type=box.querySelector('.catalog-tools select');
   function choices(){
    const q=fold(query.value),taken=new Set(cards.flatMap(c=>[c.k,...(c.aliases||[])]));
    const rules=new Set(cards.flatMap(c=>c.rows.map(ruleKey)));
@@ -1721,10 +1721,15 @@ const reviewBridge=(()=>{
    nav.querySelector('span').textContent=(page+1)+' / '+pages;
    nav.firstElementChild.nextElementSibling.disabled=!page;nav.lastElementChild.disabled=page===pages-1;
   }
-  query.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
-  query.oninput=type.onchange=()=>{page=0;choices()};
+  query.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault()};
+  function showPage(index){
+   page=index;
+   choices();
+   list.scrollTop=0;
+  }
+  query.oninput=type.onchange=()=>showPage(0);
   const [prev,next]=nav.querySelectorAll('button');
-  prev.onclick=()=>{page--;choices()};next.onclick=()=>{page++;choices()};
+  prev.onclick=()=>showPage(page-1);next.onclick=()=>showPage(page+1);
   const panel=document.createElement('section');
   panel.className='policy-compose';
   const ossTitle='添加指定 OSS 桶或目录权限',jsonTitle='查看或编辑授权 JSON';

@@ -267,6 +267,36 @@ def feishu_flow(browser):
     page.close()
 
 
+def policy_search_flow(page,capture):
+    page.locator('[data-team-menu="shared"]').click()
+    form=page.locator('#team-form')
+    query=form.get_by_role('searchbox',name='搜索权限')
+    rows=form.locator('.catalog-rows')
+    reason=form.locator('textarea[name=reason]')
+    reason.fill('保留已填的申请原因')
+    query.click()
+    query.evaluate("el=>el.scrollIntoView({block:'center'})")
+    before=[field.bounding_box()['y'] for field in (query,reason)]
+    rows.evaluate('el=>el.scrollTop=el.scrollHeight')
+    for word,count in [('Fixture',6),('OSS',1),('OSSzzz',0),('只读',1),('',6)]:
+        query.fill(word)
+        assert rows.locator('.catalog-line').count()==count
+        after=[field.bounding_box()['y'] for field in (query,reason)]
+        assert query.evaluate('el=>el===document.activeElement')
+        assert after==before,(word,before,after)
+        assert rows.evaluate('el=>el.scrollTop')==0
+        if word=='OSS':
+            query.press('Enter')
+            assert query.evaluate('el=>el===document.activeElement')
+            assert reason.input_value()=='保留已填的申请原因'
+            capture('policy-search')
+    form.get_by_role('button',name='下一页').click()
+    assert rows.locator('.catalog-line').count()==2
+    form.get_by_label('策略类型').select_option('System')
+    assert rows.locator('.catalog-line').count()==6
+    page.keyboard.press('Escape')
+
+
 def oss_form_flow(page,capture,queries):
     page.evaluate("()=>reviewBridge.teamForm('shared',ossRequests[0])")
     form=page.locator('#team-form')
@@ -927,6 +957,9 @@ def run(browser, role, width):
     renames=[]
     region_queries=[]
     traffic={'mode':'normal','queries':[]}
+    catalog=[dict(key='System/'+name,name=name,type='System',version='v1',description=description)
+             for name,description in [('AliyunOSSReadOnlyAccess','对象存储只读访问')]+
+             [(f'FixturePolicy{i}','隔离验收策略') for i in range(7)]]
     inventory=dict(calls=0,mode='normal',refresh=0)
     alert_status=dict(revision=1,count=4,total=5,running=False,at='2026-12-26 12:00')
     if role=='cto':
@@ -1085,7 +1118,9 @@ def run(browser, role, width):
                 '/api/workspace/version':dict(version=data['version'],pipelineVersion=0),
                 '/api/cto/events':[dict(actor='cto',action='createTeam',project='视频水印项目',seq=51,at=1798156800000)],
                 '/api/ram/groups':[],
-                '/api/ram/policies':dict(catalog=[],available=[])
+                '/api/ram/policies':dict(catalog=catalog,available=[p['key'] for p in catalog]),
+                '/api/ram/system-policy-map':dict(entries=[dict(p,document=dict(Version='1',Statement=[
+                    dict(Effect='Allow',Action='fixture:Read'+str(i),Resource='*')])) for i,p in enumerate(catalog)])
             }.get(path,{}))
         if path.startswith('/apple/'):
             f=dist/(path[7:] or 'index.html')
@@ -1363,6 +1398,7 @@ def run(browser, role, width):
             navigate('[data-page="access"]')
             assert L('[data-create-member],[data-archive-tab],[data-direct-grant]').count()==0
             L('.access-card[data-group-detail]').first.click()
+            policy_search_flow(page,capture)
             L('[data-team-menu="api"]').click()
             L('[data-team-keys] [data-key-index="0"]').click()
             L('[data-ram-actions] > summary').click()

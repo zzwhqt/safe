@@ -147,4 +147,92 @@ class GrantRegistryTest {
         data.set("document",policy("extra"));
         assertThrows(Ledger.Problem.class,()->GrantRegistry.register(ledger,"cto",data,null));
     }
+    @Test void neverReleaseDeniesOrPartiallyCoveredRules(){
+        var doc=policy("extra").get("document");
+        var different=doc.deepCopy();
+        ((ObjectNode)different.at("/Statement/0")).putObject("Condition").put("Bool","true");
+        assertThrows(Ledger.Problem.class,()->GrantRegistry.requireCovered(different,doc));
+        ((ObjectNode)doc.at("/Statement/0")).put("Effect","Deny");
+        assertThrows(Ledger.Problem.class,()->GrantRegistry.requireCovered(doc,doc));
+    }
+    @Test void releaseOnlyTheRegisteredSystemPolicyAfterGroupVerification()throws Exception{
+        try(var ds=new SingleConnectionDataSource("jdbc:sqlite::memory:",true)){
+            String id="ram-lin-xiao",name="safe-member-ram-test";
+            var db=new JdbcTemplate(ds){
+                @Override public <T> List<T> queryForList(String sql,Class<T> type,Object... args){
+                    assertTrue(sql.contains("principal_bindings"));
+                    return List.of(type.cast(id));
+                }
+            };
+            db.execute("create table java_events(seq integer primary key, actor text,action text,target text,at text,snapshot text)");
+            var doc=policy("extra").get("document");
+            ((ObjectNode)doc.at("/Statement/0")).put("Action","ecs:DescribeInstances");
+            var deny=doc.deepCopy();
+            ((ObjectNode)deny.at("/Statement/0")).put("Effect","Deny").put("Action","ram:CreateAccessKey");
+            var team=json.createObjectNode().put("id",3).put("root",2).put("cloudTarget","dev").put("name","dev")
+                .put("status","已批准").put("cloudPolicy","team");
+            team.putArray("ids").add(id);
+            team.set("approvedDocument",doc);
+            var ram=new TestRam(json,false,".",0,false){
+                int writes;
+                boolean member=true;
+                @Override void verifyOperator(){}
+                @Override Map<String,ObjectNode> targets(JdbcTemplate db){
+                    var t=json.createObjectNode().put("created",true).put("uid","101").put("name",name);
+                    t.putArray("policies");
+                    return Map.of(id,t);
+                }
+                @Override void write(Op op,String... args){
+                    assertEquals(Op.DetachPolicyFromUser,op);
+                    assertArrayEquals(new String[]{"UserName",name,"PolicyType","System","PolicyName","Read"},args);
+                    writes++;
+                }
+                @Override JsonNode call(Op op,String... args){
+                    var r=json.createObjectNode();
+                    switch(op){
+                        case GetUser -> r.putObject("User").put("UserId","101").put("UserName",name);
+                        case ListPoliciesForUser -> {
+                            var policies=r.putObject("Policies").putArray("Policy");
+                            policies.addObject().put("PolicyType","Custom").put("PolicyName","guard");
+                            if(writes==0)policies.addObject().put("PolicyType","System").put("PolicyName","Read");
+                        }
+                        case ListGroupsForUser -> {
+                            var groups=r.putObject("Groups").putArray("Group");
+                            if(member)groups.addObject().put("GroupName","dev").put("GroupId","33");
+                        }
+                        case ListPoliciesForGroup -> r.putObject("Policies").putArray("Policy").addObject()
+                            .put("PolicyType","Custom").put("PolicyName","team");
+                        case ListAccessKeys -> r.putObject("AccessKeys").putArray("AccessKey");
+                        case GetPolicy -> r.putObject("Policy").put("DefaultVersion","v1");
+                        case GetPolicyVersion -> r.putObject("PolicyVersion").set("PolicyDocument",args[3].equals("guard")?deny:doc);
+                        default -> fail("unexpected cloud call: "+op);
+                    }
+                    return r;
+                }
+            };
+            ram.pin="fixture";
+            var l=new Ledger(db,json,null,null,ram){
+                List<ObjectNode> list(String family){return family.equals("oss")?List.of(team):List.of();}
+            };
+            var event=json.createObjectNode().put("account",id).put("name",name).put("key","System/Read")
+                .put("version","v1").put("root",2).put("base",3);
+            assertThrows(Ledger.Problem.class,()->GrantRegistry.applyInheritance(l,event));
+            var audit=new RamAudit(l);
+            audit.read("cto",id);
+            audit.registry.save();
+            ram.member=false;
+            assertThrows(Ledger.Problem.class,()->GrantRegistry.applyInheritance(l,event));
+            ram.member=true;
+            assertThrows(Ledger.Problem.class,()->GrantRegistry.applyInheritance(l,event.deepCopy().put("version","v2")));
+            assertEquals(0,ram.writes);
+            GrantRegistry.applyInheritance(l,event);
+            assertEquals(1,ram.writes);
+            db.update("insert into java_events(actor,action,target,snapshot) values('cto',?,?,?)",
+                GrantRegistry.INHERIT,event.path("registryTarget").asText(),event.toString());
+            var result=new RamAudit(l).read("cto",id);
+            assertEquals(1,result.at("/sources/0/policies").size());
+            assertEquals("registered",result.at("/sources/0/policies/0/status").asText());
+            assertEquals("normal",result.at("/sources/1/policies/0/status").asText());
+        }
+    }
 }

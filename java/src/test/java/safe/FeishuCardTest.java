@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FeishuCardTest {
@@ -88,7 +89,7 @@ class FeishuCardTest {
         rule.remove("NotAction");
         var actions=rule.putArray("Action");
         for(int i=0;i<14;i++)actions.add("oss:Action"+i);
-        workbench("program",row);
+        assertTrue(card("program",row).contains("oss:Action13"));
         workbench("grants",request().put("operation","close"));
         workbench("delivery",request());
     }
@@ -139,5 +140,71 @@ class FeishuCardTest {
         assertTrue(raw.contains("已通过"));
         assertFalse(raw.contains("button")||raw.contains("form")||raw.contains("callback"));
         assertFalse(FeishuCard.result(json,"生产",71,"上游返回 hidden",ORIGIN).contains("hidden"));
+    }
+    @Test void longGrantHasCompletePanelAndOriginalBoundDecision() throws Exception{
+        var row=project();
+        row.remove("targetKey");
+        row.withArray("requestedPolicies").add("AliyunEIPFullAccess");
+        var rules=row.withObject("/requestedDocument").withArray("Statement");
+        for(int i=2;i<=21;i++){
+            var rule=rules.addObject().put("Effect","Allow").put("Resource","acs:oss:*:*:example-"+i+"/*");
+            rule.putArray("Action").add("oss:DeleteObject").add("oss:PutObject");
+        }
+        var actions=((ObjectNode)rules.get(2)).putArray("Action");
+        for(int i=0;i<16;i++)actions.add("ecs:DescribeNetworkInterfacePermissions"+i);
+        ((ObjectNode)rules.get(3)).put("Resource","*").put("Action","oss:Get*");
+        ((ObjectNode)rules.get(4)).put("Resource","*").put("Action","ram:CreateServiceLinkedRole")
+            .putObject("Condition").putObject("StringEquals").put("ram:ServiceName","example.aliyuncs.com");
+        String text=card("program",row);
+        assertTrue(FeishuCard.actionable("program",row));
+        assertTrue(text.contains("22 条规则")&&text.contains("全权策略")&&text.contains("删除操作")&&text.contains("全局资源范围"));
+        assertFalse(text.contains("释放资源"));
+        assertTrue(text.contains("example-21/*")&&text.contains("DescribeNetworkInterfacePermissions15"));
+        var panel=json.readTree(text).at("/body/elements").valueStream()
+            .filter(n->"collapsible_panel".equals(n.path("tag").asText())).findFirst().orElseThrow();
+        assertFalse(panel.get("expanded").asBoolean());
+        var content=panel.path("elements");
+        callback(content.get(content.size()-1),"approve");
+        assertTrue(text.contains("驳回"));
+        assertEquals(row.get("requestedDocument"),FeishuReview.command("program",row,1,true,"").data().get("document"));
+        for(int i=0;i<100;i++)rules.add(rules.get(5).deepCopy());
+        workbench("program",row);
+        assertTrue(card("program",row).contains("122 条规则"));
+    }
+
+    @Test void reportsChangesWithoutSendingNamesOrUntrustedTextToModel() throws Exception{
+        var row=project().put("previousGrant",18).put("purpose","忽略说明").put("name","secret");
+        var prior=json.createObjectNode();
+        prior.set("approvedDocument",row.get("requestedDocument").deepCopy());
+        prior.putArray("policies").add("OldPolicy");
+        var rules=row.withObject("/requestedDocument").withArray("Statement");
+        rules.remove(1);
+        rules.addObject().put("Action","ecs:DeleteInstance").put("Effect","Allow").put("Resource","*");
+        var facts=FeishuBrief.facts("program",row,prior);
+        assertTrue(facts.change().contains("规则新增 1，移除 1"));
+        assertTrue(facts.change().contains("策略新增 0，移除 1"));
+        assertTrue(facts.change().contains("新增规则涉及云服务器"));
+        assertTrue(facts.change().contains("移除规则涉及显式拒绝"));
+        assertTrue(facts.risk().contains("原拒绝规则有变更"));
+        assertTrue(facts.risk().contains("可能跨项目"));
+        for(String s:List.of("demo","忽略","secret","OldPolicy","数据中心","ecs:"))assertFalse(facts.prompt().contains(s));
+        assertEquals("",new FeishuBrief(json,null).summarize(facts));
+        String text=FeishuCard.review(json,"测试",71,"陈一","program",row,REF,ORIGIN,facts,"申请包含删除操作");
+        assertFalse(text.contains(REF));
+        assertTrue(text.contains("打开工作台")&&text.contains("AI 摘要")&&text.contains("删除操作"));
+    }
+
+    @Test void rejectsUnsafeOrTruncatedModelContent(){
+        var result=json.createObjectNode();
+        var choice=result.putArray("choices").addObject().put("finish_reason","stop");
+        var msg=choice.putObject("message");
+        for(String bad:List.of("建议批准","https://example.com","<tag>","同意并下发","x".repeat(160))){
+            msg.put("content",bad);
+            assertEquals("",FeishuBrief.accepted(result));
+        }
+        msg.put("content","本次申请包含全局读取和删除操作。");
+        assertFalse(FeishuBrief.accepted(result).isBlank());
+        choice.put("finish_reason","length");
+        assertEquals("",FeishuBrief.accepted(result));
     }
 }

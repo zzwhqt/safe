@@ -52,10 +52,13 @@ final class PolicyDraft {
         return false;
     }
     private static boolean needsNote(JsonNode rule){
+        return needsNote(rule,entries(rule.path("Action")));
+    }
+    static boolean needsNote(JsonNode rule,Iterable<JsonNode> actions){
         if(!"Allow".equals(rule.path("Effect").asText()))return false;
         if(rule.has("NotAction"))return true;
         boolean listing=false;
-        for(var action:entries(rule.get("Action"))){
+        for(var action:actions){
             String name=action.asText().strip();
             if(RISK_ACTION.matcher(name).find())return true;
             if(name.matches("(?i)oss:List(Objects|ObjectVersions|MultipartUploads)"))listing=true;

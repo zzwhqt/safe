@@ -21,7 +21,7 @@ final class FeishuCard {
         "(?i)[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}{}<>]|://|[a-z0-9+/=_]{30}|LTAI|AKLT|\\bsk-|"
         +"access[ _-]?key|password|passwd|secret|private|token|bearer|口令|密码|密钥|验证码|凭据");
 
-    private static boolean safe(String text){
+    static boolean safe(String text){
         return text!=null&&!text.isBlank()&&text.length()<=128&&!PRIVATE.matcher(text).find();
     }
     private static Map<String,String> plain(String value){
@@ -59,6 +59,16 @@ final class FeishuCard {
         if(facts!=null){
             elements.add(Map.of("tag","hr"));
             elements.add(line(facts.display(ai)));
+            var items=facts.items();
+            int visible=Math.min(6,items.size());
+            if(visible>0)elements.add(line("权限摘要\n"+String.join("\n",items.subList(0,visible))));
+            if(visible<items.size()){
+                var rest=new ArrayList<Object>();
+                for(int i=visible;i<items.size();i+=12)
+                    rest.add(line(String.join("\n",items.subList(i,Math.min(i+12,items.size())))));
+                elements.add(Map.of("tag","collapsible_panel","expanded",false,
+                    "header",Map.of("title",plain("其余 "+(items.size()-visible)+" 项权限及风险")),"elements",rest));
+            }
         }
         elements.add(Map.of("tag","hr"));
         if(safe(applicant)&&summary.exact&&request==row.path("id").asInt()

@@ -161,7 +161,8 @@ class FeishuCardTest {
         assertFalse(text.contains("释放资源"));
         assertTrue(text.contains("example-21/*")&&text.contains("DescribeNetworkInterfacePermissions15"));
         var panel=json.readTree(text).at("/body/elements").valueStream()
-            .filter(n->"collapsible_panel".equals(n.path("tag").asText())).findFirst().orElseThrow();
+            .filter(n->"查看完整权限".equals(n.at("/header/title/content").asText())).findFirst().orElseThrow();
+        assertTrue(text.contains("其余 ")&&text.contains("7. 【"));
         assertFalse(panel.get("expanded").asBoolean());
         assertFalse(panel.toString().contains("callback"));
         var elements=json.readTree(text).at("/body/elements");
@@ -197,8 +198,43 @@ class FeishuCardTest {
         assertFalse(text.contains("操作　云服务器"));
     }
 
+    @Test void ratesActionsIndividuallyAndGroupsOnlyMatchingRisks() throws Exception{
+        var row=project();
+        row.remove("targetKey");
+        var rules=row.withObject("/requestedDocument").putArray("Statement");
+        var rule=rules.addObject().put("Effect","Allow").put("Resource","acs:oss:*:*:demo/a/*");
+        rule.putArray("Action").add("oss:GetObject").add("oss:DeleteObject").add("oss:PutObject");
+        rule.putObject("Condition").putObject("DateLessThan").put("acs:CurrentTime","2030-01-01T00:00:00Z");
+        rules.add(rule.deepCopy().put("Resource","acs:oss:*:*:demo/b/*"));
+        rules.addObject().put("Effect","Allow").put("Action","oss:GetObject").put("Resource","acs:oss:*:*:demo/c/*");
+        row.withArray("requestedPolicies").add("AliyunEIPFullAccess").add("Custom/unknown");
+        var facts=FeishuBrief.facts("program",row,null);
+        assertEquals(List.of("1. 【高风险】策略 弹性公网 IP 全权管理","2. 【高风险】删除 OSS 文件 × 2",
+            "3. 【待核实】策略 Custom/unknown","4. 【中风险】上传 OSS 文件 × 2",
+            "5. 【中风险】下载 OSS 文件","6. 【低风险】下载 OSS 文件 × 2"),facts.items());
+        assertFalse(facts.prompt().contains("Custom/unknown"));
+        for(var ai:List.of("","申请读写对象")){
+            var card=FeishuCard.review(json,"测试",71,"陈一","program",row,REF,ORIGIN,facts,ai);
+            for(String item:facts.items())assertTrue(card.contains(item));
+        }
+    }
+
+    @Test void flagsWildcardAndPermissionChangesAndKeepsUnclearOperationsUnrated() throws Exception{
+        var row=project().put("until",1893456000000L);
+        var rules=row.withObject("/requestedDocument").putArray("Statement");
+        rules.addObject().put("Effect","Allow").put("Action","ecs:DescribeInstances").put("Resource","*");
+        rules.addObject().put("Effect","Allow").put("Action","ram:AttachPolicyToUser").put("Resource","user/one");
+        rules.addObject().put("Effect","Allow").put("Action","oss:GetObject").put("Resource","acs:oss:*:*:demo/*");
+        rules.addObject().put("Effect","Allow").put("Action","other:Unknown").put("Resource","id");
+        rules.addObject().put("Effect","Deny").put("Action","oss:DeleteObject").put("Resource","*");
+        var text=card("program",row);
+        for(var s:List.of("【高风险】查询 ECS 实例","【高风险】ram:AttachPolicyToUser","【高风险】下载 OSS 文件",
+                "【待核实】other:Unknown","【待核实】拒绝 删除 OSS 文件"))assertTrue(text.contains(s),s);
+        assertFalse(text.contains("【高风险】删除 OSS 文件"));
+    }
+
     @Test void rejectsUnsafeOrTruncatedModelContent(){
-        var query=new FeishuBrief.Facts("新增","云服务器查询、专有网络查询","");
+        var query=new FeishuBrief.Facts("新增","云服务器查询、专有网络查询","",List.of());
         assertEquals("",FeishuBrief.checked(query,"云服务器管理"));
         assertEquals("",FeishuBrief.checked(query,"VPC管理"));
         assertEquals("云服务器查询",FeishuBrief.checked(query,"云服务器查询"));

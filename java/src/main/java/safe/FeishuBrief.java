@@ -25,13 +25,13 @@ final class FeishuBrief {
         file=home==null?null:home.resolve("bailian-approval.key");
     }
 
-    record Facts(String change,String operations,String risk){
+    record Facts(String change,String operations,String risk,List<String> items){
         String prompt(){return change+"。申请范围涉及"+operations;}
         String display(String ai){
             String text="变更　"+change;
             if(!ai.isEmpty())text+="\nAI 摘要　"+ai;
-            else if(!operations.isEmpty())text+="\n操作　"+operations;
-            if(!risk.isEmpty())text+="\n风险　"+risk;
+            else if(items.isEmpty()&&!operations.isEmpty())text+="\n操作　"+operations;
+            if(!risk.isEmpty())text+="\n提示　"+risk;
             return text;
         }
     }
@@ -112,7 +112,8 @@ final class FeishuBrief {
         if(noDeadline&&open)risks.add("含无期限授权");
         if(row.path("until").asLong()>0)operations.add("设有整体期限");
         if(rules.valueStream().anyMatch(r->r.has("Condition")))operations.add("含条件规则");
-        return new Facts(change,String.join("、",operations),String.join("、",risks));
+        return new Facts(change,String.join("、",operations),String.join("、",risks),
+            FeishuPermissions.numbered(row,prior));
     }
     private static void categories(JsonNode rule,Set<String> operations){
         if("Deny".equals(rule.path("Effect").asText())){operations.add("显式拒绝");return;}

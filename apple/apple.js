@@ -225,24 +225,127 @@ function updateNav(){
   $('.apple-bell')?.classList.toggle('apple-dot',!!nav.querySelector('[data-nav-unread]:not([hidden])'))
   if(finder.open)find()
 }
-// Keep the original refresh button and timestamp. A missing measurement is never a zero.
-window.appleTraffic=(box,value)=>{
-  const rows=[['内网流出',value.UserIntranetSend],['公网流出',value.UserInternetSend]]
-  const max=Math.max(0,...rows.map(([,v])=>Number.isFinite(v)?v:0))
-  const graph=el('div','apple-graph')
-  for(const [label,bytes] of rows){
-    const row=el('div','apple-bar')
-    row.append(el('span','',label),el('strong','',Number.isFinite(bytes)?ossByteLabel(bytes):bytes||'暂无可计量数据'))
-    if(Number.isFinite(bytes)){
-      const bar=el('div','apple-track')
-      const fill=el('i','')
-      fill.style.width=(max?Math.max(0,bytes/max)*100:0)+'%'
-      bar.append(fill)
-      row.append(bar)
+// Limit each tangent to its neighbouring slopes so smoothing cannot add peaks.
+function trafficCurve(plot,bins,peak){
+  const y=bins.map(b=>b.count?100-(peak?b.sum/peak*100:0):null)
+  const slope=y.map((v,i)=>{
+    if(v==null||y[i-1]==null||y[i+1]==null)return 0
+    const a=v-y[i-1],b=y[i+1]-v
+    return a*b>0?2*a*b/(a+b):0
+  })
+  let line='',area=''
+  for(let i=0;i<y.length;i++){
+    if(y[i]==null)continue
+    const start=i
+    let path=`M${i+.5} ${y[i]}`
+    while(y[i+1]!=null){
+      const x=i+.5
+      path+=`C${x+1/3} ${y[i]+slope[i]/3} ${x+2/3} ${y[i+1]-slope[i+1]/3} ${x+1} ${y[i+1]}`
+      i++
     }
-    graph.append(row)
+    if(i===start)line+=path+'h0'
+    else{
+      line+=path
+      area+=path+`V100H${start+.5}Z`
+    }
   }
-  box.querySelector('.facts')?.replaceWith(graph)
+  plot.innerHTML=`<svg aria-hidden="true" viewBox="0 0 ${bins.length} 100" preserveAspectRatio="none">
+    <defs><linearGradient id="traffic-fade" x2="0" y2="100%" gradientUnits="userSpaceOnUse">
+      <stop stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/>
+    </linearGradient></defs>
+    <path fill="url(#traffic-fade)" d="${area}"/>
+    <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" d="${line}"/>
+  </svg>`
+  return y
+}
+// Group only after the API has checked and de-duplicated the minute samples.
+window.appleTraffic=(box,value)=>{
+  const rows=[['公网流出','UserInternetSend'],['内网流出','UserIntranetSend']]
+  const minutes=(value.through-value.since)/60000
+  const step=minutes===60?1:minutes===360?5:30
+  const time=t=>timelineTimeFormat.format(t).slice(11,16)
+  const bytes=n=>{
+    if(!Number.isFinite(n))return '暂无数据'
+    const unit=Math.min(5,Math.floor(Math.log10(Math.max(1,n))/3))
+    return (n/1000**unit).toLocaleString('zh-CN',{maximumFractionDigits:2})+' '+['B','KB','MB','GB','TB','PB'][unit]
+  }
+  const graph=el('div','apple-graph')
+  const tabs=el('div','traffic-totals'), detail=el('div','traffic-detail')
+  const stamp=el('small','traffic-time','查询至 '+timelineTimeFormat.format(value.through).slice(5,16)+' 北京时间')
+  graph.append(tabs,detail,stamp)
+  const buttons=rows.map(([label,key],index)=>{
+    const button=el('button','traffic-total')
+    button.type='button'
+    const samples=value.samples?.[key]||[]
+    const count=samples.filter(Number.isFinite).length
+    const complete=count===minutes
+    button.append(el('span','',label+(count&&!complete?'（部分）':'')),
+      el('strong','',Number.isFinite(value[key])?bytes(value[key]):'—'))
+    if(!count)button.append(el('small','',typeof value[key]==='string'?value[key]:'无分钟读数'))
+    button.disabled=!count
+    button.onclick=()=>show(index)
+    tabs.append(button)
+    return button
+  })
+  function show(index){
+    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(index===i)))
+    box.dataset.network=String(index)
+    detail.replaceChildren()
+    if(index<0)return
+    const [label,key]=rows[index],samples=value.samples[key]
+    const bins=[]
+    for(let i=0;i<samples.length;i+=step){
+      const part=samples.slice(i,i+step).filter(Number.isFinite)
+      bins.push({count:part.length,sum:part.reduce((a,b)=>a+b,0)})
+    }
+    const peak=Math.max(...bins.map(b=>b.sum))
+    const plot=el('div','traffic-plot'),axis=el('div','traffic-axis'),readout=el('div','traffic-readout')
+    const caption=el('div','traffic-caption')
+    caption.append(el('span','','每 '+step+' 分钟流出量'),el('span','','最高 '+bytes(peak)))
+    const heights=trafficCurve(plot,bins,peak)
+    const cursor=el('div','traffic-cursor'),tip=el('div','traffic-tip')
+    tip.setAttribute('aria-hidden','true')
+    plot.append(cursor,tip)
+    for(const fraction of [0,.25,.5,.75,1])axis.append(el('span','',time(value.since+minutes*60000*fraction)))
+    let current=bins.findLastIndex(b=>b.count)
+    plot.tabIndex=0
+    plot.setAttribute('role','slider')
+    plot.setAttribute('aria-label',label+'分时读数')
+    plot.setAttribute('aria-valuemin','0')
+    plot.setAttribute('aria-valuemax',bins.length-1)
+    function inspect(i){
+      current=Math.min(bins.length-1,Math.max(0,i))
+      const x=(current+.5)/bins.length*100
+      plot.style.setProperty('--x',x+'%')
+      cursor.style.setProperty('--y',heights[current]+'%')
+      cursor.classList.toggle('absent',heights[current]==null)
+      const {sum,count}=bins[current],end=value.since+(current+1)*step*60000
+      const range=(minutes===1440?timelineTimeFormat.format(end-step*60000).slice(5,11):'')+time(end-step*60000)+' – '+time(end)
+      const amount=count?bytes(sum)+(count<step?'（部分）':''):'暂无数据'
+      readout.replaceChildren(el('span','',range),el('strong','',amount))
+      tip.replaceChildren(el('span','',range),el('strong','',amount))
+      tip.classList.toggle('below',heights[current]<50)
+      plot.setAttribute('aria-valuenow',current)
+      plot.setAttribute('aria-valuetext',range+' '+amount)
+    }
+    plot.onpointerdown=plot.onpointermove=e=>{
+      const rect=plot.getBoundingClientRect()
+      inspect(Math.floor((e.clientX-rect.left)/rect.width*bins.length))
+      plot.classList.add('inspecting')
+    }
+    plot.onpointerleave=plot.onpointercancel=()=>plot.classList.remove('inspecting')
+    plot.onkeydown=e=>{
+      const i={ArrowLeft:current-1,ArrowRight:current+1,ArrowUp:current+1,ArrowDown:current-1,Home:0,End:bins.length-1}[e.key]
+      if(typeof i==='number'){e.preventDefault();inspect(i)}
+    }
+    inspect(current)
+    detail.append(caption,plot,axis,readout)
+    const missing=minutes-samples.filter(Number.isFinite).length
+    if(missing)detail.append(el('small','traffic-gap','缺少 '+missing+' 分钟读数，仅汇总已返回的数据。'))
+  }
+  const selected=Number(box.dataset.network)
+  show(buttons[selected]&&!buttons[selected].disabled?selected:buttons.findIndex(b=>!b.disabled))
+  box.replaceChildren(graph)
 }
 function summarySection(label,page){
   const panel=el('section','panel')
@@ -378,6 +481,15 @@ function recentDeliveries(panel){
 function dashboard(){
   const traffic=$('[data-company-traffic]'), grid=traffic?.closest('.grid')
   if(!grid)return
+  if(!state.connected){
+    const totals=el('div','traffic-totals offline')
+    for(const label of ['公网流出','内网流出']){
+      const item=el('div','traffic-total')
+      item.append(el('span','',label),el('strong','','—'))
+      totals.append(item)
+    }
+    traffic.querySelector('[role=status]').before(totals)
+  }
   const issues=grid.querySelector(':scope > section'),stack=grid.querySelector('.stack')
   const region=stack.querySelector('form')?.closest('.panel')
   const recent=stack.lastElementChild
@@ -405,7 +517,7 @@ window.inkRender=()=>{
   }
   updateNav()
   if(state.role==='cto'&&ramTest&&state.page==='access')accessLayout()
-  if(state.role==='cto'&&state.corporate&&state.page==='overview')dashboard()
+  if(state.role==='cto'&&state.page==='overview')dashboard()
   if(state.page==='permission-review'&&!$('#app h1'))$('#app').prepend(el('h1','','权限审批'))
 }
 })()

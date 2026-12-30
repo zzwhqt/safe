@@ -27,18 +27,15 @@ tokens = (root / 'apple/tokens.css').read_text()
 index = (root / 'index.html').read_text()
 mode = re.search(r'^const javaMode=.*;$', index, re.M).group()
 index = replace(index, mode, 'const javaMode=true;')
-index = replace(index, '</head>', '<link rel="stylesheet" href="apple.css?v=detail-2">\n</head>')
-index = replace(index, '<script src="workspace-ui.js', '<script src="apple.js?v=feishu-4"></script>\n<script src="workspace-ui.js')
-index = replace(index, "bridge.src='/review.js?v=grant-registry-1'", "bridge.src='/apple/review.js?v=grant-registry-1'")
+index = replace(index, '</head>', '<link rel="stylesheet" href="apple.css?v=oss-traffic-2">\n</head>')
+index = replace(index, '<script src="workspace-ui.js', '<script src="apple.js?v=oss-traffic-2"></script>\n<script src="workspace-ui.js')
+index = replace(index, "bridge.src='/review.js?", "bridge.src='/apple/review.js?")
 index = replace(index, 'href="ink.css?v=12"', 'href="ink.css?v=policy-summary-1"')
 grant = '<button class="primary" data-direct-grant>'
 index = replace(index, grant, '<button type="button" class="secondary" data-reset-member>重置密码</button>' + grant)
 (out / 'index.html').write_text(index)
 
 review = replace((root / 'review.js').read_text(), "'/login.html", "'/apple/login.html", 3)
-# Supply the exact numbers from the already requested OSS response to the chart.
-anchor = "  }catch(err){box.textContent='流量查询失败"
-review = replace(review, anchor, '   window.appleTraffic(box,value);\n' + anchor)
 (out / 'review.js').write_text(review)
 
 login = (static / 'login.html').read_text()

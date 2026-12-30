@@ -754,37 +754,65 @@ public class Ledger {
             }
             out.put("truncated",total>10000);
         }catch(Problem e){out.put("ecsError",e.getMessage());}
-        return ossMetrics(out,true);
+        return ossMetrics(out,true,1);
     }
     @GetMapping("/api/cloud/oss-metrics")
-    ObjectNode ossMetrics(Principal p){
+    ObjectNode ossMetrics(Principal p,@RequestParam(name="hours",defaultValue="1") int hours){
         allow(live()&&p.getName().equals("cto"));
+        if(hours!=1&&hours!=6&&hours!=24)throw new Problem(422,"请选择最近 1、6 或 24 小时");
         test.verifyOperator();
-        return ossMetrics(mapper.createObjectNode(),false);
+        return ossMetrics(mapper.createObjectNode(),false,hours);
     }
-    private ObjectNode ossMetrics(ObjectNode out,boolean persist){
+    // CMS returns minute-end timestamps in (start, end]. A missing minute is not zero.
+    static void collectTraffic(Long[] minutes,long start,JsonNode points){
+        if(!points.isArray())throw new Problem(502,"监控响应无法解析");
+        for(var point:points){
+            long at=point.path("timestamp").asLong();
+            if(at<=start||at>start+minutes.length*60000L)continue;
+            var value=point.hasNonNull("Sum")?point.path("Sum"):point.path("Value");
+            if(!value.isNumber()||!value.canConvertToLong()||value.asDouble()<0)continue;
+            int slot=(int)((at-start-1)/60000);
+            if(minutes[slot]!=null&&minutes[slot]!=value.asLong())
+                throw new Problem(502,"同一分钟的监控读数不一致");
+            minutes[slot]=value.asLong();
+        }
+    }
+    private ObjectNode ossMetrics(ObjectNode out,boolean persist,int hours){
         long end=System.currentTimeMillis()/60000*60000;
-        out.put("through",end);
+        long start=end-hours*3600000L;
+        out.put("since",start).put("through",end);
         for(String metric:List.of("UserInternetSend","UserIntranetSend")){
             try{
-                var dataPoints=test.call(TestRam.Op.DescribeMetricList,"Namespace","acs_oss_dashboard","MetricName",metric,
-                    "StartTime",Long.toString(end-3600000),"EndTime",Long.toString(end),"Period","60","Length","1000");
-                var points=mapper.readTree(dataPoints.path("Datapoints").asText("[]"));
+                var minutes=new Long[hours*60];
+                var args=new ArrayList<>(List.of("Namespace","acs_oss_dashboard","MetricName",metric,
+                    "StartTime",Long.toString(start),"EndTime",Long.toString(end),"Period","60","Length","1440"));
+                for(int page=0;;page++){
+                    var response=test.call(TestRam.Op.DescribeMetricList,args.toArray(String[]::new));
+                    var points=response.path("Datapoints");
+                    if(points.isTextual())points=mapper.readTree(points.textValue());
+                    collectTraffic(minutes,start,points);
+                    String next=response.path("NextToken").asText("");
+                    if(next.isBlank())break;
+                    if(page>=2)throw new Problem(502,"监控数据分页不完整");
+                    if(page==0)args.addAll(List.of("NextToken",next));
+                    else args.set(args.size()-1,next);
+                }
                 long bytes=0;int count=0;
-                for(var point:points){
-                    var v=point.hasNonNull("Sum")?point.path("Sum"):point.path("Value");
-                    if(!v.isNumber())continue;
-                    bytes+=v.asLong();count++;
+                for(int i=0;i<minutes.length;i++){
+                    if(minutes[i]==null)continue;
+                    bytes=Math.addExact(bytes,minutes[i]);count++;
                     if(!persist)continue;
+                    long at=start+(i+1)*60000L;
                     db.update("""
                       insert into usage_events(source,event_key,operation,network_type,byte_count,occurred_at)
                       values('NETWORK',?,?,?,?,?) on duplicate key update byte_count=values(byte_count)
-                      """,metric+"-"+point.path("timestamp").asLong(),metric,metric.equals("UserInternetSend")?"PUBLIC":"INTERNAL",
-                      v.asLong(),LiveProjects.utc(point.path("timestamp").asLong()));
+                      """,metric+"-"+at,metric,metric.equals("UserInternetSend")?"PUBLIC":"INTERNAL",
+                      minutes[i],LiveProjects.utc(at));
                 }
+                if(!persist)out.withObject("/samples").set(metric,mapper.valueToTree(minutes));
                 if(count>0)out.put(metric,bytes);else out.put(metric,"暂无可计量数据");
             }catch(Problem e){out.put(metric,e.getMessage());}
-             catch(java.io.IOException e){out.put(metric,"监控响应无法解析");}
+             catch(java.io.IOException|ArithmeticException e){out.put(metric,"监控响应无法解析");}
         }
         return out;
     }

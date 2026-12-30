@@ -188,14 +188,35 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
 .apple-dashboard+.metrics .metric{min-height:84px;display:flex;align-items:center;justify-content:space-between;gap:var(--s2);padding:var(--s4) var(--pad)}
 .apple-dashboard+.metrics .metric strong{font-size:var(--profile-size);margin:0}
 [data-company-traffic]{display:flex;flex-direction:column}
-[data-company-traffic] [role=status]{display:flex;flex-direction:column;justify-content:center;gap:var(--s4);flex:1;color:var(--muted)}
-[data-company-traffic] [role=status] small{text-wrap:balance}
-.apple-graph{display:grid;gap:var(--s7);align-content:center;flex:1}
-.apple-bar{display:grid;gap:var(--s3);grid-template-columns:auto 1fr;align-items:center;color:var(--label)}
-.apple-bar strong{font-size:clamp(19px,2vw,30px);letter-spacing:-.03em;text-align:right;line-height:1.2}
+[data-company-traffic] .head{flex-wrap:wrap;gap:var(--s2)}
+[data-company-traffic] [role=status]:not(:empty){margin:auto 0;padding-block:var(--s4);color:var(--muted);text-align:center}
+.traffic-actions:not([hidden]){display:flex;gap:var(--s3);align-items:center}
+.traffic-actions select.date-range-control{min-width:0;width:auto;min-height:var(--tap);font-size:var(--size)}
+.apple-graph{display:grid;gap:var(--s3);font-variant-numeric:tabular-nums;--traffic:var(--sky)}
+[data-network="1"] .apple-graph{--traffic:var(--mint)}
+.traffic-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
+.traffic-totals .traffic-total{display:grid;text-align:left;gap:var(--s1);background:var(--wash);border:1px solid transparent;border-radius:var(--radius-control);padding:var(--s3) var(--s4);color:var(--label);white-space:normal}
+.traffic-totals.offline strong{color:var(--muted)}
+.traffic-totals button.traffic-total[aria-pressed=true]{border-color:var(--traffic);background:color-mix(in srgb,var(--traffic) 8%,var(--panel))}
+.traffic-total span,.traffic-total small,.traffic-time,.traffic-axis,.traffic-caption{font-size:var(--caption);color:var(--muted)}
+.traffic-total strong{font-size:clamp(19px,2vw,27px);line-height:1.25;letter-spacing:var(--tracking-display)}
+.traffic-totals button.traffic-total:disabled{opacity:1;cursor:not-allowed;background:transparent;border-color:var(--line);color:var(--muted)}
+.traffic-caption,.traffic-axis,.traffic-readout{display:flex;align-items:center;justify-content:space-between;gap:var(--s1)}
+.traffic-plot{height:136px;position:relative;margin-block:var(--s3);border-block:1px solid var(--line);touch-action:pan-y;cursor:crosshair;color:var(--traffic)}
+.traffic-plot:before{content:"";position:absolute;inset:50% 0 auto;border-top:1px solid var(--line)}
+.traffic-plot svg{display:block;width:100%;height:100%;overflow:visible}
+.traffic-cursor{position:absolute;inset:0 auto 0 var(--x);border-left:1px solid currentColor}
+.traffic-cursor:not(.absent):after{content:"";position:absolute;top:var(--y);left:-.5px;transform:translate(-50%,-50%);width:8px;height:8px;border-radius:50%;background:currentColor;border:2px solid var(--panel)}
+.traffic-tip{display:none;position:absolute;top:var(--s1);left:clamp(78px,var(--x),100% - 78px);transform:translateX(-50%);width:156px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-control);padding:var(--s1);color:var(--muted);font-size:var(--caption);pointer-events:none}
+.traffic-tip.below{top:auto;bottom:var(--s1)}
+.traffic-plot.inspecting .traffic-tip{display:grid}
+.traffic-tip strong{color:var(--label)}
+.traffic-plot:focus-visible,.traffic-total:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.traffic-readout{font-size:var(--size);padding-top:var(--s3)}
+.traffic-gap{display:block;color:var(--warn);margin-top:var(--s2)}
+.traffic-detail:empty{display:none}
 .apple-track{grid-column:1/-1;display:block;background:var(--wash);height:14px;border-radius:var(--pill);overflow:hidden}
 .apple-track i{display:block;height:100%;border-radius:inherit;background:var(--sky)}
-.apple-bar:nth-child(2) .apple-track i{background:var(--mint)}
 .apple-donut{display:grid;place-items:center;width:144px;height:144px;border-radius:50%;margin:var(--s3) auto var(--s5);background:var(--wash)}
 .apple-donut>div{display:grid;place-content:center;background:var(--panel);width:116px;height:116px;text-align:center;border-radius:50%}
 .apple-donut strong{font-size:var(--stat-size);line-height:1.25;letter-spacing:-.025em}
@@ -244,7 +265,6 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
 @media(max-width:860px){
  .grid.apple-dashboard,.ink-access,.split{grid-template-columns:minmax(0,1fr)}
  .ink-access .ink-groups{grid-column:auto}
- .apple-graph{gap:var(--s5);margin-bottom:var(--s3)}
  .apple-identities{display:grid;grid-template-columns:40% 1fr;column-gap:var(--s5);align-items:center}
  .apple-identities .head{grid-column:1/-1}
  .apple-donut{grid-row:2/span 3;margin:0 auto}
@@ -282,8 +302,8 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
  .apple-meta{margin-left:48px}
  .apple-meta summary{min-height:32px;line-height:32px}
  .apple-queue .dashboard-row{display:flex}
- .apple-bar{gap:var(--s2)}
- .apple-graph{gap:var(--s4)}
+ .traffic-totals .traffic-total{padding:var(--s2)}
+ .traffic-actions button{min-height:var(--touch)}
  .apple-track{height:10px}
  .facts{gap:var(--s3)}
  dialog#dialog{max-height:calc(100dvh - 16px);border-radius:var(--radius-dialog)}

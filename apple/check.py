@@ -604,18 +604,28 @@ def key_sources():
         dict(group='team-b',label='二组',membership='normal',policies=[policy('team-b','oss:AbortMultipartUpload')])]
 
 
-def account_alert_flow(page,capture,inventory):
+def alert_rows():
+    sources=[dict(s,complete=True) for s in key_sources()]
+    report=dict(at='2026-12-26 12:00',sources=sources,warnings=[])
+    return [
+        dict(uid='701',name='safe-member-ak-linqing',ref='program-81',usage='memberAk',owner='林青',
+             report=report,resources=[dict(sources[0]['policies'][0],resourceGroup='rg-demo')],
+             level='异常',reasons=['个人账号直授','资源组直授']),
+        dict(uid='40',name='archive-lin',usage='memberRam',owner='林青',report=report,resources=[],
+             imported=True,level='异常',reasons=['控制台与 AK 混用','未继承组权限　一组']),
+        dict(uid='42',name='media-team',usage='projectAk',owner='视频与多视角质量核验组',resources=[],
+             imported=True,level='待确认',reasons=['没有启用的 AK']),
+        dict(uid='703',name='safe-member-ram-test-long-account-for-monitoring-0123456789',usage='memberRam',
+             owner='陈舟',resources=[],imported=True,level='未核实',reasons=['账号权限未核实'])]
+
+
+def account_alert_flow(page,capture,inventory,navigate):
     panel=page.locator('[data-account-alerts]')
     rows=panel.locator('.dashboard-row')
-    def wait():
-        panel.locator('.head button:enabled').wait_for()
-        return panel.locator('[role=status]').inner_text()
-    def refresh(mode):
-        inventory['mode']=mode
-        panel.locator('.head button').click()
-        return wait()
-    assert '2 个异常' in wait() and rows.count()==4, panel.inner_text()
-    assert '1 个未完整核实' in panel.inner_text()
+    badge=page.locator('nav [data-page=alerts] [data-count]').first
+    panel.locator('.head button:enabled').wait_for()
+    assert '4 个需关注' in panel.inner_text() and rows.count()==4, panel.inner_text()
+    assert badge.text_content()=='4' and not inventory['refresh']
     direct=rows.filter(has_text='safe-member-ak-linqing')
     assert '个人账号直授' in direct.inner_text() and '资源组直授' in direct.inner_text()
     assert '未继承组权限' in rows.filter(has_text='archive-lin').inner_text()
@@ -639,11 +649,28 @@ def account_alert_flow(page,capture,inventory):
     page.locator('[aria-label="切换至深色"]').click()
     capture('alert-dark')
     page.locator('[aria-label="切换至浅色"]').click()
-    assert '未完成' in refresh('error') and not rows.count()
-    assert '没有可核对' in refresh('empty') and not rows.count()
-    assert '未发现异常' in refresh('clear') and not rows.count()
-    assert '未发现异常' in refresh('unconfigured') and not rows.count()
-    assert '未完整核实' in refresh('partial') and '个人账号直授' in panel.inner_text()
+    for name,detail in [('archive-lin','#imported-account'),('safe-member-ak-linqing','[data-key-detail]'),
+                        ('media-team','#imported-account')]:
+        panel.locator('[data-alert-jump][aria-label$="'+name+'"]').click()
+        page.locator('#app[data-view=access]').wait_for()
+        page.locator('#dialog[open] '+detail).wait_for()
+        page.keyboard.press('Escape')
+        navigate('[data-page="alerts"]')
+        panel.locator('.head button:enabled').wait_for()
+    assert inventory['calls']==inventory['before']
+    for mode in ('failed','clear'):
+        panel.locator('.head button').click()
+        panel.get_by_text('正在后台核对',exact=False).wait_for()
+        assert rows.count()==4 and badge.text_content()=='4'
+        inventory['finish']=mode
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        panel.locator('.head button:enabled').wait_for(timeout=6000)
+        if mode=='failed':
+            assert '未完成' in panel.inner_text() and rows.count()==4
+        else:
+            assert '未发现异常' in panel.inner_text() and not rows.count()
+            assert badge.evaluate('el=>el.hidden')
+    assert inventory['refresh']==2 and inventory['calls']==inventory['before']
     inventory['mode']='normal'
 
 
@@ -864,7 +891,10 @@ def run(browser, role, width):
     removals=[]
     renames=[]
     region_queries=[]
-    inventory=dict(calls=0,mode='normal')
+    inventory=dict(calls=0,mode='normal',refresh=0)
+    alert_status=dict(revision=1,count=4,total=5,running=False,at='2026-12-26 12:00')
+    if role=='cto':
+        data['accountAlerts']=alert_status
     access=dict(states=dict(k832='available',x421='granted' if role=='cto' else 'available',p987='unavailable'),
                 writes=[],owner=True,reader=False)
     ram_name='fixture-ram'
@@ -910,22 +940,25 @@ def run(browser, role, width):
             if body.get('proof')!='fixture-proof':
                 return route.fulfill(status=403,json=dict(message='工作台登录密码错误'))
             return route.fulfill(json=data)
+        if path=='/api/ram/account-alerts':
+            assert role=='cto'
+            if req.method=='POST':
+                assert req.headers.get('x-csrf-token')=='fixture'
+                inventory['refresh']+=1
+                alert_status.update(revision=alert_status['revision']+1,running=True,failed=False)
+                return route.fulfill(json=alert_status)
+            return route.fulfill(json=dict(status=alert_status,rows=alert_rows() if alert_status['count'] else []))
+        if path=='/api/workspace/version' and role=='cto':
+            if inventory.get('finish'):
+                failed=inventory.pop('finish')=='failed'
+                alert_status.update(revision=alert_status['revision']+1,running=False,failed=failed,count=4 if failed else 0)
+            return route.fulfill(json=dict(version=data['version'],pipelineVersion=0,accountAlerts=alert_status))
         if req.method=='GET' and path=='/api/ram/inventory':
             inventory['calls']+=1
             if inventory['mode']=='error':
                 return route.fulfill(status=409,json=dict(message='清单暂不可用'))
             def ak(tail,status='Active'):
                 return dict(masked='TEST••••'+tail,status=status,created='2026-12-01T06:10:00Z')
-            if inventory['mode'] in ('alerts','clear','unconfigured','partial'):
-                assert not url.query and role=='cto'
-                users=[dict(name='safe-member-ram-linqing',uid='700',keys=[],managed=True,usage='memberRam',owner='林青')]
-                if inventory['mode']=='alerts':
-                    users.extend([dict(name='safe-member-ak-linqing',uid='701',keys=[ak('test')],managed=True,usage='memberAk',owner='林青'),
-                        dict(name='archive-lin',uid='40',keys=[ak('demo')],imported=True,usage='memberRam',owner='林青'),
-                        dict(name='media-team',uid='42',keys=[ak('stop','Inactive')],imported=True,usage='projectAk',owner='视频与多视角质量核验组'),
-                        dict(name='safe-member-ram-test-long-account-for-monitoring-0123456789',uid='703',keys=[],imported=True,usage='memberRam',owner='陈舟'),
-                        dict(name='operator',uid='704',protected=True)])
-                return route.fulfill(json=dict(at='2026-12-26 12:00',users=users))
             users=[dict(name='pending',uid='800',keys=[ak('a123')],accountHasStoredAk=False),
                    dict(name='safe-project-ak-shipinshuiyin-jiaofuyuzhiliangheyan-xiangmuzhuanyong',uid='801',
                         keys=[ak('a123'),ak('b234','Inactive')],imported=True,owner='视频水印与多视角质量核验组',
@@ -951,30 +984,6 @@ def run(browser, role, width):
             if req.method!='GET':
                 errors.append('unexpected write '+path)
                 return route.abort()
-            if inventory['mode'] in ('alerts','clear','unconfigured','partial') and path.startswith('/api/ram/'):
-                assert role=='cto'
-                sources=[dict(s,complete=True) for s in key_sources()]
-                if path=='/api/ram/resource-groups':
-                    if inventory['mode']=='partial':
-                        return route.fulfill(status=503,json=dict(message='资源组未核实'))
-                    policies=[dict(sources[0]['policies'][0],resourceGroup='rg-demo')] if url.query=='account=program-81' else []
-                    return route.fulfill(json=dict(policies=policies))
-                if url.query=='uid=703':
-                    return route.fulfill(status=502,json=dict(message='无法读取'))
-                name={'uid=40':'archive-lin','uid=42':'media-team','account=ram-user-linqing':'safe-member-ram-linqing',
-                      'account=program-81':'safe-member-ak-linqing'}[url.query]
-                issues=[]
-                if url.query=='account=ram-user-linqing' and inventory['mode']!='partial':
-                    sources[0]['policies']=sources[0]['policies'][1:2]
-                    if inventory['mode']=='unconfigured':
-                        sources=sources[:1]
-                        issues=['未发现通过用户组继承的业务权限']
-                if url.query=='uid=40':
-                    issues=['个人身份同时具有控制台登录和 AK','个人身份存在未通过组继承的直接授权']
-                    sources[1]['membership']='missing'
-                    sources[1]['policies'][0]['status']='missing'
-                return route.fulfill(json=dict(account=dict(uid=url.query.split('=')[1]),name=name,issues=issues,
-                                               at='2026-12-26 12:00',sources=sources,warnings=[]))
             if path=='/api/ram/oss-region':
                 region_queries.append(url.query)
                 if len(region_queries)==1:
@@ -1031,7 +1040,8 @@ def run(browser, role, width):
         assert set(allowed)==set(areas[role]), allowed
         for view in areas[role]:
             if view=='alerts':
-                inventory['mode']='alerts'
+                inventory['before']=inventory['calls']
+                assert L('nav [data-page=alerts] [data-count]').first.text_content()=='4'
             if view!=areas[role][0]:
                 navigate('[data-page="'+view+'"]')
             L('#app[data-view="'+view+'"]').wait_for()
@@ -1041,7 +1051,7 @@ def run(browser, role, width):
                 assert not L('[data-cloud-view=keys]').count()
                 assert not L('[data-account-alerts]').count()
             elif view=='alerts':
-                account_alert_flow(page,capture,inventory)
+                account_alert_flow(page,capture,inventory,navigate)
             elif view=='access':
                 assert L('.apple-identity strong').inner_text()=='技术负责人'
                 assert L('.apple-identity small').inner_text()=='CTO'

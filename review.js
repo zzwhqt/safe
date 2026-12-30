@@ -47,6 +47,7 @@ const reviewBridge=(()=>{
   savedNotices=data.prefs||{};
   state.executions=data.executions||[];
   state.executionVersion=data.executionVersion;
+  state.accountAlerts=data.accountAlerts;
   state.pipelineVersion=data.pipelineVersion;
   state.meterVersion=data.meterVersion;
   state.removals=data.removals||[];
@@ -388,6 +389,11 @@ const reviewBridge=(()=>{
    checking=true;
    try{
     const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
+    if(current.accountAlerts&&current.accountAlerts.revision!==state.accountAlerts?.revision){
+     state.accountAlerts=current.accountAlerts;
+     navigationCounts();
+     app.querySelector('[data-account-alerts]')?.reload();
+    }
     if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion&&current.meterVersion===state.meterVersion){status.textContent='自动同步中';return}
     if(blocked()){status.textContent='有更新，可继续编辑，提交时核对';return}
     const since=version;
@@ -2726,22 +2732,7 @@ const reviewBridge=(()=>{
      if(button.dataset.program==='request'&&!readOnly)return programForm([r],null,null,consoleMode);
      const key=accounts.find(k=>k.id===Number(button.dataset.accountId));
      if(!key)return;
-     const changes=items.filter(k=>k.targetKey===key.id);
-     openDialog(escapeHtml(key.masked||key.name||title),'<div data-account-detail></div>',{wide:true});
-     const detail=dialog.querySelector('[data-account-detail]');
-     detail.append(keyPanel([key],{group:r,consoleMode,readOnly}));
-     if(key.keyState){
-      const scope=document.createElement('section');
-      detail.append(scope);
-      keyDetails(scope,null,key);
-     }
-     if(changes.length){
-      const history=document.createElement('details');
-      history.innerHTML='<summary>权限变更记录（'+changes.length+'）</summary>';
-      history.open=changes.some(k=>k.status==='待审批');
-      history.append(keyPanel(changes,{group:r,consoleMode,readOnly}));
-      detail.append(history);
-     }
+     projectKeyDetail(key,r,readOnly);
     };
    }else{
     const links=linkedGroups.filter(x=>x.usage===op);
@@ -3497,118 +3488,121 @@ const reviewBridge=(()=>{
  // The inventory establishes ownership. Only the current account's cloud documents establish grants.
  // An empty baseline is valid. A missing expected membership or policy is reported separately.
  const accountIssues=report=>(report?.issues||[]).filter(s=>s!=='未发现通过用户组继承的业务权限');
- function accountFinding(user,report,resources,unverified){
-  const issues=new Set(accountIssues(report)),pending=[],personal=['memberRam','memberAk'].includes(user.usage);
-  if(!user.owner)pending.push('未绑定归属');
-  if(user.warning)unverified.push(user.warning);
-  if(user.usage?.endsWith('Ak')&&user.keys&&!user.keys.some(k=>k.status==='Active'))pending.push('没有启用的 AK');
-  const sources=report?.sources||[];
-  const allows=p=>p.status!=='missing'&&values(p.document?.Statement).some(r=>r.Effect==='Allow');
-  for(const s of sources){
-   if(s.membership==='missing')issues.add('未继承组权限　'+(s.label||s.group));
-   if(s.membership==='extra')issues.add('额外加入云用户组　'+s.group);
-   if(!s.complete||s.membership==='unknown')unverified.push('账号或组清单未完整读取');
-   if(personal&&!s.group&&s.policies.some(allows))issues.add('个人身份存在未通过组继承的直接授权');
+ function projectKeyDetail(key,r,readOnly){
+  const consoleMode=!!key.console,title=consoleMode?'项目专用 RAM 账号':'项目专用 AK';
+  const changes=state.programKeys.filter(k=>k.targetKey===key.id);
+  openDialog(escapeHtml(key.masked||key.name||title),'<div data-account-detail></div>',{wide:true});
+  const detail=dialog.querySelector('[data-account-detail]');
+  detail.append(keyPanel([key],{group:r,consoleMode,readOnly}));
+  if(key.keyState){
+   const scope=document.createElement('section');
+   detail.append(scope);
+   keyDetails(scope,null,key);
   }
-  if(personal&&resources.some(allows))issues.add('个人身份存在资源组直接授权');
-  for(const p of [...sources.flatMap(s=>s.policies),...resources]){
-   if(p.status==='unknown'||p.status!=='missing'&&!p.document)unverified.push('策略正文未核实');
-   if(p.status==='missing')issues.add('云端缺少已批准策略');
-   if(p.status==='changed')issues.add('云端策略与批准内容不符');
-   if(p.status==='extra')issues.add('云端存在额外策略');
+  if(changes.length){
+   const history=document.createElement('details');
+   history.innerHTML='<summary>权限变更记录（'+changes.length+'）</summary>';
+   history.open=changes.some(k=>k.status==='待审批');
+   history.append(keyPanel(changes,{group:r,consoleMode,readOnly}));
+   detail.append(history);
   }
-  unverified.push(...(report?.warnings||[]));
-  if(!issues.size&&!pending.length&&!unverified.length)return;
-  const titles={'个人身份存在未通过组继承的直接授权':'个人账号直授','个人身份存在资源组直接授权':'资源组直授',
-   '个人身份同时具有控制台登录和 AK':'控制台与 AK 混用','个人控制台 RAM 名下存在 AK':'控制台与 AK 混用'};
-  return {level:issues.size?'异常':unverified.length?'未核实':'待确认',
-   reasons:[...new Set([...issues,...pending,...unverified].map(s=>titles[s]||s))]};
  }
- function accountAlertRow(user,finding,report,resources){
+ function jumpToAccount(user){
+  const stale=()=>openDialog('账号信息已变化','<p>请重新核对后再前往账号。</p>');
+  const item=user.imported?importByUid(user.uid):null;
+  const key=state.programKeys.find(k=>!k.targetKey&&'program-'+k.id===user.ref&&['Active','Inactive'].includes(k.keyState));
+  const ram=ramAccounts.find(a=>a.active&&a.id===user.ref);
+  const account=item||key||ram;
+  if(!account){
+   if(user.imported||user.ref||user.owner)return stale();
+   state.accessTab='inventory';
+   setDemoRoute('access');
+   return previewAccount(user);
+  }
+  if(account.name!==user.name||item&&item.usage!==user.usage)return stale();
+  const group=account.root&&currentProjects().find(r=>r.root===account.root);
+  if(account.root&&!group)return stale();
+  if(!group){
+   const person=ram?.person??teamIds.indexOf(state.teamDirectory.find(m=>m.login===(item?.member||key?.applicant))?.id);
+   if(person<0)return stale();
+   state.person=person;
+   state.query='';
+  }
+  state.accessTab=group?'groups':'people';
+  setDemoRoute('access');
+  if(item)return importedDetail(item,false);
+  if(ram)return openAccessDetail(ram.id);
+  if(group)return projectKeyDetail(key,group,!owners(group).length);
+  personalKeyDetail(key);
+ }
+ function accountAlertRow(user){
+  const {report,resources,level,reasons}=user;
   const button=document.createElement('button'),esc=escapeHtml;
   const label=[user.owner||'未归属',usageLabels[user.usage]||'RAM 用户'].join(' · ');
   button.type='button';button.className='dashboard-row';button.setAttribute('aria-haspopup','dialog');
   button.innerHTML='<span class="dashboard-row-main"><strong>'+esc(label)+'</strong><small>'+esc(user.name)+'</small></span>'+
-   '<span class="account-reasons">'+finding.reasons.map(esc).join(' · ')+'</span>'+
-   '<span class="dashboard-row-end">'+chip(finding.level,finding.level==='异常'?'warn':'')+'<small>查看 ›</small></span>';
+   '<span class="account-reasons">'+reasons.map(esc).join(' · ')+'</span>'+
+   '<span class="dashboard-row-end">'+chip(level,level==='异常'?'warn':'')+'<small>查看 ›</small></span>';
   button.onclick=()=>{
    if(!report)return previewAccount(user,true);
    openDialog(esc(user.name),'<div class="stack"><div><strong>'+esc(label)+'</strong><br><small>'+esc(report.at)+' 核对（北京时间）</small></div>'+
-    '<p class="warning">'+finding.reasons.map(esc).join('<br>')+'</p>'+
+    '<p class="warning">'+reasons.map(esc).join('<br>')+'</p>'+
     auditPolicies(report)+(resources.length?'<section><h3>资源组直接授权</h3>'+resources.map(p=>'<p>'+esc(p.resourceGroup)+'</p>'+
      auditTiles(p,p.resourceGroup)+auditDifference(p)).join('')+'</section>':'')+'</div>',
     {wide:true});
   };
-  return button;
+  const row=document.createElement('div'),jump=document.createElement('button');
+  jump.type='button';jump.className='secondary';jump.dataset.alertJump='';
+  jump.textContent='前往账号';jump.setAttribute('aria-label','前往账号 '+user.name);
+  jump.onclick=()=>jumpToAccount(user);
+  row.append(button,jump);
+  return row;
  }
- let alertScan;
+ let alertRead;
  function accountAlerts(){
   const panel=document.createElement('section');
   panel.className='panel';panel.dataset.accountAlerts='';
-  panel.innerHTML='<div class="head"><h2>异常账号</h2><button type="button" class="secondary">重新核对</button></div>'+
-   '<p class="muted" role="status"></p><div data-findings></div>';
+  panel.innerHTML='<div class="head"><h2>异常账号</h2><button type="button" class="secondary" disabled>重新核对</button></div>'+
+   '<p class="muted" role="status">正在读取上次结果…</p><div data-findings></div>';
   app.querySelector('.intro').after(panel);
   const button=panel.querySelector('button'),status=panel.querySelector('[role=status]'),rows=panel.querySelector('[data-findings]');
-  if(!state.connected){button.hidden=true;status.textContent=cloudLabel()+'未连接，无法核对账号。';return}
-  async function scan(){
-   const controller=new AbortController(),{signal}=controller;
-   alertScan=controller;
-   const read=(url,ms=30000)=>api(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(ms)])});
-   button.disabled=true;rows.replaceChildren();status.textContent='正在读取当前云账号的 RAM 用户…';
-   try{
-    const inventory=await read('/api/ram/inventory',90000);
-    if(signal.aborted)return;
-    const users=inventory.users.filter(u=>!u.protected);
-    const refs=new Map(ramAccounts.filter(a=>a.active).map(a=>[a.name,{id:a.id}]));
-    for(const k of state.programKeys)if(!k.targetKey&&['Active','Inactive'].includes(k.keyState))
-     refs.set(k.name,{id:'program-'+k.id,inactive:k.keyState==='Inactive'});
-    let next=0,done=0,partial=0,abnormal=0,pending=0;
-    function progress(){
-     status.textContent=(done<users.length?'核对中 '+done+' / '+users.length:'共 '+done+' 个账号')+
-      ' · '+abnormal+' 个异常 · '+pending+' 个待确认'+(partial?' · '+partial+' 个未完整核实':'');
-    }
-    async function worker(){
-     while(!signal.aborted&&next<users.length){
-      const user=users[next++],ref=user.managed&&refs.get(user.name),unknown=[];
-      let report,resources=[];
-      try{
-       if(user.imported||ref){
-        const id=ref?encodeURIComponent(ref.id):encodeURIComponent(user.uid);
-        const data=await read(ref?'/api/ram/reconciliation?account='+id:'/api/ram/archived?uid='+id);
-        if(!data.sources?.length||data.name!==user.name||(!ref&&data.account?.uid!==user.uid))unknown.push('账号信息有变化，请重新核对');
-        else report=data;
-        if(report&&ref&&!ref.inactive&&['memberRam','memberAk'].includes(user.usage)){
-         const result=await read('/api/ram/resource-groups?account='+id);
-         if(Array.isArray(result.policies))resources=result.policies;
-         else unknown.push('资源组授权未核实');
-        }
-       }else if(user.managed)unknown.push('找不到对应的平台身份');
-      }catch(e){
-       if([401,403,429].includes(e.status))throw e;
-       unknown.push(report?'资源组授权未核实':'账号权限未核实');
-      }
-      if(signal.aborted)return;
-      const finding=accountFinding(user,report,resources,unknown);
-      if(finding){
-       if(finding.level==='异常')abnormal++;
-       if(finding.level==='待确认')pending++;
-       if(unknown.length)partial++;
-       rows.append(accountAlertRow(user,finding,report,resources));
-      }
-      done++;progress();
-     }
-    }
-    progress();
-    await Promise.all([worker(),worker()]);
-    if(!signal.aborted&&!rows.children.length)status.textContent=users.length?'已核对 '+done+' 个账号，未发现异常。':'当前没有可核对的 RAM 用户。';
-   }catch(e){
-    if(!signal.aborted){
-     controller.abort();
-     status.textContent='账号核对未完成，已显示的结果仅供参考。'+(e.status===429?'查询过于频繁，请稍后重试。':'请检查云连接与查看权限后重试。');
-    }
-   }finally{button.disabled=false}
+  function show(s){
+   button.disabled=!state.connected||s.running;
+   const prefix=!state.connected?cloudLabel()+'未连接。':s.running?'正在后台核对。':s.failed?'最近一次核对未完成。':'';
+   status.textContent=prefix+(s.at?'上次完成于 '+s.at+'（北京时间） · 共 '+s.total+' 个账号 · '+
+    (s.count?s.count+' 个需关注':s.total?'未发现异常':'没有可核对的账号'):'暂无已完成的核对结果。');
   }
-  button.onclick=scan;scan();
+  panel.reload=async()=>{
+   alertRead?.abort();
+   alertRead=new AbortController();
+   const {signal}=alertRead;
+   try{
+    const data=await api('/api/ram/account-alerts',{signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
+    if(signal.aborted)return;
+    rows.replaceChildren(...data.rows.map(accountAlertRow));
+    show(data.status);
+    state.accountAlerts=data.status;
+    navigationCounts();
+   }catch(e){
+    if(signal.aborted)return;
+    status.textContent='读取核对结果失败，请稍后重试。';
+    button.disabled=!state.connected;
+   }
+  };
+  button.onclick=async()=>{
+   button.disabled=true;
+   try{
+    const result=await postLive('/api/ram/account-alerts',{});
+    if(!panel.isConnected)return;
+    state.accountAlerts=result;
+    show(result);
+    if(!result.running)panel.reload();
+   }catch(e){
+    status.textContent='未能启动核对，请稍后重试。';
+    button.disabled=false;
+   }
+  };
+  panel.reload();
  }
  function companyDashboard(alertsOnly){
   const orders=developerDashboardProjects(),entries=visibleProjects();
@@ -3619,7 +3613,7 @@ const reviewBridge=(()=>{
    jobs.map(job=>'<button class="dashboard-row" data-page="access" data-execution-link><span class="dashboard-row-main"><strong>'+escapeHtml(job.family+' · '+job.subject)+'</strong><small>'+escapeHtml(job.reason||job.state)+'</small></span><span>查看执行记录 ›</span></button>').join('')+
    issues.map(item=>'<button class="dashboard-row" '+item.target+'><span class="dashboard-row-main"><strong>'+escapeHtml(item.title)+'</strong><small>'+escapeHtml(item.reasons.join(' · '))+'</small></span><span>查看 ›</span></button>').join('')+
    (total?'':'<p class="muted">当前订单、交付及最近云端执行记录中暂无待核查项。</p>')+'</section>';
-  if(alertsOnly)return intro('告警与通知','打开页面时核对云端权限和工作台记录，未接入外部消息推送。')+section;
+  if(alertsOnly)return intro('告警与通知','后台每小时核对一次账号权限。此处同时列出订单、交付和云端执行中的待核查事项。')+section;
   const recent=entries.slice().sort((a,b)=>(batchLastEvent(b.project)?.at||0)-(batchLastEvent(a.project)?.at||0)).slice(0,3);
   const counts=[['成员',state.teamDirectory.filter(m=>m.supported).length,'access'],['订单',orders.length,'projects'],['交付',entries.length,'delivery']];
   return intro('安全概览',state.connected?'公司阿里云已连接':'公司阿里云未连接，暂时无法查询实时流量。')+
@@ -3643,7 +3637,7 @@ const reviewBridge=(()=>{
   finally{button.disabled=false}
  }
  function livePanel(){
-  alertScan?.abort();
+  alertRead?.abort();
   if(state.role==='cto'&&state.page==='alerts')accountAlerts();
   const log=app.querySelector('[data-cto-events]');
   if(log&&state.role==='cto')ctoLog(log);
@@ -4153,6 +4147,9 @@ const reviewBridge=(()=>{
   const key=personalKeys().find(k=>k.id===Number(b.dataset.personalKey||b.dataset.keyChange));
   if(!key)return;
   if(b.dataset.keyChange)return programForm([],null,key);
+  personalKeyDetail(key);
+ });
+ function personalKeyDetail(key){
   const changes=state.programKeys.filter(r=>r.targetKey===key.id);
   openDialog((key.console?'个人 RAM · ':'个人 AK · ')+escapeHtml(key.masked||'#'+key.id),
    '<div class="group-overview" data-key-detail></div>',{wide:true});
@@ -4167,7 +4164,7 @@ const reviewBridge=(()=>{
    history.append(keyPanel(changes));
    detail.append(history);
   }
- });
+ }
  app.addEventListener('click',e=>{
   const b=e.target.closest('[data-program-review]');
   if(!b||state.role!=='cto')return;

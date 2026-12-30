@@ -29,6 +29,7 @@ public class Ledger {
     final UserDetailsService users;
     final TestRam test;
     volatile CompanyRam company;
+    final AccountAlerts accountAlerts=new AccountAlerts(this);
     OssMeter ossMeter=new OssMeter(this,"");
     @org.springframework.beans.factory.annotation.Value("${safe.oss-logstores:}")
     void configureOssMeter(String stores){ossMeter=new OssMeter(this,stores);}
@@ -310,7 +311,10 @@ public class Ledger {
     Map<String,Object> workspaceVersion(Principal p){
         var result=new HashMap<String,Object>();
         result.put("version",version());
-        if(live()&&"cto".equals(p.getName()))result.put("executionVersion",executionVersion());
+        if(live()&&"cto".equals(p.getName())){
+            result.put("executionVersion",executionVersion());
+            result.put("accountAlerts",accountAlerts.snapshot().status());
+        }
         if(live()&&ossMeter.enabled())result.put("meterVersion",ossMeter.snapshot.version());
         if(pipeline.enabled())result.put("pipelineVersion",pipeline.version);
         return result;
@@ -364,6 +368,7 @@ public class Ledger {
         result.put("version",version());
         if(live()&&cto){
             result.put("executions",ExecutionLog.recent(this));
+            result.put("accountAlerts",accountAlerts.snapshot().status());
             result.put("executionVersion",executionVersion());
         }
         result.put("projectRoles",new ProjectRoles(this).visible(id));
@@ -602,6 +607,22 @@ public class Ledger {
     }
     @GetMapping("/api/ram/groups")
     List<ObjectNode> cloudTeams(Principal p){return CloudTeams.inventory(this,p.getName());}
+    @org.springframework.scheduling.annotation.Scheduled(initialDelay=15000,fixedRate=3600000)
+    public void scanAccounts(){
+        if(live())accountAlerts.start();
+    }
+    @jakarta.annotation.PreDestroy
+    void stopAccountScan(){accountAlerts.stop();}
+    @GetMapping("/api/ram/account-alerts")
+    AccountAlerts.Snapshot accountAlerts(Principal p){
+        allow(live()&&"cto".equals(p.getName()));
+        return accountAlerts.snapshot();
+    }
+    @PostMapping("/api/ram/account-alerts")
+    AccountAlerts.Status refreshAccountAlerts(Principal p){
+        allow(live()&&"cto".equals(p.getName()));
+        return accountAlerts.start();
+    }
     @GetMapping("/api/ram/inventory")
     ObjectNode inventory(Principal p,@RequestParam(defaultValue="test") String source){
         allow(live()&&p.getName().equals("cto"));

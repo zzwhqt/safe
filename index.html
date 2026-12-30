@@ -122,7 +122,10 @@ nav [data-page="notifications"]{position:relative}
 .dashboard-row .access-chevron{grid-column:3;grid-row:1}
 [data-account-alerts]+*{margin-top:var(--gap,16px)}
 [data-findings]:not(:empty){padding-top:var(--s2,8px)}
-[data-account-alerts] .dashboard-row{grid-template-columns:minmax(0,2fr) minmax(0,3fr) minmax(5em,auto);gap:var(--s3,12px);padding:var(--s3,12px) 0;text-align:left;overflow-wrap:anywhere}
+[data-findings]>div{display:flex;align-items:center;gap:var(--s3,12px)}
+[data-findings]>div+div{border-top:1px solid var(--line)}
+[data-alert-jump]{white-space:nowrap;flex:none}
+[data-account-alerts] .dashboard-row{flex:1;min-width:0;border:0;grid-template-columns:minmax(0,2fr) minmax(0,3fr) minmax(5em,auto);gap:var(--s3,12px);padding:var(--s3,12px) 0;text-align:left;overflow-wrap:anywhere}
 [data-account-alerts] .dashboard-row:focus-visible{outline-offset:0}
 [data-account-alerts] .dashboard-row-main :is(strong,small){white-space:normal;overflow:visible}
 @media(max-width:700px){
@@ -521,7 +524,7 @@ dialog .form-result[data-conflict]{color:var(--warn);overflow-wrap:anywhere}
 <button data-page="projects"><span class="symbol" aria-hidden="true">▦</span>订单管理<span class="nav-unread-count" data-count hidden></span></button>
 <button data-page="delivery"><span class="symbol" aria-hidden="true">▤</span>交付管理<span class="nav-unread-count" data-count hidden></span></button>
 <button data-page="notifications"><span class="symbol" aria-hidden="true">◉</span>通知<span class="nav-unread-count" data-nav-unread hidden></span></button>
-<button data-page="alerts"><span class="symbol" aria-hidden="true">◉</span>告警与通知</button>
+<button data-page="alerts"><span class="symbol" aria-hidden="true">◉</span>告警与通知<span class="nav-unread-count" data-count hidden></span></button>
 </nav><div class="foot"><small></small></div></aside>
 <div><header class="toolbar"><strong id="crumb">安全概览</strong><div class="account-control" hidden><span class="chip">模拟账号</span><select id="demo-account" aria-label="切换演示账号"><option value="cto">CTO · 技术负责人</option><option value="ceo">CEO · 袁日正</option><option value="developer">开发成员 · 王熠明</option><option value="developer-lin">开发成员 · 赵佳俊</option></select></div></header><main id="app"></main></div>
 </div>
@@ -892,6 +895,7 @@ function permissionSources(){
 }
 function navigationCounts(){
  const counts={};
+ if(state.role==='cto')counts.alerts=state.accountAlerts?.count||0;
  if(state.role==='cto')counts['permission-review']=Object.values(permissionSources()).flat().filter(r=>r&&!(r.localOnly&&r.teamOp==='create')&&permissionItem(r).pending).length;
  if(state.role==='developer'){
   for(const n of currentDeveloperNotices().filter(isUnreadDashboardNotice)){
@@ -3553,7 +3557,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=account-alerts-1';
+ bridge.src='/review.js?v=account-alerts-2';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

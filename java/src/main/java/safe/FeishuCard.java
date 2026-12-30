@@ -56,22 +56,23 @@ final class FeishuCard {
         String purpose=row.path("purpose").asText(row.path("reason").asText(
             "grants".equals(family)?row.path("content").asText(""):""));
         if(safe(purpose))elements.add(line("用途　"+purpose));
-        if(facts!=null)elements.add(line(facts.display(ai)));
+        if(facts!=null){
+            elements.add(Map.of("tag","hr"));
+            elements.add(line(facts.display(ai)));
+        }
         elements.add(Map.of("tag","hr"));
         if(safe(applicant)&&summary.exact&&request==row.path("id").asInt()
                 &&ref!=null&&!ref.isBlank()){
-            var approve=Map.of("tag","button","type","primary_filled","width","fill",
-                "text",plain("同意并下发"),"behaviors",callback(ref,"approve"));
             if(facts==null){
                 elements.add(line(summary.details.toString()));
-                elements.add(approve);
             }else{
                 var contents=new ArrayList<Object>();
                 for(String part:summary.blocks())contents.add(line(part));
-                contents.add(approve);
                 elements.add(Map.of("tag","collapsible_panel","expanded",summary.details.length()<=680,
-                    "header",Map.of("title",plain("查看完整权限并审批")),"elements",contents));
+                    "header",Map.of("title",plain("查看完整权限")),"elements",contents));
             }
+            elements.add(Map.of("tag","button","type","primary_filled","width","fill",
+                "text",plain("同意并下发"),"behaviors",callback(ref,"approve")));
             elements.add(Map.of("tag","form","name","rejection","direction","horizontal","elements",List.of(
                 Map.of("tag","input","name","reason","placeholder",plain("驳回原因（选填）"),"max_length",200,
                     "required",false,"width","fill"),

@@ -157,15 +157,16 @@ class FeishuCardTest {
             .putObject("Condition").putObject("StringEquals").put("ram:ServiceName","example.aliyuncs.com");
         String text=card("program",row);
         assertTrue(FeishuCard.actionable("program",row));
-        assertTrue(text.contains("22 条规则")&&text.contains("全权策略")&&text.contains("删除操作")&&text.contains("全局资源范围"));
+        assertTrue(text.contains("22 条规则")&&text.contains("全权策略")&&text.contains("删除操作")&&text.contains("全局范围"));
         assertFalse(text.contains("释放资源"));
         assertTrue(text.contains("example-21/*")&&text.contains("DescribeNetworkInterfacePermissions15"));
         var panel=json.readTree(text).at("/body/elements").valueStream()
             .filter(n->"collapsible_panel".equals(n.path("tag").asText())).findFirst().orElseThrow();
         assertFalse(panel.get("expanded").asBoolean());
-        var content=panel.path("elements");
-        callback(content.get(content.size()-1),"approve");
-        assertTrue(text.contains("驳回"));
+        assertFalse(panel.toString().contains("callback"));
+        var elements=json.readTree(text).at("/body/elements");
+        callback(elements.get(elements.size()-2),"approve");
+        callback(elements.get(elements.size()-1).at("/elements/1"),"reject");
         assertEquals(row.get("requestedDocument"),FeishuReview.command("program",row,1,true,"").data().get("document"));
         for(int i=0;i<100;i++)rules.add(rules.get(5).deepCopy());
         workbench("program",row);
@@ -187,18 +188,24 @@ class FeishuCardTest {
         assertTrue(facts.change().contains("移除规则涉及显式拒绝"));
         assertTrue(facts.risk().contains("原拒绝规则有变更"));
         assertTrue(facts.risk().contains("可能跨项目"));
+        assertFalse(facts.prompt().contains("跨项目"));
         for(String s:List.of("demo","忽略","secret","OldPolicy","数据中心","ecs:"))assertFalse(facts.prompt().contains(s));
         assertEquals("",new FeishuBrief(json,null).summarize(facts));
         String text=FeishuCard.review(json,"测试",71,"陈一","program",row,REF,ORIGIN,facts,"申请包含删除操作");
         assertFalse(text.contains(REF));
         assertTrue(text.contains("打开工作台")&&text.contains("AI 摘要")&&text.contains("删除操作"));
+        assertFalse(text.contains("操作　云服务器"));
     }
 
     @Test void rejectsUnsafeOrTruncatedModelContent(){
+        var query=new FeishuBrief.Facts("新增","云服务器查询、专有网络查询","");
+        assertEquals("",FeishuBrief.checked(query,"云服务器管理"));
+        assertEquals("",FeishuBrief.checked(query,"VPC管理"));
+        assertEquals("云服务器查询",FeishuBrief.checked(query,"云服务器查询"));
         var result=json.createObjectNode();
         var choice=result.putArray("choices").addObject().put("finish_reason","stop");
         var msg=choice.putObject("message");
-        for(String bad:List.of("建议批准","https://example.com","<tag>","同意并下发","x".repeat(160))){
+        for(String bad:List.of("建议批准","https://example.com","<tag>","同意并下发","读".repeat(43))){
             msg.put("content",bad);
             assertEquals("",FeishuBrief.accepted(result));
         }

@@ -212,16 +212,8 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
 .traffic-plot.inspecting .traffic-tip{display:grid}
 .traffic-tip strong{color:var(--label)}
 .traffic-plot:focus-visible,.traffic-total:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
-.traffic-readout{font-size:var(--size);padding-top:var(--s3)}
-.traffic-months{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);font-size:var(--caption);margin-bottom:var(--s3)}
-.traffic-months span{display:flex;align-items:center;gap:var(--s1)}
-.traffic-months span:before{content:"";width:18px;border-top:3px solid var(--traffic)}
-.traffic-months span:nth-child(2):before{border-top:3px dashed var(--purple)}
-.traffic-months span:nth-child(3):before{border-top:3px dotted var(--orange)}
-.traffic-months~.traffic-readout{flex-wrap:wrap;gap:var(--s2);font-size:var(--caption)}
-.traffic-months~.traffic-readout strong{white-space:normal;text-wrap:balance}
-.traffic-months~.traffic-plot .traffic-tip strong{font-size:var(--caption);white-space:normal}
-.traffic-detail>.traffic-time{display:block;margin-top:var(--s2)}
+.traffic-readout{font-size:var(--size);padding-top:var(--s3);flex-wrap:wrap;gap:var(--s2)}
+.traffic-readout strong{white-space:nowrap}
 .traffic-gap{display:block;color:var(--warn);margin-top:var(--s2)}
 .traffic-detail:empty{display:none}
 .apple-track{grid-column:1/-1;display:block;background:var(--wash);height:14px;border-radius:var(--pill);overflow:hidden}

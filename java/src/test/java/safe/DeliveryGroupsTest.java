@@ -805,23 +805,25 @@ class DeliveryGroupsTest {
         assertEquals(beforeUsage,db.queryForObject("select count(*) from usage_events",Integer.class));
         assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"wang",1));
         assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"cto",5));
-        // Transactional Ledger is a class proxy at runtime. Exercise it instead of reading its fields.
         var factory=new org.springframework.aop.framework.ProxyFactory(l);
         factory.setProxyTargetClass(true);
-        var history=new OssTrafficHistory((Ledger)factory.getProxy(),ram,db,json);
-        long end=System.currentTimeMillis()/3600000*3600000;
-        assertThrows(Ledger.Problem.class,()->history.history(()->"wang"));
-        assertEquals(2232,history.history(()->"cto").at("/samples/UserIntranetSend").size());
-        history.collect(end);
-        history.collect(end);
-        history.schedule();
-        db.update("insert into oss_traffic_hourly values(?,?,?,?) on duplicate key update byte_count=0",
-            "1".repeat(64),"UserIntranetSend",end,0);
-        var series=history.read(end).path("samples");
-        assertEquals(1200,series.at("/UserInternetSend/2231").asLong());
-        assertEquals(300,series.at("/UserInternetSend/2230").asLong());
-        assertTrue(series.at("/UserInternetSend/2229").isNull());
-        assertTrue(series.at("/UserIntranetSend/2231").isNull());
+        var proxy=(Ledger)factory.getProxy();
+        for(int hours:List.of(168,720)){
+            var traffic=proxy.ossMetrics(()->"cto",hours);
+            assertEquals(3600,traffic.path("periodSeconds").asInt());
+            assertEquals(hours*3600000L,traffic.path("through").asLong()-traffic.path("since").asLong());
+            assertEquals(0,traffic.path("through").asLong()%3600000);
+            assertEquals(1500,traffic.path("UserInternetSend").asLong());
+            var points=traffic.at("/samples/UserInternetSend");
+            assertEquals(hours,points.size());
+            assertEquals(1200,points.get(hours-1).asLong());
+            assertEquals(300,points.get(hours-2).asLong());
+            assertTrue(points.get(hours-3).isNull());
+            assertTrue(traffic.at("/samples/UserIntranetSend/0").isNull());
+        }
+        assertThrows(Ledger.Problem.class,()->proxy.ossMetrics(()->"cto",744));
+        assertThrows(Ledger.Problem.class,()->proxy.ossMetrics(()->"wang",720));
+        assertEquals(beforeUsage,db.queryForObject("select count(*) from usage_events",Integer.class));
         db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,charges,observed_at) values(?,?,?,?,?,utc_timestamp())",
             java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",909,"[\"Project = X\",\"Env = prod\"]","{\"计算\":2.34,\"云盘\":0.56}");
         var summary=json.valueToTree(InstanceBilling.summary(l,909));

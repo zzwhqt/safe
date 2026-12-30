@@ -226,7 +226,7 @@ function updateNav(){
   if(finder.open)find()
 }
 // Limit each tangent to its neighbouring slopes so smoothing cannot add peaks.
-function trafficCurve(bins,peak){
+function trafficCurve(plot,bins,peak){
   const y=bins.map(b=>b.count?100-(peak?b.sum/peak*100:0):null)
   const slope=y.map((v,i)=>{
     if(v==null||y[i-1]==null||y[i+1]==null)return 0
@@ -249,56 +249,23 @@ function trafficCurve(bins,peak){
       area+=path+`V100H${start+.5}Z`
     }
   }
-  return {y,line,area}
-}
-function drawTraffic(plot,series){
-  const peak=Math.max(...series.flatMap(s=>s.bins.map(b=>b.sum)))
-  const curves=series.map(s=>trafficCurve(s.bins,peak))
-  plot.innerHTML=`<svg aria-hidden="true" viewBox="0 0 ${series[0].bins.length} 100" preserveAspectRatio="none">
+  plot.innerHTML=`<svg aria-hidden="true" viewBox="0 0 ${bins.length} 100" preserveAspectRatio="none">
     <defs><linearGradient id="traffic-fade" x2="0" y2="100%" gradientUnits="userSpaceOnUse">
       <stop stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/>
     </linearGradient></defs>
-    <path fill="url(#traffic-fade)" d="${curves[0].area}"/>
-    ${curves.map(({line},i)=>`<path fill="none" stroke="${['currentColor','var(--purple)','var(--orange)'][i]}" stroke-dasharray="${['none','6 4','2 4'][i]}" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" d="${line}"/>`).join('')}
+    <path fill="url(#traffic-fade)" d="${area}"/>
+    <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" d="${line}"/>
   </svg>`
-  return curves[0].y
+  return y
 }
-function trafficBins(samples,step){
-  const bins=[]
-  for(let i=0;i<samples.length;i+=step){
-    const slice=samples.slice(i,i+step),part=slice.filter(Number.isFinite)
-    bins.push({count:part.length,sum:part.reduce((a,b)=>a+b,0),expected:slice.length})
-  }
-  return bins
-}
-function trafficHistory(value,key,period){
-  const hour=3600000,end=value.through,calendar=period==='compare'||period==='quarter'
-  const step=period==='week'?1:24,span=(period==='week'?168:720)*hour
-  // Use Beijing calendar months, including a partial final day, in every browser timezone.
-  const date=new Date(end-1+8*hour)
-  const month=i=>Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-i,1)-8*hour
-  const series=Array.from({length:period==='quarter'?3:2},(_,i)=>{
-    const start=calendar?month(i):end-(i+1)*span
-    const stop=calendar?Math.min(month(i-1),start+end-month(0)):start+span
-    const samples=value.samples[key].slice((start-value.since)/hour,(stop-value.since)/hour)
-    const available=samples.filter(Number.isFinite)
-    const total=available.length?available.reduce((a,b)=>a+b,0):null
-    const name=calendar?(new Date(start+8*hour).getUTCMonth()+1)+' 月':''
-    return {start,name,total,missing:samples.length-available.length,samples,bins:trafficBins(samples,step)}
-  })
-  const [now,previous]=series
-  const length=Math.min(now.samples.length,previous.samples.length)
-  const sum=s=>s.samples.slice(0,length).reduce((a,b)=>a+b,0)
-  const comparable=[now,previous].every(s=>s.samples.slice(0,length).every(Number.isFinite))&&sum(previous)>0
-  const change=comparable?((sum(now)/sum(previous)-1)*100).toLocaleString('zh-CN',{signDisplay:'exceptZero',maximumFractionDigits:1})+'%':'—'
-  const comparison=calendar&&length<now.samples.length?'前 '+length/24+' 天环比 ':calendar?'本月同期环比 ':'环比 '
-  return {now,change,comparison,calendar,step,series:calendar?series:[now]}
-}
-// Group only after the API has checked and de-duplicated the minute samples.
-window.appleTraffic=(box,value,period)=>{
+// Group only after the API has checked and de-duplicated the samples.
+window.appleTraffic=(box,value)=>{
   const rows=[['公网流出','UserInternetSend'],['内网流出','UserIntranetSend']]
-  const minutes=(value.through-value.since)/60000
-  const step=minutes===60?1:minutes===360?5:30
+  const interval=(value.periodSeconds||60)*1000
+  const hourly=interval===3600000
+  const slots=(value.through-value.since)/interval
+  const step=hourly?(slots===168?1:24):slots===60?1:slots===360?5:30
+  const date=t=>timelineTimeFormat.format(t).slice(5,10)
   const time=t=>timelineTimeFormat.format(t).slice(11,16)
   const bytes=n=>{
     if(!Number.isFinite(n))return '暂无数据'
@@ -306,23 +273,19 @@ window.appleTraffic=(box,value,period)=>{
     return (n/1000**unit).toLocaleString('zh-CN',{maximumFractionDigits:2})+' '+['B','KB','MB','GB','TB','PB'][unit]
   }
   const graph=el('div','apple-graph')
-  const history=typeof period==='string'?rows.map(([,key])=>trafficHistory(value,key,period)):null
   const tabs=el('div','traffic-totals'), detail=el('div','traffic-detail')
   const stamp=el('small','traffic-time','查询至 '+timelineTimeFormat.format(value.through).slice(5,16)+' 北京时间')
   graph.append(tabs,detail,stamp)
   const buttons=rows.map(([label,key],index)=>{
     const button=el('button','traffic-total')
     button.type='button'
-    const data=history?.[index]
-    const samples=data?data.now.samples:value.samples?.[key]||[]
+    const samples=value.samples?.[key]||[]
     const count=samples.filter(Number.isFinite).length
-    const complete=count===samples.length
-    const total=data?data.now.total:value[key]
+    const complete=count===slots
     button.append(el('span','',label+(count&&!complete?'（部分）':'')),
-      el('strong','',Number.isFinite(total)?bytes(total):'—'))
-    if(!count)button.append(el('small','',data?'暂无小时归档':typeof value[key]==='string'?value[key]:'无分钟读数'))
-    else if(data)button.append(el('small','',data.comparison+data.change))
-    button.disabled=data?!data.series.some(s=>s.total!=null):!count
+      el('strong','',Number.isFinite(value[key])?bytes(value[key]):'—'))
+    if(!count)button.append(el('small','',typeof value[key]==='string'?value[key]:'暂无读数'))
+    button.disabled=!count
     button.onclick=()=>show(index)
     tabs.append(button)
     return button
@@ -333,33 +296,24 @@ window.appleTraffic=(box,value,period)=>{
     detail.replaceChildren()
     if(index<0)return
     const [label,key]=rows[index],samples=value.samples[key]
-    const data=history?.[index],series=data?.series||[{bins:trafficBins(samples,step)}]
-    const {bins}=series[0]
+    const bins=[]
+    for(let i=0;i<samples.length;i+=step){
+      const part=samples.slice(i,i+step).filter(Number.isFinite)
+      bins.push({count:part.length,sum:part.reduce((a,b)=>a+b,0)})
+    }
     const peak=Math.max(...bins.map(b=>b.sum))
     const plot=el('div','traffic-plot'),axis=el('div','traffic-axis'),readout=el('div','traffic-readout')
     const caption=el('div','traffic-caption')
-    if(data){
-      const {now,calendar}=data
-      if(calendar){
-        const legend=el('div','traffic-months')
-        for(const s of series)legend.append(el('span','',s.name+' '+bytes(s.total)+(s.missing&&s.total!=null?'（部分）':'')))
-        detail.append(legend)
-      }
-      const average=now.missing?'—':bytes(now.total*24/now.samples.length)
-      caption.append(el('span','',(calendar?'本月':'')+'日均 '+average),
-        el('span','',(data.step===1?'小时':'单日')+'峰值 '+(now.total==null?'—':bytes(peak))))
+    if(hourly){
+      const average=samples.every(Number.isFinite)?bytes(value[key]*24/slots):'—'
+      caption.append(el('span','','日均 '+average),el('span','',(step===1?'小时':'24 小时')+'峰值 '+bytes(peak)))
     }else caption.append(el('span','','每 '+step+' 分钟流出量'),el('span','','最高 '+bytes(peak)))
-    const heights=drawTraffic(plot,series)
+    const heights=trafficCurve(plot,bins,peak)
     const cursor=el('div','traffic-cursor'),tip=el('div','traffic-tip')
     tip.setAttribute('aria-hidden','true')
     plot.append(cursor,tip)
-    const dateLabel=t=>timelineTimeFormat.format(t).slice(5,10)
-    for(const fraction of [0,.25,.5,.75,1]){
-      const i=Math.round(fraction*(bins.length-1))
-      if(data?.calendar&&fraction&&i===Math.round((fraction-.25)*(bins.length-1)))continue
-      axis.append(el('span','',data?.calendar?(i+1)+' 日':data?dateLabel(data.now.start+i*data.step*3600000):time(value.since+minutes*60000*fraction)))
-    }
-    let current=bins.findLastIndex((b,i)=>series.some(s=>s.bins[i]?.count))
+    for(const fraction of [0,.25,.5,.75,1])axis.append(el('span','',(hourly?date:time)(value.since+slots*interval*fraction)))
+    let current=bins.findLastIndex(b=>b.count)
     plot.tabIndex=0
     plot.setAttribute('role','slider')
     plot.setAttribute('aria-label',label+'分时读数')
@@ -371,15 +325,10 @@ window.appleTraffic=(box,value,period)=>{
       plot.style.setProperty('--x',x+'%')
       cursor.style.setProperty('--y',heights[current]+'%')
       cursor.classList.toggle('absent',heights[current]==null)
-      const end=value.since+(current+1)*step*60000
-      const start=data&&data.now.start+current*data.step*3600000
-      const stop=data&&start+data.step*3600000
-      const range=data?.calendar?(current+1)+' 日':data?dateLabel(start)+' '+time(start)+' – '+(data.step===24?dateLabel(stop)+' ':'')+time(stop):
-        (minutes===1440?timelineTimeFormat.format(end-step*60000).slice(5,11):'')+time(end-step*60000)+' – '+time(end)
-      const amount=series.map(s=>{
-        const b=s.bins[current]
-        return (s.name?s.name+' ':'')+(!b?'无此日':b.count?bytes(b.sum)+(b.count<b.expected?'（部分）':''):'暂无数据')
-      }).join(' · ')
+      const {sum,count}=bins[current],end=value.since+(current+1)*step*interval
+      const start=end-step*interval
+      const range=(hourly||slots===1440?date(start)+' ':'')+time(start)+' – '+(date(start)!==date(end)?date(end)+' ':'')+time(end)
+      const amount=count?bytes(sum)+(count<step?'（部分）':''):'暂无数据'
       readout.replaceChildren(el('span','',range),el('strong','',amount))
       tip.replaceChildren(el('span','',range),el('strong','',amount))
       tip.classList.toggle('below',heights[current]<50)
@@ -398,13 +347,8 @@ window.appleTraffic=(box,value,period)=>{
     }
     inspect(current)
     detail.append(caption,plot,axis,readout)
-    if(data){
-      if(data.calendar)detail.append(el('small','traffic-time','按各月同期对比，短月截至月末。'))
-      if(series.some(s=>s.missing))detail.append(el('small','traffic-gap','历史数据不完整，仅汇总已归档小时。'))
-    }else{
-      const missing=minutes-samples.filter(Number.isFinite).length
-      if(missing)detail.append(el('small','traffic-gap','缺少 '+missing+' 分钟读数，仅汇总已返回的数据。'))
-    }
+    const missing=slots-samples.filter(Number.isFinite).length
+    if(missing)detail.append(el('small','traffic-gap','缺少 '+missing+(hourly?' 小时':' 分钟')+'读数，仅汇总已返回的数据。'))
   }
   const selected=Number(box.dataset.network)
   show(buttons[selected]&&!buttons[selected].disabled?selected:buttons.findIndex(b=>!b.disabled))

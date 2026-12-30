@@ -202,12 +202,15 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
 .traffic-total strong{font-size:clamp(19px,2vw,27px);line-height:1.25;letter-spacing:var(--tracking-display)}
 .traffic-totals button.traffic-total:disabled{opacity:1;cursor:not-allowed;background:transparent;border-color:var(--line);color:var(--muted)}
 .traffic-caption,.traffic-axis,.traffic-readout{display:flex;align-items:center;justify-content:space-between;gap:var(--s1)}
-.traffic-plot{display:flex;align-items:end;gap:2px;height:126px;position:relative;margin-block:var(--s2);border-block:1px solid var(--line);touch-action:pan-y;cursor:crosshair}
-.traffic-plot:before{content:"";position:absolute;inset:50% 0 auto;border-top:1px dashed var(--line)}
-.traffic-plot i{flex:1;min-width:0;background:var(--traffic);border-radius:3px 3px 0 0;opacity:.68}
-.traffic-plot .absent{background:var(--wash)}
-.traffic-plot .partial{opacity:.38}
-.traffic-plot .selected{opacity:1;outline:1px solid var(--traffic);outline-offset:1px}
+.traffic-plot{height:136px;position:relative;margin-block:var(--s3);border-block:1px solid var(--line);touch-action:pan-y;cursor:crosshair;color:var(--traffic)}
+.traffic-plot:before{content:"";position:absolute;inset:50% 0 auto;border-top:1px solid var(--line)}
+.traffic-plot svg{display:block;width:100%;height:100%;overflow:visible}
+.traffic-cursor{position:absolute;inset:0 auto 0 var(--x);border-left:1px solid currentColor}
+.traffic-cursor:not(.absent):after{content:"";position:absolute;top:var(--y);left:-.5px;transform:translate(-50%,-50%);width:8px;height:8px;border-radius:50%;background:currentColor;border:2px solid var(--panel)}
+.traffic-tip{display:none;position:absolute;top:var(--s1);left:clamp(78px,var(--x),100% - 78px);transform:translateX(-50%);width:156px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-control);padding:var(--s1);color:var(--muted);font-size:var(--caption);pointer-events:none}
+.traffic-tip.below{top:auto;bottom:var(--s1)}
+.traffic-plot.inspecting .traffic-tip{display:grid}
+.traffic-tip strong{color:var(--label)}
 .traffic-plot:focus-visible,.traffic-total:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 .traffic-readout{font-size:var(--size);padding-top:var(--s3)}
 .traffic-gap{display:block;color:var(--warn);margin-top:var(--s2)}
@@ -300,7 +303,6 @@ dialog pre{border-radius:var(--radius-control);overflow:auto}
  .apple-meta summary{min-height:32px;line-height:32px}
  .apple-queue .dashboard-row{display:flex}
  .traffic-totals .traffic-total{padding:var(--s2)}
- .traffic-plot{gap:1px}
  .traffic-actions button{min-height:var(--touch)}
  .apple-track{height:10px}
  .facts{gap:var(--s3)}

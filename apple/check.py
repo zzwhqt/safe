@@ -955,6 +955,8 @@ def run(browser, role, width):
             result=dict(since=end-hours*3600000,through=end,samples=streams)
             for network,scale in [('UserInternetSend',1),('UserIntranetSend',4)]:
                 values=[scale*10000000*(7+(i*7%9)+int(45/(1+abs(i%60-32)))) for i in range(60*hours)]
+                if traffic['mode']=='gap':
+                    values[60:120]=[None]*60
                 if traffic['mode']=='partial':
                     values=[None]*len(values)
                     if scale==4: values[-1]=0
@@ -1115,22 +1117,37 @@ def run(browser, role, width):
             plot=L('.traffic-plot')
             period=L('[aria-label="OSS 流量时间范围"]')
             refresh=L('[data-company-traffic] .traffic-actions button')
-            assert L('.traffic-plot i').count()==60 and traffic['queries']==[1]
+            line=plot.locator('path').last
+            assert line.get_attribute('d').count('C')==59 and traffic['queries']==[1]
+            assert plot.locator('path').first.get_attribute('fill')=='url(#traffic-fade)'
+            plot.hover(position={'x':plot.bounding_box()['width']*.54,'y':50})
+            assert plot.get_attribute('aria-valuenow')=='32'
+            assert L('.traffic-tip').is_visible() and L('.traffic-tip').text_content()==L('.traffic-readout').text_content()
+            capture('curve')
             L('.traffic-total').last.click()
             plot.press('Home')
             assert plot.get_attribute('aria-valuenow')=='0'
             plot.press('ArrowRight')
             assert plot.get_attribute('aria-valuenow')=='1' and traffic['queries']==[1]
-            for hours,bars in [(6,72),(24,48)]:
+            for hours,points in [(6,72),(24,48)]:
                 period.select_option(str(hours))
-                L(f'.traffic-plot i:nth-child({bars})').wait_for()
-                assert L('.traffic-plot i').count()==bars and traffic['queries'][-1]==hours
+                L(f'.traffic-plot[aria-valuemax="{points-1}"]').wait_for()
+                assert line.get_attribute('d').count('C')==points-1 and traffic['queries'][-1]==hours
                 check_width()
             capture('traffic')
-            traffic['mode']='partial'
+            traffic['mode']='gap'
             refresh.click()
             L('.traffic-gap').wait_for()
+            assert line.get_attribute('d').count('M')==2
+            plot.press('Home')
+            plot.press('ArrowRight')
+            plot.press('ArrowRight')
+            assert L('.traffic-cursor.absent').count()==1 and '暂无数据' in L('.traffic-readout').inner_text()
+            traffic['mode']='partial'
+            refresh.click()
+            L('.traffic-total:disabled').wait_for()
             assert L('.traffic-total').first.is_disabled() and '0 B' in L('.traffic-total').last.inner_text()
+            assert '0 B' in L('.traffic-readout').inner_text() and 'C' not in line.get_attribute('d')
             plot.press('Home')
             assert '暂无数据' in L('.traffic-readout').inner_text()
             capture('traffic-partial')
@@ -1140,7 +1157,7 @@ def run(browser, role, width):
             assert L('.traffic-gap').count()==1
             traffic['mode']='normal'
             period.select_option('1')
-            L('.traffic-plot i:nth-child(60)').wait_for()
+            L('.traffic-plot[aria-valuemax="59"]').wait_for()
             L('.traffic-total').first.click()
             assert L('.apple-queue [data-approval]').count()==1
             assert L('.apple-deliveries .apple-progress strong').first.inner_text()=='80%'

@@ -258,6 +258,7 @@ public class Ledger {
                 var event=mapper.createObjectNode().put("seq",rs.getLong("seq")).put("actor",rs.getString("actor"))
                     .put("action",rs.getString("action")).put("target",rs.getString("target")).put("at",rs.getString("at"));
                 var row=parse(rs.getString("snapshot"));
+                if(GrantRegistry.ACTION.equals(event.path("action").asText()))event.put("target",row.path("account").asText());
                 if(KeyCard.DOWNLOAD.equals(event.path("action").asText()))event.put("masked",row.path("masked").asText());
                 for(String field:List.of("name","displayName","project","teamOp","ramName","account","applicant","member",
                     "status","purpose","reason","note","operation","direct","console","root","targetKey","membership"))
@@ -591,12 +592,12 @@ public class Ledger {
         return EcsCatalog.read(this,p.getName(),kind,region);
     }
     @GetMapping("/api/ram/resource-groups")
-    Map<String,Object> resourceGroups(Principal p,@RequestParam String account){
+    ObjectNode resourceGroups(Principal p,@RequestParam String account){
         allow(live()&&(PEOPLE.contains(p.getName())||"cto".equals(p.getName())));
-        var policies=EcsGroups.audit(this,p.getName(),account);
+        var report=new RamAudit(this).resourceReport(p.getName(),account);
         var versions=EcsGroups.latest(this,account).values().stream().map(r->Map.of(
             "id",r.path("id"),"resourceGroup",r.path("resourceGroup"),"permissions",r.path("permissions"))).toList();
-        return Map.of("policies",policies,"versions",versions);
+        return report.set("versions",mapper.valueToTree(versions));
     }
     RamArchive archive(String source){
         if("test".equals(source))return new RamArchive(this);
@@ -648,9 +649,15 @@ public class Ledger {
         var archive=archive(source);
         if(uid.startsWith("group:")){
             allow(name.isBlank()&&archive.company==null);
-            return CloudTeams.details(this,p.getName(),uid,false);
+            var report=CloudTeams.details(this,p.getName(),uid,false);
+            GrantRegistry.external(this,p.getName(),uid,report);
+            return report;
         }
-        if(name.isBlank())return archive.details(p.getName(),uid);
+        if(name.isBlank()){
+            var report=archive.details(p.getName(),uid);
+            if(archive.company==null)GrantRegistry.external(this,p.getName(),uid,report);
+            return report;
+        }
         return archive.preview(p.getName(),uid,name);
     }
     @GetMapping("/api/ram/reconciliation")
@@ -897,6 +904,12 @@ public class Ledger {
         if(RamRename.ACTION.equals(action)||"renameCloudTeam".equals(action)){
             RamRename.command(this,actor,data,cmd.proof(),confirmation,action);
             return workspace(p);
+        }
+        if(GrantRegistry.ACTION.equals(action)){
+            GrantRegistry.register(this,actor,data,cmd.proof());
+            var response=workspace(p);
+            response.put("syncResult","已同步到平台，云端授权保持不变");
+            return response;
         }
         if("syncTeam".equals(action)){
             var result=Teams.syncPermissions(this,actor,data,cmd.proof(),confirmation);

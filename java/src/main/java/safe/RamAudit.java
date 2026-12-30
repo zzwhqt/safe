@@ -12,6 +12,7 @@ import static safe.TestRam.require;
 /** One read-only snapshot. Never merge grants from different sources. */
 final class RamAudit {
     final Ledger ledger;
+    GrantRegistry registry;
     final TestRam ram;
     final CompanyRam company;
     final ObjectNode result;
@@ -41,7 +42,11 @@ final class RamAudit {
             addGroup(group,grant,ak);
             ram.verifyOperator();
             String name=expected.keySet().iterator().next();
+            String groupId=CloudTeams.identity(ram,name);
             inspect(name,name,true,true);
+            CloudTeams.verify(ram,name,groupId);
+            registry=new GrantRegistry(ledger,account,groupId,name,"ram");
+            registry.reconcile(result,Map.of(name,groupId),cto);
             return result.put("at",time());
         }
         String name,uid,member;
@@ -109,7 +114,17 @@ final class RamAudit {
             }catch(Problem e){warnings.add("未核实个人 RAM 的 AK 清单");}
             personalFindings(report);
         }
+        registry=new GrantRegistry(ledger,account,uid,name,"ram");
+        registry.reconcile(report,groupIds,cto);
         return report;
+    }
+    ObjectNode resourceReport(String actor,String account){
+        var who=EcsGroups.subject(ledger,actor,account);
+        var policies=EcsGroups.audit(ledger,account,who);
+        registry=new GrantRegistry(ledger,account,who.uid(),who.name(),"resource");
+        registry.resources(policies,result,"cto".equals(actor));
+        result.set("policies",ledger.mapper.valueToTree(policies));
+        return result;
     }
     static void personalFindings(ObjectNode report){
         var issues=report.withArray("issues");

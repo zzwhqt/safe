@@ -165,8 +165,7 @@ final class EcsGroups {
         ram.write(attach?AttachPolicy:DetachPolicy,"ResourceGroupId",rg,"PrincipalName",who.name,
             "PrincipalType",who.type,"PolicyType","Custom","PolicyName",policy);
     }
-    static List<ObjectNode> audit(Ledger l,String actor,String target){
-        var who=subject(l,actor,target);
+    static List<ObjectNode> audit(Ledger l,String target,Subject who){
         var actual=bindings(l.test,who);
         var current=latest(l,target);
         var groups=new TreeSet<>(actual.keySet());groups.addAll(current.keySet());

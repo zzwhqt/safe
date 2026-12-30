@@ -299,7 +299,7 @@ const reviewBridge=(()=>{
   busy=true;
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
-  const binding=form.dataset.localOnly==='true'||['createTeam','bindCloudTeam','createMember','resetMemberPassword','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
+  const binding=form.dataset.localOnly==='true'||['registerGrants','createTeam','bindCloudTeam','createMember','resetMemberPassword','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
   const cloud=ramTest&&field&&data.approve!==false&&!binding&&(action!=='renameTeam'||form.cloudGroups.length>0);
   const localMembership=form.dataset.localOnly==='true'&&data.approve!==false;
   if(cloud&&!['deleteTeam','removeTeamReview','syncTeam','deleteIdentity','rotateAk'].includes(action)){
@@ -333,7 +333,8 @@ const reviewBridge=(()=>{
     ...(localMembership?{'X-Confirm-Cloud':'local-members'}:cloud?{'X-Confirm-Cloud':cloudConfirm()}:{}),'X-CSRF-TOKEN':csrf,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({version,action,data,proof})});
    const unchanged=source===dialogView;
    apply(result);
-   if(unchanged||action==='renameTeam'&&dialogView===parent)closeDialog();
+   if(unchanged&&action==='registerGrants'&&parent)returnDialog();
+   else if(unchanged||action==='renameTeam'&&dialogView===parent)closeDialog();
    if(action==='project'){
     workFilterState.projects={status:'pending',query:''};
     sessionStorage.setItem('safe.newOrder.'+identity,'pending');setDemoRoute('projects');
@@ -1259,17 +1260,18 @@ const reviewBridge=(()=>{
   };
   ops.onchange();
  }
- async function resourceGroups(target,scope){
+ async function resourceGroups(target,scope,replace=false){
   const esc=escapeHtml;
-  openDialog('动态资源组授权','<section class="ecs-form" data-rg>读取阿里云资源组及授权…</section>',{wide:true});
+  openDialog('动态资源组授权','<section class="ecs-form" data-rg>读取阿里云资源组及授权…</section>',{wide:true,replace});
   const box=dialog.querySelector('[data-rg]');
   const finish=loadingPolicies();
   try{
-   const [{items,account},{versions,policies}]=await Promise.all([ecsList('group'),api('/api/ram/resource-groups?account='+encodeURIComponent(target))]);
+   const [{items,account},{versions,policies,registration}]=await Promise.all([state.role==='cto'?{items:[]}:ecsList('group'),api('/api/ram/resource-groups?account='+encodeURIComponent(target))]);
    await prepareAuditCards([{policies}]);
    const current=policies.length?'<div class="grant-grid">'+policies.map(p=>auditTiles(p,items.find(x=>x.id===p.resourceGroup)?.name||'资源组')).join('')+'</div>'+policies.map(auditDifference).join(''):'';
    box.innerHTML=(scope?tagInfo(scope):'')+'<p>仅对指定资源组内的实例生效。资源移入或移出时授权随之变化，其他授权来源保持不变。</p>'+
     (current||'<small>未查到资源组绑定。</small>');
+   registerButton(box,registration,()=>resourceGroups(target,scope,true));
    if(state.role!=='developer')return;
    if(!items.length){box.insertAdjacentHTML('beforeend','<p>当前账号没有可选资源组。</p>');return}
    box.insertAdjacentHTML('beforeend','<form class="rule"><label>资源组<select required><option value="">请选择</option>'+ecsOptions(items)+'</select></label><div data-rg-ops></div><details hidden><summary>授权 JSON</summary><div data-policy-diff></div></details>'+ramFooter(false,false)+'</form>');
@@ -3118,7 +3120,7 @@ const reviewBridge=(()=>{
    list.innerHTML=rows.map((r,i)=>{
     if(mode!=='all'&&(mode==='done')!==!!r.owner)return '';
     if(![r.uid,r.name,r.owner,r.display,...(r.keys||[]).map(k=>k.masked)].some(x=>x?.toLowerCase().includes(q)))return '';
-    const action=r.warning?'<small class="archive-pending">'+esc(r.warning)+'</small>':!r.owner?'<button class="primary" data-bind-index="'+i+'">绑定归属</button>':
+    const action=r.warning?'<small class="archive-pending">'+esc(r.warning)+'</small>':!r.owner?'<button class="primary" data-bind-index="'+i+'">'+(company?'绑定归属':'同步到平台')+'</button>':
       r.imported?'<button class="secondary" data-preview-index="'+i+'">查看权限</button>':'<small>'+(r.protected?'连接身份':'已托管')+'</small>';
     const rename=!company&&!r.warning&&r.owner&&!r.protected;
     const viewGroup=groups&&rename&&state.linkedGroups.some(g=>g.uid===r.uid)?
@@ -3177,7 +3179,7 @@ const reviewBridge=(()=>{
     accountKeys(data.account.keys)+data.warnings.map(w=>'<p class="warning" role="status">'+esc(w)+'</p>').join('')+
     '<section data-direct><h3>账号权限</h3>'+inventoryPolicies(data)+'</section>';
    if(!readOnly&&!item.owner&&!item.warning&&data.account.keySet){
-    const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='绑定归属';
+    const b=document.createElement('button');b.type='button';b.className='primary';b.textContent=item.company?'绑定归属':'同步到平台';
     b.onclick=()=>archiveForm(data.account);box.append(b);
    }
   }catch(err){
@@ -3237,7 +3239,7 @@ const reviewBridge=(()=>{
  }
  function archiveForm(item){
   const esc=escapeHtml;
-  openDialog(item.company?'绑定公司账号归属':'绑定已有云身份','<form class="rule" id="ram-archive"><div><h3>'+esc(item.name)+'</h3><small>UID '+esc(item.uid)+'</small></div>'+
+  openDialog(item.company?'绑定公司账号归属':'同步到平台 · 绑定归属','<form class="rule" id="ram-archive"><div><h3>'+esc(item.name)+'</h3><small>UID '+esc(item.uid)+'</small></div>'+
    (item.group?'':keyList(item.keys))+'<p class="muted">仅登记归属和用途。保留原权限与成员，不补发口令或 AK，不自动授权。绑定后，删除项目或选择删除人员及全部权限会回收相应云身份。</p>'+
    '<label>归属类型<select name="kind">'+(item.group?'':'<option value="member">已有成员</option><option value="new">新建成员</option>')+
    '<option value="root">已有项目组</option><option value="newTeam">新建项目组</option></select></label>'+
@@ -3366,6 +3368,7 @@ const reviewBridge=(()=>{
    const [data,catalog]=await Promise.all([api('/api/ram/archived?uid='+encodeURIComponent(item.uid)+(item.company?'&source=company':'')),edit?api('/api/ram/policies'):null]);
    stamp=data.stamp;
    const stale=review&&review.stamp!==stamp;
+   if(edit)for(const source of data.sources)source.policies=source.policies.filter(p=>!p.registeredDocument||p.status!=='missing');
    const [direct,...groups]=data.sources;
    if(review)direct.policies=review.original;
    await prepareAuditCards(data.sources,item.company);
@@ -3451,7 +3454,7 @@ const reviewBridge=(()=>{
  }
  function ctoLog(box){
   const button=box.querySelector('button'),status=box.querySelector('[role=status]');
-  const actions={'credential-store':'导入凭据','credential-download':'验密下载','credential-visibility':'设置可见成员',deleteIdentity:'删除人员或云账号',syncTeam:'权限同步',createTeam:'创建项目组',renameTeam:'修改项目组名称',bindCloudTeam:'绑定云用户组',renameCloudTeam:'修改云用户组名称',renameRam:'修改 RAM 登录名',createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
+  const actions={'credential-store':'导入凭据','credential-download':'验密下载','credential-visibility':'设置可见成员',deleteIdentity:'删除人员或云账号',registerGrants:'同步云端授权到平台',syncTeam:'权限同步',createTeam:'创建项目组',renameTeam:'修改项目组名称',bindCloudTeam:'绑定云用户组',renameCloudTeam:'修改云用户组名称',renameRam:'修改 RAM 登录名',createMember:'新建成员',archiveRam:'归属云账号',directRam:'创建个人 RAM 并授权',personal:'个人 RAM 权限变更',personalReview:'审批个人 RAM 权限',accountReview:'审批个人账号',team:'变更共享 RAM 权限',ossReview:'审批组权限',sharedAk:'变更共享 AK 权限',sharedAkReview:'审批共享 AK 权限',workload:'变更服务角色',workloadReview:'审批服务角色',imported:'变更归档账号权限',importedReview:'审批归档账号权限',tagReview:'审批标签',ecsGroupReview:'审批资源组授权','program-approve':'下发程序身份','program-reject':'驳回程序身份','program-disable':'停用程序身份','program-delete':'删除程序身份',sessionIssued:'下发临时会话'};
   function row(e){
    const label=e.membership?'组人员变更':e.action==='program-approve'?(e.targetKey?'变更':'创建')+(e.root?'项目':'个人')+(e.console?'账号':' AK'):actions[e.action]||e.action;
    const target=[...new Set([e.project,e.displayName,e.ramName||e.name||e.account,e.masked,e.member||e.applicant,e.target].filter(Boolean))].join(' · ');
@@ -3550,6 +3553,31 @@ const reviewBridge=(()=>{
     auditPolicies(report)+(resources.length?'<section><h3>资源组直接授权</h3>'+resources.map(p=>'<p>'+esc(p.resourceGroup)+'</p>'+
      auditTiles(p,p.resourceGroup)+auditDifference(p)).join('')+'</section>':'')+'</div>',
     {wide:true});
+   const actions=document.createElement('div');
+   actions.className='oss-buttons';
+   if(user.ref&&resources.some(p=>p.status==='extra')){
+    const button=document.createElement('button');
+    button.type='button';button.className='secondary';button.textContent='核对资源组授权';
+    button.onclick=()=>resourceGroups(user.ref);
+    actions.append(button);
+   }
+   if(report.sources.some(s=>s.membership==='extra'||s.policies.some(p=>p.status==='extra'))){
+    const button=document.createElement('button');
+    button.type='button';button.className='secondary';button.textContent='同步到平台';
+    button.onclick=async()=>{
+     button.disabled=true;
+     try{
+      const id=encodeURIComponent(user.imported?user.uid:user.ref);
+      const latest=await api((user.imported?'/api/ram/archived?uid=':'/api/ram/reconciliation?account=')+id);
+      if(!button.isConnected)return;
+      if(!latest.registration||latest.registration.name!==user.name)return notify('账号已变化或暂无可同步授权，请重新核对','bad');
+      registerDialog(latest.registration,closeDialog);
+     }catch(error){notify(error.message,'bad')}
+     finally{button.disabled=false}
+    };
+    actions.append(button);
+   }
+   if(actions.childElementCount)dialog.querySelector('.stack').append(actions);
   };
   const row=document.createElement('div'),jump=document.createElement('button');
   jump.type='button';jump.className='secondary';jump.dataset.alertJump='';
@@ -3751,7 +3779,7 @@ const reviewBridge=(()=>{
   if(!e.target.closest('[data-withdraw-extension]'))return;
   viewApplication(applications().find(it=>it.x&&it.idx===state.project&&it.pending));
  });
- const auditLabels={normal:'正常',cloud:'云端授权',binding:'绑定一致',extra:'额外授权',unknown:'未核实',missing:'授权异常 · 云端缺失',changed:'授权异常 · 正文不同'};
+ const auditLabels={registered:'已登记',normal:'正常',cloud:'云端授权',binding:'绑定一致',extra:'额外授权',unknown:'未核实',missing:'授权异常 · 云端缺失',changed:'授权异常 · 正文不同'};
  const auditMark=code=>{
   const status=Object.hasOwn(auditLabels,code)?code:'unknown';
   return '<span class="audit-tone '+status+'">'+auditLabels[status]+'</span>';
@@ -3824,7 +3852,7 @@ const reviewBridge=(()=>{
   if(!['changed','missing','extra'].includes(p.status))return '';
   const rules=doc=>values(doc.Statement).length?ruleBreakdown(values(doc.Statement)):'<p>无规则</p>';
   return '<details class="audit-diff"><summary>查看差异 · '+escapeHtml(p.key)+'</summary>'+
-   '<strong>平台批准</strong>'+(p.approved?rules(p.approved):p.status==='extra'?'<p>无此授权</p>':'<p>仅记录策略绑定</p>')+
+   (p.registeredDocument?'<strong>平台登记</strong>'+rules(p.registeredDocument):'<strong>平台批准</strong>'+(p.approved?rules(p.approved):p.status==='extra'?'<p>无此授权</p>':'<p>仅记录策略绑定</p>'))+
    '<strong>阿里云实际</strong>'+(p.document?rules(p.document):p.status==='missing'?'<p>无此授权</p>':'<p>正文未核实</p>')+'</details>';
  }
  const orderedPolicies=s=>[...s.policies].sort((a,b)=>a.key.localeCompare(b.key,'en',{numeric:true}));
@@ -3927,6 +3955,34 @@ const reviewBridge=(()=>{
   }
   for(const grid of grids)if(grid.querySelector('.policy-tile,.account-tile,.grant-tile[data-key]'))limitCards(grid);
  }).observe(document.body,{subtree:true,childList:true});
+ function registerButton(container,registration,refresh){
+  if(state.role!=='cto'||!registration)return;
+  const button=document.createElement('button');
+  button.type='button';button.className='secondary';button.dataset.registerGrants='';
+  button.textContent='同步到平台';
+  button.onclick=()=>registerDialog(registration,refresh);
+  container.append(button);
+ }
+ function registerDialog(registration,refresh){
+   const {account,scope,stamp,name,sources}=registration,esc=escapeHtml;
+   const rows=Object.entries(sources).map(([id,s])=>{
+    const label=scope==='resource'?'资源组 '+s.label:id==='direct'?'直接授权':'用户组 '+s.label;
+    const policies=Object.entries(s.policies).map(([key,p])=>
+     '<details><summary>'+esc(key)+' · '+esc(p.version)+'</summary><pre class="access-json">'+
+      esc(JSON.stringify(p.document,null,2))+'</pre><button class="secondary" data-copy-json type="button">复制 JSON</button></details>').join('');
+    return '<section><strong>'+esc(label)+'</strong>'+(s.member?'<p>登记该账号已加入此组的关系</p>':'')+policies+'</section>';
+   }).join('');
+   openDialog('同步到平台','<form class="rule" id="register-grants"><h3>'+esc(name)+'</h3>'+
+    '<p class="muted">仅登记授权来源和策略。云端不变，个人直授仍会告警。</p>'+
+    rows+roleProof()+'<p role="alert" class="form-result"></p>'+
+    accessActions('<button class="primary" type="submit">确认同步</button>')+'</form>');
+   const form=dialog.querySelector('#register-grants');
+   form.afterCreate=refresh;
+   form.onsubmit=e=>{
+    e.preventDefault();e.stopPropagation();
+    send('registerGrants',{account,scope,stamp},form);
+   };
+ }
  function renderAudit(box,data,groupOnly){
   const sources=data.sources;
   // Only match the edited source. A personal grant can have the same name as a group grant.
@@ -3946,11 +4002,19 @@ const reviewBridge=(()=>{
    '<br><small>'+(groupOnly||data.linkedGroup?'RAM 用户组策略':'RAM 直接授权与用户组')+' · '+escapeHtml(data.at)+'（北京时间）</small></div><button type="button" data-recheck class="secondary">重新核对</button></div>'+
    (sources.some(s=>s.policies.some(p=>p.incomplete))?'<p class="muted">系统策略库尚未完整加载，名称识别可能不完整。对账仍依据原始策略。</p>':'')+
    issues.map(w=>'<p class="decision-rejected-text">'+escapeHtml(w)+'</p>').join('')+
-   (!data.linkedGroup&&!groupOnly?sources.filter(s=>s.group&&s.membership==='normal'&&s.policies.some(p=>p.document)).map(s=>
+   (!data.linkedGroup&&!groupOnly?sources.filter(s=>s.group&&['normal','registered'].includes(s.membership)&&s.policies.some(p=>p.document)).map(s=>
     '<p class="muted">继承自 '+escapeHtml(s.label||s.group)+(s.label&&s.label!==s.group?'（'+escapeHtml(s.group)+'）':'')+'</p>').join(''):'')+
    data.warnings.map(w=>'<p class="audit-tone unknown">'+escapeHtml(w)+'</p>').join('')+
    (auditCards(displayed)||(box.keys?'':'<p class="muted">'+(partial?'授权未完全核实':'暂无授权策略')+'</p>'))+
    auditPolicies(data,groupOnly||data.linkedGroup);
+  const head=box.querySelector('.audit-head');
+  registerButton(head,data.registration,()=>box.querySelector('[data-recheck]')?.click());
+  if(state.role==='cto'&&box.dataset.subject&&!data.external&&!box.keys){
+   const rg=document.createElement('button');
+   rg.type='button';rg.className='secondary';rg.dataset.inspectResources='';rg.textContent='核对资源组';
+   rg.onclick=()=>resourceGroups(box.dataset.subject);
+   head.append(rg);
+  }
  }
  async function auditPanel(box,account){
   const finish=loadingPolicies();
@@ -3964,7 +4028,7 @@ const reviewBridge=(()=>{
    const data=await api('/api/ram/reconciliation?account='+encodeURIComponent(account));
    if(data.unconfigured){box.textContent='平台尚未配置此共享权限。';return}
    const groupOnly=/^(group|sharedAk)-/.test(account);
-   await prepareAuditCards(groupOnly?data.sources.map(s=>({policies:s.policies.filter(p=>p.status==='extra')})):data.sources);
+   await prepareAuditCards(groupOnly?data.sources.map(s=>({policies:s.policies.filter(p=>p.status==='extra'||p.status==='registered')})):data.sources);
    box.redraw=()=>{
     renderAudit(box,data,groupOnly);
     box.querySelector('[data-recheck]').onclick=()=>auditPanel(box,account);

@@ -355,7 +355,17 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .ram-audit .grant-tile details{margin-top:auto}
 .ram-audit .grant-tile pre{white-space:pre-wrap;word-break:break-word;font-size:12px}
 .audit-tone{font-size:13px;font-weight:600;color:#217447}
-.audit-tone.extra{color:#985305}
+#register-grants :is(h3,section,summary){overflow-wrap:anywhere;min-width:0}
+#register-grants details{margin-top:var(--s2,8px)}
+.audit-head [data-register-grants]{white-space:nowrap}
+@media(max-width:600px){
+ #dialog .ram-audit .audit-head:has([data-inspect-resources]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .audit-head:has([data-inspect-resources])>div,.audit-head:has([data-inspect-resources]) [data-register-grants]{grid-column:1/-1}
+ .audit-head:has([data-inspect-resources]) [data-register-grants]{grid-row:3;width:100%;background:var(--panel,var(--surface));color:var(--blue,var(--primary))}
+}
+.audit-tone.extra{color:var(--warn,#985305)}
+.apple-dark .audit-tone:is(.registered,.normal,.binding){color:var(--mint)}
+.apple-dark .audit-tone:is(.missing,.changed,.deny){color:var(--warn)}
 .audit-tone.unknown{color:var(--secondary,#65666b)}
 .audit-diff{margin:10px 0;padding:10px 14px;border-radius:12px;background:var(--wash)}
 .audit-diff summary{font-size:14px;font-weight:600}
@@ -363,7 +373,8 @@ input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"],[typ
 .grant-tile [data-policy-status]{display:inline-block;overflow-wrap:anywhere}
 .audit-tone.missing,.audit-tone.changed,.audit-tone.deny{color:var(--danger)}
 .ram-audit .grant-tile:is(.missing,.changed){background:#fff0ef}
-.ram-audit .grant-tile:is(.extra,.unknown){background:#fff6df}
+.ram-audit .grant-tile:is(.extra,.unknown){background:var(--warn-bg,#fff6df)}
+.apple-dark .ram-audit .grant-tile:is(.changed,.missing){background:var(--warn-bg)}
 .ram-audit details{min-width:0}
 .ram-audit summary{cursor:pointer}
 .catalog-picker.roster-list{max-height:min(320px,45dvh);overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable}
@@ -3557,7 +3568,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=account-alerts-2';
+ bridge.src='/review.js?v=grant-registry-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

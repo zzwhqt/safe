@@ -781,6 +781,37 @@ def key_card_flow(page,data,access,navigate,capture):
         check_card('192.0.2.81')
     else:
         assert not L('[data-rotate-ak]').count()
+    if cto:
+        L('[data-inspect-resources]').click()
+        L('[data-rg] [data-register-grants]').click()
+        assert 'rg-demo' in L('#register-grants').inner_text()
+        for _ in range(2):
+            L('#dialog [data-action=return-dialog]').click()
+        register=L('[data-register-grants]')
+        register.scroll_into_view_if_needed()
+        assert register.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        capture('grant-register-entry')
+        register.click()
+        form=L('#register-grants')
+        assert '个人直授仍会告警' in form.inner_text() and '直接授权' in form.inner_text()
+        form.locator('summary').first.click()
+        assert 'oss:GetObject' in form.inner_text()
+        assert form.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        capture('grant-register')
+        form.locator('[data-proof]').fill('fixture-proof')
+        form.locator('button.primary').click()
+        form.get_by_text('账号或授权已变化',exact=False).wait_for()
+        assert not form.locator('[data-proof]').input_value()
+        L('#dialog [data-action=return-dialog]').click()
+        L('[data-recheck]').first.click()
+        register.click()
+        form.locator('[data-proof]').fill('fixture-proof')
+        form.locator('button.primary').click()
+        L('.ram-audit .audit-tone.registered').first.wait_for()
+        assert not register.count() and access['registered']
+        assert '个人身份存在未通过组继承的直接授权' in L('.ram-audit').inner_text()
+    else:
+        assert not L('[data-register-grants]').count()
     key_json_flow(page,capture,'personal')
     if not cto:
         grant_and_revoke('192.0.2.81')
@@ -790,6 +821,10 @@ def key_card_flow(page,data,access,navigate,capture):
     assert 'p987' not in card.inner_text()
     capture('key-project')
     assert card.locator('[data-rotate-ak]').count()==int(cto)
+    if cto:
+        L('[data-register-grants]').click()
+        assert 'media-team' in L('#register-grants').inner_text()
+        L('#dialog [data-action=return-dialog]').click()
     key_json_flow(page,capture,'project')
     if cto:
         submit('download','incorrect')
@@ -916,6 +951,15 @@ def run(browser, role, width):
                                            changed=True,ticket='fixture-token'))
         if role=='cto' and path=='/api/workspace/commands' and req.method=='POST':
             body=req.post_data_json
+            if body['action']=='registerGrants':
+                assert 'x-confirm-cloud' not in req.headers and req.headers.get('idempotency-key')
+                assert req.headers.get('x-csrf-token')=='fixture' and body['proof']=='fixture-proof'
+                assert body['data']==dict(scope='ram',account='program-81',stamp='fixture-'+str(access.get('attempts',0)))
+                access['attempts']=access.get('attempts',0)+1
+                if access['attempts']==1:
+                    return route.fulfill(status=409,json=dict(message='账号或授权已变化，请重新核对'))
+                access['registered']=True
+                return route.fulfill(json=dict(data,syncResult='已同步到平台，云端授权保持不变'))
             if body['action']=='rotateAk':
                 assert req.headers.get('x-confirm-cloud')=='company-ram' and req.headers.get('idempotency-key')
                 assert req.headers.get('x-csrf-token')=='fixture' and body['proof']=='fixture-proof'
@@ -992,11 +1036,29 @@ def run(browser, role, width):
             if path=='/api/ram/archived':
                 account=next(x for x in data['archivedRam'] if url.query=='uid='+x['uid'])
                 reader=role=='developer' and (access['owner'] or access['reader'])
-                return route.fulfill(json=dict(account=dict(account,revision=7),reader=reader,stored=True,
+                doc=key_sources()[0]['policies'][0]
+                registration=dict(account=account['uid'],scope='bound',name=account['name'],stamp='bound-preview',
+                                  sources=dict(direct=dict(label='直接授权',policies={doc['key']:doc})))
+                return route.fulfill(json=dict(account=dict(account,revision=7),reader=reader,stored=True,registration=registration,
                     manager=role=='developer' and access['owner'] and 'root' in account,viewers=[],at='2026-12-26',
                     sources=key_sources(),warnings=[]))
+            if path=='/api/ram/resource-groups':
+                p=dict(key_sources()[0]['policies'][0],resourceGroup='rg-demo',status='extra')
+                registration=dict(account='program-81',scope='resource',name='safe-member-ak-linqing',stamp='resource-preview',
+                                  sources={'rg-demo':dict(label='rg-demo',policies={p['key']:p})})
+                return route.fulfill(json=dict(versions=[],policies=[p],registration=registration))
             if path=='/api/ram/reconciliation' and url.query in ('account=program-81','account=program-82'):
-                return route.fulfill(json=dict(sources=key_sources(),warnings=[],at='2026-12-26'))
+                sources=key_sources()
+                result=dict(sources=sources,warnings=[],at='2026-12-26')
+                if url.query=='account=program-81':
+                    result['issues']=['个人身份存在未通过组继承的直接授权']
+                    p=sources[0]['policies'][0]
+                    p['status']='registered' if access.get('registered') else 'extra'
+                    if not access.get('registered'):
+                        result['registration']=dict(account='program-81',scope='ram',name='safe-member-ak-linqing',
+                            stamp='fixture-'+str(access.get('attempts',0)),
+                            sources=dict(direct=dict(label='直接授权',policies={p['key']:p})))
+                return route.fulfill(json=result)
             return route.fulfill(json={
                 '/api/workspace':data,'/api/csrf':dict(token='fixture'),
                 '/api/workspace/version':dict(version=data['version'],pipelineVersion=0),
@@ -1259,7 +1321,7 @@ def run(browser, role, width):
             page.reload()
             L('.apple-ready').wait_for()
             navigate('[data-page="alerts"]')
-            L('[data-account-alerts]').wait_for()
+            L('[data-account-alerts] [role=status]').filter(has_text='未连接').wait_for()
             assert '未连接' in L('[data-account-alerts]').inner_text() and inventory['calls']==calls
             data['connected']=True
             data['corporate']=False

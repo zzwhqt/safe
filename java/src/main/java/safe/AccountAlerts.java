@@ -16,7 +16,11 @@ class AccountAlerts {
     private final Ledger ledger;
     private volatile Snapshot snapshot=new Snapshot(new Status(UUID.randomUUID(),"",false,false,0,0),List.of());
     private Thread worker;
-    private boolean stopped;
+    private boolean stopped,refreshPending;
+    synchronized void afterRegistration(){
+        if(worker==null)start();
+        else refreshPending=true;
+    }
 
     AccountAlerts(Ledger ledger){this.ledger=ledger;}
     Snapshot snapshot(){return snapshot;}
@@ -46,6 +50,7 @@ class AccountAlerts {
             synchronized(this){
                 snapshot=next==null?previous(false,true):next;
                 worker=null;
+                if(refreshPending){refreshPending=false;start();}
             }
         }
     }
@@ -88,11 +93,12 @@ class AccountAlerts {
                         var binding=archive.account(uid,"cto",false);
                         archive.loginState(binding);
                         data=archive.readPermissions(binding,"cto");
+                        GrantRegistry.external(ledger,"cto",uid,data);
                     }else data=new RamAudit(ledger).read("cto",target.ref());
                     current(!data.path("sources").isEmpty()&&data.path("name").equals(user.path("name")));
                     report=data.retain("at","sources","warnings","issues");
                     if(target!=null&&target.active()&&personal(user))
-                        resources=EcsGroups.audit(ledger,"cto",target.ref());
+                        resources=new RamAudit(ledger).resourceReport("cto",target.ref()).path("policies").valueStream().map(p->(ObjectNode)p).toList();
                 }else if(user.path("managed").asBoolean())warning="找不到对应的平台身份";
             }catch(Problem ex){
                 warning=report==null?"账号权限未核实":"资源组授权未核实";
@@ -108,8 +114,8 @@ class AccountAlerts {
     }
     private static void policy(JsonNode p,String direct,Set<String> issues,Set<String> unknown){
         String status=p.path("status").asText();
-        if(status.equals("missing")){issues.add("云端缺少已批准策略");return;}
-        if(status.equals("changed"))issues.add("云端策略与批准内容不符");
+        if(status.equals("missing")){issues.add(p.has("registeredDocument")?"云端缺少已登记策略":"云端缺少已批准策略");return;}
+        if(status.equals("changed"))issues.add(p.has("registeredDocument")?"云端策略与登记内容不符":"云端策略与批准内容不符");
         if(status.equals("extra"))issues.add("云端存在额外策略");
         if(status.equals("unknown")||!p.hasNonNull("document"))unknown.add("策略正文未核实");
         if(direct!=null)for(var rule:PolicyDraft.entries(p.at("/document/Statement")))

@@ -759,11 +759,12 @@ public class Ledger {
     @GetMapping("/api/cloud/oss-metrics")
     ObjectNode ossMetrics(Principal p,@RequestParam(name="hours",defaultValue="1") int hours){
         allow(live()&&p.getName().equals("cto"));
-        if(hours!=1&&hours!=6&&hours!=24)throw new Problem(422,"请选择最近 1、6 或 24 小时");
+        if(hours!=1&&hours!=6&&hours!=24&&hours!=168&&hours!=720)
+            throw new Problem(422,"请选择最近 1、6、24 小时或 7、30 天");
         test.verifyOperator();
         return ossMetrics(mapper.createObjectNode(),false,hours);
     }
-    // CMS returns minute-end timestamps in (start, end]. A missing minute is not zero.
+    // CMS timestamps mark the end of each interval in (start, end]. Missing samples are not zero.
     static void collectTraffic(Long[] minutes,long start,JsonNode points){
         collectTraffic(minutes,start,points,60000L);
     }
@@ -781,7 +782,7 @@ public class Ledger {
             samples[slot]=value.asLong();
         }
     }
-    Long[] trafficSamples(String metric,long start,long end,int seconds) throws java.io.IOException{
+    private Long[] trafficSamples(String metric,long start,long end,int seconds) throws java.io.IOException{
         long interval=seconds*1000L;
         var samples=new Long[(int)((end-start)/interval)];
         var args=new ArrayList<>(List.of("Namespace","acs_oss_dashboard","MetricName",metric,
@@ -799,25 +800,28 @@ public class Ledger {
         }
     }
     private ObjectNode ossMetrics(ObjectNode out,boolean persist,int hours){
-        long end=System.currentTimeMillis()/60000*60000;
+        int seconds=hours>24?3600:60;
+        long interval=seconds*1000L;
+        long end=System.currentTimeMillis()/interval*interval;
         long start=end-hours*3600000L;
         out.put("since",start).put("through",end);
+        if(!persist)out.put("periodSeconds",seconds);
         for(String metric:List.of("UserInternetSend","UserIntranetSend")){
             try{
-                var minutes=trafficSamples(metric,start,end,60);
+                var samples=trafficSamples(metric,start,end,seconds);
                 long bytes=0;int count=0;
-                for(int i=0;i<minutes.length;i++){
-                    if(minutes[i]==null)continue;
-                    bytes=Math.addExact(bytes,minutes[i]);count++;
+                for(int i=0;i<samples.length;i++){
+                    if(samples[i]==null)continue;
+                    bytes=Math.addExact(bytes,samples[i]);count++;
                     if(!persist)continue;
-                    long at=start+(i+1)*60000L;
+                    long at=start+(i+1)*interval;
                     db.update("""
                       insert into usage_events(source,event_key,operation,network_type,byte_count,occurred_at)
                       values('NETWORK',?,?,?,?,?) on duplicate key update byte_count=values(byte_count)
                       """,metric+"-"+at,metric,metric.equals("UserInternetSend")?"PUBLIC":"INTERNAL",
-                      minutes[i],LiveProjects.utc(at));
+                      samples[i],LiveProjects.utc(at));
                 }
-                if(!persist)out.withObject("/samples").set(metric,mapper.valueToTree(minutes));
+                if(!persist)out.withObject("/samples").set(metric,mapper.valueToTree(samples));
                 if(count>0)out.put(metric,bytes);else out.put(metric,"暂无可计量数据");
             }catch(Problem e){out.put(metric,e.getMessage());}
              catch(java.io.IOException|ArithmeticException e){out.put(metric,"监控响应无法解析");}

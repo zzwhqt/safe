@@ -258,7 +258,8 @@ public class Ledger {
                 var event=mapper.createObjectNode().put("seq",rs.getLong("seq")).put("actor",rs.getString("actor"))
                     .put("action",rs.getString("action")).put("target",rs.getString("target")).put("at",rs.getString("at"));
                 var row=parse(rs.getString("snapshot"));
-                if(GrantRegistry.ACTION.equals(event.path("action").asText()))event.put("target",row.path("account").asText());
+                if(Set.of(GrantRegistry.ACTION,GrantRegistry.INHERIT).contains(event.path("action").asText()))
+                    event.put("target",row.path("account").asText());
                 if(KeyCard.DOWNLOAD.equals(event.path("action").asText()))event.put("masked",row.path("masked").asText());
                 for(String field:List.of("name","displayName","project","teamOp","ramName","account","applicant","member",
                     "status","purpose","reason","note","operation","direct","console","root","targetKey","membership"))
@@ -903,6 +904,10 @@ public class Ledger {
         }
         if(RamRename.ACTION.equals(action)||"renameCloudTeam".equals(action)){
             RamRename.command(this,actor,data,cmd.proof(),confirmation,action);
+            return workspace(p);
+        }
+        if(GrantRegistry.INHERIT.equals(action)){
+            GrantRegistry.inherit(this,actor,data,cmd.proof(),confirmation);
             return workspace(p);
         }
         if(GrantRegistry.ACTION.equals(action)){

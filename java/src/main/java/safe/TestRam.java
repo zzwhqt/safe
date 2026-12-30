@@ -794,6 +794,7 @@ class TestRam {
                 }
             }
             else if(family.equals("rotateAk"))AkRotation.apply(ledger,row);
+            else if(family.equals(GrantRegistry.INHERIT))GrantRegistry.applyInheritance(ledger,row);
             else if(family.equals("syncTeam"))Teams.applySync(ledger,row);
             else if(family.equals(TeamRename.ACTION))TeamRename.apply(this,row);
             else if(family.equals("renameCloudTeam"))CloudTeams.rename(ledger,row);

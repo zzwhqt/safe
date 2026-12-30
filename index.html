@@ -685,7 +685,7 @@ function peopleList(rows){
  return rows.map(({p,i,m,status})=>'<button class="pick" data-person="'+i+'" aria-pressed="'+(i===state.person)+'"><span class="avatar" aria-hidden="true">'+escapeHtml(p.name[0])+'</span><span><strong>'+escapeHtml(p.name)+'</strong><small>'+escapeHtml(m?m.login+' · '+status:p.cloud)+'</small></span></button>').join('')||'<p class="muted">没有匹配的人员或账号。</p>';
 }
 function alerts(){
- if(state.corporate)return reviewBridge.companyDashboard(true);
+ if(state.corporate||window.appleAlertCenter?.available())return reviewBridge.companyDashboard(true);
  return intro('告警与通知','配置阈值、负责人与通知渠道。','<button class="primary" data-action="rule">新增告警规则</button>')+
  '<div class="grid"><section class="panel"><div class="head"><h2>待核查事件</h2>'+chip(investigations.today.status,'warn')+'</div><div class="row"><h3>公网流量相差 4 GB</h3><p class="muted">12 月 10 日 · training-video · 100 GB 出网 / 96 GB 已归属</p><small>负责人 周明</small></div><button class="secondary section-space" data-action="diff">查看差额明细</button></section>'+
  '<section class="panel"><h2>告警规则</h2><div class="row"><h3>公网差额持续超阈值</h3><p class="muted">差额超过 2 GB · 钉钉通知周明</p></div>'+state.rules.map(rule=>'<div class="row"><strong>'+escapeHtml(rule.name)+'</strong><p class="muted">超过 '+escapeHtml(rule.limit)+' GB · '+escapeHtml(rule.channel)+'通知 '+escapeHtml(rule.owner)+'</p></div>').join('')+'</section></div>';
@@ -3568,7 +3568,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=oss-direct-1';
+ bridge.src='/review.js?v=alerts-lab-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

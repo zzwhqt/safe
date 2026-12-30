@@ -523,6 +523,7 @@ window.inkRender=()=>{
     }
   }
   updateNav()
+  if(state.page==='alerts'&&window.appleAlertCenter?.available())window.appleAlertCenter.mount()
   if(state.role==='cto'&&ramTest&&state.page==='access')accessLayout()
   if(state.role==='cto'&&state.page==='overview')dashboard()
   if(state.page==='permission-review'&&!$('#app h1'))$('#app').prepend(el('h1','','权限审批'))

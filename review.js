@@ -3613,6 +3613,7 @@ const reviewBridge=(()=>{
     const data=await api('/api/ram/account-alerts',{signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
     if(signal.aborted)return;
     rows.replaceChildren(...data.rows.map(accountAlertRow));
+    panel.onFindings?.(data.rows);
     show(data.status);
     state.accountAlerts=data.status;
     navigationCounts();

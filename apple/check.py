@@ -1445,6 +1445,7 @@ def run(browser, role, width):
             navigate('[data-page="alerts"]')
             L('[data-account-alerts] [role=status]').filter(has_text='未连接').wait_for()
             assert '未连接' in L('[data-account-alerts]').inner_text() and inventory['calls']==calls
+            assert not L('.ac-modes').count()
             data['connected']=True
             data['corporate']=False
             data['archivedRam'].append(dict(uid='43',name='readonly-account',member='guyun',
@@ -1470,6 +1471,74 @@ def run(browser, role, width):
             L('#people .pick').first.click()
             check_width()
             capture('lab')
+        if role=='cto':
+            data['corporate']=data['connected']=False
+            alert_status.update(count=4,running=False)
+            page.goto('https://isolated.invalid:8443/apple/?role=cto#alerts')
+            page.reload()
+            L('.ac-results').wait_for()
+            assert L('[data-case]').count()==7
+            check_width()
+            capture('alerts-inbox')
+            L('.ac-stats [data-level="紧急"]').click()
+            assert L('[data-case]').count()==2
+            search=L('[aria-label="搜索事件"]')
+            search.fill('no-such-case')
+            assert L('.ac-empty').is_visible()
+            search.fill('198.51.100.26')
+            L('[data-case]').click()
+            assert not L('.ac-evidence details[open]').count()
+            L('.ac-evidence summary').click()
+            check_width()
+            capture('alerts-detail')
+            L('.ac-handle .secondary').click()
+            L('[data-case]').click()
+            L('.ac-handle .primary').click()
+            assert L('.ac-handle [role=alert]').inner_text()
+            L('.ac-handle textarea').fill('已核对 <b>模拟记录</b>')
+            L('.ac-handle .primary').click()
+            L('[data-case]').click()
+            assert not L('.ac-detail b').count()
+            L('.ac-handle textarea').fill('已复核')
+            L('.ac-handle .primary').click()
+            assert L('.ac-empty').is_visible()
+            L('[aria-label="处理状态"]').select_option(label='已关闭')
+            assert L('[data-case]').count()==1
+            tabs=L('.ac-tabs button')
+            tabs.nth(1).click()
+            assert L('[data-case]').count()==4
+            tabs.nth(2).click()
+            assert L('[data-case]').count()==2
+            tabs.nth(3).click()
+            assert L('[data-rule]').count()==38
+            L('[aria-label="规则类型"]').select_option(label='可试算')
+            assert L('[data-rule]').count()==3
+            check_width()
+            capture('alerts-rules')
+            L('[aria-label="搜索规则"]').fill('B16')
+            L('[data-rule]').click()
+            L('.ac-evidence input').fill('0')
+            assert L('.ac-evidence .primary').is_disabled()
+            L('.ac-evidence input').fill('80')
+            assert '未命中' in L('.ac-evidence').inner_text()
+            L('.ac-evidence .primary').click()
+            L('[data-rule]').click()
+            assert L('.ac-evidence input').input_value()=='80'
+            page.keyboard.press('Escape')
+            tabs.nth(4).click()
+            assert '未连接' in L('.ac-content').inner_text()
+            L('.ac-modes button').first.click()
+            assert not L('[data-case]').count()
+            L('[aria-label="搜索核对结果"]').fill('not-an-account')
+            assert not L('[data-alert-jump]:visible').count()
+            L('[aria-label="搜索核对结果"]').fill('')
+            assert L('[data-alert-jump]:visible').count()==4
+            capture('alerts-live')
+            L('.ac-modes button').last.click()
+            page.evaluate("document.documentElement.classList.add('apple-dark')")
+            capture('alerts-dark')
+            page.reload()
+            L('[data-case="A-108"]').wait_for()
         assert not errors,errors
         if role in ('cto','developer'):
             data=fixture(role)

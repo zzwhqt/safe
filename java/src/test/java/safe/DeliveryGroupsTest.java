@@ -805,12 +805,16 @@ class DeliveryGroupsTest {
         assertEquals(beforeUsage,db.queryForObject("select count(*) from usage_events",Integer.class));
         assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"wang",1));
         assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"cto",5));
-        var history=new OssTrafficHistory(l);
+        // Transactional Ledger is a class proxy at runtime. Exercise it instead of reading its fields.
+        var factory=new org.springframework.aop.framework.ProxyFactory(l);
+        factory.setProxyTargetClass(true);
+        var history=new OssTrafficHistory((Ledger)factory.getProxy(),ram,db,json);
         long end=System.currentTimeMillis()/3600000*3600000;
         assertThrows(Ledger.Problem.class,()->history.history(()->"wang"));
         assertEquals(2232,history.history(()->"cto").at("/samples/UserIntranetSend").size());
-        for(int attempt=0;attempt<2;attempt++)
-            assertTrue(history.archive("UserInternetSend",end-86400000,end));
+        history.collect(end);
+        history.collect(end);
+        history.schedule();
         db.update("insert into oss_traffic_hourly values(?,?,?,?) on duplicate key update byte_count=0",
             "1".repeat(64),"UserIntranetSend",end,0);
         var series=history.read(end).path("samples");

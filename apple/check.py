@@ -926,6 +926,7 @@ def run(browser, role, width):
     removals=[]
     renames=[]
     region_queries=[]
+    traffic={'mode':'normal','queries':[]}
     inventory=dict(calls=0,mode='normal',refresh=0)
     alert_status=dict(revision=1,count=4,total=5,running=False,at='2026-12-26 12:00')
     if role=='cto':
@@ -943,6 +944,24 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if path=='/api/cloud/oss-metrics':
+            assert role=='cto' and data['connected'] and url.query in ('hours=1','hours=6','hours=24')
+            hours=int(url.query.split('=')[1])
+            traffic['queries'].append(hours)
+            if traffic['mode']=='failed':
+                return route.fulfill(status=503,json={'message':'采集暂不可用'})
+            end=1798156800000
+            streams={}
+            result=dict(since=end-hours*3600000,through=end,samples=streams)
+            for network,scale in [('UserInternetSend',1),('UserIntranetSend',4)]:
+                values=[scale*10000000*(7+(i*7%9)+int(45/(1+abs(i%60-32)))) for i in range(60*hours)]
+                if traffic['mode']=='partial':
+                    values=[None]*len(values)
+                    if scale==4: values[-1]=0
+                streams[network]=values
+                valid=[v for v in values if v is not None]
+                result[network]=sum(valid) if valid else '暂无可计量数据'
+            return route.fulfill(json=result)
         if path=='/api/ram/key-card':
             return key_card_request(route,role,access)
         if role=='cto' and path=='/api/ram/removal-preview' and req.method=='POST':
@@ -1064,9 +1083,7 @@ def run(browser, role, width):
                 '/api/workspace/version':dict(version=data['version'],pipelineVersion=0),
                 '/api/cto/events':[dict(actor='cto',action='createTeam',project='视频水印项目',seq=51,at=1798156800000)],
                 '/api/ram/groups':[],
-                '/api/ram/policies':dict(catalog=[],available=[]),
-                '/api/cloud/oss-metrics':dict(UserInternetSend=37100000000,UserIntranetSend=95400000000,
-                                             through=1798156800000)
+                '/api/ram/policies':dict(catalog=[],available=[])
             }.get(path,{}))
         if path.startswith('/apple/'):
             f=dist/(path[7:] or 'index.html')
@@ -1095,6 +1112,36 @@ def run(browser, role, width):
         L('.apple-ready').wait_for()
         if role=='cto':
             L('.apple-graph').wait_for()
+            plot=L('.traffic-plot')
+            period=L('[aria-label="OSS 流量时间范围"]')
+            refresh=L('[data-company-traffic] .traffic-actions button')
+            assert L('.traffic-plot i').count()==60 and traffic['queries']==[1]
+            L('.traffic-total').last.click()
+            plot.press('Home')
+            assert plot.get_attribute('aria-valuenow')=='0'
+            plot.press('ArrowRight')
+            assert plot.get_attribute('aria-valuenow')=='1' and traffic['queries']==[1]
+            for hours,bars in [(6,72),(24,48)]:
+                period.select_option(str(hours))
+                L(f'.traffic-plot i:nth-child({bars})').wait_for()
+                assert L('.traffic-plot i').count()==bars and traffic['queries'][-1]==hours
+                check_width()
+            capture('traffic')
+            traffic['mode']='partial'
+            refresh.click()
+            L('.traffic-gap').wait_for()
+            assert L('.traffic-total').first.is_disabled() and '0 B' in L('.traffic-total').last.inner_text()
+            plot.press('Home')
+            assert '暂无数据' in L('.traffic-readout').inner_text()
+            capture('traffic-partial')
+            traffic['mode']='failed'
+            refresh.click()
+            L('[data-company-traffic] [role=status]').filter(has_text='保留上次结果').wait_for()
+            assert L('.traffic-gap').count()==1
+            traffic['mode']='normal'
+            period.select_option('1')
+            L('.traffic-plot i:nth-child(60)').wait_for()
+            L('.traffic-total').first.click()
             assert L('.apple-queue [data-approval]').count()==1
             assert L('.apple-deliveries .apple-progress strong').first.inner_text()=='80%'
             assert L('.apple-legend strong').all_text_contents()==['1','1','1']
@@ -1328,6 +1375,17 @@ def run(browser, role, width):
             data['archivedRam'].append(dict(uid='43',name='readonly-account',member='guyun',
                 usage='memberRam',company=True,keys=[]))
             page.goto('https://isolated.invalid:8443/apple/?role=cto#access')
+            navigate('[data-page="overview"]')
+            L('.traffic-plot').wait_for()
+            assert '公网流量对账' not in L('#app').inner_text()
+            data['connected']=False
+            page.reload()
+            L('[data-company-traffic] [role=status]').filter(has_text='未连接').wait_for()
+            assert L('.traffic-total strong').all_text_contents()==['—','—']
+            assert not L('.traffic-plot').count()
+            capture('traffic-offline')
+            data['connected']=True
+            navigate('[data-page="access"]')
             L('#search').fill('readonly-account')
             assert '仅公司只读' in L('#people').inner_text()
             assert '公司只读' in L('#member-detail').inner_text()

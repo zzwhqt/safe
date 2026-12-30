@@ -3644,28 +3644,45 @@ const reviewBridge=(()=>{
   if(alertsOnly)return intro('告警与通知','后台每小时核对一次账号权限。此处同时列出订单、交付和云端执行中的待核查事项。')+section;
   const recent=entries.slice().sort((a,b)=>(batchLastEvent(b.project)?.at||0)-(batchLastEvent(a.project)?.at||0)).slice(0,3);
   const counts=[['成员',state.teamDirectory.filter(m=>m.supported).length,'access'],['订单',orders.length,'projects'],['交付',entries.length,'delivery']];
-  return intro('安全概览',state.connected?'公司阿里云已连接':'公司阿里云未连接，暂时无法查询实时流量。')+
+  return intro('安全概览',cloudLabel()+(state.connected?'已连接':'未连接'))+
    '<div class="metrics">'+counts.map(([title,count,page])=>'<button class="metric" data-page="'+page+'"><h3>'+title+'</h3><strong>'+count+'</strong></button>').join('')+'</div>'+
-   '<div class="grid"><div class="stack"><section class="panel" data-company-traffic><div class="head"><h2>OSS 账号流出量</h2><button class="secondary">刷新</button></div><div role="status"></div></section>'+
+   '<div class="grid"><div class="stack"><section class="panel" data-company-traffic><div class="head"><h2>OSS 账号流出量</h2>'+
+   '<div class="traffic-actions"><select aria-label="OSS 流量时间范围" class="date-range-control">'+
+   [1,6,24].map(h=>'<option value="'+h+'" '+(h===trafficHours?'selected':'')+'>最近 '+h+' 小时</option>').join('')+
+   '</select> <button class="secondary">刷新</button></div></div><div role="status"></div><div data-traffic-chart></div></section>'+
    '<section class="panel"><div class="head"><h2>最近交付</h2><button data-page="delivery">查看全部</button></div>'+
    (recent.length?deliveryRows(recent):'<p class="muted">暂无交付记录。</p>')+'</section></div>'+section+'</div>';
  }
+ let trafficHours=1,trafficRequest;
  async function refreshTraffic(panel){
-  const button=panel.querySelector('button'),box=panel.querySelector('[role=status]');
-  if(!state.connected){button.hidden=true;box.textContent='云账号未连接';return;}
+  const button=panel.querySelector('button'),range=panel.querySelector('select');
+  const status=panel.querySelector('[role=status]'),box=panel.querySelector('[data-traffic-chart]');
+  if(!state.connected){
+   panel.querySelector('.traffic-actions').hidden=true;
+   status.textContent=cloudLabel()+'未连接，暂时无法查询公网和内网流出量。';
+   return;
+  }
+  range.onchange=()=>{trafficHours=Number(range.value);box.replaceChildren();refreshTraffic(panel)};
   button.onclick=()=>refreshTraffic(panel);
-  button.disabled=true;
-  box.textContent='正在查询最近一小时的流量…';
+  const request=trafficRequest=new AbortController();
+  button.disabled=range.disabled=true;
+  status.textContent='正在查询最近 '+trafficHours+' 小时的流量…';
   try{
-   const value=await api('/api/cloud/oss-metrics',{signal:AbortSignal.timeout(30000)});
+   const value=await api('/api/cloud/oss-metrics?hours='+trafficHours,{signal:AbortSignal.any([request.signal,AbortSignal.timeout(30000)])});
+   if(!panel.isConnected||request.signal.aborted)return;
+   status.textContent='';
+   if(window.appleTraffic)return window.appleTraffic(box,value);
    const display=v=>Number.isFinite(v)?ossByteLabel(v):escapeHtml(v||'暂无可计量数据');
+   const incomplete=Object.values(value.samples||{}).some(series=>series.includes(null)&&series.some(Number.isFinite));
    box.innerHTML=facts([['公网流出',display(value.UserInternetSend)],['内网流出',display(value.UserIntranetSend)]])+
-    '<small>最近一小时，统计至 '+timelineTimeFormat.format(value.through)+'（北京时间）</small>';
-  }catch(err){box.textContent='流量查询失败，请重试。'+err.message}
-  finally{button.disabled=false}
+    '<small>'+(incomplete?'部分时段缺少数据，仅汇总已返回读数。':'')+'查询至 '+timelineTimeFormat.format(value.through)+'（北京时间）</small>';
+  }catch(err){
+   if(!request.signal.aborted)status.textContent='流量查询失败，请重试。'+(box.childElementCount?'下方保留上次结果。':'')+err.message;
+  }finally{button.disabled=range.disabled=false}
  }
  function livePanel(){
   alertRead?.abort();
+  trafficRequest?.abort();
   if(state.role==='cto'&&state.page==='alerts')accountAlerts();
   const log=app.querySelector('[data-cto-events]');
   if(log&&state.role==='cto')ctoLog(log);
@@ -3688,11 +3705,12 @@ const reviewBridge=(()=>{
   if(box&&state.role==='cto')inventoryView(box);
   const cto=state.role==='cto';
   if(cto&&state.page==='overview'){
-   if(state.corporate)refreshTraffic(app.querySelector('[data-company-traffic]'));
+   const traffic=app.querySelector('[data-company-traffic]');
+   if(traffic)refreshTraffic(traffic);
    const panel=document.createElement('section');
    panel.className='panel section-space';
    panel.innerHTML='<h2>地域实例查询</h2><form class="oss-buttons"><input aria-label="ECS 地域" placeholder="输入 ECS 地域 ID" '+(state.corporate?'':'value="cn-hangzhou"')+' required pattern="[a-z]{2}-[a-z0-9\\-]{2,28}"><button class="secondary">查询云端</button></form><p role="status">按地域查询 ECS 实例数，同时更新资源台账和账号流量。</p>';
-   if(state.corporate)app.querySelector('[data-company-traffic]').after(panel);
+   if(traffic)traffic.after(panel);
    else app.querySelector('.java-hint')?.after(panel);
    if(!panel.isConnected)app.prepend(panel);
    panel.querySelector('form').onsubmit=async e=>{

@@ -13,6 +13,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class TestRamTest {
     @TempDir Path folder;
     final ObjectMapper json=new ObjectMapper();
+    @Test void ossMinutesExcludeStartAndKeepGapsAndRealZero()throws Exception{
+        var minutes=new Long[3];
+        Ledger.collectTraffic(minutes,60000,json.readTree("""
+            [{"timestamp":60000,"Sum":9},{"timestamp":120000,"Sum":0,"Value":7},
+             {"timestamp":180000,"Value":-1},{"timestamp":240000,"Value":120},
+             {"timestamp":240000,"Value":120},{"timestamp":300000,"Sum":10}]
+            """));
+        assertArrayEquals(new Long[]{0L,null,120L},minutes);
+        assertThrows(Ledger.Problem.class,()->Ledger.collectTraffic(minutes,60000,
+            json.readTree("[{\"timestamp\":240000,\"Value\":1}]")));
+        assertThrows(Ledger.Problem.class,()->Ledger.collectTraffic(minutes,60000,json.createObjectNode()));
+    }
     final Set<String> policies=new TreeSet<>();
     final List<TestRam.Op> writes=new ArrayList<>();
     int failCreation;

@@ -585,7 +585,7 @@ const intro=(title,description,action='')=>'<div class="intro"><div><h1>'+title+
 const facts=entries=>'<dl class="facts">'+entries.map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
 const progress=(value,total)=>'<div class="track" role="progressbar" aria-label="交付进度" aria-valuenow="'+value+'" aria-valuemax="'+total+'"><i style="width:'+value/total*100+'%"></i></div>';
 function overview(){
- if(state.corporate)return reviewBridge.companyDashboard(false);
+ if(state.corporate||javaMode&&ramTest&&state.programMode)return reviewBridge.companyDashboard(false);
  const recent=visibleProjects().map(({project})=>project).sort((a,b)=>(batchLastEvent(b)?.at??0)-(batchLastEvent(a)?.at??0))[0],day=days[state.period], delta=day.total-day.known, percent=(100*delta/day.total).toFixed(state.period==='today'?0:1);
  return intro('安全概览','核对公网出流量，追踪权限使用和交付进度。','<label class="meta">统计日期 <select class="date-range-control" id="period"><option value="today" '+(state.period==='today'?'selected':'')+'>12 月 10 日</option><option value="yesterday" '+(state.period==='yesterday'?'selected':'')+'>12 月 9 日</option></select></label>')+
  '<div class="metrics">'+[['公网出流量',day.total,'OSS 公网出口'],['已归属流量',day.known,'个人 AK 与业务身份'],['待核查差额',delta,'占公网出流量 '+percent+'%']].map(([label,num,note],i)=>'<div class="metric '+(i===2?'signal':'')+'"><h3>'+label+'</h3><strong>'+num+' <span>GB</span></strong><small>'+note+'</small></div>').join('')+'</div>'+
@@ -1501,7 +1501,7 @@ function render(){
     if(btn)btn.className='primary';
    }
   }
-  if(!state.corporate)app.prepend(hint);
+  if(!state.corporate&&!(state.page==='overview'&&state.programMode))app.prepend(hint);
   else if(!state.connected&&state.page==='access'){
    hint.textContent='公司阿里云未连接，暂时无法核对或下发权限。';
    app.prepend(hint);
@@ -3568,7 +3568,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=grant-registry-1';
+ bridge.src='/review.js?v=oss-traffic-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

@@ -66,8 +66,16 @@ class DeliveryGroupsTest {
                     if(denyRamTime)throw new Ledger.Problem(403,"private");
                     result.putObject("AccessKeyLastUsed").put("LastUsedDate","2024-12-26T08:00:00Z");
                 }
-                case DescribeMetricList -> result.put("Datapoints",args[3].equals("UserInternetSend")
-                    ?"[{\"Sum\":1200},{\"Value\":300}]":"[]");
+                case DescribeMetricList -> {
+                    long end=Long.parseLong(args[7]);
+                    var points=result.putArray("Datapoints");
+                    if(args[3].equals("UserInternetSend")){
+                        points.addObject().put("timestamp",end).put("Sum",1200);
+                        if(args.length==12)result.put("NextToken","page-two");
+                        else points.addObject().put("timestamp",end-60000).put("Value",300);
+                    }
+                    result.put("Datapoints",points.toString());
+                }
                 case ListUsers -> {
                     boolean first=args.length==2;
                     result.put("IsTruncated",first);
@@ -785,11 +793,18 @@ class DeliveryGroupsTest {
         };
         l.mysql=true;
         int beforeUsage=db.queryForObject("select count(*) from usage_events",Integer.class);
-        var metrics=l.ossMetrics(()->"cto");
+        var metrics=l.ossMetrics(()->"cto",1);
         assertEquals(1500,metrics.get("UserInternetSend").asLong());
+        assertEquals(60,metrics.at("/samples/UserInternetSend").size());
+        assertEquals(1200,metrics.at("/samples/UserInternetSend/59").asLong());
+        assertEquals(300,metrics.at("/samples/UserInternetSend/58").asLong());
+        assertTrue(metrics.at("/samples/UserInternetSend/57").isNull());
+        assertEquals(1440,l.ossMetrics(()->"cto",24).at("/samples/UserInternetSend").size());
+        assertEquals(360,l.ossMetrics(()->"cto",6).at("/samples/UserInternetSend").size());
         assertEquals("暂无可计量数据",metrics.get("UserIntranetSend").asText());
         assertEquals(beforeUsage,db.queryForObject("select count(*) from usage_events",Integer.class));
-        assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"wang"));
+        assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"wang",1));
+        assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"cto",5));
         db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,charges,observed_at) values(?,?,?,?,?,utc_timestamp())",
             java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",909,"[\"Project = X\",\"Env = prod\"]","{\"计算\":2.34,\"云盘\":0.56}");
         var summary=json.valueToTree(InstanceBilling.summary(l,909));

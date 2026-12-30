@@ -45,16 +45,32 @@ final class FeishuCard {
     }
     static String review(ObjectMapper json,String site,int request,String applicant,String family,ObjectNode row,
                          String ref,String origin) throws IOException{
+        return review(json,site,request,applicant,family,row,ref,origin,FeishuBrief.facts(family,row,null),"");
+    }
+    static String review(ObjectMapper json,String site,int request,String applicant,String family,ObjectNode row,
+                         String ref,String origin,FeishuBrief.Facts facts,String ai) throws IOException{
         var summary=new Summary(family,row);
         var elements=new ArrayList<>();
         elements.add(line("申请人　"+(safe(applicant)?applicant:"请在工作台核对")+"\n"+summary.subject));
-        if(!summary.details.isEmpty())elements.add(line(summary.details.toString()));
+
         String purpose=row.path("purpose").asText(row.path("reason").asText(
             "grants".equals(family)?row.path("content").asText(""):""));
         if(safe(purpose))elements.add(line("用途　"+purpose));
+        if(facts!=null){
+            elements.add(Map.of("tag","hr"));
+            elements.add(line(facts.display(ai)));
+        }
         elements.add(Map.of("tag","hr"));
         if(safe(applicant)&&summary.exact&&request==row.path("id").asInt()
                 &&ref!=null&&!ref.isBlank()){
+            if(facts==null){
+                elements.add(line(summary.details.toString()));
+            }else{
+                var contents=new ArrayList<Object>();
+                for(String part:summary.blocks())contents.add(line(part));
+                elements.add(Map.of("tag","collapsible_panel","expanded",summary.details.length()<=680,
+                    "header",Map.of("title",plain("查看完整权限")),"elements",contents));
+            }
             elements.add(Map.of("tag","button","type","primary_filled","width","fill",
                 "text",plain("同意并下发"),"behaviors",callback(ref,"approve")));
             elements.add(Map.of("tag","form","name","rejection","direction","horizontal","elements",List.of(
@@ -63,7 +79,7 @@ final class FeishuCard {
                 Map.of("tag","button","name","reject","type","danger","text",plain("驳回"),
                     "form_action_type","submit","behaviors",callback(ref,"reject")))));
         }else{
-            elements.add(line("请在工作台核对完整申请后处理。"));
+            elements.add(line("完整权限无法在卡片内安全展示，请到工作台核对并处理。"));
             elements.add(Map.of("tag","button","type","primary","text",plain("打开工作台"),
                 "behaviors",List.of(Map.of("type","open_url","default_url",origin+"/apple/"))));
         }
@@ -89,15 +105,37 @@ final class FeishuCard {
         }
         String list(JsonNode values,boolean prefix){
             if(!values.isArray())return prefix&&"".equals(values.textValue())?"空前缀":item(values);
-            if(values.isEmpty()||values.size()>12)return unknown();
+            if(values.isEmpty())return unknown();
             var parts=new StringJoiner("、");
             for(var v:values)parts.add(prefix&&"".equals(v.textValue())?"空前缀":item(v));
             return parts.toString();
         }
         void add(String text){
-            if(details.length()+text.length()+1>680){exact=false;return;}
+            if(text.length()>1700||details.length()+text.length()+1>6000){exact=false;return;}
             if(!details.isEmpty())details.append('\n');
             details.append(text);
+        }
+        List<String> blocks(){
+            var result=new ArrayList<String>();
+            var part=new StringBuilder();
+            for(String line:details.toString().split("\\n")){
+                if(part.length()+line.length()+1>1700){result.add(part.toString());part.setLength(0);}
+                if(!part.isEmpty())part.append('\n');
+                part.append(line);
+            }
+            if(!part.isEmpty())result.add(part.toString());
+            return result;
+        }
+        // A long cloud operation name is not a token. Restrict it to the service:verb grammar.
+        String actions(JsonNode value){
+            var parts=new StringJoiner("、");
+            for(var v:PolicyDraft.entries(value)){
+                String name=v.asText("");
+                if(!v.isTextual()||!name.matches("[*]|[A-Za-z0-9_-]{1,40}:[A-Za-z0-9_*?-]{1,128}")||
+                        name.matches("(?i).*(LTAI|AKLT|sk-).*"))return unknown();
+                parts.add(name);
+            }
+            return parts.length()==0?unknown():parts.toString();
         }
         Summary(String family,ObjectNode r){
             if(!FeishuReview.supported(family,r)){subject="操作　请在工作台查看";exact=false;return;}
@@ -173,6 +211,7 @@ final class FeishuCard {
             }
             if(r.path("until").asLong()>0)add("截止　"+TIME.format(Instant.ofEpochMilli(r.path("until").asLong()))+" 北京时间");
             else if(!r.has("revoke")&&!r.path("membership").asBoolean()&&!perRuleDeadline)add("期限　未设置到期时间");
+            if(details.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>12000)exact=false;
             if(!exact)details.setLength(0);
         }
         void changes(ObjectNode row,String label,String prior,String next){
@@ -189,7 +228,7 @@ final class FeishuCard {
         void policy(ObjectNode row){
             var rules=row.at("/requestedDocument/Statement");
             var policies=row.path("requestedPolicies");
-            if(!rules.isArray()||rules.size()>10){exact=false;return;}
+            if(!rules.isArray()){exact=false;return;}
             perRuleDeadline=rules.valueStream().anyMatch(rule->rule.has("Condition")&&rule.get("Condition").has("DateLessThan"));
             if(!policies.isEmpty())add("系统策略　"+list(policies)+(perRuleDeadline?"（未设置到期时间）":""));
             for(var tag:row.path("requestedScope").properties())
@@ -200,7 +239,7 @@ final class FeishuCard {
                     case "Allow" -> "允许";case "Deny" -> "拒绝";default -> unknown();
                 };
                 if(rule.has("NotAction")||rule.has("NotResource")){exact=false;return;}
-                add(effect+"　"+list(rule.path("Action"))+"  →  "+list(rule.path("Resource")));
+                add(effect+"　"+actions(rule.path("Action"))+"  →  "+list(rule.path("Resource")));
                 var conditions=rule.path("Condition");
                 if(perRuleDeadline&&!conditions.has("DateLessThan"))add("本条未设置到期时间");
                 if(rule.has("Condition")&&(!conditions.isObject()||conditions.isEmpty()))exact=false;
@@ -212,7 +251,7 @@ final class FeishuCard {
                             try{add("本条截止　"+TIME.format(Instant.parse(term.getValue().asText()))+" 北京时间");}
                             catch(DateTimeException ignored){exact=false;}
                         }else if(Set.of("StringEquals","StringLike").contains(op.getKey())
-                                &&key.matches("(?:oss:Prefix|acs:(?:ResourceTag|RequestTag)/[\\p{L}0-9_.-]+)")){
+                                &&key.matches("(?:oss:Prefix|ram:ServiceName|acs:(?:ResourceTag|RequestTag)/[\\p{L}0-9_.-]+)")){
                             add("条件　"+word(key)+("StringEquals".equals(op.getKey())?" 等于 ":" 匹配 ")+list(term.getValue(),"oss:Prefix".equals(key)));
                         }else exact=false;
                     }

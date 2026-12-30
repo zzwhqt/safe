@@ -21,12 +21,14 @@ final class FeishuActions {
     private final FeishuClient client;
     private final String site,origin;
     private final boolean enabled;
+    private final FeishuBrief brief;
 
     FeishuActions(JdbcTemplate db,TransactionTemplate tx,Ledger ledger,ObjectMapper json,FeishuClient client,TestRam env,
                   @Value("${safe.public-origin:}") String origin,@Value("${safe.feishu.cards:false}") boolean cards,
                   @Value("${safe.feishu.notifications:false}") boolean notifications){
         this.db=db;this.tx=tx;this.ledger=ledger;this.json=json;this.client=client;
         this.site=env.corporate?"生产":"测试";this.origin=origin;this.enabled=cards&&notifications;
+        this.brief=new FeishuBrief(json,env.home);
     }
 
     private static final String BINDING="sha2(concat_ws(char(0),f.app_id,f.tenant_key,f.open_id,f.created_at),256)";
@@ -63,8 +65,13 @@ final class FeishuActions {
         var d=rows.getFirst();
         var row=ledger.parse(d.data());
         if(row.path("id").asInt()!=d.request())return false;
+        int previous=FeishuBrief.prior(d.family(),row);
+        var prior=previous>0?db.query("select data from java_requests where family=? and id=?",
+            (r,n)->ledger.parse(r.getString(1)),d.family(),previous).stream().findFirst().orElse(null):null;
+        var facts=FeishuBrief.facts(d.family(),row,prior);
+        String ai=brief.summarize(facts);
         if(!FeishuCard.actionable(d.name(),d.family(),row)){
-            client.sendCard(app,user,uuid,FeishuCard.review(json,site,d.request(),d.name(),d.family(),row,null,origin));
+            client.sendCard(app,user,uuid,FeishuCard.review(json,site,d.request(),d.name(),d.family(),row,null,origin,facts,ai));
             return true;
         }
         db.update("""
@@ -78,7 +85,7 @@ final class FeishuActions {
             """,String.class,outbox,d.binding(),d.hash(),site);
         if(refs.size()!=1)return false;
         String ref=refs.getFirst();
-        String content=FeishuCard.review(json,site,d.request(),d.name(),d.family(),row,ref,origin);
+        String content=FeishuCard.review(json,site,d.request(),d.name(),d.family(),row,ref,origin,facts,ai);
         String message=client.sendCard(app,user,uuid,content);
         if(db.update("update feishu_reviews set message_id=? where ref=? and state='OPEN' and (message_id is null or message_id=?)",
             message,ref,message)!=1)throw new IOException();

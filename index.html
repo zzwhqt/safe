@@ -120,6 +120,16 @@ nav [data-page="notifications"]{position:relative}
 .dashboard-row-main strong,.dashboard-row-main small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dashboard-row-main .binding-line{margin:2px 0 0}.dashboard-row-end{justify-items:end;text-align:right}.dashboard-row-end small{white-space:nowrap}
 .dashboard-row .access-chevron{grid-column:3;grid-row:1}
+[data-account-alerts]+*{margin-top:var(--gap,16px)}
+[data-findings]:not(:empty){padding-top:var(--s2,8px)}
+[data-account-alerts] .dashboard-row{grid-template-columns:minmax(0,2fr) minmax(0,3fr) minmax(5em,auto);gap:var(--s3,12px);padding:var(--s3,12px) 0;text-align:left;overflow-wrap:anywhere}
+[data-account-alerts] .dashboard-row:focus-visible{outline-offset:0}
+[data-account-alerts] .dashboard-row-main :is(strong,small){white-space:normal;overflow:visible}
+@media(max-width:700px){
+ [data-account-alerts] .dashboard-row{grid-template-columns:minmax(0,1fr) auto;gap:var(--s2,8px)}
+ [data-account-alerts] .dashboard-row-end{grid-column:2;grid-row:1}
+ [data-account-alerts] .account-reasons{grid-column:1/-1}
+}
 .dashboard-project-progress{grid-column:1 / -1;display:grid;gap:3px}
 .dashboard-project-progress .track{height:6px}.dashboard-project-progress small{font-variant-numeric:tabular-nums}
 .dashboard-notice strong.urgent{color:var(--danger)}.dashboard-notice strong.pending{color:var(--warn)}
@@ -3543,7 +3553,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=shared-notes-1';
+ bridge.src='/review.js?v=account-alerts-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

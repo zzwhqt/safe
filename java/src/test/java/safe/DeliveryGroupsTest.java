@@ -72,7 +72,7 @@ class DeliveryGroupsTest {
                     if(args[3].equals("UserInternetSend")){
                         points.addObject().put("timestamp",end).put("Sum",1200);
                         if(args.length==12)result.put("NextToken","page-two");
-                        else points.addObject().put("timestamp",end-60000).put("Value",300);
+                        else points.addObject().put("timestamp",end-Long.parseLong(args[9])*1000).put("Value",300);
                     }
                     result.put("Datapoints",points.toString());
                 }
@@ -805,6 +805,19 @@ class DeliveryGroupsTest {
         assertEquals(beforeUsage,db.queryForObject("select count(*) from usage_events",Integer.class));
         assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"wang",1));
         assertThrows(Ledger.Problem.class,()->l.ossMetrics(()->"cto",5));
+        var history=new OssTrafficHistory(l);
+        long end=System.currentTimeMillis()/3600000*3600000;
+        assertThrows(Ledger.Problem.class,()->history.history(()->"wang"));
+        assertEquals(2232,history.history(()->"cto").at("/samples/UserIntranetSend").size());
+        for(int attempt=0;attempt<2;attempt++)
+            assertTrue(history.archive("UserInternetSend",end-86400000,end));
+        db.update("insert into oss_traffic_hourly values(?,?,?,?) on duplicate key update byte_count=0",
+            "1".repeat(64),"UserIntranetSend",end,0);
+        var series=history.read(end).path("samples");
+        assertEquals(1200,series.at("/UserInternetSend/2231").asLong());
+        assertEquals(300,series.at("/UserInternetSend/2230").asLong());
+        assertTrue(series.at("/UserInternetSend/2229").isNull());
+        assertTrue(series.at("/UserIntranetSend/2231").isNull());
         db.update("insert into ecs_cost_day(bill_day,instance_id,root_id,labels,charges,observed_at) values(?,?,?,?,?,utc_timestamp())",
             java.time.LocalDate.now(InstanceBilling.ZONE),"i-demo",909,"[\"Project = X\",\"Env = prod\"]","{\"计算\":2.34,\"云盘\":0.56}");
         var summary=json.valueToTree(InstanceBilling.summary(l,909));

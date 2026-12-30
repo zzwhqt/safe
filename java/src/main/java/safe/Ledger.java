@@ -765,16 +765,37 @@ public class Ledger {
     }
     // CMS returns minute-end timestamps in (start, end]. A missing minute is not zero.
     static void collectTraffic(Long[] minutes,long start,JsonNode points){
+        collectTraffic(minutes,start,points,60000L);
+    }
+    private static void collectTraffic(Long[] samples,long start,JsonNode points,long interval){
         if(!points.isArray())throw new Problem(502,"监控响应无法解析");
         for(var point:points){
             long at=point.path("timestamp").asLong();
-            if(at<=start||at>start+minutes.length*60000L)continue;
+            if(at<=start||at>start+samples.length*interval)continue;
+            if(interval==3600000L && at%interval!=0)throw new Problem(502,"监控读数未按整点对齐");
             var value=point.hasNonNull("Sum")?point.path("Sum"):point.path("Value");
             if(!value.isNumber()||!value.canConvertToLong()||value.asDouble()<0)continue;
-            int slot=(int)((at-start-1)/60000);
-            if(minutes[slot]!=null&&minutes[slot]!=value.asLong())
-                throw new Problem(502,"同一分钟的监控读数不一致");
-            minutes[slot]=value.asLong();
+            int slot=(int)((at-start-1)/interval);
+            if(samples[slot]!=null&&samples[slot]!=value.asLong())
+                throw new Problem(502,"同一时段的监控读数不一致");
+            samples[slot]=value.asLong();
+        }
+    }
+    Long[] trafficSamples(String metric,long start,long end,int seconds) throws java.io.IOException{
+        long interval=seconds*1000L;
+        var samples=new Long[(int)((end-start)/interval)];
+        var args=new ArrayList<>(List.of("Namespace","acs_oss_dashboard","MetricName",metric,
+            "StartTime",Long.toString(start),"EndTime",Long.toString(end),"Period",Integer.toString(seconds),"Length","1440"));
+        for(int page=0;;page++){
+            var response=test.call(TestRam.Op.DescribeMetricList,args.toArray(String[]::new));
+            var points=response.path("Datapoints");
+            if(points.isTextual())points=mapper.readTree(points.textValue());
+            collectTraffic(samples,start,points,interval);
+            String next=response.path("NextToken").asText("");
+            if(next.isBlank())return samples;
+            if(page>=2)throw new Problem(502,"监控数据分页不完整");
+            if(page==0)args.addAll(List.of("NextToken",next));
+            else args.set(args.size()-1,next);
         }
     }
     private ObjectNode ossMetrics(ObjectNode out,boolean persist,int hours){
@@ -783,20 +804,7 @@ public class Ledger {
         out.put("since",start).put("through",end);
         for(String metric:List.of("UserInternetSend","UserIntranetSend")){
             try{
-                var minutes=new Long[hours*60];
-                var args=new ArrayList<>(List.of("Namespace","acs_oss_dashboard","MetricName",metric,
-                    "StartTime",Long.toString(start),"EndTime",Long.toString(end),"Period","60","Length","1440"));
-                for(int page=0;;page++){
-                    var response=test.call(TestRam.Op.DescribeMetricList,args.toArray(String[]::new));
-                    var points=response.path("Datapoints");
-                    if(points.isTextual())points=mapper.readTree(points.textValue());
-                    collectTraffic(minutes,start,points);
-                    String next=response.path("NextToken").asText("");
-                    if(next.isBlank())break;
-                    if(page>=2)throw new Problem(502,"监控数据分页不完整");
-                    if(page==0)args.addAll(List.of("NextToken",next));
-                    else args.set(args.size()-1,next);
-                }
+                var minutes=trafficSamples(metric,start,end,60);
                 long bytes=0;int count=0;
                 for(int i=0;i<minutes.length;i++){
                     if(minutes[i]==null)continue;

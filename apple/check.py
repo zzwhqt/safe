@@ -977,6 +977,15 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if path=='/api/cloud/oss-history':
+            assert role=='cto' and data['connected']
+            # 2024-03-31 12:00 in Shanghai. February has only 29 days.
+            end=1711857600000
+            values=[1000000*(2+(i//24*7)%13) for i in range(93*24)]
+            if traffic['mode']=='gap':
+                values[:-30*24]=[None]*(63*24)
+            return route.fulfill(json=dict(since=end-len(values)*3600000,through=end,
+                samples=dict(UserInternetSend=values,UserIntranetSend=[0]*len(values))))
         if path=='/api/cloud/oss-metrics':
             assert role=='cto' and data['connected'] and url.query in ('hours=1','hours=6','hours=24')
             hours=int(url.query.split('=')[1])
@@ -1194,6 +1203,30 @@ def run(browser, role, width):
             period.select_option('1')
             L('.traffic-plot[aria-valuemax="59"]').wait_for()
             L('.traffic-total').first.click()
+            for mode,points,lines in [('week',168,1),('month',30,1),('compare',31,2),('quarter',31,3)]:
+                period.select_option(mode)
+                L(f'.traffic-plot[aria-valuemax="{points-1}"] path:nth-of-type({lines+1})').wait_for()
+                assert '日均' in L('.traffic-caption').inner_text()
+                assert '%' in L('.traffic-total').first.inner_text()
+                check_width()
+            assert plot.locator('path').nth(2).get_attribute('d').count('C')==28
+            assert '前 29 天环比 -0.8%' in L('.traffic-total').first.inner_text()
+            plot.press('End')
+            assert '无此日' in L('.traffic-readout').inner_text()
+            plot.press('Home')
+            assert '1 日' in L('.traffic-readout').inner_text()
+            capture('monthly')
+            L('.traffic-total').last.click()
+            assert '0 B' in L('.traffic-readout').inner_text() and '%' not in L('.traffic-total').last.inner_text()
+            L('.traffic-total').first.click()
+            traffic['mode']='gap'
+            refresh.click()
+            L('.traffic-gap').wait_for()
+            assert '%' not in L('.traffic-total').first.inner_text() and '暂无数据' in L('.traffic-months').inner_text()
+            capture('monthly-gap')
+            traffic['mode']='normal'
+            period.select_option('1')
+            L('.traffic-plot[aria-valuemax="59"]').wait_for()
             assert L('.apple-queue [data-approval]').count()==1
             assert L('.apple-deliveries .apple-progress strong').first.inner_text()=='80%'
             assert L('.apple-legend strong').all_text_contents()==['1','1','1']

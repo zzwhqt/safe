@@ -18,6 +18,9 @@ final class OssMeter {
     private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(OssMeter.class);
     private static final int HOUR=3600;
     record Source(String region,String project,String store){
+        boolean companyIndex(TestRam ram){
+            return ram.corporate && project.equals("oss-log-"+ram.accountId()+"-"+region) && store.equals("oss-log-store");
+        }
         static Source parse(String input){
             String[] parts=input.strip().split("/",-1);
             require(parts.length==3&&parts[0].matches("[a-z]{2}-[a-z0-9-]{2,28}")&&
@@ -133,11 +136,13 @@ final class OssMeter {
             """.formatted(cutoff,hashes);
     }
 
+    static final class Incomplete extends RuntimeException {}
     static List<Map<String,String>> results(Client client,Source source,int from,int to,String sql) throws Exception{
         var request=new GetLogsRequest(source.project,source.store,from,to,"oss_access_log",sql,0,100,false);
         request.SetAccurate(true);
         var response=client.GetLogs(request);
-        require(response.IsCompleted()&&(response.getLimited()==0||response.getLimited()>=64)&&response.GetCount()<=64,
+        if(!response.IsCompleted())throw new Incomplete();
+        require((response.getLimited()==0||response.getLimited()>=64)&&response.GetCount()<=64,
             "OSS 日志结果不完整");
         var rows=new ArrayList<Map<String,String>>();
         for(var log:response.GetLogs()){
@@ -183,7 +188,7 @@ final class OssMeter {
             var ids=archive.keyIds(name,null).stream().filter(id->
                 row.get("masked").equals(id.substring(0,4)+"****"+id.substring(id.length()-4))).toList();
             require(ids.size()==1,"AK 身份未核实");
-            keys.put(RamArchive.hash(ids.getFirst()),start);
+            keys.put(ids.getFirst(),start);
         }
         for(var item:archive.imported().values()){
             if(!belongs(item,member,root))continue;
@@ -193,19 +198,30 @@ final class OssMeter {
             require(snapshot.path("keySet").equals(item.path("keySet")),"绑定 AK 已变化");
             // Never attribute a previous owner's downloads to a newly bound account.
             long bound=LocalDateTime.parse(item.path("at").asText().replace(' ','T')).atZone(Ledger.ZONE).toEpochSecond();
-            for(String id:ids)keys.put(RamArchive.hash(id),Math.max(start,bound));
+            for(String id:ids)keys.merge(id,Math.max(start,bound),Math::max);
         }
         return keys;
     }
 
-    static String weeklyQuery(Map<String,Long> keys,long start){
+    // IDs are local to this request. Only the verified company's own OSS store may use the ID index.
+    static String weeklyQuery(Map<String,Long> keys,long start,long from,long to,boolean indexed){
         require(!keys.isEmpty()&&keys.size()<=64,"AK 范围未核实");
-        String scope=keys.entrySet().stream().map(e->{
-            require(e.getKey().matches("[0-9a-f]{64}"),"AK 标识异常");
-            return "(lower(to_hex(sha256(to_utf8(access_id))))='"+e.getKey()+"' AND __time__ >= "+e.getValue()+")";
-        }).collect(Collectors.joining(" OR "));
+        var ids=new StringJoiner(" OR ","(",")");
+        var scope=new StringJoiner(" OR ");
+        for(var entry:keys.entrySet()){
+            String id=entry.getKey();
+            require(id.matches("[A-Za-z0-9]{9,64}"),"AK 标识异常");
+            long since=entry.getValue();
+            if(since>=to)continue;
+            if(indexed)ids.add("access_id:\""+id+"\"");
+            scope.add("(lower(to_hex(sha256(to_utf8(access_id))))='"+RamArchive.hash(id)+"'"+
+                (since>from?" AND __time__ >= "+since:"")+")");
+        }
+        if(scope.length()==0)return "";
+        String search=indexed?ids+" AND operation:GetObject AND (http_status:200 OR http_status:206)":"*";
+        // SLS can override the API window when SQL references __time__. Keep both bounds explicit.
         return """
-            * | SELECT cast(floor((ts-%d)/86400.0) as bigint) AS day_index,
+            %s | SELECT cast(floor((ts-%d)/86400.0) as bigint) AS day_index,
                 sum(case when internal_flag=1 then n else 0 end) as internal_bytes,
                 sum(case when internal_flag=0 then n else 0 end) as public_bytes
             FROM (
@@ -214,10 +230,32 @@ final class OssMeter {
                 FROM log
                 WHERE operation='GetObject' AND cast(http_status AS varchar) IN ('200','206')
                     AND regexp_like(lower(host), '^([a-z0-9-]+[.])?oss-[a-z0-9-]+[.]aliyuncs[.]com(:[0-9]+)?$')
-                    AND request_id<>'' AND (%s)
+                    AND __time__ >= %d AND __time__ < %d AND request_id<>'' AND (%s)
                 GROUP BY access_id,bucket,request_id
             ) AS downloads GROUP BY 1 LIMIT 8
-            """.formatted(start,scope);
+            """.formatted(search,start,from,to,scope);
+    }
+
+    interface Window { List<Map<String,String>> read(int from,int to) throws Exception; }
+    static boolean sumWindow(Window window,int from,int to,int day,long[] internal,long[] internet) throws Exception{
+        if(from>=to)return false;
+        List<Map<String,String>> rows;
+        try{rows=window.read(from,to);}
+        catch(Incomplete e){
+            if(to-from<=HOUR)throw e;
+            int mid=from+(to-from)/2;
+            boolean left=sumWindow(window,from,mid,day,internal,internet);
+            boolean right=sumWindow(window,mid,to,day,internal,internet);
+            return left||right;
+        }
+        if(rows.isEmpty())return false;
+        var row=rows.getFirst();
+        require(rows.size()==1&&Integer.parseInt(row.get("day_index"))==day,"流量日期异常");
+        long in=Long.parseLong(row.get("internal_bytes")),out=Long.parseLong(row.get("public_bytes"));
+        require(in>=0&&out>=0,"流量数据不完整");
+        internal[day]=Math.addExact(internal[day],in);
+        internet[day]=Math.addExact(internet[day],out);
+        return true;
     }
 
     private final java.util.concurrent.Semaphore queries=new java.util.concurrent.Semaphore(2);
@@ -231,7 +269,7 @@ final class OssMeter {
             long start=first.atStartOfDay(Ledger.ZONE).toEpochSecond();
             var keys=weeklyKeys(member,root,start);
             if(keys.isEmpty())return result.put("status",root==null?"暂无个人 AK":"暂无项目专用 AK");
-            String sql=weeklyQuery(keys,start);
+            long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(35);
             long[] internet=new long[7],internal=new long[7];
             boolean matched=false;
             for(var source:sources){
@@ -239,14 +277,16 @@ final class OssMeter {
                 var client=new Client("https://"+source.region+".log.aliyuncs.com",session.id,session.secret);
                 try{
                     if(session.token!=null)client.setSecurityToken(session.token);
-                    var seen=new HashSet<Integer>();
-                    for(var row:results(client,source,Math.toIntExact(start),Math.toIntExact(now.getEpochSecond()),sql)){
-                        int day=Integer.parseInt(row.get("day_index"));
-                        long in=Long.parseLong(row.get("internal_bytes")),out=Long.parseLong(row.get("public_bytes"));
-                        require(day>=0&&day<7&&seen.add(day)&&in>=0&&out>=0,"流量数据不完整");
-                        internal[day]=Math.addExact(internal[day],in);
-                        internet[day]=Math.addExact(internet[day],out);
-                        matched=true;
+                    boolean indexed=source.companyIndex(l.test);
+                    Window window=(from,to)->{
+                        if(System.nanoTime()-deadline>=0)throw new java.util.concurrent.TimeoutException();
+                        String sql=weeklyQuery(keys,start,from,to,indexed);
+                        return sql.isEmpty()?List.of():results(client,source,from,to,sql);
+                    };
+                    for(int day=0;day<7;day++){
+                        int from=Math.toIntExact(start+day*86400L);
+                        int to=Math.toIntExact(Math.min(from+86400L,now.getEpochSecond()));
+                        matched|=sumWindow(window,from,to,day,internal,internet);
                     }
                 }finally{client.shutdown();}
             }
@@ -255,6 +295,8 @@ final class OssMeter {
             result.set("internet",l.mapper.valueToTree(internet));
             result.set("internal",l.mapper.valueToTree(internal));
             return result;
+        }catch(Incomplete|java.util.concurrent.TimeoutException e){
+            return result.put("status","日志查询未完整返回，请稍后重试");
         }catch(Exception e){
             LOG.warn("七日 OSS 流量未核实 ({})",e.getClass().getSimpleName());
             return result.put("status","无法核实流量，请检查云连接、AK 归属和日志权限");

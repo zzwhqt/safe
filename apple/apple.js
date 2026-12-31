@@ -226,7 +226,7 @@ function updateNav(){
   if(finder.open)find()
 }
 // Limit each tangent to its neighbouring slopes so smoothing cannot add peaks.
-function trafficCurve(plot,bins,peak){
+function trafficCurve(plot,bins,peak,gradient){
   const y=bins.map(b=>b.count?100-(peak?b.sum/peak*100:0):null)
   const slope=y.map((v,i)=>{
     if(v==null||y[i-1]==null||y[i+1]==null)return 0
@@ -250,13 +250,49 @@ function trafficCurve(plot,bins,peak){
     }
   }
   plot.innerHTML=`<svg aria-hidden="true" viewBox="0 0 ${bins.length} 100" preserveAspectRatio="none">
-    <defs><linearGradient id="traffic-fade" x2="0" y2="100%" gradientUnits="userSpaceOnUse">
+    <defs><linearGradient id="${gradient}" x2="0" y2="100%" gradientUnits="userSpaceOnUse">
       <stop stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/>
     </linearGradient></defs>
-    <path fill="url(#traffic-fade)" d="${area}"/>
+    <path fill="url(#${gradient})" d="${area}"/>
     <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" d="${line}"/>
   </svg>`
   return y
+}
+window.appleCurve=(plot,bins,label,gradient,readout,reading)=>{
+  const heights=trafficCurve(plot,bins,Math.max(...bins.map(b=>b.sum)),gradient)
+  const cursor=el('div','traffic-cursor'),tip=el('div','traffic-tip')
+  tip.setAttribute('aria-hidden','true')
+  plot.append(cursor,tip)
+  let current=bins.findLastIndex(b=>b.count)
+  plot.tabIndex=0
+  plot.setAttribute('role','slider')
+  plot.setAttribute('aria-label',label)
+  plot.setAttribute('aria-valuemin','0')
+  plot.setAttribute('aria-valuemax',bins.length-1)
+  function inspect(i){
+    current=Math.min(bins.length-1,Math.max(0,i))
+    const x=(current+.5)/bins.length*100
+    plot.style.setProperty('--x',x+'%')
+    cursor.style.setProperty('--y',heights[current]+'%')
+    cursor.classList.toggle('absent',heights[current]==null)
+    const [range,amount]=reading(current)
+    readout.replaceChildren(el('span','',range),el('strong','',amount))
+    tip.replaceChildren(el('span','',range),el('strong','',amount))
+    tip.classList.toggle('below',heights[current]<50)
+    plot.setAttribute('aria-valuenow',current)
+    plot.setAttribute('aria-valuetext',range+' '+amount)
+  }
+  plot.onpointerdown=plot.onpointermove=e=>{
+    const rect=plot.getBoundingClientRect()
+    inspect(Math.floor((e.clientX-rect.left)/rect.width*bins.length))
+    plot.classList.add('inspecting')
+  }
+  plot.onpointerleave=plot.onpointercancel=()=>plot.classList.remove('inspecting')
+  plot.onkeydown=e=>{
+    const i={ArrowLeft:current-1,ArrowRight:current+1,ArrowUp:current+1,ArrowDown:current-1,Home:0,End:bins.length-1}[e.key]
+    if(typeof i==='number'){e.preventDefault();inspect(i)}
+  }
+  inspect(current)
 }
 // Group only after the API has checked and de-duplicated the samples.
 window.appleTraffic=(box,value)=>{
@@ -308,44 +344,14 @@ window.appleTraffic=(box,value)=>{
       const average=samples.every(Number.isFinite)?bytes(value[key]*24/slots):'—'
       caption.append(el('span','','日均 '+average),el('span','',(step===1?'小时':'24 小时')+'峰值 '+bytes(peak)))
     }else caption.append(el('span','','每 '+step+' 分钟流出量'),el('span','','最高 '+bytes(peak)))
-    const heights=trafficCurve(plot,bins,peak)
-    const cursor=el('div','traffic-cursor'),tip=el('div','traffic-tip')
-    tip.setAttribute('aria-hidden','true')
-    plot.append(cursor,tip)
     for(const fraction of [0,.25,.5,.75,1])axis.append(el('span','',(hourly?date:time)(value.since+slots*interval*fraction)))
-    let current=bins.findLastIndex(b=>b.count)
-    plot.tabIndex=0
-    plot.setAttribute('role','slider')
-    plot.setAttribute('aria-label',label+'分时读数')
-    plot.setAttribute('aria-valuemin','0')
-    plot.setAttribute('aria-valuemax',bins.length-1)
-    function inspect(i){
-      current=Math.min(bins.length-1,Math.max(0,i))
-      const x=(current+.5)/bins.length*100
-      plot.style.setProperty('--x',x+'%')
-      cursor.style.setProperty('--y',heights[current]+'%')
-      cursor.classList.toggle('absent',heights[current]==null)
+    window.appleCurve(plot,bins,label+'分时读数','traffic-fade',readout,current=>{
       const {sum,count}=bins[current],end=value.since+(current+1)*step*interval
       const start=end-step*interval
       const range=(hourly||slots===1440?date(start)+' ':'')+time(start)+' – '+(date(start)!==date(end)?date(end)+' ':'')+time(end)
       const amount=count?bytes(sum)+(count<step?'（部分）':''):'暂无数据'
-      readout.replaceChildren(el('span','',range),el('strong','',amount))
-      tip.replaceChildren(el('span','',range),el('strong','',amount))
-      tip.classList.toggle('below',heights[current]<50)
-      plot.setAttribute('aria-valuenow',current)
-      plot.setAttribute('aria-valuetext',range+' '+amount)
-    }
-    plot.onpointerdown=plot.onpointermove=e=>{
-      const rect=plot.getBoundingClientRect()
-      inspect(Math.floor((e.clientX-rect.left)/rect.width*bins.length))
-      plot.classList.add('inspecting')
-    }
-    plot.onpointerleave=plot.onpointercancel=()=>plot.classList.remove('inspecting')
-    plot.onkeydown=e=>{
-      const i={ArrowLeft:current-1,ArrowRight:current+1,ArrowUp:current+1,ArrowDown:current-1,Home:0,End:bins.length-1}[e.key]
-      if(typeof i==='number'){e.preventDefault();inspect(i)}
-    }
-    inspect(current)
+      return [range,amount]
+    })
     detail.append(caption,plot,axis,readout)
     const missing=slots-samples.filter(Number.isFinite).length
     if(missing)detail.append(el('small','traffic-gap','缺少 '+missing+(hourly?' 小时':' 分钟')+'读数，仅汇总已返回的数据。'))

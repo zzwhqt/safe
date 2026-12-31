@@ -21,6 +21,7 @@ for name in ['ink.css', 'ink.js', 'workspace-ui.js', 'policy-index.js']:
     shutil.copyfile(root / name, out / name)
 feishu = (root / 'apple/feishu.js').read_text()
 alerts = (root / 'apple/alerts.js').read_text()
+shutil.copyfile(root / 'apple/alerts-lab.js', out / 'alerts-lab.js')  # 仅部署到测试站
 (out / 'apple.js').write_text(feishu + '\n' + (root / 'apple/apple.js').read_text() + '\n;' + alerts)
 tokens = (root / 'apple/tokens.css').read_text()
 (out / 'apple.css').write_text(tokens + (root / 'apple/apple.css').read_text() + '\n' + (root / 'apple/alerts.css').read_text())
@@ -28,8 +29,8 @@ tokens = (root / 'apple/tokens.css').read_text()
 index = (root / 'index.html').read_text()
 mode = re.search(r'^const javaMode=.*;$', index, re.M).group()
 index = replace(index, mode, 'const javaMode=true;')
-index = replace(index, '</head>', '<link rel="stylesheet" href="apple.css?v=alerts-lab-1">\n</head>')
-index = replace(index, '<script src="workspace-ui.js', '<script src="apple.js?v=alerts-lab-1"></script>\n<script src="workspace-ui.js')
+index = replace(index, '</head>', '<link rel="stylesheet" href="apple.css?v=monitor-2">\n</head>')
+index = replace(index, '<script src="workspace-ui.js', '<script src="apple.js?v=monitor-2"></script>\n<script src="workspace-ui.js')
 index = replace(index, "bridge.src='/review.js?", "bridge.src='/apple/review.js?")
 index = replace(index, 'href="ink.css?v=12"', 'href="ink.css?v=policy-summary-1"')
 grant = '<button class="primary" data-direct-grant>'

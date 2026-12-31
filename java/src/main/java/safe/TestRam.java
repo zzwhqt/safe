@@ -24,7 +24,7 @@ class TestRam {
         ListGroups,UpdateGroup,ListUsers,ListPolicies,GetPolicy,GetPolicyVersion,DeleteLoginProfile,DeleteGroup,DeleteRole,
         DescribeInstanceRamRole,AttachInstanceRamRole,DetachInstanceRamRole,DeletePolicy,
         UpdateUser,CreateAccessKey,UpdateAccessKey,DeleteAccessKey,ListAccessKeys,DescribeInstances,DescribeMetricList,LookupEvents,GetAccessKeyLastUsedInfo,GetAccessKeyLastUsed,SearchResources,DescribeInstanceBill,
-        DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeInstanceTypes,DescribeVpcs,
+        DescribeRegions,DescribeDisks,DescribeSnapshots,DescribeImages,DescribeSecurityGroups,DescribeSecurityGroupAttribute,DescribeInstanceTypes,DescribeVpcs,
         ListResourceGroups,ListPolicyAttachments,AttachPolicy,DetachPolicy,GetGroup,GetRole,
         CreatePolicyVersion,DetachPolicyFromRole,GetLoginProfile,CreateLoginProfile,GetAccountAlias,GetCallerIdentity,AssumeRole,CreateRole,AttachPolicyToRole,ListPoliciesForRole,GetUser,ListPoliciesForUser,ListGroupsForUser,CreateUser,DeleteUser,
         AttachPolicyToUser,DetachPolicyFromUser,CreateGroup,ListUsersForGroup,AddUserToGroup,
@@ -777,6 +777,8 @@ class TestRam {
                         org.slf4j.LoggerFactory.getLogger(TestRam.class).error("审批已提交，执行记录未清除，暂停后续写入",e);
                     }
                 }
+                if(task!=null&&verified&&status==STATUS_COMMITTED
+                    &&!family.equals("session")&&!family.equals(GrantRegistry.INHERIT))ledger.accountAlerts.afterRegistration();
             }
         };
         TransactionSynchronizationManager.registerSynchronization(cleanup);

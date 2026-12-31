@@ -48,7 +48,35 @@ class OssMeterTest {
             var row=db.queryForMap(sql.substring(sql.indexOf('|')+1));
             assertEquals(100,((Number)row.get("frozen_bytes")).longValue());
             assertEquals(10,((Number)row.get("recent_bytes")).longValue());
+            db.update("insert into log values('k2','a','r8',86401,13,'GetObject',200,?)",internal);
+            db.update("insert into log values('k2','a','r9',19,500,'GetObject',200,?)",internal);
+            db.update("insert into log values('k','a','r10',21,500,'GetObject',200,'custom.invalid')");
+            String weekly=OssMeter.weeklyQuery(java.util.Map.of(RamArchive.hash("k"),0L,RamArchive.hash("k2"),20L),0);
+            var days=db.queryForList(weekly.substring(weekly.indexOf('|')+1));
+            assertEquals(2,days.size());
+            for(var day:days){
+                boolean first=((Number)day.get("day_index")).intValue()==0;
+                assertEquals(first?110:13,((Number)day.get("internal_bytes")).longValue());
+                assertEquals(first?100:0,((Number)day.get("public_bytes")).longValue());
+            }
         }
+    }
+    @Test void weeklySeparatesPersonalAndProjectKeys(){
+        var ledger=new Ledger(null,new ObjectMapper(),null,null,null);
+        assertThrows(Ledger.Problem.class,()->ledger.weeklyTraffic(()->"wang","wang",null));
+        assertEquals("未接入 OSS 访问日志",ledger.ossMeter.weekly("wang",null).path("status").asText());
+        var item=new ObjectMapper().createObjectNode().put("usage","memberAk").put("member","a");
+        assertTrue(OssMeter.belongs(item,"a",null));
+        assertFalse(OssMeter.belongs(item,"b",null));
+        assertFalse(OssMeter.belongs(item,null,1));
+        item.remove("member");
+        item.put("usage","projectAk").put("root",1);
+        assertTrue(OssMeter.belongs(item,null,1));
+        assertFalse(OssMeter.belongs(item,null,2));
+        assertFalse(OssMeter.belongs(item,"a",null));
+        item.put("company",true);
+        assertFalse(OssMeter.belongs(item,null,1));
+        assertThrows(Ledger.Problem.class,()->OssMeter.weeklyQuery(java.util.Map.of("raw",0L),0));
     }
     @Test void retriesLateLogsRotationAndBatchIsolation()throws Exception{
         try(var ds=new SingleConnectionDataSource("jdbc:sqlite::memory:",true)){

@@ -5,6 +5,7 @@ from playwright.sync_api import sync_playwright
 import json
 import os
 import sys
+import time
 
 base = 'https://isolated.invalid/apple/'
 dist = Path(sys.argv[1]).resolve()
@@ -979,6 +980,21 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if path=='/api/ram/security-group-alerts':
+            assert role=='cto' and req.method=='GET'
+            return route.fulfill(json=dict(status=dict(at='2026-12-30 10:00:00'),regions=2,groups=6,gaps=['cn-test'],
+                rows=[dict(region='cn-hangzhou',id='sg-example-a',name='运维入口',rule='sgr-example-a',
+                           source='0.0.0.0/0',protocol='TCP',ports='22/22',red=True),
+                      dict(region='cn-beijing',id='sg-example-b',name='网站 <测试>',rule='sgr-example-b',
+                           source='::/0',protocol='TCP',ports='443/443',red=False)]))
+        if path=='/api/ram/weekly-traffic':
+            assert role=='cto' and url.query in ('root=40','member=linqing','member=chenzhou')
+            if url.query=='root=40':
+                return route.fulfill(json={'status':'未接入 OSS 访问日志'})
+            if url.query=='member=chenzhou':
+                return route.fulfill(status=503,json={})
+            first=time.strftime('%Y-%m-%d',time.gmtime(time.time()+8*3600-6*86400))
+            return route.fulfill(json=dict(first=first,internet=[1,0,2,3,1,0,8],internal=[0,4,0,5,3,0,10]))
         if path=='/api/cloud/oss-metrics':
             assert role=='cto' and data['connected'] and url.query in ('hours=1','hours=6','hours=24','hours=168','hours=720')
             hours=int(url.query.split('=')[1])
@@ -1065,7 +1081,15 @@ def run(browser, role, width):
                 inventory['refresh']+=1
                 alert_status.update(revision=alert_status['revision']+1,running=True,failed=False)
                 return route.fulfill(json=alert_status)
-            return route.fulfill(json=dict(status=alert_status,rows=alert_rows() if alert_status['count'] else []))
+            rows=alert_rows() if alert_status['count'] else []
+            if rows and not data.get('corporate',True):
+                policies=rows[0]['report']['sources'][0]['policies']
+                policies.extend([
+                    dict(key='grant-change',status='changed',document=dict(Statement=dict(
+                        Effect='Allow',Action='oss:DeleteObjec?',Resource='acs:oss:*:*:sample/*',Condition={'demo':True}))),
+                    dict(key='removed',status='missing',document=dict(Statement=dict(
+                        Effect='Allow',Action='*',Resource='*')))])
+            return route.fulfill(json=dict(status=alert_status,rows=rows))
         if path=='/api/workspace/version' and role=='cto':
             if inventory.get('finish'):
                 failed=inventory.pop('finish')=='failed'
@@ -1143,6 +1167,9 @@ def run(browser, role, width):
                     dict(Effect='Allow',Action='fixture:Read'+str(i),Resource='*')])) for i,p in enumerate(catalog)])
             }.get(path,{}))
         if path.startswith('/apple/'):
+            if path=='/apple/alerts-lab.js' and (data.get('corporate') or url.port!=8443 or role!='cto'):
+                errors.append('演练模块越过测试站边界')
+                return route.abort()
             f=dist/(path[7:] or 'index.html')
             if f.parent==dist and f.is_file():
                 return route.fulfill(path=f)
@@ -1254,6 +1281,22 @@ def run(browser, role, width):
                 assert not L('[data-account-alerts]').count()
             elif view=='alerts':
                 account_alert_flow(page,capture,inventory,navigate)
+                assert L('.ac-tabs button').all_text_contents()==['账号核对','安全组','行为监控']
+                assert not L('.ac-modes,[data-case]').count()
+                L('[data-security-tab]').click()
+                L('.ac-security article').first.wait_for()
+                assert '0.0.0.0/0' in L('.ac-security').inner_text()
+                assert '演练' not in L('#app').inner_text()
+                capture('company-groups')
+                L('.ac-tabs button').last.click()
+                L('[aria-label="搜索监控人员"]').fill('linqing')
+                L('.ac-people .ac-member').click()
+                L('[data-chart="downloads"] [role=slider]').wait_for()
+                assert '权限描述' in L('.ac-profile').inner_text()
+                assert '演练' not in L('.ac-profile').inner_text()
+                capture('company-person')
+                page.keyboard.press('Escape')
+                L('.ac-tabs button').first.click()
             elif view=='access':
                 assert L('.apple-identity strong').inner_text()=='技术负责人'
                 assert L('.apple-identity small').inner_text()=='CTO'
@@ -1466,6 +1509,10 @@ def run(browser, role, width):
             L('[data-account-alerts] [role=status]').filter(has_text='未连接').wait_for()
             assert '未连接' in L('[data-account-alerts]').inner_text() and inventory['calls']==calls
             assert not L('.ac-modes').count()
+            assert not L('[data-case]').count() and L('.ac-tabs button').count()==3
+            L('[data-security-tab]').click()
+            L('.ac-security [role=status]').filter(has_text='未连接').wait_for()
+            assert L('.ac-security .head button').is_disabled()
             data['connected']=True
             data['corporate']=False
             data['archivedRam'].append(dict(uid='43',name='readonly-account',member='guyun',
@@ -1493,11 +1540,27 @@ def run(browser, role, width):
             capture('lab')
         if role=='cto':
             data['corporate']=data['connected']=False
+            data['targets'][0]['permissionDescription']='AI 摘要 · 对象存储读取　组授权 2 条'
+            data['programKeys'][1]['permissionDescription']='对象存储列举、对象上传　直授 2 条 · 含条件限制'
+            data['groupDirectory']=[dict(root=40,base=40,name='视频水印项目')]
+            data['projects'][0]['deliveries'][0]['timeline'][0].update(actorId='linqing',at=int(time.time()*1000))
+            data['executions']=[dict(actor='linqing',family='权限核对',started=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime()),
+                                     state='需核对',subject='隔离账号',task='check-1',request_ref='test-1',steps=[])]
             alert_status.update(count=4,running=False)
             page.goto('https://isolated.invalid:8443/apple/?role=cto#alerts')
             page.reload()
             L('.ac-results').wait_for()
-            assert L('[data-case]').count()==7
+            assert L('[data-case]').count()==13
+            def monitor_capture(key):
+                L('#toast').wait_for(state='hidden',timeout=6000)
+                page.evaluate('window.scrollTo(0,0)')
+                check_width()
+                assert not page.evaluate("""() => [...document.querySelectorAll('.ac-block, .ac-list, .ac-ak, .ac-risk button')].some(n=>n.clientWidth && n.scrollWidth>n.clientWidth+2)""")
+                capture('monitor-'+key)
+            monitor_capture('overview')
+            L('[data-segment="权限管理"]').click()
+            assert L('[data-case]').count()==6
+            L('.ac-list .secondary').click()
             check_width()
             capture('alerts-inbox')
             L('.ac-stats [data-level="紧急"]').click()
@@ -1526,10 +1589,65 @@ def run(browser, role, width):
             assert L('[data-case]').count()==1
             tabs=L('.ac-tabs button')
             tabs.nth(1).click()
-            assert L('[data-case]').count()==4
-            tabs.nth(2).click()
+            assert L('[data-case]').count()==6
+            monitor_capture('rights')
+            L('.ac-content [data-risk="1"]').click()
+            assert '沈辰' in L('.ac-detail').inner_text() and '苏晴' in L('.ac-detail').inner_text()
+            assert '陈远' not in L('.ac-detail').inner_text()
+            capture('monitor-delete')
+            page.keyboard.press('Escape')
+            L('[data-segment="信息不同步"]').click()
             assert L('[data-case]').count()==2
+            tabs.nth(2).click()
+            assert L('[data-case]').count()==4
+            monitor_capture('behavior')
+            assert L('.ac-people .ac-member').count()==6 and L('.ac-projects .ac-member').count()==3
+            if width==390:
+                L('[aria-label="下一组项目"]').click()
+                page.wait_for_function("document.querySelector('.ac-projects .ac-roster').scrollLeft>0")
+                L('[aria-label="上一组项目"]').click()
+            L('.ac-projects .ac-member').first.click()
+            assert '项目行为详情' in L('#dialog').inner_text()
+            assert L('.ac-week .traffic-plot').count()==2
+            capture('weekly-project')
+            page.keyboard.press('Escape')
+            L('[aria-label="搜索监控人员"]').fill('6D9K')
+            L('.ac-member').click()
+            assert L('.ac-week [role=slider]').count()==2 and not L('.ac-profile details[open]').count()
+            assert L('.ac-week .traffic-axis span').count()==14
+            for path in L('.ac-week path[stroke]').all():
+                assert 'C' in path.get_attribute('d')
+            capture('person-detail')
+            L('[data-chart="downloads"] button').nth(1).click()
+            line=L('[data-chart="downloads"] [role=slider]')
+            line.press('Home')
+            assert '1 GB' in line.get_attribute('aria-valuetext')
+            line.press('ArrowRight')
+            assert '3 GB' in line.get_attribute('aria-valuetext')
+            assert L('[data-chart="activity"] [role=slider]').get_attribute('aria-valuenow')=='6'
+            check_width()
+            L('.ac-profile summary').click()
+            L('.ac-profile [data-notice]').click()
+            assert '并发' in L('.ac-evidence').inner_text() or '出口' in L('.ac-detail').inner_text()
+            L('.ac-handle .primary').click()
+            L('[aria-label="搜索监控人员"]').fill('')
+            L('[aria-label="人员状态"]').select_option(label='暂无记录')
+            L('.ac-people .ac-member').click()
+            assert not L('.ac-week').count()
+            page.keyboard.press('Escape')
+            L('[aria-label="人员状态"]').select_option(index=0)
+            L('.ac-all summary').click()
+            L('[data-segment="长期未使用"]').click()
+            assert L('[data-case]').count()==1
+            L('[data-inspect="A-111"]').click()
+            assert '46 天' in L('.ac-detail').inner_text()
+            page.keyboard.press('Escape')
             tabs.nth(3).click()
+            monitor_capture('rules')
+            assert L('[data-case]').count()==1
+            L('[data-kind="2"]').click()
+            assert L('[data-rule]').count()==23
+            L('[aria-label="规则类型"]').select_option(label='全部规则')
             assert L('[data-rule]').count()==38
             L('[aria-label="规则类型"]').select_option(label='可试算')
             assert L('[data-rule]').count()==3
@@ -1547,15 +1665,67 @@ def run(browser, role, width):
             page.keyboard.press('Escape')
             tabs.nth(4).click()
             assert '未连接' in L('.ac-content').inner_text()
+            assert L('[data-case]').count()==1
+            monitor_capture('sources')
             L('.ac-modes button').first.click()
             assert not L('[data-case]').count()
+            L('.ac-live [data-risk="0"]').click()
+            assert '林青' in L('.ac-detail').inner_text()
+            page.keyboard.press('Escape')
+            L('.ac-live [data-risk="1"]').click()
+            assert 'grant-change' in L('.ac-detail').inner_text() and '有条件' in L('.ac-detail').inner_text()
+            assert 'removed' not in L('.ac-detail').inner_text() and 'safe-lab-json-81-2' not in L('.ac-detail').inner_text()
+            page.keyboard.press('Escape')
+            L('[aria-label="核对分类"]').select_option(label='信息不同步')
+            assert L('[data-alert-jump]:visible').count()==1
+            L('[aria-label="核对分类"]').select_option(label='全部分类')
             L('[aria-label="搜索核对结果"]').fill('not-an-account')
             assert not L('[data-alert-jump]:visible').count()
             L('[aria-label="搜索核对结果"]').fill('')
             assert L('[data-alert-jump]:visible').count()==4
             capture('alerts-live')
+            L('[data-security-tab]').click()
+            L('.ac-security article').first.wait_for()
+            assert L('.ac-security article').count()==2
+            assert '网站 <测试>' in L('.ac-security').inner_text()
+            check_width()
+            capture('security-watch')
+            L('.ac-risk-filter button').nth(1).click()
+            assert L('.ac-security article').count()==1 and '0.0.0.0/0' in L('.ac-security article').inner_text()
+            L('.ac-risk-filter button').last.click()
+            assert '::/0' in L('.ac-security article').inner_text()
+            tabs.last.click()
+            assert L('.ac-people .ac-member').count()==len(data['teamDirectory']) and not L('[data-account-alerts]').is_visible()
+            L('.ac-projects .ac-member').click()
+            L('[data-weekly-traffic]').get_by_text('未接入 OSS 访问日志').wait_for()
+            assert not L('[data-chart="downloads"]').count()
+            page.keyboard.press('Escape')
+            L('.ac-people .ac-member').filter(has_text='chenzhou').click()
+            L('[data-weekly-traffic]').get_by_text('流量查询失败',exact=False).wait_for()
+            page.keyboard.press('Escape')
+            assert '苏晴' not in L('.ac-content').inner_text()
+            L('[aria-label="搜索监控人员"]').fill('linqing')
+            L('.ac-member').click()
+            assert L('.ac-measures strong').all_text_contents()==['2','1','1']
+            L('[data-chart="downloads"] [role=slider]').wait_for()
+            assert '18 B' in L('[data-chart="downloads"] .traffic-readout').inner_text()
+            assert '2 次' in L('[data-chart="activity"] .traffic-readout').inner_text()
+            assert 'REQ-121' in L('.ac-profile').inner_text() and 'REQ-120' not in L('.ac-profile').inner_text()
+            capture('person-live')
+            assert '对象存储读取' in L('.ac-profile .permission-brief').inner_text()
+            L('[data-accounts]').click()
+            assert '林青' in L('#member-detail').inner_text()
+            assert '对象存储读取' in L('#member-detail .permission-caption').first.inner_text()
+            capture('watch-access')
+            navigate('[data-page="alerts"]')
+            tabs.first.click()
             L('.ac-modes button').last.click()
             page.evaluate("document.documentElement.classList.add('apple-dark')")
+            tabs.nth(2).click()
+            monitor_capture('dark')
+            L('.ac-projects .ac-member').first.click()
+            capture('weekly-dark')
+            page.keyboard.press('Escape')
             capture('alerts-dark')
             page.reload()
             L('[data-case="A-108"]').wait_for()

@@ -3,7 +3,7 @@ package safe;
 import com.aliyun.openservices.log.Client;
 import com.aliyun.openservices.log.request.GetLogsRequest;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.time.Instant;
+import java.time.*;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -133,21 +133,132 @@ final class OssMeter {
             """.formatted(cutoff,hashes);
     }
 
-    static Map<String,Counts> read(Client client,Source source,int from,int to,String sql) throws Exception{
+    static List<Map<String,String>> results(Client client,Source source,int from,int to,String sql) throws Exception{
         var request=new GetLogsRequest(source.project,source.store,from,to,"oss_access_log",sql,0,100,false);
         request.SetAccurate(true);
         var response=client.GetLogs(request);
         require(response.IsCompleted()&&(response.getLimited()==0||response.getLimited()>=64)&&response.GetCount()<=64,
             "OSS 日志结果不完整");
-        var rows=new HashMap<String,Counts>();
+        var rows=new ArrayList<Map<String,String>>();
         for(var log:response.GetLogs()){
             var fields=new HashMap<String,String>();
             for(var item:log.GetLogItem().mContents)fields.put(item.GetKey(),item.GetValue());
+            rows.add(fields);
+        }
+        return rows;
+    }
+    static Map<String,Counts> read(Client client,Source source,int from,int to,String sql) throws Exception{
+        var rows=new HashMap<String,Counts>();
+        for(var fields:results(client,source,from,to,sql)){
             String hash=fields.get("fingerprint");
             var counts=new Counts(Long.parseLong(fields.get("frozen_bytes")),Long.parseLong(fields.get("recent_bytes")));
             require(hash!=null&&rows.put(hash,counts)==null,"OSS 日志分组异常");
         }
         return rows;
+    }
+
+    // The caller selects an owner, never an AK, a logstore or a date range.
+    static boolean belongs(ObjectNode item,String member,Integer root){
+        if(item.path("company").asBoolean())return false;
+        return root==null ? !item.has("root")&&"memberAk".equals(item.path("usage").asText())&&member.equals(item.path("member").asText())
+            : !item.has("member")&&"projectAk".equals(item.path("usage").asText())&&root==item.path("root").asInt();
+    }
+    private Map<String,Long> weeklyKeys(String member,Integer root,long start){
+        var keys=new TreeMap<String,Long>();
+        var archive=new RamArchive(l);
+        archive.identify();
+        String owner=root==null?
+            "p.kind='PERSON_API' and s.scope_id is null and p.scope_id is null and m.enabled=1 and m.login=s.owner_login and m.login=?":
+            "p.kind='PROJECT_API' and p.scope_id=s.scope_id and g.archived_at is null and g.root_request=?";
+        var managed=l.db.queryForList("""
+            select s.uid,s.username,s.masked from program_secrets s
+            join principals p on p.external_id=s.uid and p.cloud_uid=? and p.disabled_at is null
+            left join members m on m.id=p.member_id
+            left join permission_projects g on g.id=s.scope_id
+            where s.state<>'Deleted' and
+            """+owner,l.test.pin,root==null?member:root);
+        for(var row:managed){
+            String name=(String)row.get("username");
+            archive.checkUser(name,(String)row.get("uid"));
+            var ids=archive.keyIds(name,null).stream().filter(id->
+                row.get("masked").equals(id.substring(0,4)+"****"+id.substring(id.length()-4))).toList();
+            require(ids.size()==1,"AK 身份未核实");
+            keys.put(RamArchive.hash(ids.getFirst()),start);
+        }
+        for(var item:archive.imported().values()){
+            if(!belongs(item,member,root))continue;
+            archive.checkUser(item.path("name").asText(),item.path("uid").asText());
+            var snapshot=item.deepCopy();
+            var ids=archive.keys(snapshot);
+            require(snapshot.path("keySet").equals(item.path("keySet")),"绑定 AK 已变化");
+            // Never attribute a previous owner's downloads to a newly bound account.
+            long bound=LocalDateTime.parse(item.path("at").asText().replace(' ','T')).atZone(Ledger.ZONE).toEpochSecond();
+            for(String id:ids)keys.put(RamArchive.hash(id),Math.max(start,bound));
+        }
+        return keys;
+    }
+
+    static String weeklyQuery(Map<String,Long> keys,long start){
+        require(!keys.isEmpty()&&keys.size()<=64,"AK 范围未核实");
+        String scope=keys.entrySet().stream().map(e->{
+            require(e.getKey().matches("[0-9a-f]{64}"),"AK 标识异常");
+            return "(lower(to_hex(sha256(to_utf8(access_id))))='"+e.getKey()+"' AND __time__ >= "+e.getValue()+")";
+        }).collect(Collectors.joining(" OR "));
+        return """
+            * | SELECT cast(floor((ts-%d)/86400.0) as bigint) AS day_index,
+                sum(case when internal_flag=1 then n else 0 end) as internal_bytes,
+                sum(case when internal_flag=0 then n else 0 end) as public_bytes
+            FROM (
+                SELECT min(__time__) AS ts, max(cast(response_body_length AS bigint)) AS n,
+                    max(case when regexp_like(lower(host), '^([a-z0-9-]+[.])?oss-[a-z0-9-]+-internal[.]aliyuncs[.]com(:[0-9]+)?$') then 1 else 0 end) AS internal_flag
+                FROM log
+                WHERE operation='GetObject' AND cast(http_status AS varchar) IN ('200','206')
+                    AND regexp_like(lower(host), '^([a-z0-9-]+[.])?oss-[a-z0-9-]+[.]aliyuncs[.]com(:[0-9]+)?$')
+                    AND request_id<>'' AND (%s)
+                GROUP BY access_id,bucket,request_id
+            ) AS downloads GROUP BY 1 LIMIT 8
+            """.formatted(start,scope);
+    }
+
+    private final java.util.concurrent.Semaphore queries=new java.util.concurrent.Semaphore(2);
+    ObjectNode weekly(String member,Integer root){
+        var result=l.mapper.createObjectNode();
+        if(!enabled())return result.put("status","未接入 OSS 访问日志");
+        if(!queries.tryAcquire())return result.put("status","查询繁忙，请稍后重试");
+        try{
+            var now=Instant.now();
+            var first=now.atZone(Ledger.ZONE).toLocalDate().minusDays(6);
+            long start=first.atStartOfDay(Ledger.ZONE).toEpochSecond();
+            var keys=weeklyKeys(member,root,start);
+            if(keys.isEmpty())return result.put("status",root==null?"暂无个人 AK":"暂无项目专用 AK");
+            String sql=weeklyQuery(keys,start);
+            long[] internet=new long[7],internal=new long[7];
+            boolean matched=false;
+            for(var source:sources){
+                var session=l.test.session();
+                var client=new Client("https://"+source.region+".log.aliyuncs.com",session.id,session.secret);
+                try{
+                    if(session.token!=null)client.setSecurityToken(session.token);
+                    var seen=new HashSet<Integer>();
+                    for(var row:results(client,source,Math.toIntExact(start),Math.toIntExact(now.getEpochSecond()),sql)){
+                        int day=Integer.parseInt(row.get("day_index"));
+                        long in=Long.parseLong(row.get("internal_bytes")),out=Long.parseLong(row.get("public_bytes"));
+                        require(day>=0&&day<7&&seen.add(day)&&in>=0&&out>=0,"流量数据不完整");
+                        internal[day]=Math.addExact(internal[day],in);
+                        internet[day]=Math.addExact(internet[day],out);
+                        matched=true;
+                    }
+                }finally{client.shutdown();}
+            }
+            if(!matched)return result.put("status","近七天未匹配到 OSS 下载记录");
+            result.put("first",first.toString());
+            result.set("internet",l.mapper.valueToTree(internet));
+            result.set("internal",l.mapper.valueToTree(internal));
+            return result;
+        }catch(Exception e){
+            LOG.warn("七日 OSS 流量未核实 ({})",e.getClass().getSimpleName());
+            return result.put("status","无法核实流量，请检查云连接、AK 归属和日志权限");
+        }finally{queries.release();}
     }
 
     // Re-read the most recent hour (and the current partial hour) to absorb late logs.

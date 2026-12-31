@@ -30,6 +30,8 @@ public class Ledger {
     final TestRam test;
     volatile CompanyRam company;
     final AccountAlerts accountAlerts=new AccountAlerts(this);
+    final SecurityGroupWatch securityGroups=new SecurityGroupWatch();
+    final PermissionDescriptions descriptions;
     OssMeter ossMeter=new OssMeter(this,"");
     @org.springframework.beans.factory.annotation.Value("${safe.oss-logstores:}")
     void configureOssMeter(String stores){ossMeter=new OssMeter(this,stores);}
@@ -38,6 +40,8 @@ public class Ledger {
     boolean live(){return mysql && test.enabled;}
     Ledger(JdbcTemplate db,ObjectMapper mapper,PasswordEncoder encoder,UserDetailsService users,TestRam test){
         this.test=test;
+        var model=new FeishuBrief(mapper,test==null?null:test.home);
+        descriptions=new PermissionDescriptions(facts->model.summarize(facts,true));
         this.db=db;this.mapper=mapper;this.encoder=encoder;this.users=users;
     }
 
@@ -312,10 +316,12 @@ public class Ledger {
     @GetMapping("/api/workspace/version")
     Map<String,Object> workspaceVersion(Principal p){
         var result=new HashMap<String,Object>();
+        if(live())result.put("descriptionVersion",descriptions.revision);
         result.put("version",version());
         if(live()&&"cto".equals(p.getName())){
             result.put("executionVersion",executionVersion());
             result.put("accountAlerts",accountAlerts.snapshot().status());
+            result.put("securityGroups",securityGroups.report().status());
         }
         if(live()&&ossMeter.enabled())result.put("meterVersion",ossMeter.snapshot.version());
         if(pipeline.enabled())result.put("pipelineVersion",pipeline.version);
@@ -367,10 +373,12 @@ public class Ledger {
             return result;
         }
         if(person>=0)result.put("myApplications",applications(id));
+        if(live())result.put("descriptionVersion",descriptions.revision);
         result.put("version",version());
         if(live()&&cto){
             result.put("executions",ExecutionLog.recent(this));
             result.put("accountAlerts",accountAlerts.snapshot().status());
+            result.put("securityGroups",securityGroups.report().status());
             result.put("executionVersion",executionVersion());
         }
         result.put("projectRoles",new ProjectRoles(this).visible(id));
@@ -389,6 +397,7 @@ public class Ledger {
             test.workspaceStatus(result);
             if(person>=0||cto)result.put("targets",test.targets(db).values().stream().map(a->{
                 if(!cto&&RAM.get(a.get("id").asText())!=person)a.putArray("policies");
+                else if(live())descriptions.attach(a,"uid-"+a.path("uid").asText());
                 a.remove("uid");
                 return a;
             }).toList());
@@ -470,6 +479,9 @@ public class Ledger {
             }
             result.put("groupDirectory",groups.values());
             var programs=ProgramKeys.visible(this,id);
+            for(var key:programs)
+                if(!key.has("targetKey")&&Set.of("Active","Inactive").contains(key.path("keyState").asText()))
+                    descriptions.attach(key,"program-"+key.path("id").asText());
             for(var key:programs)if(key.has("project")&&!key.has("batch")){
                 var team=groups.get(key.path("root").asInt());
                 if(team!=null)key.set("project",team.get("name"));
@@ -615,10 +627,23 @@ public class Ledger {
     List<ObjectNode> cloudTeams(Principal p){return CloudTeams.inventory(this,p.getName());}
     @org.springframework.scheduling.annotation.Scheduled(initialDelay=15000,fixedRate=3600000)
     public void scanAccounts(){
-        if(live())accountAlerts.start();
+        if(live()){
+            accountAlerts.start();
+            securityGroups.start(this);
+        }
     }
     @jakarta.annotation.PreDestroy
-    void stopAccountScan(){accountAlerts.stop();}
+    void stopAccountScan(){accountAlerts.stop();securityGroups.stop();descriptions.stop();}
+    @GetMapping("/api/ram/security-group-alerts")
+    SecurityGroupWatch.Report securityGroupAlerts(Principal p){
+        allow(live()&&"cto".equals(p.getName()));
+        return securityGroups.report();
+    }
+    @PostMapping("/api/ram/security-group-alerts")
+    SecurityGroupWatch.Status refreshSecurityGroups(Principal p){
+        allow(live()&&"cto".equals(p.getName()));
+        return securityGroups.start(this);
+    }
     @GetMapping("/api/ram/account-alerts")
     AccountAlerts.Snapshot accountAlerts(Principal p){
         allow(live()&&"cto".equals(p.getName()));
@@ -660,11 +685,15 @@ public class Ledger {
             allow(name.isBlank()&&archive.company==null);
             var report=CloudTeams.details(this,p.getName(),uid,false);
             GrantRegistry.external(this,p.getName(),uid,report);
+            report.put("permissionDescription",descriptions.describe(report));
             return report;
         }
         if(name.isBlank()){
             var report=archive.details(p.getName(),uid);
-            if(archive.company==null)GrantRegistry.external(this,p.getName(),uid,report);
+            if(archive.company==null){
+                GrantRegistry.external(this,p.getName(),uid,report);
+                report.put("permissionDescription",descriptions.describe(report));
+            }
             return report;
         }
         return archive.preview(p.getName(),uid,name);
@@ -673,7 +702,10 @@ public class Ledger {
     @Transactional(readOnly=true)
     ObjectNode reconcile(Principal p,@RequestParam String account){
         allow(live()&&("cto".equals(p.getName())||PEOPLE.contains(p.getName())));
-        return new RamAudit(this).read(p.getName(),account);
+        var report=new RamAudit(this).read(p.getName(),account);
+        if(!report.path("unconfigured").asBoolean())
+            report.put("permissionDescription",descriptions.describe(report));
+        return report;
     }
     @GetMapping("/api/ram/policies")
     @Transactional(readOnly=true)
@@ -763,6 +795,15 @@ public class Ledger {
             out.put("truncated",total>10000);
         }catch(Problem e){out.put("ecsError",e.getMessage());}
         return ossMetrics(out,true,1);
+    }
+    @GetMapping("/api/ram/weekly-traffic")
+    ObjectNode weeklyTraffic(Principal actor,@RequestParam(required=false,name="member") String member,
+                             @RequestParam(required=false,name="root") Integer root){
+        allow(live()&&"cto".equals(actor.getName()));
+        check((member!=null) != (root!=null));
+        if(member!=null)check(!member.isBlank()&&member.length()<=64);
+        else check(root>0);
+        return ossMeter.weekly(member,root);
     }
     @GetMapping("/api/cloud/oss-metrics")
     ObjectNode ossMetrics(Principal p,@RequestParam(name="hours",defaultValue="1") int hours){

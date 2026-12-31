@@ -518,6 +518,7 @@ def rename_team_flow(page,data,navigate,capture,renames):
     assert '采集准备组' in local.inner_text()
     assert renames[2:]==[(dict(root=92,base=92,name='采集筹备组',newName='采集准备组'),None)]
     assert len(confirmations)==3 and all(all(s in msg for s in [old,new,*clouds]) for msg in confirmations)
+    page.remove_listener('dialog',confirm)
 
 
 def key_list_flow(page,capture,inventory):
@@ -954,6 +955,7 @@ def run(browser, role, width):
                 name='safe-member-ak-linqing',masked='LTAI****k832',requestedAt=1798156800000))
     resets=[]
     removals=[]
+    project_removals=[]
     renames=[]
     region_queries=[]
     traffic={'mode':'normal','queries':[]}
@@ -1000,6 +1002,23 @@ def run(browser, role, width):
             return route.fulfill(json=result)
         if path=='/api/ram/key-card':
             return key_card_request(route,role,access)
+        if path=='/api/ram/project-removal-preview':
+            assert role=='developer' and req.method=='POST' and req.headers.get('x-csrf-token')=='fixture'
+            target=req.post_data_json
+            assert target==dict(root=40,kind='bound',ref='42',console=False,masked='LTAI••••p987',keyCreated='2025-12-03')
+            return route.fulfill(json=dict(target,project='视频水印项目',name='media-team',keyState='Inactive',stamp='fixture-selection'))
+        if path=='/api/workspace/commands' and req.method=='POST' and req.post_data_json['action'].startswith('removeIdentity'):
+            body=req.post_data_json
+            assert body['proof']=='fixture-proof' and req.headers.get('idempotency-key')
+            if role=='developer':
+                assert body['action']=='removeIdentity' and 'x-confirm-cloud' not in req.headers
+                assert body['data']==dict(root=40,kind='bound',ref='42',console=False,masked='LTAI••••p987',
+                                          keyCreated='2025-12-03',stamp='fixture-selection',reason='业务结束')
+            else:
+                assert role=='cto' and body['action']=='removeIdentityReview' and req.headers.get('x-confirm-cloud')
+                assert body['data']==dict(id=110,approve=True,note='',confirm='media-console')
+            project_removals.append(body['action'])
+            return route.fulfill(json=data)
         if role=='cto' and path=='/api/ram/removal-preview' and req.method=='POST':
             assert req.post_data_json==dict(uid='900') and req.headers.get('x-csrf-token')=='fixture'
             return route.fulfill(json=dict(name=ram_name,keys=bound_keys[:1],boundKeys=bound_keys,
@@ -1390,6 +1409,7 @@ def run(browser, role, width):
             capture('multi')
             L('[data-team-keys] [data-key-index="1"]').click()
             L('[data-ram-actions]').wait_for()
+            assert not L('[data-project-remove]').count()
             assert 'p987' in L('[data-bound]').inner_text()
             assert '只能托管一份凭据' in L('[data-bound]').inner_text()
             assert L('[data-vault-op="download"]').count()==0
@@ -1547,6 +1567,40 @@ def run(browser, role, width):
             data=fixture(role)
             rename_team_flow(page,data,navigate,capture,renames)
             assert not errors,errors
+            data=fixture(role)
+            if role=='cto':
+                data['identityRemovals']=[dict(id=110,project='视频水印项目',root=40,console=True,name='media-console',
+                    keys=bound_keys,applicant='linqing',reason='业务结束',created='2026-12-27 12:30',status='待审批')]
+            page.reload()
+            L('.apple-ready').wait_for()
+            if role=='developer':
+                navigate('[data-page="access"]')
+                L('.access-card[data-group-detail]').first.click()
+                L('[data-team-menu="api"]').click()
+                L('[data-team-keys] [data-key-index="1"]').click()
+                L('[data-project-remove]').click()
+                form=L('[data-project-removal]')
+                form.locator('button[type=submit]:enabled').wait_for()
+                assert 'p987' in form.inner_text() and 'x421' not in form.inner_text()
+                form.locator('[name=reason]').fill('业务结束')
+                submit=form.locator('button[type=submit]')
+            else:
+                navigate('[data-page="permission-review"]')
+                L('[data-identity-review="110"]').click()
+                form=L('[data-identity-decision]')
+                assert all(k['masked'] in form.inner_text() for k in bound_keys)
+                form.locator('[data-proof]').fill('fixture-proof')
+                form.locator('[value=approve]').click()
+                assert '删除对象' in form.locator('.form-result').inner_text() and not project_removals
+                form.locator('[name=confirm]').fill('media-console')
+                submit=form.locator('[value=approve]')
+                page.once('dialog',lambda prompt:prompt.accept())
+            check_width()
+            capture('project-removal')
+            form.locator('[data-proof]').fill('fixture-proof')
+            submit.click()
+            form.wait_for(state='detached')
+            assert len(project_removals)==1 and not errors,(project_removals,errors)
         print('OK', role, width, allowed, flush=True)
     except Exception:
         capture('failure')

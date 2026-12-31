@@ -197,7 +197,7 @@ class DeliveryGroupsTest {
                     var entries=result.putObject("AccessKeys").putArray("AccessKey");
                     if(rotated.contains(name))entries.addObject().put("AccessKeyId","fixture-new-"+name+"-new1")
                         .put("Status","Active").put("CreateDate","2026-12-28T00:00:00Z");
-                    if(name.equals("external"))entries.addObject().put("AccessKeyId","fixture-second-key").put("Status","Inactive");
+                    if(name.equals("external")||name.equals("two-project-keys"))entries.addObject().put("AccessKeyId","fixture-second-key").put("Status","Inactive");
                     if(keys.containsKey(name))entries.addObject().put("AccessKeyId","fixture-"+originalNames.getOrDefault(name,name))
                         .put("Status",keys.get(name)).put("CreateDate","2024-01-01T00:00:00Z");
                     if(name.equals("outside")&&keys.containsKey("outside-other"))entries.addObject().put("AccessKeyId","fixture-outside-other")
@@ -1069,6 +1069,7 @@ class DeliveryGroupsTest {
         assertFalse(ram.deleted.contains("safe-lab-late"));
         assertEquals(0,db.queryForObject("select count(*) from users where id='fixture-new'",Integer.class));
         verifyBoundRemoval(ram);
+        verifyProjectIdentityRemoval(ram,doc);
         tx.executeWithoutResult(t->{
             t.setRollbackOnly();
             verifyProjectAkAdoption(ram);
@@ -1228,6 +1229,71 @@ class DeliveryGroupsTest {
         checkProgramCard("wang",row);
         assertThrows(Ledger.Problem.class,()->send("cto",action,data.toString()));
         ram.readOnly=false;
+    }
+    void verifyProjectIdentityRemoval(Cloud ram,String doc){
+        send("wang","team","{\"op\":\"create\",\"name\":\"删除验收组\",\"purpose\":\"测试\"}");
+        int root=l.list("oss").getFirst().get("root").asInt();
+        var archive=new RamArchive(l);
+        String family=ProjectIdentityRemoval.FAMILY;
+        for(boolean program:List.of(false,true))for(boolean console:List.of(false,true)){
+            var d=json.createObjectNode().put("root",root).put("console",console).put("kind",program?"program":"bound");
+            String name;
+            if(program){
+                send("cto","program","{\"operation\":\"request\",\"root\":"+root+",\"console\":"+console+
+                    ",\"requestedPolicies\":[],\"document\":"+doc+",\"reason\":\"删除验收\"}");
+                var record=l.list("program").getFirst();
+                name=record.get("name").asText();
+                d.put("ref",record.get("id").asText());
+                if(!console)d.set("masked",record.get("masked"));
+            }else{
+                name=console?"bound-removal-ram":"two-project-keys";
+                ram.keys.put(name,"Active");
+                var binding=json.createObjectNode().put("name",name).put("uid","uid-"+name).put("root",root)
+                    .put("usage",console?"projectRam":"projectAk");
+                archive.keys(binding);
+                binding.remove("keys");
+                send("cto","archiveRam",binding.toString());
+                d.put("ref","uid-"+name);
+                if(!console)d.put("masked",RamArchive.mask("fixture-"+name)).put("keyCreated","2024-01-01T00:00:00Z");
+            }
+            assertThrows(Ledger.Problem.class,()->l.projectRemovalPreview(()->"zhou",d));
+            var preview=l.projectRemovalPreview(()->"wang",d);
+            if(console&&!program)assertEquals(1,preview.get("keys").size());
+            assertFalse(preview.toString().contains("fixture-"+name));
+            d.put("stamp",preview.get("stamp").asText()).put("reason","业务已结束");
+            assertThrows(Ledger.Problem.class,()->send("zhou",family,d.toString()));
+            if(!program&&!console){
+                send("wang",family,d.toString());
+                int pending=l.list(family).getFirst().get("id").asInt();
+                String withdraw=json.createObjectNode().put("family",family).put("id",pending).toString();
+                assertThrows(Ledger.Problem.class,()->send("zhou","withdraw",withdraw));
+                send("wang","withdraw",withdraw);
+                assertEquals("已撤回",l.find(family,pending).path("status").asText());
+                send("wang",family,d.toString());
+                int next=l.list(family).getFirst().get("id").asInt();
+                send("cto","removeIdentityReview",json.createObjectNode().put("id",next).put("approve",false).put("note","仍在使用").toString());
+                assertEquals("已驳回",l.find(family,next).path("status").asText());
+                assertEquals("Active",ram.keys.get(name));
+            }
+            send("wang",family,d.toString());
+            assertThrows(Ledger.Problem.class,()->send("wang",family,d.toString()));
+            int id=l.list(family).getFirst().get("id").asInt();
+            var review=json.createObjectNode().put("id",id).put("approve",true).put("confirm",console?name:d.get("masked").asText());
+            assertThrows(Ledger.Problem.class,()->send("cto","removeIdentityReview",review.deepCopy().put("confirm","错误对象").toString()));
+            assertThrows(Ledger.Problem.class,()->send("wang","removeIdentityReview",review.toString()));
+            assertThrows(Ledger.Problem.class,()->send("cto","removeIdentityReview",review.toString(),"wrong"));
+            if(!program){
+                ram.keys.put(name,"Inactive");
+                assertThrows(Ledger.Problem.class,()->send("cto","removeIdentityReview",review.toString()));
+                ram.keys.put(name,"Active");
+            }
+            assertFalse(ram.deleted.contains(name));
+            send("cto","removeIdentityReview",review.toString());
+            assertEquals(console,ram.deleted.contains(name));
+            assertFalse(ram.keys.containsKey(name));
+            if(!program&&!console)assertEquals(RamArchive.mask("fixture-second-key"),archive.imported().get("uid-"+name).at("/keys/0/masked").asText());
+            assertThrows(Ledger.Problem.class,()->send("cto","removeIdentityReview",review.toString()));
+        }
     }
     void verifyBoundRemoval(Cloud ram){
         String name="removal-check",uid="uid-"+name;

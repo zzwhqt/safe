@@ -151,7 +151,7 @@ final class IdentityRemoval {
                 String uid=rec.get("uid").toString(),name=rec.get("username").toString();
                 current(name.equals(RamNames.recorded(row))&&row.path("applicant").asText().equals(rec.get("owner_login")));
                 names.add(name);
-                archive.planUser(name,uid,actions);
+                archive.planUser(name,uid,actions,event.path("confirmedKeySet").textValue());
                 retire(l,uid);
                 l.db.update("update program_secrets set state='Deleted',nonce=null,ciphertext=null where request_id=?",id);
             }

@@ -887,6 +887,7 @@ function developerHome(){
 }
 function permissionItem(r,family=r.family){
  const type={
+  removeIdentity:r.console?'删除项目专用 RAM':'删除项目专用 AK',
   removeTeam:'删除组',instanceTags:'实例归属标签申请',workload:r.revoke?'撤销项目服务角色':'创建项目服务角色',imported:r.linkedGroup?'已绑定云组权限变更':'归档账号权限变更',
   grants:accountRequestTypes[r.operation],personal:'个人 RAM 权限变更',
   program:r.batch?(r.targetKey?'交付 AK 延期':'交付 AK 自动下发'):(r.root?'项目':'个人')+(r.console?'账号':' AK')+(r.targetKey?'权限变更':'申请'),
@@ -894,7 +895,8 @@ function permissionItem(r,family=r.family){
   oss:r.deliveryBatch&&!r.previous?'交付自动建组':r.sourceRequest?'交付组人员同步':({create:'创建组',join:'加入组',members:'项目人员变更',shared:'共享 RAM 权限变更'})[r.teamOp]||
    (r.membership?'项目人员变更':r.personal?'个人 OSS 权限':'组共享权限')
  }[family]||'权限申请';
- const title=r.project||r.ramName||r.masked||(family!=='program'?r.name:'')||r.content||r.reason||r.purpose||'';
+ const title=family==='removeIdentity'?[r.project,r.name,r.masked].filter(Boolean).join(' / '):
+  r.project||r.ramName||r.masked||(family!=='program'?r.name:'')||r.content||r.reason||r.purpose||'';
  const at=r.requestedAt||permissionTime(r.created);
  return {type,title,id:r.id,r,status:r.status,at,pending:['待审批','待 CTO 审批'].includes(r.status)};
 }
@@ -902,7 +904,7 @@ function permissionTime(value){
  return typeof value==='number'?value:Date.parse((value||'').replace(' ','T')+'+08:00')||0;
 }
 function permissionSources(){
- return {removeTeam:state.removals,instanceTags:state.tagRequests,workload:state.workloads,imported:state.importedChanges,ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
+ return {removeIdentity:state.identityRemovals,removeTeam:state.removals,instanceTags:state.tagRequests,workload:state.workloads,imported:state.importedChanges,ecsGroup:state.ecsGroups,grants:state.grants,personal:personalChanges,oss:ossRequests,sharedAk:state.sharedAk,program:state.programKeys,projectRole:state.projectRoles};
 }
 function navigationCounts(){
  const counts={};
@@ -927,7 +929,7 @@ function permissionReview(){
   const item=permissionItem(r,family);
   const actor=r.actor||r.owner||people[r.person]?.name||state.teamDirectory?.find(m=>m.login===r.applicant)?.name||r.applicant;
   const at=item.pending?item.at:permissionTime(r.withdrawnAt||r.at||r.reviewedAt||r.history?.at(-1)?.at)||item.at;
-  const attr={removeTeam:'data-remove-review="'+r.id+'"',instanceTags:'data-tag-review="'+r.id+'"',workload:'data-work-review="'+r.id+'"',ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
+  const attr={removeIdentity:'data-identity-review="'+r.id+'"',removeTeam:'data-remove-review="'+r.id+'"',instanceTags:'data-tag-review="'+r.id+'"',workload:'data-work-review="'+r.id+'"',ecsGroup:'data-ecs-review="'+r.id+'"',grants:item.pending?'data-review-grant="'+index+'"':'data-grant-history="'+index+'"',
    personal:'data-personal-record="'+r.id+'"',oss:'data-oss-id="'+r.id+'"',sharedAk:'data-oss-id="'+r.id+'"',
    program:'data-program-review="'+r.id+'"',projectRole:'data-role-info="'+r.id+'"',imported:'data-import-review="'+r.id+'"'}[family];
   const tone=item.pending?'warn':r.status==='已撤回'?'withdrawn':['已批准','已生效'].includes(r.status)?'good':'';
@@ -3568,7 +3570,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=alerts-lab-1';
+ bridge.src='/review.js?v=project-removal-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

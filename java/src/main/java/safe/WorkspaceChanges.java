@@ -52,7 +52,7 @@ final class WorkspaceChanges {
                 case "grants","personal" -> person(row.path("person").asInt(-1));
                 case "imported" -> bound(row);
                 case "ecsGroup" -> ecs(l,row.path("target").asText());
-                case "oss","instanceTags","workload","sharedAk","removeTeam","projectRole" -> group(row.path("root").asInt());
+                case "oss","instanceTags","workload","sharedAk","removeTeam","removeIdentity","projectRole" -> group(row.path("root").asInt());
                 default -> UNKNOWN;
             };
         },id);
@@ -78,14 +78,14 @@ final class WorkspaceChanges {
                 default -> UNKNOWN;
             };
             case "personal" -> person(TestRam.IDS.indexOf(d.path("account").asText()));
-            case "syncTeam","sharedAk","renameTeam","tag","workload","bindCloudTeam","deleteTeam" -> group(root);
+            case "syncTeam","sharedAk","renameTeam","tag","workload","bindCloudTeam","deleteTeam","removeIdentity" -> group(root);
             case "archiveRam","archiveCompanyRam" -> new Scope(root,d.path("member").asText("").strip(),d.path("uid").asText("").strip());
             case "ecsGroup" -> ecs(l,d.path("target").asText().strip());
             case "projectRole" -> "request".equals(d.path("operation").asText().strip())?group(root):request(l,d.path("id").asInt());
             case "imported","renameRam" -> cloud(l,d.path("uid").asText("").strip());
             case "renameCloudTeam" -> cloud(l,"group:"+d.path("uid").asText("").strip());
             case "withdraw","accountReview","personalReview","ossReview","sharedAkReview","tagReview","ecsGroupReview",
-                 "workloadReview","importedReview","removeTeamReview" -> request(l,d.path("id").asInt());
+                 "workloadReview","importedReview","removeTeamReview","removeIdentityReview" -> request(l,d.path("id").asInt());
             case "program" -> {
                 if(!"request".equals(d.path("operation").asText().strip()))yield request(l,d.path("id").asInt());
                 if(d.has("targetKey"))yield request(l,d.path("targetKey").asInt());
@@ -101,7 +101,7 @@ final class WorkspaceChanges {
             case "directRam","personal","personalReview","account","accountReview" -> person(r.path("person").asInt(-1));
             case "创建工作台成员","重置员工工作台密码","修改工作台密码" -> user(target);
             case "team","syncTeam","sharedAk","renameTeam","tag","workload","createTeam","ossReview",
-                 "sharedAkReview","tagReview","workloadReview","申请删除组","删除组审批" -> group(r.path("root").asInt());
+                 "sharedAkReview","tagReview","workloadReview","申请删除组","删除组审批","申请删除项目专用身份","项目专用身份删除审批" -> group(r.path("root").asInt());
             case "program-request","program-approve","program-reject","program-delete","program-disable" -> program(r);
             case "program-visibility","撤回申请" -> request(l,r.path("id").asInt());
             case "授权 CTO 下载 AK","撤回 CTO 下载授权" -> {

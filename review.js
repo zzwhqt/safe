@@ -51,6 +51,7 @@ const reviewBridge=(()=>{
   state.pipelineVersion=data.pipelineVersion;
   state.meterVersion=data.meterVersion;
   state.removals=data.removals||[];
+  state.identityRemovals=data.identityRemovals||[];
   if(data.corporate){
    members.length=0;
    // 历史授权以人员下标关联，在目录缺少对应成员时保留空位。
@@ -273,6 +274,8 @@ const reviewBridge=(()=>{
   if(action==='renameRam'||action==='renameCloudTeam')return '已更新名称并核对云端身份';
   if(action==='program'&&data.operation==='visibility')return '已更新可见成员';
   if(data.approve===false||data.operation==='reject')return '申请已驳回';
+  if(action==='removeIdentity')return '删除申请已提交，等待 CTO 审批';
+  if(action==='removeIdentityReview')return '已批准并完成删除';
   if(action==='createMember')return '工作台账号已创建';
   if(action==='resetMemberPassword')return '工作台密码已重置，员工下次登录须改密';
   if(action==='tagReview')return '标签审批已记录，现有云端权限未更改';
@@ -299,10 +302,10 @@ const reviewBridge=(()=>{
   busy=true;
   const field=form.querySelector('[data-proof]'),proof=field?.value;
   if(field)field.value='';
-  const binding=form.dataset.localOnly==='true'||['registerGrants','createTeam','bindCloudTeam','createMember','resetMemberPassword','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
+  const binding=form.dataset.localOnly==='true'||['removeIdentity','registerGrants','createTeam','bindCloudTeam','createMember','resetMemberPassword','tagReview'].includes(action)||action==='archiveRam'||action==='archiveCompanyRam';
   const cloud=ramTest&&field&&data.approve!==false&&!binding&&(action!=='renameTeam'||form.cloudGroups.length>0);
   const localMembership=form.dataset.localOnly==='true'&&data.approve!==false;
-  if(cloud&&!['deleteTeam','removeTeamReview','syncTeam','deleteIdentity','rotateAk'].includes(action)){
+  if(cloud&&!['deleteTeam','removeTeamReview','removeIdentityReview','syncTeam','deleteIdentity','rotateAk'].includes(action)){
    if(!state.connected&&action!=='projectRole'){
     busy=false;
     form.querySelector('.form-result').textContent=state.cloudState||'云账号未连接，请稍后重试。';
@@ -2582,6 +2585,75 @@ const reviewBridge=(()=>{
    await Promise.all([worker(),worker(),worker()]);
   }catch(e){status.textContent=e.message}
  }
+ function projectRemovalButton(panel,team,selector,before=null){
+  if(!team||!isOwner(team)||team.personal||deliveryGroupRoots().has(team.root))return;
+  const target={root:team.root,...selector};
+  const prior=state.identityRemovals.find(x=>x.status==='待审批'&&Object.entries(target).every(([k,v])=>x[k]===v));
+  const row=document.createElement('div');
+  row.className='oss-buttons';
+  row.innerHTML='<button type="button" class="secondary oss-reject" data-project-remove>'+
+   (prior?'查看删除申请':'申请删除')+'</button>';
+  row.querySelector('button').onclick=()=>prior?viewApplication(permissionItem({...prior,family:'removeIdentity'})):requestProjectRemoval(target);
+  panel.insertBefore(row,before);
+ }
+ function removalScope(r){
+  const rows=[['项目组',escapeHtml(r.project)],['所属 RAM',escapeHtml(r.name)]];
+  if(!r.console){
+   rows.push(['选中 AK',escapeHtml(r.masked)],['状态',r.keyState==='Active'?'启用':'停用']);
+   if(r.keyCreated)rows.push(['创建时间（北京时间）',keyTime(r.keyCreated)]);
+  }
+  return facts(rows)+(r.console?
+   '<strong>关联 AK · '+r.keys.length+' 把</strong>'+keyList(r.keys)+
+   '<p class="decision-rejected-text">批准后删除整个 RAM 账号及以上全部 AK。</p>':
+   '<p>批准后只删除这把 AK，保留所属 RAM、其他 AK 和账号权限。</p>');
+ }
+ async function requestProjectRemoval(target){
+  openDialog(target.console?'申请删除项目专用 RAM':'申请删除项目专用 AK',
+   '<form class="rule" data-project-removal><div class="removal-preview" aria-live="polite">正在核对云端清单…</div>'+
+   '<label>删除原因<textarea name="reason" required rows="3" maxlength="500"></textarea></label>'+roleProof()+
+   '<p class="form-result" role="alert"></p>'+accessActions('<button type="submit" disabled class="primary">提交删除申请</button>')+'</form>');
+  const f=dialog.querySelector('[data-project-removal]'),box=f.querySelector('.removal-preview');
+  let stamp;
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   const reason=f.elements.reason.value.trim();
+   if(!reason){f.querySelector('.form-result').textContent='请填写删除原因';return}
+   if(stamp)send('removeIdentity',{...target,stamp,reason},f);
+  };
+  try{
+   const view=await api('/api/ram/project-removal-preview',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(target)});
+   if(!f.isConnected)return;
+   if(!view.stamp||view.console!==target.console||(target.console?!Array.isArray(view.keys):view.masked!==target.masked))
+    throw Error('无法核对删除范围，请刷新重试。');
+   box.innerHTML=removalScope(view);
+   stamp=view.stamp;
+   f.querySelector('[type=submit]').disabled=false;
+  }catch(err){box.textContent=err.message}
+ }
+ function identityReview(req){
+  if(!req||state.role!=='cto')return;
+  const pending=req.status==='待审批',expected=req.console?req.name:req.masked;
+  openDialog(permissionItem(req,'removeIdentity').type,'<form class="rule" data-identity-decision>'+
+   '<p>'+escapeHtml(nameOf(req.applicant))+' · '+escapeHtml(req.created)+' · '+escapeHtml(req.status)+'</p>'+
+   removalScope(req)+'<p>删除原因　'+escapeHtml(req.reason)+'</p>'+
+   (pending?'<label>处理意见（驳回必填）<textarea name="note" rows="2" maxlength="500"></textarea></label>'+
+    '<label>批准时输入 '+escapeHtml(expected)+' 确认删除<input name="confirm" autocomplete="off"></label>'+roleProof()+
+    '<p class="form-result" role="alert"></p><div class="oss-buttons"><button class="secondary" value="reject">驳回</button>'+
+    '<button class="primary" value="approve">批准并删除</button></div>':'<p>'+escapeHtml(req.note||'')+'</p>')+'</form>');
+  if(!pending)return;
+  const f=dialog.querySelector('[data-identity-decision]');
+  f.onsubmit=e=>{
+   e.preventDefault();e.stopPropagation();
+   if(!e.submitter)return;
+   const approve=e.submitter.value==='approve',note=f.elements.note.value.trim(),typed=f.elements.confirm.value.trim();
+   if(approve?typed!==expected:!note){
+    f.querySelector('.form-result').textContent=approve?'请输入上方显示的删除对象':'请填写驳回原因';
+    return;
+   }
+   if(approve&&!confirm(req.console?'确认删除 RAM '+expected+' 及全部 '+req.keys.length+' 把 AK？':'确认仅删除 '+req.name+' 下的 '+expected+'？'))return;
+   send('removeIdentityReview',{id:req.id,approve,note,confirm:typed},f);
+  };
+ }
  function removalReview(req){
   const pending=req.status==='待审批'&&state.role==='cto';
   const current=ossRequests.find(x=>x.root===req.root&&x.status==='已批准'&&latestGrant(x)===x);
@@ -3287,8 +3359,9 @@ const reviewBridge=(()=>{
   else notify('归属已变化，请刷新页面');
  }
  app.addEventListener('click',e=>{
-  const action=e.target.closest('[data-remove-review],[data-create-member],[data-create-team]');
+  const action=e.target.closest('[data-identity-review],[data-remove-review],[data-create-member],[data-create-team]');
   if(action&&state.role==='cto'){
+   if(action.dataset.identityReview)return identityReview(state.identityRemovals.find(x=>x.id===Number(action.dataset.identityReview)));
    if(action.dataset.removeReview)return removalReview(state.removals.find(x=>x.id===Number(action.dataset.removeReview)));
    createIdentityForm(action.hasAttribute('data-create-team'));
    return;
@@ -3400,7 +3473,7 @@ const reviewBridge=(()=>{
     area.innerHTML=(choose?'<label>选择 AK<select data-key-select><option value="">请选择要核对的 AK</option>'+
      keys.map((key,i)=>'<option value="'+i+'">'+esc(key.masked)+'　'+keyTime(key.created)+' 创建</option>').join('')+'</select></label>':
      changed?'<p class="warning">无法唯一核对所选 AK，请核对所属 RAM 的最新密钥清单。</p>'+keyList(keys):identitySummary(current,edit?title:'账号信息'))+
-     (multi?'<p class="muted">同一账号的 AK 共用权限。删除 '+esc(item.name)+' 会同时删除全部关联 AK。</p>'+
+     (multi?'<p class="muted">同一账号的 AK 共用权限。删除整个 RAM 账号会同时删除全部关联 AK。</p>'+
       (item.company?'':'<p class="warning">'+vaultScope+'</p>')+
       '<details data-ram-actions><summary>管理所属 RAM 账号</summary>':'')+
      '<div class="oss-buttons">'+change+
@@ -3414,6 +3487,12 @@ const reviewBridge=(()=>{
      '<section class="ram-audit" data-direct></section>';
     area.querySelectorAll('[data-vault-op]').forEach(b=>b.onclick=()=>boundCredential(item,data,b.dataset.vaultOp));
     const box=area.querySelector('[data-direct]');
+    const chosen=selected?matches[0]:keys.length===1?keys[0]:null;
+    if(!item.company&&!changed&&item.canApply&&(item.usage==='projectRam'||item.usage==='projectAk'&&chosen)){
+     const team=ossRequests.find(x=>x.root===item.root&&x.status==='已批准'&&latestGrant(x)===x);
+     projectRemovalButton(area,team,{kind:'bound',ref:item.uid,console:item.usage==='projectRam',
+      ...(item.usage==='projectAk'?{masked:chosen.masked,keyCreated:chosen.created||''}:{})},box);
+    }
     if(choose)area.querySelector('[data-key-select]').onchange=e=>{
      const key=keys[e.target.value];
      if(key)importedDetail(item,false,null,true,key);
@@ -3502,6 +3581,8 @@ const reviewBridge=(()=>{
   openDialog(escapeHtml(key.masked||key.name||title),'<div data-account-detail></div>',{wide:true});
   const detail=dialog.querySelector('[data-account-detail]');
   detail.append(keyPanel([key],{group:r,consoleMode,readOnly}));
+  if(!readOnly&&!key.targetKey&&!key.batch&&!key.sharedDelivery&&['Active','Inactive'].includes(key.keyState))
+   projectRemovalButton(detail,r,{kind:'program',ref:String(key.id),console:consoleMode,...(consoleMode?{}:{masked:key.masked})});
   if(key.keyState){
    const scope=document.createElement('section');
    detail.append(scope);
@@ -3767,6 +3848,9 @@ const reviewBridge=(()=>{
   let more='';
   if(r){
    add('申请单号','#'+r.id);add('申请对象',r.project||r.ramName||r.masked||r.name||r.account);
+   if(r.family==='removeIdentity'){
+    add('所属 RAM',r.name);add('删除范围',r.console?'整个 RAM 及全部关联 AK':r.masked);
+   }
    add('申请内容',r.resourceGroup?r.reason:r.content||r.reason||r.purpose);
    if(r.resourceGroup){
     add('申请操作',groupActions(values(r.requestedDocument.Statement[0]?.Action)));

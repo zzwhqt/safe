@@ -980,6 +980,14 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if path=='/api/ram/weekly-traffic':
+            assert role=='cto' and url.query in ('root=40','member=linqing','member=chenzhou')
+            if url.query=='root=40':
+                return route.fulfill(json={'status':'未接入 OSS 访问日志'})
+            if url.query=='member=chenzhou':
+                return route.fulfill(status=503,json={})
+            first=time.strftime('%Y-%m-%d',time.gmtime(time.time()+8*3600-6*86400))
+            return route.fulfill(json=dict(first=first,internet=[1,0,2,3,1,0,8],internal=[0,4,0,5,3,0,10]))
         if path=='/api/cloud/oss-metrics':
             assert role=='cto' and data['connected'] and url.query in ('hours=1','hours=6','hours=24','hours=168','hours=720')
             hours=int(url.query.split('=')[1])
@@ -1502,6 +1510,7 @@ def run(browser, role, width):
             capture('lab')
         if role=='cto':
             data['corporate']=data['connected']=False
+            data['groupDirectory']=[dict(root=40,base=40,name='视频水印项目')]
             data['projects'][0]['deliveries'][0]['timeline'][0].update(actorId='linqing',at=int(time.time()*1000))
             data['executions']=[dict(actor='linqing',family='权限核对',started=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime()),
                                      state='需核对',subject='隔离账号',task='check-1',request_ref='test-1',steps=[])]
@@ -1560,18 +1569,38 @@ def run(browser, role, width):
             tabs.nth(2).click()
             assert L('[data-case]').count()==4
             monitor_capture('behavior')
-            assert L('.ac-member').count()==6
+            assert L('.ac-people .ac-member').count()==6 and L('.ac-projects .ac-member').count()==3
+            if width==390:
+                L('[aria-label="下一组项目"]').click()
+                page.wait_for_function("document.querySelector('.ac-projects .ac-roster').scrollLeft>0")
+                L('[aria-label="上一组项目"]').click()
+            L('.ac-projects .ac-member').first.click()
+            assert '项目行为详情' in L('#dialog').inner_text()
+            assert L('.ac-week .traffic-plot').count()==2
+            capture('weekly-project')
+            page.keyboard.press('Escape')
             L('[aria-label="搜索监控人员"]').fill('6D9K')
             L('.ac-member').click()
-            assert L('.ac-week [role=img]').count()==7 and not L('.ac-profile details[open]').count()
+            assert L('.ac-week [role=slider]').count()==2 and not L('.ac-profile details[open]').count()
+            assert L('.ac-week .traffic-axis span').count()==14
+            for path in L('.ac-week path[stroke]').all():
+                assert 'C' in path.get_attribute('d')
             capture('person-detail')
+            L('[data-chart="downloads"] button').nth(1).click()
+            line=L('[data-chart="downloads"] [role=slider]')
+            line.press('Home')
+            assert '1 GB' in line.get_attribute('aria-valuetext')
+            line.press('ArrowRight')
+            assert '3 GB' in line.get_attribute('aria-valuetext')
+            assert L('[data-chart="activity"] [role=slider]').get_attribute('aria-valuenow')=='6'
+            check_width()
             L('.ac-profile summary').click()
             L('.ac-profile [data-notice]').click()
             assert '并发' in L('.ac-evidence').inner_text() or '出口' in L('.ac-detail').inner_text()
             L('.ac-handle .primary').click()
             L('[aria-label="搜索监控人员"]').fill('')
             L('[aria-label="人员状态"]').select_option(label='暂无记录')
-            L('.ac-member').click()
+            L('.ac-people .ac-member').click()
             assert not L('.ac-week').count()
             page.keyboard.press('Escape')
             L('[aria-label="人员状态"]').select_option(index=0)
@@ -1624,13 +1653,21 @@ def run(browser, role, width):
             assert L('[data-alert-jump]:visible').count()==4
             capture('alerts-live')
             tabs.last.click()
-            assert L('.ac-member').count()==len(data['teamDirectory']) and not L('[data-account-alerts]').is_visible()
+            assert L('.ac-people .ac-member').count()==len(data['teamDirectory']) and not L('[data-account-alerts]').is_visible()
+            L('.ac-projects .ac-member').click()
+            L('[data-weekly-traffic]').get_by_text('未接入 OSS 访问日志').wait_for()
+            assert not L('[data-chart="downloads"]').count()
+            page.keyboard.press('Escape')
+            L('.ac-people .ac-member').filter(has_text='chenzhou').click()
+            L('[data-weekly-traffic]').get_by_text('流量查询失败',exact=False).wait_for()
+            page.keyboard.press('Escape')
             assert '苏晴' not in L('.ac-content').inner_text()
             L('[aria-label="搜索监控人员"]').fill('linqing')
             L('.ac-member').click()
             assert L('.ac-measures strong').all_text_contents()==['2','1','1']
-            colors=L('.ac-week [role=img]').last.locator('i').evaluate_all('items => items.map(i => getComputedStyle(i).backgroundColor)')
-            assert len(set(colors))==2
+            L('[data-chart="downloads"] [role=slider]').wait_for()
+            assert '18 B' in L('[data-chart="downloads"] .traffic-readout').inner_text()
+            assert '2 次' in L('[data-chart="activity"] .traffic-readout').inner_text()
             assert 'REQ-121' in L('.ac-profile').inner_text() and 'REQ-120' not in L('.ac-profile').inner_text()
             capture('person-live')
             L('[data-accounts]').click()
@@ -1641,6 +1678,9 @@ def run(browser, role, width):
             page.evaluate("document.documentElement.classList.add('apple-dark')")
             tabs.nth(2).click()
             monitor_capture('dark')
+            L('.ac-projects .ac-member').first.click()
+            capture('weekly-dark')
+            page.keyboard.press('Escape')
             capture('alerts-dark')
             page.reload()
             L('[data-case="A-108"]').wait_for()

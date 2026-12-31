@@ -764,6 +764,15 @@ public class Ledger {
         }catch(Problem e){out.put("ecsError",e.getMessage());}
         return ossMetrics(out,true,1);
     }
+    @GetMapping("/api/ram/weekly-traffic")
+    ObjectNode weeklyTraffic(Principal actor,@RequestParam(required=false,name="member") String member,
+                             @RequestParam(required=false,name="root") Integer root){
+        allow(live()&&"cto".equals(actor.getName()));
+        check((member!=null) != (root!=null));
+        if(member!=null)check(!member.isBlank()&&member.length()<=64);
+        else check(root>0);
+        return ossMeter.weekly(member,root);
+    }
     @GetMapping("/api/cloud/oss-metrics")
     ObjectNode ossMetrics(Principal p,@RequestParam(name="hours",defaultValue="1") int hours){
         allow(live()&&p.getName().equals("cto"));

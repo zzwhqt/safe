@@ -301,35 +301,84 @@ function samplePeople(){
   ].map(([name,account,time,label,total,flagged,ids])=>{
     const [hours,minutes]=time.split(':').map(Number)
     return {name,login:'',accounts:account?[account]:[],alerts:events.filter(e=>ids.includes(e.id)),total,flagged,
+      internet:name==='周岚'?[1,3,2,6,4,3,9]:name==='沈辰'?[3,5,1,4,2,3,1]:[],
+      internal:name==='周岚'?[8,6,9,7,5,11,8]:name==='沈辰'?[6,2,4,5,3,7,4]:[],
       records:time?[{label,at:day+(60*hours+minutes)*60000}]:[]}
   })
 }
+function monitoredProjects(){
+  if(demo)return [
+    ['视频打包','A-108','7Q2M',[30,46,38,55,45,65,76],[5,7,4,8,12,9,68],[22,26,19,25,20,41,33]],
+    ['素材归档','A-111','9W4T',[0,0,0,0,0,0,0],[],[]],
+    ['标注质检','A-101','1K6V',[14,16,11,17,24,21,19],[2,4,3,6,5,2,4],[9,12,15,10,12,20,18]]
+  ].map(([name,id,mask,total,internet,internal],i)=>{
+    const notice=events.find(e=>e.id===id)
+    return {root:i+1,name,accounts:['项目 AK ••'+mask],login:'',total,flagged:i===1?[]:[0,0,0,0,0,0,1],alerts:[notice],internet,internal,records:
+      i===1?[]:[{label:notice.title,at:Date.parse(beijingDate()+'T'+notice.time+':00+08:00')}]}
+  })
+  return state.groupDirectory.map(({root,name})=>{
+    const grants=ossRequests.filter(g=>g.root===root)
+    const keys=state.programKeys.filter(k=>k.root===root)
+    const accounts=keys.filter(k=>!k.targetKey&&!k.console&&k.masked&&k.keyState!=='Deleted').map(k=>k.masked)
+    for(const a of state.archivedRam||[])if(a.root===root&&!a.company&&a.usage==='projectAk')
+      accounts.push(...(a.keys||[]).map(k=>k.masked))
+    const records=[]
+    for(const row of [...grants,...keys]){
+      const dt=row.at||row.created
+      const at=typeof dt==='string'?Date.parse(dt.replace(' ','T')+'+08:00'):dt
+      if(Number.isFinite(at))records.push({at,label:(row.console?'项目 RAM':keys.includes(row)?'项目 AK':'组权限')+' · '+row.status})
+    }
+    const batches=new Set([...grants.map(g=>g.deliveryBatch),...keys.map(k=>k.batch)].filter(Boolean))
+    for(const batch of projects)if(batches.has(batch.batch))for(const e of batch.timeline||[])
+      if(Number.isFinite(e.at))records.push({at:e.at,label:e.label+' · '+batch.batch,cloud:true})
+    return {root,name,login:'#'+root,accounts,records,alerts:[]}
+  })
+}
 function peoplePanel(host,rows){
-  for(const p of rows)p.records.sort((a,b)=>b.at-a.at)
+  const groups=monitoredProjects()
+  for(const p of [...rows,...groups])p.records.sort((a,b)=>b.at-a.at)
   const labels=demo?['全部状态','需关注','正常','暂无记录']:['全部状态','需核对','有记录','暂无记录']
-  host.innerHTML=`<div class="ac-tools"><input type="search" aria-label="搜索监控人员" placeholder="搜索姓名、账号或 AK 尾号"><select aria-label="人员状态">${options(labels)}</select><small role="status"></small></div><div class="ac-roster"></div>`
-  const [search,filter,count]=host.firstElementChild.children,grid=host.lastElementChild
+  host.innerHTML=`<div class="ac-tools"><input type="search" aria-label="搜索监控人员" placeholder="搜索人员、项目、账号或 AK 尾号"><select aria-label="人员状态">${options(labels)}</select></div>
+    <section class="ac-projects"><h2>项目 <small></small><span hidden><button type="button" aria-label="上一组项目">‹</button><button type="button" aria-label="下一组项目">›</button></span></h2><div class="ac-roster"></div></section>
+    <section class="ac-people"><h2>人员 <small></small></h2><div class="ac-roster"></div></section>`
+  const [search,filter]=host.firstElementChild.children
+  const strip=host.querySelector('.ac-projects .ac-roster'),nav=host.querySelector('.ac-projects h2 span')
+  function syncNav(){
+    nav.hidden=strip.scrollWidth<=strip.clientWidth+1
+    nav.firstElementChild.disabled=strip.scrollLeft<1
+    nav.lastElementChild.disabled=strip.scrollLeft+strip.clientWidth>=strip.scrollWidth-1
+  }
+  Array.from(nav.children).forEach((button,i)=>button.onclick=()=>strip.scrollBy({left:(i?1:-1)*strip.clientWidth}))
+  strip.onscroll=syncNav
+  new ResizeObserver(syncNav).observe(strip)
   function render(){
+    draw(host.children[1],groups,'项目')
+    draw(host.children[2],rows,'人员')
+    syncNav()
+  }
+  function draw(section,items,kind){
+    const grid=section.lastElementChild,count=section.querySelector('small')
     const term=search.value.trim().toLowerCase()
     const matches=[]
-    for(const p of rows){
-      const attention=p.records.some(r=>r.pending)||p.alerts.some(e=>e.status!=='已关闭'&&!e.target.includes('项目 AK'))
+    for(const p of items){
+      const attention=p.records.some(r=>r.pending)||p.alerts.some(e=>e.status!=='已关闭'&&(p.root||!e.target.includes('项目 AK')))
       const status=attention?1:p.records.length?2:3
       if(filter.selectedIndex&&filter.selectedIndex!==status)continue
       if(![p.name,p.login,...p.accounts].join(' ').toLowerCase().includes(term))continue
       matches.push({p,status})
     }
-    count.textContent=matches.length+' / '+rows.length+' 人'
+    count.textContent=matches.length===items.length?items.length:matches.length+' / '+items.length
     grid.innerHTML=matches.map(({p,status})=>{
       const last=p.records[0]
+      const subtitle=p.root?[p.login,p.accounts.length+' 把项目 AK'].filter(Boolean).join(' · '):p.login||p.accounts[0]||'未绑定账号'
       return `<button type="button" class="ac-member" aria-haspopup="dialog">
         <span class="ac-initial" aria-hidden="true">${esc(Array.from(p.name)[0])}</span>
         <strong>${esc(p.name)}</strong><span class="ac-state" data-tone="${status}">${labels[status]}</span>
-        <small>${esc(p.login||p.accounts[0]||'未绑定账号')}</small>
+        <small>${esc(subtitle)}</small>
         <span class="ac-recent"><span>${last?esc(last.label):'暂无可见操作'}</span>${last?`<time>${eventTime(last.at)}</time>`:''}</span></button>`
     }).join('')
     Array.from(grid.children).forEach((b,i)=>b.onclick=()=>personDetail(matches[i].p,render))
-    if(!matches.length)grid.innerHTML=`<p class="ac-empty">${rows.length?'没有匹配的人员':'暂无可见人员'}</p>`
+    if(!matches.length)grid.innerHTML=`<p class="ac-empty">${items.length?'没有匹配的':'暂无可见'}${kind}</p>`
   }
   search.oninput=filter.onchange=render
   render()
@@ -337,6 +386,56 @@ function peoplePanel(host,rows){
 }
 function eventTime(at){
   return timelineTimeFormat.format(at).slice(5,16)
+}
+function weeklyChart(box,days,series,unit,labels){
+  const buttons=box.querySelectorAll('button')
+  const plot=box.querySelector('.traffic-plot'),readout=box.querySelector('.traffic-readout')
+  const format=n=>n.toLocaleString('zh-CN',{maximumFractionDigits:3})+' '+unit
+  box.querySelector('.traffic-axis').innerHTML=days.map(d=>`<span>${d.slice(5)}</span>`).join('')
+  buttons.forEach((b,i)=>{
+    const samples=series[i]
+    b.textContent=labels[i]+' '+format(samples.reduce((a,v)=>a+v,0))
+    b.onclick=()=>{
+      buttons.forEach(k=>k.setAttribute('aria-pressed',k===b))
+      box.dataset.series=i
+      plot.classList.remove('inspecting')
+      window.appleCurve(plot,samples.map(sum=>({sum,count:1})),box.querySelector('strong').textContent+' · '+labels[i],
+        'fade-'+box.dataset.chart,readout,j=>[days[j].slice(5)+' 北京时间',format(samples[j])])
+    }
+  })
+  buttons[0].click()
+}
+function chart(title,key){
+  return `<section class="ac-week" data-chart="${key}"><strong>${title}</strong>
+    <div class="ac-series"><button type="button"></button><button type="button"></button><button type="button"></button></div>
+    <div class="traffic-plot"></div><div class="traffic-axis"></div><div class="traffic-readout"></div></section>`
+}
+async function trafficWeek(host,p,days){
+  function message(text){
+    host.innerHTML='<strong>近七天流量</strong><p role="status"></p>'
+    host.lastElementChild.textContent=text
+  }
+  message('正在核对 OSS 下载量…')
+  try{
+    let internet=p.internet,internal=p.internal
+    if(!demo){
+      const query=new URLSearchParams(p.root?{root:p.root}:{member:p.login})
+      const response=await fetch('/api/ram/weekly-traffic?'+query,{cache:'no-store',signal:AbortSignal.timeout(45000)})
+      if(response.status===401){location.replace('/apple/login.html');return}
+      if(!response.ok)throw Error()
+      const data=await response.json()
+      if(data.status)return message(data.status)
+      if(data.first!==days[0]||![data.internet,data.internal].every(a=>Array.isArray(a)&&a.length===7&&a.every(n=>Number.isSafeInteger(n)&&n>=0)))throw Error()
+      internet=data.internet
+      internal=data.internal
+    }
+    if(!internet.length)return message('近七天未匹配到 OSS 下载记录')
+    const total=internet.map((n,i)=>n+internal[i])
+    const scale=demo?0:Math.min(5,Math.floor(Math.log10(Math.max(...total,1))/3))
+    const series=[total,internet,internal].map(line=>line.map(n=>n/1000**scale))
+    host.innerHTML=chart('近七天流量','downloads')
+    weeklyChart(host.firstElementChild,days,series,demo?'GB':['B','KB','MB','GB','TB','PB'][scale],['下载','公网','内网'])
+  }catch{message('流量查询失败，请重新打开详情重试。')}
 }
 function personDetail(p,refresh){
   const now=serverNow()
@@ -348,25 +447,25 @@ function personDetail(p,refresh){
     total[i]++
     if(r.cloud)second[i]++
   }
-  const sum=a=>a.reduce((x,y)=>x+y,0),max=Math.max(...total,1)
-  const personal=p.alerts.filter(e=>!e.target.includes('项目 AK'))
+  const sum=a=>a.reduce((x,y)=>x+y,0)
+  const personal=p.alerts.filter(e=>p.root||!e.target.includes('项目 AK'))
   const ips=[...new Set(personal.flatMap(e=>e.ips||[]))]
-  const legend=demo?['常规操作','需关注操作']:['交付记录','云执行记录']
-  const metrics=[['近七日记录',sum(total)],['活跃天数',total.filter(Boolean).length],[legend[1],sum(second)]]
-  openDialog('个人行为详情',`<div class="ac-detail ac-profile">
+  const legend=demo?['常规','需关注']:p.root?['权限','交付']:['交付','云执行']
+  const metrics=[['近七日记录',sum(total)],['活跃天数',total.filter(Boolean).length],[legend[1]+'记录',sum(second)]]
+  const subject=p.root?'项目':'个人'
+  openDialog(subject+'行为详情',`<div class="ac-detail ac-profile">
     <div><h3>${esc(p.name)}</h3><p>${esc([p.login,...p.accounts].filter(Boolean).join(' · ')||'未绑定账号')}</p></div>
     <div class="ac-measures">${metrics.map(([key,n])=>`<div>${key}<strong>${n}</strong></div>`).join('')}</div>
-    <section><strong>近七天活动</strong><p class="ac-legend"><span>${legend[0]}</span><span>${legend[1]}</span>单位：次</p>
-    ${sum(total)?`<div class="ac-week">${days.map((d,i)=>{
-      const n=second[i]||0,other=total[i]-n
-      const text=`${d}，${legend[0]} ${other}，${legend[1]} ${n}`
-      return `<div role="img" aria-label="${text}" title="${text}"><div><span>${total[i]}</span><i style="height:${100*n/max}%"></i><i style="height:${100*other/max}%"></i></div>${d.slice(5)}</div>`
-    }).join('')}</div>`:'<p>近七天暂无可见操作。</p>'}</section>
+    ${sum(total)?chart('近七天活动','activity'):'<section><strong>近七天活动</strong><p>近七天暂无可见操作。</p></section>'}
+    <div data-weekly-traffic></div>
     <section><strong>最近操作</strong>${p.records.slice(0,5).map(r=>`<p>${eventTime(r.at)}　${esc(r.label)}</p>`).join('')||'<p>暂无记录</p>'}</section>
     ${ips.length?`<details><summary>来源 IP（${ips.length}）</summary>${ips.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''}
-    ${p.alerts.length?`<section><strong>关联通知</strong>${p.alerts.map(e=>`<button type="button" class="ac-owner" data-notice="${e.id}"><span>${personal.includes(e)?'个人':'负责项目'} · ${esc(e.title)}</span><strong>${e.status} ›</strong></button>`).join('')}</section>`:''}
-    <p>${demo?'演练数据。项目 AK 的操作不计入个人统计。':'仅含可关联到登录名的交付时间线和最近 50 条云执行记录中的本人记录。未查到记录不代表账号闲置。'}</p>
+    ${p.alerts.length?`<section><strong>关联通知</strong>${p.alerts.map(e=>`<button type="button" class="ac-owner" data-notice="${e.id}"><span>${p.root?'项目':personal.includes(e)?'个人':'负责项目'} · ${esc(e.title)}</span><strong>${e.status} ›</strong></button>`).join('')}</section>`:''}
+    <p>${demo?'演练数据。':p.root?'活动按项目权限记录与对应交付时间线汇总。':'活动仅含交付时间线与最近 50 条云执行中可归属本人的记录。'}流量仅统计${p.root?'项目专用':'个人'} AK 在已接入日志中的 OSS 下载。</p>
     ${Number.isInteger(p.person)&&p.person>=0?'<button type="button" class="secondary" data-accounts>前往个人账号查看登录与使用 IP</button>':''}</div>`)
+  const activity=dialog.querySelector('[data-chart="activity"]')
+  if(activity)weeklyChart(activity,days,[total,total.map((n,i)=>n-(second[i]||0)),total.map((_,i)=>second[i]||0)],'次',['全部',...legend])
+  trafficWeek(dialog.querySelector('[data-weekly-traffic]'),p,days)
   dialog.querySelectorAll('[data-notice]').forEach(b=>b.onclick=()=>detail(p.alerts.find(e=>e.id===b.dataset.notice),refresh))
   const link=dialog.querySelector('[data-accounts]')
   if(link)link.onclick=()=>{

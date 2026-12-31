@@ -75,6 +75,7 @@ class AccountAlerts {
                 targets.put(rs.getString("uid"),new Target("program-"+rs.getInt("request_id"),"Active".equals(rs.getString("state"))));
             });
         int total=0;
+        var descriptions=ledger.descriptions.new Pass();
         var rows=new ArrayList<Finding>();
         for(var user:users){
             if(user.path("protected").asBoolean())continue;
@@ -103,10 +104,15 @@ class AccountAlerts {
             }catch(Problem ex){
                 warning=report==null?"账号权限未核实":"资源组授权未核实";
             }
+            if(!ledger.test.corporate&&(imported||target!=null)){
+                String ref=target!=null&&target.ref().startsWith("program-")?target.ref():"uid-"+uid;
+                descriptions.observe(ref,report);
+            }
             var item=finding(user,target==null?"":target.ref(),report,resources,warning);
             if(item!=null)rows.add(item);
         }
         checkReady();
+        descriptions.publish();
         return new Snapshot(new Status(UUID.randomUUID(),time(),false,false,total,rows.size()),List.copyOf(rows));
     }
     private static boolean personal(JsonNode user){

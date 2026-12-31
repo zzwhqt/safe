@@ -115,7 +115,7 @@ final class FeishuBrief {
         return new Facts(change,String.join("、",operations),String.join("、",risks),
             FeishuPermissions.numbered(row,prior));
     }
-    private static void categories(JsonNode rule,Set<String> operations){
+    static void categories(JsonNode rule,Set<String> operations){
         if("Deny".equals(rule.path("Effect").asText())){operations.add("显式拒绝");return;}
         if(!"Allow".equals(rule.path("Effect").asText()))return;
         for(var action:PolicyDraft.entries(rule.path("Action"))){
@@ -149,6 +149,9 @@ final class FeishuBrief {
         return ai;
     }
     String summarize(Facts facts){
+        return summarize(facts,false);
+    }
+    String summarize(Facts facts,boolean current){
         if(facts==null||facts.operations().isEmpty()||file==null||!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return "";
         try{
             if(!Set.of(PosixFilePermission.OWNER_READ,PosixFilePermission.OWNER_WRITE)
@@ -156,9 +159,10 @@ final class FeishuBrief {
             String key=Files.readString(file).strip();
             if(!key.matches("sk-[A-Za-z0-9._-]{16,256}"))return "";
             String prompt="用一句简体中文概括权限变化，限30字。用服务名加操作名，保留查询、只读等限制，区分新增和移除。只用给出的事实。不要重复数量、风险和期限，不加标题或审批意见。";
+            if(current)prompt="用一句简体中文概括当前权限规则涉及的服务与操作，限 36 字。保留只读限制，不推断实际访问能力，不添加建议、标题或变更描述。";
             var body=json.writeValueAsBytes(Map.of("model","qwen-flash","temperature",0,"max_tokens",160,
                 "enable_thinking",false,"messages",List.of(Map.of("role","system","content",prompt),
-                Map.of("role","user","content",facts.prompt()))));
+                Map.of("role","user","content",current?facts.change()+"。规则涉及"+facts.operations():facts.prompt()))));
             var req=HttpRequest.newBuilder(URL).timeout(Duration.ofSeconds(4)).header("Authorization","Bearer "+key)
                 .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
             var res=HTTP.sendAsync(req,HttpResponse.BodyHandlers.ofByteArray()).orTimeout(4,TimeUnit.SECONDS).get();

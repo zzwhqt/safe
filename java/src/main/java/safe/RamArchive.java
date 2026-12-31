@@ -215,6 +215,11 @@ final class RamArchive {
         }
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"archiveRam",namespace()+"/"+uid,Instant.now().toString(),item.toString());
+        if(company==null&&!ram.corporate&&org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization(){
+                    @Override public void afterCommit(){l.accountAlerts.afterRegistration();}
+                });
     }
     boolean canApply(ObjectNode item,String actor){
         if("cto".equals(actor))return true;
@@ -229,7 +234,10 @@ final class RamArchive {
         if(l.company!=null&&l.company.pin()!=null)items.addAll(new RamArchive(l,l.company).imported().values());
         result.put("archivedRam",items.stream()
             .filter(x->cto||actor.equals(x.path("member").asText())||visible.contains(x.path("root").asInt()))
-            .map(x->x.put("canApply",!x.path("company").asBoolean()&&canApply(x,actor))).toList());
+            .map(x->{
+                if(!l.test.corporate&&!x.path("company").asBoolean())l.descriptions.attach(x,"uid-"+x.path("uid").asText());
+                return x.put("canApply",!x.path("company").asBoolean()&&canApply(x,actor));
+            }).toList());
         result.put("importedChanges",l.list(FAMILY).stream().filter(r->cto||actor.equals(r.path("applicant").asText())).toList());
     }
     ObjectNode account(String uid,String actor,boolean write){

@@ -1,6 +1,7 @@
 /* Hallmark · app screen · Apple · responsive sidebar and grouped account list.
  * Check keyboard focus, mixed identities, long labels and dark surfaces in check.py. */
 :root{
+ --watch-yellow:#f5b400;
  --font-body:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
  --title:32px;--heading:19px;--body-size:15px;--size:14px;--caption:13px;
  --fine:12px;--input-size:16px;--brand-size:17px;--profile-size:24px;--stat-size:30px;

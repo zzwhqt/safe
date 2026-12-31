@@ -980,6 +980,13 @@ def run(browser, role, width):
         if url.hostname!='isolated.invalid':
             errors.append('external request '+path)
             return route.abort()
+        if path=='/api/ram/security-group-alerts':
+            assert role=='cto' and req.method=='GET'
+            return route.fulfill(json=dict(status=dict(at='2026-12-30 10:00:00'),regions=2,groups=6,gaps=['cn-test'],
+                rows=[dict(region='cn-hangzhou',id='sg-example-a',name='运维入口',rule='sgr-example-a',
+                           source='0.0.0.0/0',protocol='TCP',ports='22/22',red=True),
+                      dict(region='cn-beijing',id='sg-example-b',name='网站 <测试>',rule='sgr-example-b',
+                           source='::/0',protocol='TCP',ports='443/443',red=False)]))
         if path=='/api/ram/weekly-traffic':
             assert role=='cto' and url.query in ('root=40','member=linqing','member=chenzhou')
             if url.query=='root=40':
@@ -1510,6 +1517,8 @@ def run(browser, role, width):
             capture('lab')
         if role=='cto':
             data['corporate']=data['connected']=False
+            data['targets'][0]['permissionDescription']='AI 摘要 · 对象存储读取　组授权 2 条'
+            data['programKeys'][1]['permissionDescription']='对象存储列举、对象上传　直授 2 条 · 含条件限制'
             data['groupDirectory']=[dict(root=40,base=40,name='视频水印项目')]
             data['projects'][0]['deliveries'][0]['timeline'][0].update(actorId='linqing',at=int(time.time()*1000))
             data['executions']=[dict(actor='linqing',family='权限核对',started=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime()),
@@ -1652,6 +1661,16 @@ def run(browser, role, width):
             L('[aria-label="搜索核对结果"]').fill('')
             assert L('[data-alert-jump]:visible').count()==4
             capture('alerts-live')
+            L('[data-security-tab]').click()
+            L('.ac-security article').first.wait_for()
+            assert L('.ac-security article').count()==2
+            assert '网站 <测试>' in L('.ac-security').inner_text()
+            check_width()
+            capture('security-watch')
+            L('.ac-risk-filter button').nth(1).click()
+            assert L('.ac-security article').count()==1 and '0.0.0.0/0' in L('.ac-security article').inner_text()
+            L('.ac-risk-filter button').last.click()
+            assert '::/0' in L('.ac-security article').inner_text()
             tabs.last.click()
             assert L('.ac-people .ac-member').count()==len(data['teamDirectory']) and not L('[data-account-alerts]').is_visible()
             L('.ac-projects .ac-member').click()
@@ -1670,8 +1689,11 @@ def run(browser, role, width):
             assert '2 次' in L('[data-chart="activity"] .traffic-readout').inner_text()
             assert 'REQ-121' in L('.ac-profile').inner_text() and 'REQ-120' not in L('.ac-profile').inner_text()
             capture('person-live')
+            assert '对象存储读取' in L('.ac-profile .permission-brief').inner_text()
             L('[data-accounts]').click()
             assert '林青' in L('#member-detail').inner_text()
+            assert '对象存储读取' in L('#member-detail .permission-caption').first.inner_text()
+            capture('watch-access')
             navigate('[data-page="alerts"]')
             tabs.first.click()
             L('.ac-modes button').last.click()

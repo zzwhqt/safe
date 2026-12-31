@@ -908,7 +908,7 @@ function permissionSources(){
 }
 function navigationCounts(){
  const counts={};
- if(state.role==='cto')counts.alerts=state.accountAlerts?.count||0;
+ if(state.role==='cto')counts.alerts=(state.accountAlerts?.count||0)+(state.securityGroups?.count||0);
  if(state.role==='cto')counts['permission-review']=Object.values(permissionSources()).flat().filter(r=>r&&!(r.localOnly&&r.teamOp==='create')&&permissionItem(r).pending).length;
  if(state.role==='developer'){
   for(const n of currentDeveloperNotices().filter(isUnreadDashboardNotice)){
@@ -2025,13 +2025,16 @@ function currentSessions(){
  const ids=currentCards().map(c=>c.id);
  return projects.map((batch,index)=>({batch,index})).filter(({batch})=>batch.authorization&&ids.includes(batch.authorization.ramAccountId));
 }
-function rightsCard(icon,color,title,detail,attr,action,label,extra=''){
- return '<article class="panel rights-card"><button class="access-card" '+attr+' aria-haspopup="dialog"><span class="access-icon '+color+'">'+icon+'</span><span class="access-card-heading"><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(detail)+'</small></span><span class="access-chevron">›</span></button><div class="rights-actions"><button class="rights-link" '+action+'>'+label+'</button>'+extra+'</div></article>';
+function permissionCaption(text){
+ return text?'<span class="permission-caption" title="'+escapeHtml(text)+'">'+escapeHtml(text)+'</span>':'';
+}
+function rightsCard(icon,color,title,detail,attr,action,label,extra='',description=''){
+ return '<article class="panel rights-card"><button class="access-card" '+attr+' aria-haspopup="dialog"><span class="access-icon '+color+'">'+icon+'</span><span class="access-card-heading"><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(detail)+'</small>'+permissionCaption(description)+'</span><span class="access-chevron">›</span></button><div class="rights-actions"><button class="rights-link" '+action+'>'+label+'</button>'+extra+'</div></article>';
 }
 function rightsBoard(allGroups=false){
  const cto=state.role==='cto',change=cto?'编辑权限':'申请变更';
  const section=(name,desc,cards,extra='')=>'<section class="rights-group" aria-label="'+name+'"><div class="head"><div><h2>'+name+' <small>'+cards.length+'</small></h2><small>'+desc+'</small></div>'+extra+'</div><div class="access-grid">'+cards.join('')+(cards.length?'':'<small>暂无'+name+'</small>')+'</div></section>';
- const users=currentCards().map(c=>{if(ramTest){const attr='data-access-card="'+c.id+'"';return rightsCard('RAM','blue','个人 RAM',c.account,attr,cto?'data-personal-edit="'+c.id+'"':attr,cto?'编辑权限':'查看详情')}const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
+ const users=currentCards().map(c=>{if(ramTest){const attr='data-access-card="'+c.id+'"';return rightsCard('RAM','blue','个人 RAM',c.account,attr,cto?'data-personal-edit="'+c.id+'"':attr,cto?'编辑权限':'查看详情','',c.identity?.permissionDescription)}const v=accessServices[c.service];return rightsCard(v.icon,v.tone,c.account,v.name+' · 个人授权','data-access-card="'+c.id+'"','data-personal-edit="'+c.id+'"',ramTest?'RAM 权限变更':change)});
  if(ramTest&&state.programMode)users.push(...reviewBridge.personalKeyCards());
  if(ramTest)users.push(...reviewBridge.archivedCards());
  const deliveryRoots=deliveryGroupRoots();
@@ -3570,7 +3573,7 @@ if(javaMode){
  document.querySelector('aside nav').hidden=true;
  document.querySelector('.account-control').replaceChildren();
  const bridge=document.createElement('script');
- bridge.src='/review.js?v=project-removal-1';
+ bridge.src='/review.js?v=watch-1';
  bridge.onerror=()=>{app.textContent='加载失败，请刷新。'};
  document.body.appendChild(bridge);
 }else{

@@ -48,6 +48,8 @@ const reviewBridge=(()=>{
   state.executions=data.executions||[];
   state.executionVersion=data.executionVersion;
   state.accountAlerts=data.accountAlerts;
+  state.securityGroups=data.securityGroups;
+  state.descriptionVersion=data.descriptionVersion;
   state.pipelineVersion=data.pipelineVersion;
   state.meterVersion=data.meterVersion;
   state.removals=data.removals||[];
@@ -123,7 +125,7 @@ const reviewBridge=(()=>{
    state.tickets=data.tickets||[];state.cloudState=data.cloudState;state.connected=data.connected;
    for(const a of ramAccounts){
     const target=data.targets?.find(t=>t.id===a.id);
-    a.active=!!target;a.policies=target?.policies||[];a.policyGrants={};
+    a.active=!!target;a.permissionDescription=target?.permissionDescription;a.policies=target?.policies||[];a.policyGrants={};
     a.name=target?.name||'未绑定';
    }
    for(const [i,person] of people.entries()){
@@ -393,16 +395,23 @@ const reviewBridge=(()=>{
    checking=true;
    try{
     const current=await api('/api/workspace/version',{signal:AbortSignal.timeout(8000)});
+    if(current.securityGroups&&current.securityGroups.revision!==state.securityGroups?.revision){
+     state.securityGroups=current.securityGroups;
+     navigationCounts();
+     app.querySelector('[data-security-watch]')?.reload();
+     const tab=app.querySelector('.ac-center:has([data-security-watch] .head button) [data-security-tab]');
+     if(tab)tab.textContent='安全组'+(current.securityGroups.count?' '+current.securityGroups.count:'');
+    }
     if(current.accountAlerts&&current.accountAlerts.revision!==state.accountAlerts?.revision){
      state.accountAlerts=current.accountAlerts;
      navigationCounts();
      app.querySelector('[data-account-alerts]')?.reload();
     }
-    if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion&&current.meterVersion===state.meterVersion){status.textContent='自动同步中';return}
+    if(current.version===version&&current.executionVersion===state.executionVersion&&current.pipelineVersion===state.pipelineVersion&&current.meterVersion===state.meterVersion&&current.descriptionVersion===state.descriptionVersion){status.textContent='自动同步中';return}
     if(blocked()){status.textContent='有更新，可继续编辑，提交时核对';return}
     const since=version;
     const data=await api('/api/workspace',{signal:AbortSignal.timeout(20000)});
-    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion&&data.pipelineVersion===state.pipelineVersion&&data.meterVersion===state.meterVersion)return;
+    if(busy||blocked()||since!==version||data.version===version&&data.executionVersion===state.executionVersion&&data.pipelineVersion===state.pipelineVersion&&data.meterVersion===state.meterVersion&&data.descriptionVersion===state.descriptionVersion)return;
     if(data.initialPassword||data.id!==identity){location.reload();return}
     const view=dialog.open?dialogView:null;
     const scroll=dialog.querySelector('.dialog-content')?.scrollTop;
@@ -3053,7 +3062,7 @@ const reviewBridge=(()=>{
  function boundIdentity(x,selected){
   const console=x.usage!=='memberAk'&&x.usage!=='projectAk',keys=x.keys||[];
   const key=selected||keys.find(k=>k.status==='Active')||keys[0];
-  return {name:x.name,console,masked:console?x.name:key?.masked?.replaceAll('•','*'),
+  return {name:x.name,permissionDescription:x.permissionDescription,console,masked:console?x.name:key?.masked?.replaceAll('•','*'),
    purpose:console?'控制台登录':x.name, keyState:console?null:key?.status,
    status:console?(x.consoleEnabled==null?'待核实':x.consoleEnabled?'使用中':'未开通登录'):'未找到 AK'};
  }
@@ -3066,7 +3075,7 @@ const reviewBridge=(()=>{
   const until=k.until?'到期 '+timelineTimeFormat.format(k.until):k.batch?'停传或完成时回收':'未设置到期时间';
   return '<button type="button" class="account-tile" '+attr+'><small>'+escapeHtml(keyStatus(k))+'</small>'+
    '<strong>'+escapeHtml(k.masked||k.name||'申请 #'+k.id)+'</strong><span>'+escapeHtml(k.purpose||'未填写用途')+'</span>'+
-   '<small>'+escapeHtml(until)+'</small></button>';
+   '<small>'+escapeHtml(until)+'</small>'+permissionCaption(k.permissionDescription)+'</button>';
  }
  function archivedCards(){
   const member=state.teamDirectory.find(m=>m.id===teamIds[audience()])?.login;
@@ -3082,7 +3091,7 @@ const reviewBridge=(()=>{
     const action=list.length>1?'账号详情':!edit?'查看权限':state.role==='cto'?'编辑权限':key?'AK 权限变更':'RAM 权限变更';
     return rightsCard(key?'AK':'RAM',key?(k.keyState==='Active'?'green':'orange'):'blue',key?'个人 AK':'个人 RAM',
      (key?(k.masked||x.name)+' · '+keyStatus(k):x.name)+(x.company?'　公司只读':importPending(x.uid)?'　待审批':''),open,
-     edit?'data-import-change="'+escapeHtml(x.uid)+'"':open,action);
+     edit?'data-import-change="'+escapeHtml(x.uid)+'"':open,action,'',x.permissionDescription);
    });
   });
  }
@@ -4107,7 +4116,7 @@ const reviewBridge=(()=>{
   const summary=flagged?'发现账号异常':count?'发现授权差异':partial?'核对未完成':data.external?'已读取云端权限':'已核对 · 无差异';
   const rest=sources.map(s=>({...s,policies:s.policies.filter(p=>!bound.includes(p))}));
   const displayed=rest.filter(s=>s.policies.length||s.membership!=='normal');
-  box.innerHTML='<div class="audit-head"><div><strong class="audit-tone '+(count||flagged?'changed':partial?'unknown':'normal')+'">'+summary+'</strong>'+
+  box.innerHTML=(data.permissionDescription?'<div class="permission-brief"><strong>权限描述</strong><p>'+escapeHtml(data.permissionDescription)+'</p></div>':'')+'<div class="audit-head"><div><strong class="audit-tone '+(count||flagged?'changed':partial?'unknown':'normal')+'">'+summary+'</strong>'+
    '<br><small>'+(groupOnly||data.linkedGroup?'RAM 用户组策略':'RAM 直接授权与用户组')+' · '+escapeHtml(data.at)+'（北京时间）</small></div><button type="button" data-recheck class="secondary">重新核对</button></div>'+
    (sources.some(s=>s.policies.some(p=>p.incomplete))?'<p class="muted">系统策略库尚未完整加载，名称识别可能不完整。对账仍依据原始策略。</p>':'')+
    issues.map(w=>'<p class="decision-rejected-text">'+escapeHtml(w)+'</p>').join('')+
@@ -4309,7 +4318,7 @@ const reviewBridge=(()=>{
   return personalKeys().map(k=>{
    const attr='data-personal-key="'+k.id+'"';
    const edit=state.role==='cto'&&keyStatus(k)==='使用中';
-   return rightsCard(k.console?'RAM':'AK',k.console?'blue':k.keyState==='Active'?'green':'orange',k.console?'个人 RAM':'个人 AK',(k.masked||'#'+k.id)+' · '+keyStatus(k),attr,edit?'data-key-change="'+k.id+'"':attr,edit?'编辑权限':'查看详情');
+   return rightsCard(k.console?'RAM':'AK',k.console?'blue':k.keyState==='Active'?'green':'orange',k.console?'个人 RAM':'个人 AK',(k.masked||'#'+k.id)+' · '+keyStatus(k),attr,edit?'data-key-change="'+k.id+'"':attr,edit?'编辑权限':'查看详情','',k.permissionDescription);
   });
  }
  app.addEventListener('click',e=>{
@@ -4425,6 +4434,10 @@ const reviewBridge=(()=>{
  function postLive(path,data,signal){
   return api(path,{method:'POST',signal,headers:{'Content-Type':'application/json','X-CSRF-TOKEN':csrf},body:JSON.stringify(data)});
  }
- return {companyDashboard,pipeline:input=>postLive('/api/pipeline/batches',input),directMember,permissionHistory,myHistory,keyDetails,personalKeys,personalKeyCards,archivedCards,identitySummary,removeIdentityButton,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
+ function securityWatch(refresh){
+  const path='/api/ram/security-group-alerts';
+  return refresh?postLive(path,{}):api(path,{signal:AbortSignal.timeout(15000)});
+ }
+ return {securityWatch,companyDashboard,pipeline:input=>postLive('/api/pipeline/batches',input),directMember,permissionHistory,myHistory,keyDetails,personalKeys,personalKeyCards,archivedCards,identitySummary,removeIdentityButton,teamDetail,teamForm,teamRecord,isOwner,ramApply,ramChange,personalAk,livePanel,groupRoles,deliveryRole,deliveryCards,viewerPicker,flow,reveal,notices,start,send,addProof,aliases,sessionCards};
 })();
 reviewBridge.start().catch(()=>{app.textContent='加载失败，请刷新或重新登录。'});

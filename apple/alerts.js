@@ -1,4 +1,4 @@
-// Only the Apple test site mounts this preview. No commands, storage or outbound messages.
+// Test Apple site only. The live security group refresh is a read-only cloud check.
 (() => {
 const rules = [
   ["P01","个人直授","个人控制台或程序身份存在直接业务 Allow，包括资源组。排除仅 Deny 和项目专用账号的合法直授","重要","核对同类组覆盖，确认后通过原流程清理直授，再核对保护规则"],
@@ -87,6 +87,73 @@ const tag=level=>`<span class="ac-level" data-level="${level}">${level}</span>`
 let demo,tab=0
 const thresholds={}
 const events=samples.map(s=>({status:s.handler?'处理中':'待认领',...s,log:[s.time+' · 触发 '+s.rule,...(s.handler?['分派给 '+s.handler]:[]),...(s.note?[s.note]:[])]}))
+
+function securityPanel(host){
+  host.innerHTML=`<section class="panel ac-security" data-security-watch>
+    <div class="head"><h2>任意来源入站</h2>${demo?'':'<button class="secondary" type="button" disabled>重新检查</button>'}</div>
+    <p role="status" class="muted">正在读取检查结果…</p><div data-rule-list></div>
+    <small>红色表示开放全部端口，或包含 22、3389。其他任意来源放行标黄。实际公网可达性还取决于网络配置和规则优先级。</small></section>`
+  const section=host.firstElementChild,status=section.querySelector('[role=status]'),list=section.querySelector('[data-rule-list]'),refresh=section.querySelector('button')
+  let seq=0,filter=0
+  function draw({status:s,regions,groups,gaps,rows}){
+    if(refresh)refresh.disabled=!state.connected||s.running
+    const summary=demo?'演练数据':!state.connected?'云账号未连接':s.running?'正在检查入站规则…':s.failed?'检查失败，请核对云端读取权限':!s.at?'尚未完成检查':''
+    status.textContent=[summary,s.at&&`${summary?'上次结果 · ':''}${s.at}（北京时间） · ${regions} 个地域 · ${groups} 个安全组`].filter(Boolean).join('　')
+    if(!(s.at||demo)){list.replaceChildren();return}
+    const red=rows.filter(r=>r.red).length
+    const shown=rows.filter(r=>!filter||r.red===(filter===1))
+    list.innerHTML=`${gaps.length?`<details><summary>部分范围未核实（${gaps.length}）</summary><p>${gaps.map(esc).join('、')}</p></details>`:''}
+      <div class="ac-risk-filter">${['全部','高危','提醒'].map((label,i)=>`<button type="button" aria-pressed="${filter===i}">${label} ${[rows.length,red,rows.length-red][i]}</button>`).join('')}</div>
+      ${shown.map(r=>`<article><strong class="ac-state" data-tone="${r.red?1:3}">${r.red?'高危':'提醒'}</strong>
+        <div><strong>${esc(r.name||r.id)}</strong><small>${esc(r.region)}${r.name?' · '+esc(r.id):''}</small></div>
+        <div><strong>${esc(r.protocol)} · ${esc(r.ports==='-1/-1'?'全部':r.ports.replace(/^(\d+)\/\1$/,'$1').replace('/','–'))}</strong><small>来源 ${esc(r.source)}</small></div>
+        ${r.rule?`<small>${esc(r.rule)}</small>`:''}</article>`).join('')||'<p>已核实范围内暂无匹配规则。</p>'}`
+    list.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{filter=i;draw({status:s,regions,groups,gaps,rows});list.querySelectorAll('button')[i].focus({preventScroll:true})})
+  }
+  if(demo){
+    draw({status:{},gaps:[],rows:[
+      {name:'运维入口',id:'sg-demo-01',region:'华东 1',source:'0.0.0.0/0',protocol:'TCP',ports:'22/22',red:true},
+      {name:'对外网站',id:'sg-demo-02',region:'华北 2',source:'::/0',protocol:'TCP',ports:'443/443',red:false}
+    ]})
+    return
+  }
+  section.reload=async()=>{
+    const id=++seq
+    try{
+      const report=await reviewBridge.securityWatch(false)
+      if(id===seq&&section.isConnected)draw(report)
+    }catch{
+      if(id!==seq)return
+      status.textContent='读取检查结果失败，请重试。'
+      list.replaceChildren()
+      refresh.disabled=!state.connected
+    }
+  }
+  refresh.onclick=async()=>{
+    refresh.disabled=true
+    try{await reviewBridge.securityWatch(true);await section.reload()}
+    catch{status.textContent='启动检查失败，请重试。';refresh.disabled=false}
+  }
+  section.reload()
+}
+
+function permissionSection(p){
+  const entries=[]
+  if(demo&&p.accounts.length)entries.push([p.accounts[0],p.root?'对象存储读取、上传 · 含条件限制':'对象存储列举、读取 · 组授权 2 条'])
+  if(!demo){
+    const add=(label,row)=>entries.push([label,row.permissionDescription||'等待账号核对'])
+    if(!p.root){
+      const ram=accountById(state.teamDirectory.find(m=>m.login===p.login)?.id)
+      if(ram?.active)add('RAM · '+ram.name,ram)
+    }
+    for(const k of state.programKeys)if(!k.targetKey&&['Active','Inactive'].includes(k.keyState)&&
+      (p.root?k.root===p.root:!k.root&&k.applicant===p.login))add((k.console?'RAM':'AK')+' · '+(k.masked||k.name||'#'+k.id),k)
+    for(const a of state.archivedRam||[])if(!a.company&&(p.root?a.root===p.root:!a.root&&a.member===p.login))
+      add((a.usage?.endsWith('Ak')?'AK':'RAM')+' · '+a.name,a)
+  }
+  return `<section class="permission-brief"><strong>权限描述</strong>${entries.map(([label,text])=>`<p>${esc(label)}<br>${esc(text)}</p>`).join('')||'<p>暂无可核对的账号。</p>'}</section>`
+}
+
 function mount(){
   const header=app.querySelector('.intro'),live=app.querySelector('[data-account-alerts]'),pending=live.nextElementSibling
   app.querySelector(':scope > .warning')?.remove()
@@ -128,14 +195,17 @@ function mount(){
     tools.oninput()
   }
   function draw(){
-    live.hidden=pending.hidden=demo||tab===2
+    live.hidden=pending.hidden=demo||tab!==0
     modes.forEach((b,i)=>b.setAttribute('aria-pressed',demo===!!i))
     header.querySelector('p').textContent=demo?'演练数据，刷新后重置。不会修改云权限或发送消息。':tab===2?'仅统计工作台可见的交付与云执行记录，尚未接入全量云审计。':'每小时核对测试账号。'
-    const available=demo?tabs.map((_,i)=>i):[0,2]
-    root.innerHTML=`<div class="ac-tabs" aria-label="告警分类">${available.map(i=>`<button type="button" aria-pressed="${tab===i}">${!demo&&!i?'账号核对':tabs[i]}</button>`).join('')}</div><div class="ac-content"></div>`
+    const available=demo?[...tabs.keys(),5]:[0,5,2]
+    root.innerHTML=`<div class="ac-tabs" aria-label="告警分类">${available.map(i=>`<button type="button" ${i===5?'data-security-tab':''} aria-pressed="${tab===i}">${i===5?'安全组'+(!demo&&state.securityGroups?.count?' '+state.securityGroups.count:''):!demo&&!i?'账号核对':tabs[i]}</button>`).join('')}</div><div class="ac-content"></div>`
     root.querySelectorAll('.ac-tabs button').forEach((b,i)=>b.onclick=()=>{tab=available[i];draw();root.querySelectorAll('.ac-tabs button')[i].focus({preventScroll:true})})
     const content=root.lastElementChild
-    if(demo)inbox(content)
+    if(tab===5){
+      if(!demo)header.querySelector('p').textContent='每小时检查各地域安全组，仅在工作台提醒。'
+      securityPanel(content)
+    }else if(demo)inbox(content)
     else if(tab===2)peoplePanel(content,livePeople())
   }
   draw()
@@ -437,7 +507,7 @@ async function trafficWeek(host,p,days){
     weeklyChart(host.firstElementChild,days,series,demo?'GB':['B','KB','MB','GB','TB','PB'][scale],['下载','公网','内网'])
   }catch{message('流量查询失败，请重新打开详情重试。')}
 }
-function personDetail(p,refresh){
+function personDetail(p,refresh,replace=false){
   const now=serverNow()
   const days=Array.from({length:7},(_,i)=>beijingDate(now-(6-i)*calendarDay))
   const total=p.total||days.map(()=>0),second=p.flagged||days.map(()=>0)
@@ -458,11 +528,15 @@ function personDetail(p,refresh){
     <div class="ac-measures">${metrics.map(([key,n])=>`<div>${key}<strong>${n}</strong></div>`).join('')}</div>
     ${sum(total)?chart('近七天活动','activity'):'<section><strong>近七天活动</strong><p>近七天暂无可见操作。</p></section>'}
     <div data-weekly-traffic></div>
+    ${permissionSection(p)}
     <section><strong>最近操作</strong>${p.records.slice(0,5).map(r=>`<p>${eventTime(r.at)}　${esc(r.label)}</p>`).join('')||'<p>暂无记录</p>'}</section>
     ${ips.length?`<details><summary>来源 IP（${ips.length}）</summary>${ips.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''}
     ${p.alerts.length?`<section><strong>关联通知</strong>${p.alerts.map(e=>`<button type="button" class="ac-owner" data-notice="${e.id}"><span>${p.root?'项目':personal.includes(e)?'个人':'负责项目'} · ${esc(e.title)}</span><strong>${e.status} ›</strong></button>`).join('')}</section>`:''}
     <p>${demo?'演练数据。':p.root?'活动按项目权限记录与对应交付时间线汇总。':'活动仅含交付时间线与最近 50 条云执行中可归属本人的记录。'}流量仅统计${p.root?'项目专用':'个人'} AK 在已接入日志中的 OSS 下载。</p>
-    ${Number.isInteger(p.person)&&p.person>=0?'<button type="button" class="secondary" data-accounts>前往个人账号查看登录与使用 IP</button>':''}</div>`)
+    ${Number.isInteger(p.person)&&p.person>=0?'<button type="button" class="secondary" data-accounts>前往个人账号查看登录与使用 IP</button>':''}</div>`,demo?{}:{replace,refresh:()=>{
+      const next=(p.root?monitoredProjects():livePeople()).find(row=>row.login===p.login)
+      if(next){next.records.sort((a,b)=>b.at-a.at);personDetail(next,refresh,true)}
+    }})
   const activity=dialog.querySelector('[data-chart="activity"]')
   if(activity)weeklyChart(activity,days,[total,total.map((n,i)=>n-(second[i]||0)),total.map((_,i)=>second[i]||0)],'次',['全部',...legend])
   trafficWeek(dialog.querySelector('[data-weekly-traffic]'),p,days)

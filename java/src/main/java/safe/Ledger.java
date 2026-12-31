@@ -1117,8 +1117,10 @@ public class Ledger {
                 var target=action.equals("ossReview")?find("oss",data.path("id").asInt()):null;
                 int root=target!=null?target.path("root").asInt():data.path("root").asInt();
                 var group=latest(root);
-                current((target==null||target.path("membership").asBoolean())&&group.path("localOnly").asBoolean()
-                    &&!group.has("deliveryProject")&&!SharedKeys.active(this).containsKey(root));
+                boolean ownersOnly=(target==null||"members".equals(target.path("teamOp").asText()))
+                    &&Teams.sameRoster(group,target==null?data:target);
+                current((target==null||target.path("membership").asBoolean())&&(ownersOnly||
+                    group.path("localOnly").asBoolean()&&!group.has("deliveryProject")&&!SharedKeys.active(this).containsKey(root)));
             }
             if(test.enabled&&!localRoster&&!action.equals("tagReview")&&(!action.endsWith("Review")||data.path("approve").asBoolean()))
                 allow(test.confirmation().equals(confirmation));
@@ -1229,8 +1231,7 @@ public class Ledger {
             if(live()&&family.equals("grants")&&row.has("person"))row.put("targetAccount",TestRam.IDS.get(row.path("person").asInt()));
             if(live()&&!reviewer&&person>=0&&!row.has("applicant"))row.put("applicant",actor);
             if(test.enabled&&family.equals("oss")&&(!live()||row.path("personal").asBoolean()))check(test.targets(db).keySet().containsAll(strings(row.get("ids"))));
-            if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
-            db.update("insert into java_requests values(?,?,?)",next,family,row.toString());
+            persistRequest(family,row,true);
             if(live()&&(family.equals("personal")||action.equals("directRam"))&&row.has("approvedDocument")){
                 String account=action.equals("directRam")?TestRam.IDS.get(row.path("person").asInt()):row.path("account").asText();
                 var t=test.targets(db).get(account);
@@ -1251,9 +1252,22 @@ public class Ledger {
     void review(String action,String family,ObjectNode row,ObjectNode data){
         if(!row.path("status").asText().startsWith("待"))throw new Problem(409,"该申请已处理或撤回，请查看最新审批记录。");
         decide(family,row,data);
-        if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
-        db.update("update java_requests set data=? where id=?",row.toString(),row.get("id").asInt());
+        persistRequest(family,row,false);
         recordRequest("cto",action,family,row);
+    }
+
+    private void persistRequest(String family,ObjectNode row,boolean insert){
+        int id=row.get("id").asInt();
+        Runnable save=()->{
+            if(insert)db.update("insert into java_requests values(?,?,?)",id,family,row.toString());
+            else db.update("update java_requests set data=? where id=?",row.toString(),id);
+        };
+        if(live()&&family.equals("oss")&&row.path("ownersOnly").asBoolean()){
+            Teams.saveOwners(this,row,save);
+            return;
+        }
+        if(!family.equals(InstanceTags.FAMILY))test.apply(this,family,row);
+        save.run();
     }
 
     private void recordRequest(String actor,String action,String family,ObjectNode row){
@@ -1268,7 +1282,7 @@ public class Ledger {
         if(live()&&family.equals("oss"))Teams.sync(this,row);
         if(live()&&"已批准".equals(row.path("status").asText())){
             if(family.equals(SharedKeys.FAMILY))SharedKeys.record(this,row,true);
-            if(family.equals("oss")&&row.path("membership").asBoolean()){
+            if(family.equals("oss")&&row.path("membership").asBoolean()&&!row.path("ownersOnly").asBoolean()){
                 var grant=SharedKeys.active(this).get(row.get("root").asInt());
                 if(grant!=null)SharedKeys.record(this,grant,false);
             }

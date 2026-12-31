@@ -2179,7 +2179,7 @@ const reviewBridge=(()=>{
   if(state.role!=='cto')return;
   const person=kind==='member',bound=kind==='bound',expected=person?ref:name;
   openDialog(person?'删除人员':'删除云账号','<form class="rule" data-remove-identity><h3>'+escapeHtml(name)+'</h3>'+
-   (person?'<label>删除范围<select name="mode"><option value="memberOnly">仅删除人员，保留云权限</option><option value="memberAll">删除人员及全部个人身份和权限</option></select></label>'+
+   (person?'<label>删除范围<select name="mode"><option value="memberAll" selected>删除人员及个人 RAM、AK 和权限</option><option value="memberOnly">仅删除人员，保留云权限</option></select></label>'+
     '<p>工作台登录将失效。保留项目组和项目账号，唯一负责人移除后留空。</p>'+personalRemovalList(ref):'')+
    (bound?'<div class="removal-preview" aria-live="polite"></div><button class="secondary" type="button" data-refresh-keys hidden>重新核对 AK 清单</button>':'')+
    '<p class="decision-rejected-text" data-impact></p><label>输入 '+escapeHtml(expected)+' 确认删除<input required autocomplete="off" name="confirm"></label>'+
@@ -2211,6 +2211,7 @@ const reviewBridge=(()=>{
   function impact(){
    const keep=mode()==='memberOnly';
    f.dataset.localOnly=String(keep);
+   if(person)submit.textContent=keep?'仅删除人员':'删除人员及个人账号';
    f.querySelector('[data-impact]').textContent=keep?'阿里云账号、密钥和权限仍然有效。':
     '将永久删除'+(person?'该人员的个人云账号':'该 RAM 用户')+'及名下全部 AK、登录密码和授权，可能中断业务。';
   }
@@ -2902,6 +2903,14 @@ const reviewBridge=(()=>{
   }
   openDialog(escapeHtml(r.name),'<p>'+escapeHtml(r.owner)+' · '+statusText(r.status)+' · '+escapeHtml(r.created)+'</p><p>'+escapeHtml(r.purpose)+'</p><p>负责人　'+escapeHtml(memberText(owners(r)))+'</p><p>成员　'+escapeHtml(memberText(r.ids))+'</p>'+permissionHistory(r)+policySummary(r.requestedDocument,'申请 JSON')+policySummary(r.approvedDocument,'共享权限 JSON')+'<p>'+escapeHtml(r.by||'')+'　'+escapeHtml(r.note||'')+'</p>');
  }
+ function rosterAction(form,base,ids,changed){
+  if(state.role!=='cto')return;
+  const ownersOnly=changed&&!base.deliveryProject&&!base.deliveryBatch&&!base.sharedDelivery&&
+   ids.length===base.ids.length&&ids.every(id=>base.ids.includes(id));
+  const local=base.localOnly&&!base.deliveryProject&&!akGrant(base.root);
+  form.dataset.localOnly=String(!!(ownersOnly||local));
+  form.querySelector('[value=submit]')?.replaceChildren(ownersOnly?'确认变更负责人':local?'确认成员变更':'确认并下发');
+ }
  function rosterEditor(box,base,writable){
   const original=new Map(base.ids.map(id=>[id,owners(base).includes(id)?'owner':'member']));
   let draft=new Map(original);
@@ -2916,7 +2925,7 @@ const reviewBridge=(()=>{
    const currentOwners=keys.filter(id=>draft.get(id)==='owner');
    const tiles=keys.map(id=>{
     const role=draft.get(id),prior=original.get(id),removed=role==='none';
-    const sole=role==='owner'&&original.size>0&&(currentOwners.length===1||owners(base).length===1&&prior==='owner');
+    const sole=role==='owner'&&prior==='owner'&&(currentOwners.length===1||owners(base).length===1);
     const status=removed?'待移除':!prior?'新增':prior!==role?'身份变更':'';
     const edit=base.lockedIds?.includes(id)?'<small>'+(role==='owner'?'项目负责人':'项目成员')+' · 角色绑定中，不能变更</small>':writable&&sole?
      '<small>项目负责人</small><small>需先有另一位已获批的负责人，才能移除或降级。</small>':writable?'<select aria-label="'+escapeHtml(peopleName(id))+' 的身份" data-team-person="'+id+'" '+(removed?'disabled':'')+'>'+
@@ -2934,7 +2943,10 @@ const reviewBridge=(()=>{
     (writable?'<button type="button" class="person-plus" aria-label="添加成员" aria-expanded="false">＋</button>':'')+'</div>'+
     (writable?'<section hidden data-candidates><h3>其他系统人员</h3><div class="catalog-picker roster-list" role="region" aria-label="其他系统人员" tabindex="0">'+(list||'<p class="muted">所有人员均已列出</p>')+'</div></section>':'');
    const footer=box.parentElement.querySelector('[data-member-submit]');
-   if(footer)footer.hidden=draft.size===original.size&&[...draft].every(([id,v])=>original.get(id)===v);
+   if(footer){
+    footer.hidden=draft.size===original.size&&[...draft].every(([id,v])=>original.get(id)===v);
+    rosterAction(box.parentElement,base,keys.filter(id=>draft.get(id)!=='none'),!footer.hidden);
+   }
    if(writable)box.querySelector('.roster-list').scrollTop=position;
   }
   if(writable){
@@ -2965,7 +2977,7 @@ const reviewBridge=(()=>{
    };
    box.onchange=e=>{
     const id=e.target.dataset.teamPerson;
-    if(id){draft.set(id,e.target.value);draw();box.querySelector('[data-team-person="'+id+'"]').focus({preventScroll:true})}
+    if(id){draft.set(id,e.target.value);draw();box.querySelector('[data-team-person="'+id+'"]')?.focus({preventScroll:true})}
    };
   }
   draw();
@@ -3004,10 +3016,7 @@ const reviewBridge=(()=>{
    (member?(join||review?'':roster):'<div data-group-editor>正在读取权限…</div>')+
    (writable?ramFooter(review,admin).replace('申请原因',create?'项目内容':'申请原因').replace('提交给 CTO',ak?'提交共享 AK 权限变更申请':op==='shared'?'提交共享权限变更申请':'提交给 CTO'):'<p class="muted">'+(pending?'第 '+pending.id+' 号'+(pending.membership?'人员变更':'授权变更')+'待审批，当前仅可查看。':member?'人员变更由项目负责人提交。':'当前为查看模式，审批时可调整权限。')+'</p>')+'</form>',{wide:true});
   const f=dialog.querySelector('#team-form');
-  if(admin&&member&&base?.localOnly&&!base.deliveryProject&&!akGrant(base.root)){
-   f.dataset.localOnly='true';
-   f.querySelector('[value=submit]')?.replaceChildren('确认成员变更');
-  }
+  if(admin&&member&&review&&base)rosterAction(f,base,review.ids,op==='members');
   f.sharedDelivery=!ak&&!!(base?.sharedDelivery||review?.sharedDelivery);
   if(!f.sharedDelivery&&(base?.deliveryBatch||review?.deliveryBatch))f.instanceTag=[groupTag(base||review)];
   const selection=f.querySelector('[data-roster]')?rosterEditor(f.querySelector('[data-roster]'),base,writable):null;

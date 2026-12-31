@@ -957,6 +957,7 @@ def run(browser, role, width):
     resets=[]
     removals=[]
     project_removals=[]
+    owner_changes=[]
     renames=[]
     region_queries=[]
     traffic={'mode':'normal','queries':[]}
@@ -1063,6 +1064,13 @@ def run(browser, role, width):
                 if len(renames)==1:
                     return route.fulfill(status=409,json=dict(message='云组名同步失败'))
                 next(r for r in data['oss'] if r['id']==change['base'])['name']=change['newName']
+                return route.fulfill(json=data)
+            if body['action']=='team':
+                assert body['proof']=='fixture-proof' and req.headers.get('x-confirm-cloud')=='local-members'
+                change=body['data']
+                assert change['op']=='members' and change['root']==40 and change['base']==40
+                assert change['ids']==change['owners']==['ram-user-chenzhou']
+                owner_changes.append(change)
                 return route.fulfill(json=data)
             if body['action']=='deleteIdentity':
                 assert body['proof']=='fixture-proof' and req.headers.get('x-confirm-cloud')=='company-ram'
@@ -1318,6 +1326,21 @@ def run(browser, role, width):
                 assert not L('[data-reset-member]').is_visible()
                 L('#search').fill('')
                 L('#people .pick').filter(has_text='陈舟').click()
+                L('[data-remove-member]').click()
+                removal=L('[data-remove-identity]')
+                mode=removal.locator('select[name=mode]')
+                assert mode.input_value()=='memberAll' and removal.get_attribute('data-local-only')=='false'
+                assert '永久删除' in removal.inner_text()
+                capture('remove-default')
+                removal.locator('[name=confirm]').fill('chenzhou')
+                removal.locator('[data-proof]').fill('fixture-proof')
+                mode.select_option('memberOnly')
+                assert removal.get_attribute('data-local-only')=='true' and '仍然有效' in removal.inner_text()
+                assert not removal.locator('[name=confirm]').input_value() and not removal.locator('[data-proof]').input_value()
+                page.keyboard.press('Escape')
+                L('[data-remove-member]').click()
+                assert mode.input_value()=='memberAll' and not removals
+                page.keyboard.press('Escape')
                 L('[data-reset-member]').click()
                 form=L('#member-reset')
                 assert 'chenzhou' in form.inner_text() and form.locator('[type=password]').count()==3
@@ -1771,6 +1794,27 @@ def run(browser, role, width):
             submit.click()
             form.wait_for(state='detached')
             assert len(project_removals)==1 and not errors,(project_removals,errors)
+            if role=='cto':
+                data=fixture(role)
+                data['oss'][0].update(ids=['ram-user-chenzhou'],owners=[],owner='待指定',cloudTarget='fixture-group')
+                page.goto(base)
+                L('.apple-ready').wait_for()
+                navigate('[data-apple-tab="groups"]')
+                L('.access-card[data-group-detail="40"]').click()
+                form=L('#team-form')
+                person=form.locator('[data-team-person="ram-user-chenzhou"]')
+                person.select_option('owner')
+                assert form.locator('[value=submit]').inner_text()=='确认变更负责人'
+                person.select_option('member')
+                assert not form.locator('[data-member-submit]').is_visible()
+                person.select_option('owner')
+                form.locator('[name=reason]').fill('补任组负责人')
+                check_width()
+                capture('first-owner')
+                form.locator('[data-proof]').fill('fixture-proof')
+                form.locator('[value=submit]').click()
+                form.wait_for(state='detached')
+                assert len(owner_changes)==1 and not errors,(owner_changes,errors)
         print('OK', role, width, allowed, flush=True)
     except Exception:
         capture('failure')

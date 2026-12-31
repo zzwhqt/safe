@@ -5,6 +5,34 @@ import java.util.*;
 import static safe.Ledger.*;
 
 final class Teams {
+    static boolean sameRoster(ObjectNode base,ObjectNode next){
+        return !base.has("deliveryProject")&&!base.has("deliveryBatch")&&!base.path("sharedDelivery").asBoolean()
+            &&new HashSet<>(strings(base.path("ids"))).equals(new HashSet<>(strings(next.path("ids"))));
+    }
+
+    // MySQL rebuilds console bindings on every approved OSS revision. A role edit must
+    // retain the actual bindings and their approval IDs, even for unsynced members.
+    static void saveOwners(Ledger l,ObjectNode row,Runnable save){
+        int root=row.get("root").asInt();
+        long scope=l.db.queryForObject("select id from permission_projects where root_request=? and archived_at is null for update",Long.class,root);
+        var roster=l.db.queryForList("""
+            select m.account_ref from member_accounts m join permission_members pm on pm.member_id=m.id
+            where pm.scope_id=?
+            """,String.class,scope);
+        current(new HashSet<>(roster).equals(new HashSet<>(strings(row.get("ids")))));
+        var bindings=l.db.query("""
+            select scope_id,group_or_role_id,account_id,approval_id,expires_at,member_id,cloud_uid,target_kind,account_kind
+            from principal_bindings where scope_id=? and target_kind='CONSOLE_GROUP' for update
+            """,(rs,i)->new Object[]{rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getLong(4),rs.getTimestamp(5),
+                rs.getLong(6),rs.getString(7),rs.getString(8),rs.getString(9)},scope);
+        save.run();
+        l.db.update("delete from principal_bindings where scope_id=? and target_kind='CONSOLE_GROUP'",scope);
+        if(!bindings.isEmpty())l.db.batchUpdate("""
+            insert into principal_bindings(scope_id,group_or_role_id,account_id,approval_id,expires_at,member_id,cloud_uid,target_kind,account_kind)
+            values(?,?,?,?,?,?,?,?,?)
+            """,bindings);
+    }
+
     static boolean conflicts(ObjectNode other,int root,boolean members){
         return other.path("root").asInt()==root&&"待审批".equals(other.path("status").asText())
             &&other.path("membership").asBoolean()==members;
@@ -22,6 +50,11 @@ final class Teams {
         }
         if(members){
             request.put("localOnly",last.path("localOnly").asBoolean());
+            if("members".equals(request.path("teamOp").asText())&&sameRoster(last,request)){
+                current(!new HashSet<>(owners(l,last)).equals(new HashSet<>(owners(l,request))));
+                request.put("ownersOnly",true);
+                for(String key:List.of("cloudTarget","cloudPolicy"))if(last.has(key))request.set(key,last.get(key));
+            }
             request.set("rules",last.get("final"));
             for(String key:List.of("sharedDelivery","deliveryTags","until","deliveryActive","approvedDocument","approvedGuards","approvedNotes","policies")){
                 if(last.has(key))request.set(key,last.get(key));else request.remove(key);

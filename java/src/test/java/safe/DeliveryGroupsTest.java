@@ -1064,10 +1064,31 @@ class DeliveryGroupsTest {
         assertEquals(0,db.queryForObject("select count(*) from permission_members pm join members m on m.id=pm.member_id where m.login='wang'",Integer.class));
         assertEquals(0,db.queryForObject("select count(*) from java_requests where data like '%fixture-sensitive%'",Integer.class));
         ordinaryProject(ram,db,doc);
-        syncMembers(ram,db);
+        int ownerless=syncMembers(ram,db);
         send("cto","deleteIdentity","{\"kind\":\"memberOnly\",\"ref\":\"fixture-new\",\"confirm\":\"fixture-new\"}");
         assertFalse(ram.deleted.contains("safe-lab-late"));
         assertEquals(0,db.queryForObject("select count(*) from users where id='fixture-new'",Integer.class));
+        var team=l.latest(ownerless);
+        assertTrue(Teams.owners(l,team).isEmpty());
+        var consoleGroup=TestRam.group(team);
+        var keyGroup=SharedKeys.group(SharedKeys.active(l).get(ownerless));
+        var consoles=Set.copyOf(ram.people.get(consoleGroup));
+        var apis=Set.copyOf(ram.people.get(keyGroup));
+        assertTrue(consoles.contains("safe-lab-late"));
+        var replacement=json.createObjectNode().put("op","members").put("purpose","补任负责人").put("root",ownerless);
+        replacement.set("base",team.get("id"));
+        replacement.set("ids",team.get("ids"));
+        replacement.putArray("owners").add("ram-zhou-ming");
+        assertThrows(Ledger.Problem.class,()->send("zhou","team",replacement.toString()));
+        send("cto","team",replacement.toString(),"local-members");
+        assertEquals(List.of("ram-zhou-ming"),Teams.owners(l,l.latest(ownerless)));
+        assertEquals(1,db.queryForObject("""
+            select count(*) from permission_members pm join permission_projects p on p.id=pm.scope_id
+            join members m on m.id=pm.member_id where pm.is_owner=1 and m.login='zhou' and p.root_request=?
+            """,Integer.class,ownerless));
+        assertEquals(consoles,ram.people.get(consoleGroup));
+        assertEquals(apis,ram.people.get(keyGroup));
+        assertEquals(team.get("approvedDocument"),l.latest(ownerless).get("approvedDocument"));
         verifyBoundRemoval(ram);
         verifyProjectIdentityRemoval(ram,doc);
         tx.executeWithoutResult(t->{
@@ -1333,7 +1354,7 @@ class DeliveryGroupsTest {
         assertFalse(ram.keys.containsKey(name));
         assertFalse(archive.imported().containsKey(uid));
     }
-    void syncMembers(Cloud ram,JdbcTemplate db){
+    int syncMembers(Cloud ram,JdbcTemplate db){
         send("fixture-new","team","{\"op\":\"create\",\"name\":\"同步验证\",\"purpose\":\"测试\"}");
         int root=l.list("oss").getFirst().get("root").asInt();
         String prefix="{\"root\":"+root+",\"base\":";
@@ -1398,6 +1419,7 @@ class DeliveryGroupsTest {
         ram.people.get(group).add("unknown");
         assertThrows(Ledger.Problem.class,()->send("cto","syncTeam",latest));
         assertTrue(ram.people.get(group).contains("unknown"));
+        return root;
     }
     void linkedPolicies(Cloud ram,String doc){
         String ref="group:fixture-legacy",name="old-team";
@@ -1497,6 +1519,41 @@ class DeliveryGroupsTest {
         return json.createObjectNode().put("root",root).put("base",team.get("id").asInt())
             .put("name",team.get("name").asText()).put("newName",next);
     }
+    void verifyOwnersOnly(Cloud ram,JdbcTemplate db,ObjectNode team){
+        int root=team.get("root").asInt();
+        var cloud=ram.people.get(TestRam.group(team));
+        cloud.add("untracked-user");
+        String query="""
+            select b.account_id,b.approval_id,b.group_or_role_id from principal_bindings b
+            join permission_projects p on p.id=b.scope_id where p.root_request=? order by b.account_id,b.group_or_role_id
+            """;
+        var before=db.queryForList(query,root);
+        assertFalse(before.isEmpty());
+        var change=json.createObjectNode().put("op","members").put("root",root).put("base",team.path("id").asInt()).put("purpose","调整负责人");
+        change.putArray("ids").add("ram-zhou-ming").add("ram-zhao-yu");
+        change.putArray("owners").add("ram-zhao-yu");
+        send("cto","team",change.toString(),"local-members");
+        var revised=l.latest(root);
+        assertTrue(revised.path("ownersOnly").asBoolean());
+        assertEquals(team.get("cloudPolicy"),revised.get("cloudPolicy"));
+        assertEquals(TestRam.group(team),TestRam.group(revised));
+        assertEquals(List.of("ram-zhao-yu"),Teams.owners(l,revised));
+        assertEquals(before,db.queryForList(query,root));
+        change.set("base",revised.get("id"));
+        var removal=change.deepCopy();
+        removal.putArray("ids").add("ram-zhao-yu");
+        assertThrows(Ledger.Problem.class,()->send("cto","team",removal.toString(),"local-members"));
+        assertThrows(Ledger.Problem.class,()->send("cto","team",removal.toString()));
+        change.withArray("owners").add("ram-zhou-ming");
+        send("wang","team",change.toString());
+        var application=l.list("oss").getFirst();
+        assertEquals("待审批",application.path("status").asText());
+        send("cto","ossReview",json.createObjectNode().put("approve",true).put("id",application.get("id").asInt()).toString(),"local-members");
+        assertEquals(2,Teams.owners(l,l.latest(root)).size());
+        assertEquals(before,db.queryForList(query,root));
+        assertTrue(cloud.remove("untracked-user"));
+    }
+
     void ordinaryProject(Cloud ram,JdbcTemplate db,String doc){
         send("wang","team","{\"op\":\"create\",\"name\":\"空组\",\"purpose\":\"测试\"}");
         int empty=l.list("oss").getFirst().path("id").asInt();
@@ -1560,6 +1617,7 @@ class DeliveryGroupsTest {
         assertFalse(events.toString().contains("fixture-temporary"));
         assertTrue(events.stream().allMatch(e->"cto".equals(e.path("actor").asText())&&!e.has("snapshot")));
         assertEquals(events.get(1),l.ctoEvents(()->"cto",events.getFirst().get("seq").asLong()).getFirst());
+        verifyOwnersOnly(ram,db,snapshot);
         send("wang","team","{\"op\":\"create\",\"purpose\":\"测试清理\",\"name\":\"独立项目\","+draft+"}");
         int root=l.list("oss").getFirst().get("id").asInt();
         send("cto","ossReview","{\"id\":"+root+",\"approve\":true,"+draft+"}");

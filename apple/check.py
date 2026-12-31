@@ -518,6 +518,7 @@ def rename_team_flow(page,data,navigate,capture,renames):
     assert '采集准备组' in local.inner_text()
     assert renames[2:]==[(dict(root=92,base=92,name='采集筹备组',newName='采集准备组'),None)]
     assert len(confirmations)==3 and all(all(s in msg for s in [old,new,*clouds]) for msg in confirmations)
+    page.remove_listener('dialog',confirm)
 
 
 def key_list_flow(page,capture,inventory):
@@ -954,6 +955,7 @@ def run(browser, role, width):
                 name='safe-member-ak-linqing',masked='LTAI****k832',requestedAt=1798156800000))
     resets=[]
     removals=[]
+    project_removals=[]
     renames=[]
     region_queries=[]
     traffic={'mode':'normal','queries':[]}
@@ -1000,6 +1002,23 @@ def run(browser, role, width):
             return route.fulfill(json=result)
         if path=='/api/ram/key-card':
             return key_card_request(route,role,access)
+        if path=='/api/ram/project-removal-preview':
+            assert role=='developer' and req.method=='POST' and req.headers.get('x-csrf-token')=='fixture'
+            target=req.post_data_json
+            assert target==dict(root=40,kind='bound',ref='42',console=False,masked='LTAI••••p987',keyCreated='2025-12-03')
+            return route.fulfill(json=dict(target,project='视频水印项目',name='media-team',keyState='Inactive',stamp='fixture-selection'))
+        if path=='/api/workspace/commands' and req.method=='POST' and req.post_data_json['action'].startswith('removeIdentity'):
+            body=req.post_data_json
+            assert body['proof']=='fixture-proof' and req.headers.get('idempotency-key')
+            if role=='developer':
+                assert body['action']=='removeIdentity' and 'x-confirm-cloud' not in req.headers
+                assert body['data']==dict(root=40,kind='bound',ref='42',console=False,masked='LTAI••••p987',
+                                          keyCreated='2025-12-03',stamp='fixture-selection',reason='业务结束')
+            else:
+                assert role=='cto' and body['action']=='removeIdentityReview' and req.headers.get('x-confirm-cloud')
+                assert body['data']==dict(id=110,approve=True,note='',confirm='media-console')
+            project_removals.append(body['action'])
+            return route.fulfill(json=data)
         if role=='cto' and path=='/api/ram/removal-preview' and req.method=='POST':
             assert req.post_data_json==dict(uid='900') and req.headers.get('x-csrf-token')=='fixture'
             return route.fulfill(json=dict(name=ram_name,keys=bound_keys[:1],boundKeys=bound_keys,
@@ -1390,6 +1409,7 @@ def run(browser, role, width):
             capture('multi')
             L('[data-team-keys] [data-key-index="1"]').click()
             L('[data-ram-actions]').wait_for()
+            assert not L('[data-project-remove]').count()
             assert 'p987' in L('[data-bound]').inner_text()
             assert '只能托管一份凭据' in L('[data-bound]').inner_text()
             assert L('[data-vault-op="download"]').count()==0
@@ -1445,6 +1465,7 @@ def run(browser, role, width):
             navigate('[data-page="alerts"]')
             L('[data-account-alerts] [role=status]').filter(has_text='未连接').wait_for()
             assert '未连接' in L('[data-account-alerts]').inner_text() and inventory['calls']==calls
+            assert not L('.ac-modes').count()
             data['connected']=True
             data['corporate']=False
             data['archivedRam'].append(dict(uid='43',name='readonly-account',member='guyun',
@@ -1470,6 +1491,74 @@ def run(browser, role, width):
             L('#people .pick').first.click()
             check_width()
             capture('lab')
+        if role=='cto':
+            data['corporate']=data['connected']=False
+            alert_status.update(count=4,running=False)
+            page.goto('https://isolated.invalid:8443/apple/?role=cto#alerts')
+            page.reload()
+            L('.ac-results').wait_for()
+            assert L('[data-case]').count()==7
+            check_width()
+            capture('alerts-inbox')
+            L('.ac-stats [data-level="紧急"]').click()
+            assert L('[data-case]').count()==2
+            search=L('[aria-label="搜索事件"]')
+            search.fill('no-such-case')
+            assert L('.ac-empty').is_visible()
+            search.fill('198.51.100.26')
+            L('[data-case]').click()
+            assert not L('.ac-evidence details[open]').count()
+            L('.ac-evidence summary').click()
+            check_width()
+            capture('alerts-detail')
+            L('.ac-handle .secondary').click()
+            L('[data-case]').click()
+            L('.ac-handle .primary').click()
+            assert L('.ac-handle [role=alert]').inner_text()
+            L('.ac-handle textarea').fill('已核对 <b>模拟记录</b>')
+            L('.ac-handle .primary').click()
+            L('[data-case]').click()
+            assert not L('.ac-detail b').count()
+            L('.ac-handle textarea').fill('已复核')
+            L('.ac-handle .primary').click()
+            assert L('.ac-empty').is_visible()
+            L('[aria-label="处理状态"]').select_option(label='已关闭')
+            assert L('[data-case]').count()==1
+            tabs=L('.ac-tabs button')
+            tabs.nth(1).click()
+            assert L('[data-case]').count()==4
+            tabs.nth(2).click()
+            assert L('[data-case]').count()==2
+            tabs.nth(3).click()
+            assert L('[data-rule]').count()==38
+            L('[aria-label="规则类型"]').select_option(label='可试算')
+            assert L('[data-rule]').count()==3
+            check_width()
+            capture('alerts-rules')
+            L('[aria-label="搜索规则"]').fill('B16')
+            L('[data-rule]').click()
+            L('.ac-evidence input').fill('0')
+            assert L('.ac-evidence .primary').is_disabled()
+            L('.ac-evidence input').fill('80')
+            assert '未命中' in L('.ac-evidence').inner_text()
+            L('.ac-evidence .primary').click()
+            L('[data-rule]').click()
+            assert L('.ac-evidence input').input_value()=='80'
+            page.keyboard.press('Escape')
+            tabs.nth(4).click()
+            assert '未连接' in L('.ac-content').inner_text()
+            L('.ac-modes button').first.click()
+            assert not L('[data-case]').count()
+            L('[aria-label="搜索核对结果"]').fill('not-an-account')
+            assert not L('[data-alert-jump]:visible').count()
+            L('[aria-label="搜索核对结果"]').fill('')
+            assert L('[data-alert-jump]:visible').count()==4
+            capture('alerts-live')
+            L('.ac-modes button').last.click()
+            page.evaluate("document.documentElement.classList.add('apple-dark')")
+            capture('alerts-dark')
+            page.reload()
+            L('[data-case="A-108"]').wait_for()
         assert not errors,errors
         if role in ('cto','developer'):
             data=fixture(role)
@@ -1478,6 +1567,40 @@ def run(browser, role, width):
             data=fixture(role)
             rename_team_flow(page,data,navigate,capture,renames)
             assert not errors,errors
+            data=fixture(role)
+            if role=='cto':
+                data['identityRemovals']=[dict(id=110,project='视频水印项目',root=40,console=True,name='media-console',
+                    keys=bound_keys,applicant='linqing',reason='业务结束',created='2026-12-27 12:30',status='待审批')]
+            page.reload()
+            L('.apple-ready').wait_for()
+            if role=='developer':
+                navigate('[data-page="access"]')
+                L('.access-card[data-group-detail]').first.click()
+                L('[data-team-menu="api"]').click()
+                L('[data-team-keys] [data-key-index="1"]').click()
+                L('[data-project-remove]').click()
+                form=L('[data-project-removal]')
+                form.locator('button[type=submit]:enabled').wait_for()
+                assert 'p987' in form.inner_text() and 'x421' not in form.inner_text()
+                form.locator('[name=reason]').fill('业务结束')
+                submit=form.locator('button[type=submit]')
+            else:
+                navigate('[data-page="permission-review"]')
+                L('[data-identity-review="110"]').click()
+                form=L('[data-identity-decision]')
+                assert all(k['masked'] in form.inner_text() for k in bound_keys)
+                form.locator('[data-proof]').fill('fixture-proof')
+                form.locator('[value=approve]').click()
+                assert '删除对象' in form.locator('.form-result').inner_text() and not project_removals
+                form.locator('[name=confirm]').fill('media-console')
+                submit=form.locator('[value=approve]')
+                page.once('dialog',lambda prompt:prompt.accept())
+            check_width()
+            capture('project-removal')
+            form.locator('[data-proof]').fill('fixture-proof')
+            submit.click()
+            form.wait_for(state='detached')
+            assert len(project_removals)==1 and not errors,(project_removals,errors)
         print('OK', role, width, allowed, flush=True)
     except Exception:
         capture('failure')

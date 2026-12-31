@@ -413,6 +413,10 @@ public class Ledger {
                 if(ids!=null&&!ids.isEmpty())r.set("lockedIds",mapper.valueToTree(ids));
             }
             if(live()){
+                result.put("identityRemovals",list(ProjectIdentityRemoval.FAMILY).stream()
+                    .filter(x->cto||id.equals(x.path("applicant").asText()))
+                    .map(x->x.retain("id","project","root","name","console","masked","keyCreated","keyState","keys",
+                        "kind","ref","created","applicant","status","reason","note","at","by")).toList());
                 result.put("removals",db.query("select data from java_requests where family='removeTeam' order by id desc",
                     (rs,i)->parse(rs.getString(1))).stream().filter(x->cto||visible.contains(x.path("root").asInt())).toList());
                 var marked=new HashSet<Integer>();
@@ -629,6 +633,10 @@ public class Ledger {
     ObjectNode inventory(Principal p,@RequestParam(defaultValue="test") String source){
         allow(live()&&p.getName().equals("cto"));
         return archive(source).inventory(p.getName());
+    }
+    @PostMapping("/api/ram/project-removal-preview")
+    ObjectNode projectRemovalPreview(Principal p,@RequestBody ObjectNode input){
+        return ProjectIdentityRemoval.preview(this,p.getName(),input);
     }
     @PostMapping("/api/ram/removal-preview")
     ObjectNode removalPreview(Principal p,@RequestBody ObjectNode input,jakarta.servlet.http.HttpSession session){
@@ -996,6 +1004,14 @@ public class Ledger {
             allow(reviewer);
             archive(action.equals("archiveRam")?"test":"company").bind(actor,data,cmd.proof());
             return memberResponse(p);
+        }
+        if(ProjectIdentityRemoval.FAMILY.equals(action)){
+            ProjectIdentityRemoval.request(this,actor,data,cmd.proof());
+            return workspace(p);
+        }
+        if("removeIdentityReview".equals(action)){
+            ProjectIdentityRemoval.decide(this,actor,data,cmd.proof(),confirmation);
+            return workspace(p);
         }
         if("deleteIdentity".equals(action)){
             IdentityRemoval.command(this,actor,data,cmd.proof(),confirmation,session);

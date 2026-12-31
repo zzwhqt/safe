@@ -361,7 +361,7 @@ final class RamArchive {
         require(expected.equals(snapshot.get("keySet").asText()),"AK 清单或启停状态已变化，请重新核对");
         return ids;
     }
-    private void planUser(String name,String uid,List<Runnable> actions,String expected){
+    void planUser(String name,String uid,List<Runnable> actions,String expected){
         allow(company==null);
         checkUser(name,uid);
         var keys=removalKeys(name,expected);

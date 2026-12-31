@@ -807,6 +807,7 @@ class TestRam {
             else if(family.equals(ProjectRoles.FAMILY))ProjectRoles.sync(this,ledger,row);
             else if(family.equals("deleteTeam"))ProjectRemoval.reclaim(ledger,row);
             else if(family.equals("deleteIdentity"))IdentityRemoval.apply(ledger,row);
+            else if(family.equals(ProjectIdentityRemoval.FAMILY))ProjectIdentityRemoval.apply(ledger,row);
             else if(family.equals("session"))prepare(ledger,row);
             else if(family.equals("oss")){
                 if(!row.path("localOnly").asBoolean())syncOss(ledger,row);

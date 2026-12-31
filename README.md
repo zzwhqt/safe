@@ -1,6 +1,6 @@
 # 数据安全与出网审核工作台
 
-原工作台使用 `/`，Apple 风格入口使用 `/apple/`。同一环境内共用原业务接口和会话。前端开发先读 [DESIGN.md](DESIGN.md)，构建与截图验收见 [Apple 入口说明](apple/DESIGN.md)。
+线上工作台统一使用 Apple 界面。[正式站](https://safe.egoscale.com.cn/apple/)和[测试站](https://218.244.136.138:8443/apple/)各自保留独立登录与数据。直接打开仓库里的 `index.html` 会看到本地旧版模板。前端开发先读 [DESIGN.md](DESIGN.md)，构建与截图验收见 [Apple 入口说明](apple/DESIGN.md)。
 
 ## 测试和正式环境
 
@@ -16,7 +16,7 @@
 
 ### Apple 入口的飞书登录
 
-1. 在企业自建应用的安全设置中登记精确回调地址。生产使用 `https://218.244.136.138/apple/login.html`，测试使用 `https://218.244.136.138:8443/apple/login.html`。回调页应公开提供静态文件，禁止记录带授权码的查询串。保持原有 HTTPS、会话 Cookie 和同源校验。
+1. 在企业自建应用的安全设置中登记精确回调地址。生产使用 `https://safe.egoscale.com.cn/apple/login.html`，测试使用 `https://218.244.136.138:8443/apple/login.html`。生产旧 IP 的登录跳转不转发授权参数。回调页应公开提供静态文件，禁止记录带授权码的查询串。保持原有 HTTPS、会话 Cookie 和同源校验。
 2. 先备份本环境的库，再在该库执行 `db/mysql/feishu.sql`，确认服务账号可查询和插入绑定。测试、生产分别在各自的服务私有目录放置 `feishu.json`，宿主机路径分别为 `/var/lib/safe-lab/feishu.json`、`/var/lib/safe-live/company/feishu.json`。文件归该服务用户所有，权限 0600，禁止软链接和提交到 Git。字段为 `appId`、`appSecret` 和本公司的 `tenantKey`，由管理员确认。运行时无需通讯录或企业信息查询权限。
 3. 通过 `GET /api/feishu/status` 检查配置是否已启用。缺配置时仍可密码登录。授权由 `POST /api/feishu/start` 发起，返回 Apple 登录页后通过 `POST /api/feishu/finish` 完成。所有提交都需要同源会话和 CSRF 校验。两个环境各自绑定，互不复制。
 4. 飞书身份尚未绑定时，回调返回 `needsBinding` 及仅当前会话有效的一次性票据。本人在五分钟内确认「绑定并登录」，通过 `POST /api/login` 表单一起提交工作台账号、密码和 `feishuBinding` 票据。验密后检查双方唯一性，绑定失败不建立登录会话。普通密码登录不附票据，仍可在个人菜单自愿绑定。已绑定用户直接飞书登录。

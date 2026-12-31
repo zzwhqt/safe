@@ -1,0 +1,243 @@
+// Only the Apple test site mounts this preview. No commands, storage or outbound messages.
+(() => {
+const rules = [
+  ["P01","个人直授","个人控制台或程序身份存在直接业务 Allow，包括资源组。排除仅 Deny 和项目专用账号的合法直授","重要","核对同类组覆盖，确认后通过原流程清理直授，再核对保护规则"],
+  ["P02","登录方式混用","个人控制台账号存在 AK，或个人程序用户可登录控制台。停用历史钥另列","重要","分离用途，核对原身份登录能力和全部密钥状态"],
+  ["P03","缺少组继承","已配置同类共享权限，且该身份满足同步条件，实际少成员关系或策略","重要","核对绑定后由有权限的人同步。未开通同类身份、未配置同类组、仅创建空账号不触发"],
+  ["P04","额外入组","云上多出不在批准或已确认成员清单内的身份","重要，新增高危能力升紧急","比对加入时间和来源。手动绑定组的历史外部成员先待确认，不自动踢出"],
+  ["P05","策略偏差","实际策略新增、缺失、版本变更，或条件、资源、操作超出批准快照","重要，确认未经批准高危扩权为紧急","显示增减差异及影响人数。回读与批准版本一致后复核"],
+  ["P06","高危无依据","高危能力缺用途、负责人、审批依据或应有的到期时间","历史待确认，新变更重要","由业务补齐有效依据或收敛权限，仅登记账号归属不能消除风险"],
+  ["P07","未归属或未托管","可用账号没有责任归属，或活跃 AK 已确认未托管","重要","逐把确认用途、托管状态。仅账号级托管标记时显示未核实，不判定全部已托管"],
+  ["P08","闲置和轮换","建议活跃长期 AK 满 90 天未轮换，或近 30 天确认无使用","预警","核实依赖系统、轮换计划或停用结果。无记录且来源不全不能判闲置"],
+  ["P09","到期提醒","有效授权或 AK 距到期 7 天、24 小时，分别提醒一次","预警","续期、回收或核实业务结束。短期授权只发最近适用档，已失效不再提醒将到期"],
+  ["P10","到期仍有授权","到期、交付关闭或批准回收后，超过约定处理窗口仍回读到原授权或原钥可用","紧急","核实原来源已经回收。合法独立授权单列，不要求清空所有权限"],
+  ["P11","离职或转组残留","有可信离职、停用或移出组记录，仍存在需收回的个人身份、旧组成员关系或下载资格","重要，确认离职后仍可用为紧急","查看离职前后快照。仅删平台人员时保留待确认项，不自动删除其负责的组"],
+  ["P12","多来源叠加","分别合规的授权组合后突破明确的职责分离要求，或一个来源允许删除而另一来源要求保护同一范围","重要","同屏列出来源及相交范围。无明确冲突规则时只做能力提示"],
+  ["P13","执行结果不确定","写入超时、部分成功、回读不符、已进入执行暂停","紧急","按人员、组、策略、AK、桶侧保护逐项比对。确认结果后由原流程解除暂停"],
+  ["P14","身份或数据未核实","云端 UID 不一致、清单截断、读取失败、策略正文缺失、程序账号无启用钥匙","待确认或采集事件","区分确实无启用钥与查询失败。保留已确认的问题，数据恢复后重查"],
+  ["P15","高危定期复审","已获批长期高危能力到达复审日，建议每 90 天一次","预警，逾期重要","负责人确认必要性，记录复审人、期限及依据。未复审不能自动续批"],
+  ["B01","新来源","同一身份或同一把 AK 首次在近 14 个完整覆盖日未出现的公网来源成功活动","预警。固定服务出现非登记来源为重要。基线不足显示学习中"],
+  ["B02","突然切换","同一主体 10 分钟内从稳定来源切换到未登记来源，两端均有成功活动","重要。核对 VPN、代理、出差、故障切换及维护记录"],
+  ["B03","多来源并发","同一把个人或固定服务 AK 在 5 分钟内出现至少 2 个独立来源组，每个至少 3 次成功请求，活动时间有交叠","重要。只有先后切换时归 B02。多机交付只对范围外并发或超过批准上限告警"],
+  ["B04","登录失败激增","同一账号 10 分钟内至少 5 次认证失败，或同一来源对至少 5 个不同账号失败","重要。公共出口先核对代理和故障，区分验密失败与云端无权"],
+  ["B05","失败后成功","满足 B04 后 15 分钟内，关联主体从异常来源成功登录或使用","重要。随后读取密钥或执行高危变更时升级紧急"],
+  ["B06","非约定时间使用","明确限定运行窗口的身份在窗口外成功调用，排除已批准延期","重要。无明确窗口时仅做行为提示，不能把夜间工作一律判违规"],
+  ["B07","旧钥或离职身份活动","停用、重签、离职生效之后仍有对应身份请求","失败请求提示旧服务未切换。新成功请求经身份和时间复核后为紧急"],
+  ["B08","角色来源异常","角色会话来自未登记的调用方、任务或环境，或出现与平台回执无法关联的风险操作","重要。确认控制身份执行未批准高危写入为紧急，无法映射时不点名个人"],
+  ["B09","批量接触凭据","10 分钟内同一工作台用户成功获取至少 3 把不同凭据，或重复获取同一把至少 5 次","重要。列出操作人、对象、复验及服务端发出结果，核实发布单"],
+  ["B10","接触后异常使用","同一把 AK 文件发出后 30 分钟内发生新来源成功调用","重要。叠加异常公网下载或高危写入升紧急。严禁据此直接认定下载人实施操作"],
+  ["B11","权限或凭据管理","新建 AK、恢复登录能力、修改信任策略、授予管理权限、扩大组成员范围","与批准变更及回执匹配则留痕。缺少关联先核实，确认未批准的高危操作为紧急"],
+  ["B12","监控被修改","审计投递被停、日志范围缩小、关键规则被停用、通知接收人被移除","重要。明确无批准且造成关键监控失效为紧急，通知独立复核人"],
+  ["B13","越界尝试","同一主体 5 分钟内针对非批准范围累计至少 20 次拒绝，涉及至少 3 个资源","重要。单个客户端预览附带请求失败不判定数据泄露，展开错误码与请求 ID"],
+  ["B14","越界成功","操作、资源、时间、主体均已核实，且确认无其他有效业务授权覆盖","紧急。列明实际成功动作和依据，审批数据不完整时降为待核实的重要事件"],
+  ["B15","账号流出突增","15 分钟公网流出超过本环境配置的下限且达到同期中位数 3 倍。内网独立设阈值","重要，先通知 CTO。未配置绝对值不启用，禁止自动归因给某把钥"],
+  ["B16","单钥公网下载异常","个人 AK 示例为 15 分钟超过 10 GB 且达到基线 3 倍，或独立固定红线 50 GB。项目和交付另配","重要。新来源且超固定红线，或证实越界，升紧急"],
+  ["B17","异常访问范围","首次成功访问敏感桶、跨项目目录、超出客户约定范围或首次从公网读取内网专用数据","有权限但偏离用途为重要。与明确业务禁令冲突且证据完整为紧急"],
+  ["B18","批量删除或破坏","建议 5 分钟内成功删除至少 100 个对象，或出现敏感目录的非计划删除","重要，确认越界或异常来源叠加为紧急。批量 API 请求数不等于对象数，拿不到对象结果时只报请求异常"],
+  ["B19","桶访问控制变化","新增公开读写、扩大跨账号授权、修改保护策略、影响已登记禁覆盖范围","重要。确认未批准公开敏感桶或关闭保护并发生写入为紧急"],
+  ["B20","交付拉取异常","交付结束后仍有新成功读取、非约定机群外读、同批短时显著重复拉取","关联原单及重传说明。确认未授权成功访问为紧急。重传只表示额外流量"],
+  ["B21","交付进度与授权脱节","Pipeline 明确失败、接近截止仍未完成、授权先到期、结束后资源未回收","期限预警，失败或中断为重要。回收残留归 P10，避免重复通知"],
+  ["B22","ECS 或网络风险操作","短时新建实例超批准数量，异常释放、开放高风险入口、变更公网地址或共享带宽包","重要。未批准且影响生产的破坏性变更升紧急。核对实例、地域、网络边界和来源"],
+  ["B23","成本或闲置资源","账单日费用达到同类有效日中位数 3 倍且超预算下限，或交付结束后关联实例仍运行","预警或重要。显示账单时间和归属依据，不自动停机"]
+]
+
+const samples = [
+  {id:'A-108',rule:'B16',level:'紧急',time:'10:27',title:'新来源下载 68 GB，超过项目红线',target:'视频打包 · 项目 AK ••7Q2M',owner:'林安',
+   source:'OSS 访问日志 · 凭据接触记录 · B10',expected:'登记出口 192.0.2.18，未批准其他出口。',actual:'10:00 林安验密领取密钥文件。10:12 新来源开始读取，至 10:27 公网下载 68 GB，涉及 2 个目录。',ips:['198.51.100.26 · 新来源 · 68 GB','192.0.2.18 · 登记出口 · 同期无请求'],
+   advice:'先确认代理、临时链接和打包任务。文件领取人不一定是调用人。若需换钥，复核旧钥状态、业务切换和后续请求。'},
+  {id:'A-107',rule:'P05',level:'紧急',time:'10:18',title:'共享策略新增未批准的整桶删除',target:'标注质检 · 共享 AK 组',owner:'苏晴',
+   source:'组策略回读 v8 · 批准版本 v7',expected:'仅允许列举与下载 review/ 目录。',actual:'新增 oss:DeleteObject，覆盖 lab-media 整桶。影响 12 个身份，涉及 9 名成员。',advice:'核对审批记录及变更人。在权限管理中恢复批准版本后，再核对全部成员授权。'},
+  {id:'A-106',rule:'B03',level:'重要',time:'10:05',title:'个人 AK 在 3 个出口同时使用',target:'周岚 · 个人 AK ••6D9K',owner:'周岚',
+   source:'操作审计 · 10:00 至 10:05',expected:'仅登记办公出口，未配置多机任务。',actual:'3 个独立来源同时成功调用，每个来源均超过 3 次。',ips:['192.0.2.18 · 办公出口 · 16 次','203.0.113.40 · 未登记 · 12 次','198.51.100.6 · 未登记 · 7 次'],advice:'请本人核对 VPN、代理和临时任务，排除出口切换。'},
+  {id:'A-105',rule:'P01',level:'重要',time:'09:53',title:'个人账号绕过组继承直接获得写权限',target:'陈远 · 个人 RAM',owner:'陈远',handler:'苏晴',
+   source:'个人直授 · lab-editor',expected:'通过标注质检组继承只读权限。',actual:'个人策略额外允许向 lab-media/review/ 写入。',advice:'核实写入用途及组权限覆盖范围。清理直授后再次核对防护规则。'},
+  {id:'A-104',rule:'B09',level:'重要',time:'09:41',title:'短时间内领取 4 把不同凭据',target:'林安 · 工作台',owner:'林安',handler:'CTO',
+   source:'工作台下载审计',expected:'本次发布记录仅涉及 1 把项目 AK。',actual:'09:31 至 09:41 完成 4 次复验，服务端已发出 4 份不同的凭据。',advice:'核对发布清单、操作人和使用设备。服务端发出不代表文件已被保存。'},
+  {id:'A-103',rule:'P02',level:'重要',time:'09:22',title:'控制台账号同时持有启用中的 AK',target:'周岚 · 个人 RAM',owner:'周岚',handler:'林安',status:'待复核',
+   source:'RAM 用户清单 · 凭据核对',expected:'控制台和程序调用使用独立身份。',actual:'首次核对发现 1 把启用中的 AK。',note:'已迁移程序并停用旧钥，09:45 回读显示旧钥已停用。',advice:'复核新程序身份和原账号下的密钥状态。'},
+  {id:'A-102',rule:'P09',level:'预警',time:'09:00',title:'交付授权将在 24 小时内到期',target:'样本交付 · 项目 AK ••8T3P',owner:'苏晴',
+   source:'交付申请 · LAB-26',expected:'明日 08:00 到期。',actual:'仍有 2 个批次未完成打包。',advice:'确认是否需要延期，保留已有批次进度。'},
+  {id:'A-101',rule:'B02',level:'重要',time:'08:46',title:'服务出口切换至未登记来源',target:'标注质检 · 项目 AK ••1K6V',owner:'苏晴',handler:'林安',status:'已关闭',
+   source:'操作审计',expected:'仅通过登记出口访问。',actual:'08:42 至 08:46 出口切换，无并发区间。',ips:['192.0.2.18 · 原出口','203.0.113.12 · 备用出口'],note:'已核对故障切换工单，复核通过。',advice:'核实备用出口是否已纳入登记。'}
+]
+const limits={
+  B16:{label:'项目单钥 15 分钟公网下载红线（GB）',min:1,initial:50,value:68,unit:'GB',strict:true},
+  B03:{label:'5 分钟内独立并发来源数',min:2,initial:2,value:3,unit:'个'},
+  B09:{label:'10 分钟内不同凭据数',min:1,initial:3,value:4,unit:'把'}
+}
+const tabs=['事件列表','权限管理','行为监控','规则与通知','采集状态']
+const levels=['紧急','重要','预警']
+const assignees=['CTO','林安','苏晴']
+const esc=v=>escapeHtml(v)
+const options=(values,current)=>values.map(v=>`<option${v===current?' selected':''}>${esc(v)}</option>`).join('')
+const lookup=id=>rules.find(r=>r[0]===id)
+const tag=level=>`<span class="ac-level" data-level="${level}">${level}</span>`
+let demo,tab=0
+const thresholds={}
+const events=samples.map(s=>({status:s.handler?'处理中':'待认领',...s,log:[s.time+' · 触发 '+s.rule,...(s.handler?['分派给 '+s.handler]:[]),...(s.note?[s.note]:[])]}))
+function mount(){
+  const header=app.querySelector('.intro'),live=app.querySelector('[data-account-alerts]'),pending=live.nextElementSibling
+  app.querySelector(':scope > .warning')?.remove()
+  const root=document.createElement('div')
+  root.className='ac-center'
+  header.after(root)
+  if(demo===undefined)demo=!state.connected
+  header.insertAdjacentHTML('beforeend','<div class="ac-modes" aria-label="数据来源"><button type="button">测试实况</button><button type="button">演练案例</button></div>')
+  const modes=header.querySelectorAll('.ac-modes button')
+  modes.forEach((b,i)=>b.onclick=()=>{demo=!!i;tab=0;draw()})
+  const tools=document.createElement('div')
+  tools.className='ac-tools'
+  tools.innerHTML='<input type="search" placeholder="搜索人员、账号或异常原因" aria-label="搜索核对结果"><select aria-label="核对结论"><option>全部结论</option><option>异常</option><option>待确认</option><option>未核实</option></select><small role="status"></small>'
+  const findings=live.querySelector('[data-findings]')
+  findings.before(tools)
+  tools.hidden=true
+  live.onFindings=rows=>{
+    tools.hidden=!rows.length
+    tools.oninput=()=>{
+      const term=tools.children[0].value.trim().toLowerCase(),select=tools.children[1]
+      let count=0
+      rows.forEach((row,i)=>{
+        const match=(!select.selectedIndex||select.value===row.level)&&[row.owner,row.name,...row.reasons].join(' ').toLowerCase().includes(term)
+        findings.children[i].hidden=!match
+        if(match)count++
+      })
+      tools.lastElementChild.textContent=count?'匹配 '+count+' 个账号':'无匹配账号'
+    }
+    tools.oninput()
+  }
+  function draw(){
+    live.hidden=pending.hidden=demo
+    modes.forEach((b,i)=>b.setAttribute('aria-pressed',demo===!!i))
+    header.querySelector('p').textContent=demo?'演练数据 · 刷新后重置，不改动云权限或发送消息。':'每小时核对测试账号。行为监控与安全通知尚未接入。'
+    if(!demo){root.innerHTML='';return}
+    root.innerHTML=`<div class="ac-tabs" aria-label="告警分类">${tabs.map((t,i)=>`<button type="button" aria-pressed="${tab===i}">${t}</button>`).join('')}</div><div class="ac-content"></div>`
+    root.querySelectorAll('.ac-tabs button').forEach((b,i)=>b.onclick=()=>{tab=i;draw();root.querySelectorAll('.ac-tabs button')[i].focus({preventScroll:true})})
+    const content=root.lastElementChild
+    if(tab===4)sources(content)
+    else if(tab===3)catalog(content)
+    else inbox(content)
+  }
+  draw()
+}
+
+function inbox(container){
+  const items=events.filter(e=>!tab||e.rule.startsWith(tab===1?'P':'B'))
+  let filter='',status='未关闭',query=''
+  container.innerHTML=`<div class="ac-stats panel"></div><section class="panel ac-list">
+    <div class="ac-tools"><input aria-label="搜索事件" type="search" placeholder="搜索人员、项目、AK、IP 或编号">
+    <select aria-label="处理状态">${options(['未关闭','待认领','处理中','待复核','已关闭','全部状态'])}</select>
+    <button type="button" class="secondary">重置筛选</button></div>
+    <div class="ac-line ac-titles"><span>级别</span><span>事件与影响对象</span><span>处理人</span><span>状态</span><span>时间</span></div>
+    <div class="ac-results" aria-live="polite"></div></section>`
+  const [stats,list]=container.children
+  const [search,select,clear]=list.firstElementChild.children
+  search.oninput=()=>{query=search.value.trim().toLowerCase();update()}
+  select.onchange=()=>{status=select.value;update()}
+  clear.onclick=()=>{filter=query=search.value='';status=select.value='未关闭';update();search.focus()}
+  const match=(e,f)=>f==='待复核'?e.status===f:e.level===f
+  function update(){
+    const open=items.filter(e=>e.status!=='已关闭')
+    stats.innerHTML=[...levels,'待复核'].map(label=>`<button type="button" data-level="${label}" aria-pressed="${filter===label}"><span>${label==='待复核'?label:label+'未关闭'}</span><strong>${open.filter(e=>match(e,label)).length}</strong></button>`).join('')
+    for(const b of stats.children)b.onclick=()=>{
+      filter=filter===b.dataset.level?'':b.dataset.level
+      status=select.value='未关闭'
+      update()
+      stats.querySelector(`[data-level="${b.dataset.level}"]`).focus({preventScroll:true})
+    }
+    const shown=items.filter(e=>(!filter||match(e,filter))&&(status==='全部状态'||(status==='未关闭'?e.status!=='已关闭':e.status===status))&&
+      [e.id,e.rule,e.title,e.target,e.owner,e.handler,e.source,...(e.ips||[])].join(' ').toLowerCase().includes(query))
+    list.lastElementChild.innerHTML=shown.map(e=>`<button type="button" class="ac-line" data-case="${e.id}" aria-haspopup="dialog">
+      ${tag(e.level)}<span class="ac-description"><strong>${e.title}</strong><small>${e.rule} · ${e.target}</small></span>
+      <span class="ac-person">${e.handler||'未分派'}</span><span>${e.status}</span><time>${e.time}</time><span aria-hidden="true">›</span></button>`).join('')||
+      '<p class="ac-empty">没有匹配的事件，试试重置筛选。</p>'
+    list.querySelectorAll('[data-case]').forEach(b=>b.onclick=()=>detail(items.find(e=>e.id===b.dataset.case),update))
+  }
+  update()
+}
+function detail(e,refresh){
+  const open=e.status!=='已关闭',review=e.status==='待复核',initial=e.status==='待认领'
+  const [id,name,trigger]=lookup(e.rule)
+  const limit=limits[id]
+  const actions=review?['复核通过','退回处理']:initial?['认领','分派']:open?['提交复核','转交']:['重新打开']
+  const receiver=e.level==='预警'?e.owner:`CTO、${e.owner}`
+  openDialog('演练事件 · '+e.id,`<div class="ac-detail">
+    <div><div class="ac-meta">${tag(e.level)} ${e.status} · ${e.handler||'未分派'}</div><h3>${e.title}</h3><p>${e.target} · 归属 ${e.owner}</p></div>
+    <div class="ac-evidence"><strong>核对依据</strong><p>${e.source}</p>
+      <strong>预期范围</strong><p>${e.expected}</p><strong>实际发现</strong><p>${e.actual}</p>
+      ${e.ips?`<details><summary>来源 IP（${e.ips.length}）</summary>${e.ips.map(ip=>`<p>${ip}</p>`).join('')}</details>`:''}
+    </div>
+    <div><strong>建议处理</strong><p>${e.advice}</p></div>
+    <details><summary>${id} · ${name}</summary><p>${trigger}</p>${limit?`<p>触发时演练阈值 ${limit.initial} ${limit.unit}</p>`:''}</details>
+    <details><summary>通知预览 · ${receiver}</summary><p>${e.level==='预警'?'每日汇总':'站内与飞书'} · 仅演练，未发送</p><p>【测试】${e.level} · ${e.id} · ${name} · ${e.status}。请登录工作台查看。</p></details>
+    <details open><summary>处理记录（${e.log.length}）</summary>${e.log.map(line=>`<p>${esc(line)}</p>`).join('')}</details>
+    <div class="ac-handle">
+      ${open&&!review?`<label>分派或转交给<select>${options(assignees.filter(a=>a!==e.handler))}</select></label>`:''}
+      <label>${initial?'备注（可选）':review?'复核意见':'处理说明'}<textarea rows="2" maxlength="300" placeholder="仅用于演练，请勿填写敏感信息"></textarea></label>
+      <div role="alert"></div><div class="ac-actions">${actions.map((a,i)=>`<button type="button" class="${i?'secondary':'primary'}">${a}</button>`).join('')}</div>
+    </div></div>`)
+  const box=dialog.querySelector('.ac-handle')
+  box.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    const action=b.textContent,note=box.querySelector('textarea').value.trim()
+    if(!initial&&!note){
+      box.querySelector('[role=alert]').textContent=review?'请填写复核意见':'请填写处理说明'
+      return box.querySelector('textarea').focus()
+    }
+    if(action==='认领')e.handler='CTO'
+    if(action==='转交'||action==='分派')e.handler=box.querySelector('select').value
+    e.status=action==='复核通过'?'已关闭':action==='提交复核'?'待复核':'处理中'
+    e.log.push(`${action} · ${e.handler}${note?' · '+note:''}`)
+    closeDialog()
+    refresh()
+    notify('演练事件已更新 · '+e.status)
+  })
+}
+function catalog(container){
+  container.innerHTML=`<section class="panel"><div class="ac-tools"><input type="search" aria-label="搜索规则" placeholder="搜索规则编号或关键词">
+  <select aria-label="规则类型">${options(['全部规则','权限管理','行为监控','可试算'])}</select><small role="status"></small></div>
+  <p class="muted">仅预览规则。B03、B09、B16 可调整阈值并试算，历史事件保持原判定。</p><div></div></section>`
+  const card=container.firstElementChild
+  const [search,select,count]=card.firstElementChild.children
+  function update(){
+    const group=select.selectedIndex
+    const term=search.value.trim().toLowerCase()
+    const shown=rules.filter(r=>(group===3?limits[r[0]]:!group||r[0].startsWith(group===1?'P':'B'))&&r.join(' ').toLowerCase().includes(term))
+    count.textContent=shown.length+' 条规则'
+    card.lastElementChild.innerHTML=shown.map(([id,name,trigger])=>`<button class="ac-rule" type="button" data-rule="${id}"><span>${id}</span><span class="ac-description"><strong>${name}</strong><small>${trigger}</small></span><span>${limits[id]?'试算':'详情'} ›</span></button>`).join('')||'<p class="ac-empty">未找到规则</p>'
+    card.querySelectorAll('[data-rule]').forEach(b=>b.onclick=()=>ruleDetail(lookup(b.dataset.rule)))
+  }
+  search.oninput=select.onchange=update
+  update()
+}
+function ruleDetail([id,name,trigger,level,action]){
+  const l=limits[id]
+  openDialog(`${id} · ${name}`,`<div class="ac-detail">
+    <div><strong>触发条件</strong><p>${trigger}</p></div>
+    <div><strong>等级与处理</strong><p>${level}</p>${action?`<p>${action}</p>`:''}</div>
+    ${l?`<div class="ac-evidence"><label>${l.label}<input type="number" min="${l.min}" max="100000" step="1" value="${thresholds[id]??l.initial}"></label>
+    <p role="status"></p><div class="ac-actions"><button type="button" class="primary">应用到演练</button><button type="button" class="secondary">恢复默认</button></div></div>`:''}
+    <div><strong>通知方案</strong><p>紧急和重要事件提醒 CTO 与对应负责人，预警按日汇总。无法确定归属时由 CTO 核查。</p><p>仅预览，不投递消息。</p></div></div>`)
+  if(!l)return
+  const box=dialog.querySelector('.ac-evidence'),input=box.querySelector('input'),[apply,restore]=box.querySelectorAll('button')
+  input.oninput=()=>{
+    const n=input.valueAsNumber
+    apply.disabled=!Number.isInteger(n)||!input.validity.valid
+    const hit=l.strict?l.value>n:l.value>=n
+    box.querySelector('p').textContent=apply.disabled?`请输入 ${l.min} 至 100000 的整数`:`样例 ${l.value} ${l.unit}，${hit?'命中':'未命中'}此阈值。仅试算这一条件。`
+  }
+  input.oninput()
+  restore.onclick=()=>{input.value=l.initial;input.oninput()}
+  apply.onclick=()=>{thresholds[id]=input.valueAsNumber;closeDialog();notify('已保存本页试算值，刷新后重置')}
+}
+function sources(container){
+  const rows=[
+    ['RAM 账号及权限',state.connected?'已连接':'未连接','切换到测试实况查看最近一次核对结果。'],
+    ['工作台操作记录','未接入规则','密钥接触、权限变更和复验结果。'],
+    ['ActionTrail 操作审计','未接入规则','登录、云资源操作和来源 IP。'],
+    ['OSS 访问日志','未接入规则','按密钥核对请求、读写目录和流量。'],
+    ['云监控','仅安全概览','账号流出量不用于推算单把密钥的下载量。'],
+    ['飞书安全通知','仅预览','本页不发送消息，不影响已有审批通知。']
+  ]
+  container.innerHTML=`<section class="panel"><div class="head"><h2>测试环境接入情况</h2></div>${rows.map(([title,status,note])=>`<div class="ac-source"><span class="ac-description"><strong>${title}</strong><small>${note}</small></span><span>${status}</span></div>`).join('')}</section>`
+}
+window.appleAlertCenter={available:()=>javaMode&&ramTest&&state.role==='cto'&&state.corporate===false&&location.port==='8443',mount}
+})()

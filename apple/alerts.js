@@ -128,14 +128,15 @@ function mount(){
     tools.oninput()
   }
   function draw(){
-    live.hidden=pending.hidden=demo
+    live.hidden=pending.hidden=demo||tab===2
     modes.forEach((b,i)=>b.setAttribute('aria-pressed',demo===!!i))
-    header.querySelector('p').textContent=demo?'演练数据，刷新后重置。不会修改云权限或发送消息。':'每小时核对测试账号。行为监控与安全通知尚未接入。'
-    if(!demo){root.innerHTML='';return}
-    root.innerHTML=`<div class="ac-tabs" aria-label="告警分类">${tabs.map((t,i)=>`<button type="button" aria-pressed="${tab===i}">${t}</button>`).join('')}</div><div class="ac-content"></div>`
-    root.querySelectorAll('.ac-tabs button').forEach((b,i)=>b.onclick=()=>{tab=i;draw();root.querySelectorAll('.ac-tabs button')[i].focus({preventScroll:true})})
+    header.querySelector('p').textContent=demo?'演练数据，刷新后重置。不会修改云权限或发送消息。':tab===2?'仅统计工作台可见的交付与云执行记录，尚未接入全量云审计。':'每小时核对测试账号。'
+    const available=demo?tabs.map((_,i)=>i):[0,2]
+    root.innerHTML=`<div class="ac-tabs" aria-label="告警分类">${available.map(i=>`<button type="button" aria-pressed="${tab===i}">${!demo&&!i?'账号核对':tabs[i]}</button>`).join('')}</div><div class="ac-content"></div>`
+    root.querySelectorAll('.ac-tabs button').forEach((b,i)=>b.onclick=()=>{tab=available[i];draw();root.querySelectorAll('.ac-tabs button')[i].focus({preventScroll:true})})
     const content=root.lastElementChild
-    inbox(content)
+    if(demo)inbox(content)
+    else if(tab===2)peoplePanel(content,livePeople())
   }
   draw()
 }
@@ -268,6 +269,114 @@ function dashboard(charts,items,open,segment,pick){
   if(tab===4)charts.innerHTML=''
   charts.querySelectorAll('[data-segment]').forEach(b=>b.onclick=()=>pick(b.dataset.segment))
 }
+function livePeople(){
+  const rows=new Map()
+  for(const member of state.teamDirectory){
+    const {id,login,name}=member,ram=accountById(id)
+    const accounts=ram?.active?[ram.name]:[]
+    for(const k of reviewBridge.personalKeys(login))accounts.push(k.masked||k.name)
+    for(const k of state.archivedRam||[])if(!k.company&&!k.root&&k.member===login)
+      accounts.push(k.name,...(k.keys||[]).map(x=>x.masked))
+    rows.set(login,{name:name||login,login,accounts:accounts.filter(Boolean),person:member.supported?ram?.person:null,records:[],alerts:[]})
+  }
+  function record(actor,at,label,cloud,pending=false){
+    if(!actor||actor==='system'||!Number.isFinite(at)||at<=0)return
+    rows.get(actor)?.records.push({at,label,cloud,pending})
+  }
+  for(const batch of projects)for(const e of batch.timeline||[])
+    record(e.actorId,e.at,e.label+' · '+batch.batch,false)
+  for(const job of state.executions||[])
+    record(job.actor,Date.parse(job.started.replace(' ','T')+'Z'),job.family+' · '+job.state,true,job.state==='需核对')
+  return [...rows.values()]
+}
+function samplePeople(){
+  const day=Date.parse(beijingDate()+'T00:00:00+08:00')
+  return [
+    ['苏晴','个人 RAM','10:32','控制台登录失败',[2,3,4,2,1,4,6],[0,0,0,0,0,0,6],['A-113','A-101']],
+    ['周岚','个人 AK ••6D9K','10:05','个人 AK 多来源并发',[18,22,19,26,17,24,36],[0,0,0,0,0,0,19],['A-106']],
+    ['林安','工作台账号','09:41','领取凭据',[5,4,7,3,6,5,4],[0,0,0,0,0,0,4],['A-104','A-108']],
+    ['沈辰','个人 AK ••2K8R','09:28','列举文件',[6,9,4,8,4,6,3],[],[]],
+    ['陈远','个人 RAM','08:30','控制台登录',[4,4,2,5,3,4,1],[],['A-111']],
+    ['叶宁','','','',[],[],[]]
+  ].map(([name,account,time,label,total,flagged,ids])=>{
+    const [hours,minutes]=time.split(':').map(Number)
+    return {name,login:'',accounts:account?[account]:[],alerts:events.filter(e=>ids.includes(e.id)),total,flagged,
+      records:time?[{label,at:day+(60*hours+minutes)*60000}]:[]}
+  })
+}
+function peoplePanel(host,rows){
+  for(const p of rows)p.records.sort((a,b)=>b.at-a.at)
+  const labels=demo?['全部状态','需关注','正常','暂无记录']:['全部状态','需核对','有记录','暂无记录']
+  host.innerHTML=`<div class="ac-tools"><input type="search" aria-label="搜索监控人员" placeholder="搜索姓名、账号或 AK 尾号"><select aria-label="人员状态">${options(labels)}</select><small role="status"></small></div><div class="ac-roster"></div>`
+  const [search,filter,count]=host.firstElementChild.children,grid=host.lastElementChild
+  function render(){
+    const term=search.value.trim().toLowerCase()
+    const matches=[]
+    for(const p of rows){
+      const attention=p.records.some(r=>r.pending)||p.alerts.some(e=>e.status!=='已关闭'&&!e.target.includes('项目 AK'))
+      const status=attention?1:p.records.length?2:3
+      if(filter.selectedIndex&&filter.selectedIndex!==status)continue
+      if(![p.name,p.login,...p.accounts].join(' ').toLowerCase().includes(term))continue
+      matches.push({p,status})
+    }
+    count.textContent=matches.length+' / '+rows.length+' 人'
+    grid.innerHTML=matches.map(({p,status})=>{
+      const last=p.records[0]
+      return `<button type="button" class="ac-member" aria-haspopup="dialog">
+        <span class="ac-initial" aria-hidden="true">${esc(Array.from(p.name)[0])}</span>
+        <strong>${esc(p.name)}</strong><span class="ac-state" data-tone="${status}">${labels[status]}</span>
+        <small>${esc(p.login||p.accounts[0]||'未绑定账号')}</small>
+        <span class="ac-recent"><span>${last?esc(last.label):'暂无可见操作'}</span>${last?`<time>${eventTime(last.at)}</time>`:''}</span></button>`
+    }).join('')
+    Array.from(grid.children).forEach((b,i)=>b.onclick=()=>personDetail(matches[i].p,render))
+    if(!matches.length)grid.innerHTML=`<p class="ac-empty">${rows.length?'没有匹配的人员':'暂无可见人员'}</p>`
+  }
+  search.oninput=filter.onchange=render
+  render()
+  return render
+}
+function eventTime(at){
+  return timelineTimeFormat.format(at).slice(5,16)
+}
+function personDetail(p,refresh){
+  const now=serverNow()
+  const days=Array.from({length:7},(_,i)=>beijingDate(now-(6-i)*calendarDay))
+  const total=p.total||days.map(()=>0),second=p.flagged||days.map(()=>0)
+  if(!demo)for(const r of p.records){
+    const i=days.indexOf(beijingDate(r.at))
+    if(i<0)continue
+    total[i]++
+    if(r.cloud)second[i]++
+  }
+  const sum=a=>a.reduce((x,y)=>x+y,0),max=Math.max(...total,1)
+  const personal=p.alerts.filter(e=>!e.target.includes('项目 AK'))
+  const ips=[...new Set(personal.flatMap(e=>e.ips||[]))]
+  const legend=demo?['常规操作','需关注操作']:['交付记录','云执行记录']
+  const metrics=[['近七日记录',sum(total)],['活跃天数',total.filter(Boolean).length],[legend[1],sum(second)]]
+  openDialog('个人行为详情',`<div class="ac-detail ac-profile">
+    <div><h3>${esc(p.name)}</h3><p>${esc([p.login,...p.accounts].filter(Boolean).join(' · ')||'未绑定账号')}</p></div>
+    <div class="ac-measures">${metrics.map(([key,n])=>`<div>${key}<strong>${n}</strong></div>`).join('')}</div>
+    <section><strong>近七天活动</strong><p class="ac-legend"><span>${legend[0]}</span><span>${legend[1]}</span>单位：次</p>
+    ${sum(total)?`<div class="ac-week">${days.map((d,i)=>{
+      const n=second[i]||0,other=total[i]-n
+      const text=`${d}，${legend[0]} ${other}，${legend[1]} ${n}`
+      return `<div role="img" aria-label="${text}" title="${text}"><div><span>${total[i]}</span><i style="height:${100*n/max}%"></i><i style="height:${100*other/max}%"></i></div>${d.slice(5)}</div>`
+    }).join('')}</div>`:'<p>近七天暂无可见操作。</p>'}</section>
+    <section><strong>最近操作</strong>${p.records.slice(0,5).map(r=>`<p>${eventTime(r.at)}　${esc(r.label)}</p>`).join('')||'<p>暂无记录</p>'}</section>
+    ${ips.length?`<details><summary>来源 IP（${ips.length}）</summary>${ips.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''}
+    ${p.alerts.length?`<section><strong>关联通知</strong>${p.alerts.map(e=>`<button type="button" class="ac-owner" data-notice="${e.id}"><span>${personal.includes(e)?'个人':'负责项目'} · ${esc(e.title)}</span><strong>${e.status} ›</strong></button>`).join('')}</section>`:''}
+    <p>${demo?'演练数据。项目 AK 的操作不计入个人统计。':'仅含可关联到登录名的交付时间线和最近 50 条云执行记录中的本人记录。未查到记录不代表账号闲置。'}</p>
+    ${Number.isInteger(p.person)&&p.person>=0?'<button type="button" class="secondary" data-accounts>前往个人账号查看登录与使用 IP</button>':''}</div>`)
+  dialog.querySelectorAll('[data-notice]').forEach(b=>b.onclick=()=>detail(p.alerts.find(e=>e.id===b.dataset.notice),refresh))
+  const link=dialog.querySelector('[data-accounts]')
+  if(link)link.onclick=()=>{
+    closeDialog()
+    state.person=p.person
+    state.query=''
+    state.accessTab='people'
+    setDemoRoute('access')
+  }
+}
 function inbox(container){
   const items=events.filter(e=>!tab||moduleOf(e)===tab)
   let filter='',status='未关闭',query='',segment=''
@@ -279,6 +388,15 @@ function inbox(container){
     <div class="ac-line ac-titles"><span>级别</span><span>事件与影响对象</span><span>处理人</span><span>状态</span><span>时间</span></div>
     <div class="ac-results" aria-live="polite"></div></section>`
   const [stats,charts,extra,list]=container.children
+  let refreshPeople
+  if(tab===2){
+    const host=document.createElement('div'),more=document.createElement('details')
+    more.className='panel ac-directory ac-all'
+    more.innerHTML='<summary>全部行为指标与项目 AK</summary>'
+    charts.before(host,more)
+    more.append(charts)
+    refreshPeople=peoplePanel(host,samplePeople())
+  }
   const [search,select,clear]=list.querySelector('.ac-tools').children
   if(tab===3){
     extra.innerHTML='<details class="panel ac-directory"><summary>查看全部规则（38）</summary><div></div></details>'
@@ -290,6 +408,7 @@ function inbox(container){
   clear.onclick=()=>{segment=filter=query=search.value='';status=select.value='未关闭';update();search.focus()}
   const match=(e,f)=>f==='待复核'?e.status===f:e.level===f
   function update(){
+    refreshPeople?.()
     const open=items.filter(e=>e.status!=='已关闭')
     dashboard(charts,items,open,segment,label=>{
       segment=segment===label?'':label

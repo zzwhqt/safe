@@ -5,6 +5,7 @@ from playwright.sync_api import sync_playwright
 import json
 import os
 import sys
+import time
 
 base = 'https://isolated.invalid/apple/'
 dist = Path(sys.argv[1]).resolve()
@@ -1501,6 +1502,9 @@ def run(browser, role, width):
             capture('lab')
         if role=='cto':
             data['corporate']=data['connected']=False
+            data['projects'][0]['deliveries'][0]['timeline'][0].update(actorId='linqing',at=int(time.time()*1000))
+            data['executions']=[dict(actor='linqing',family='权限核对',started=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime()),
+                                     state='需核对',subject='隔离账号',task='check-1',request_ref='test-1',steps=[])]
             alert_status.update(count=4,running=False)
             page.goto('https://isolated.invalid:8443/apple/?role=cto#alerts')
             page.reload()
@@ -1556,6 +1560,22 @@ def run(browser, role, width):
             tabs.nth(2).click()
             assert L('[data-case]').count()==4
             monitor_capture('behavior')
+            assert L('.ac-member').count()==6
+            L('[aria-label="搜索监控人员"]').fill('6D9K')
+            L('.ac-member').click()
+            assert L('.ac-week [role=img]').count()==7 and not L('.ac-profile details[open]').count()
+            capture('person-detail')
+            L('.ac-profile summary').click()
+            L('.ac-profile [data-notice]').click()
+            assert '并发' in L('.ac-evidence').inner_text() or '出口' in L('.ac-detail').inner_text()
+            L('.ac-handle .primary').click()
+            L('[aria-label="搜索监控人员"]').fill('')
+            L('[aria-label="人员状态"]').select_option(label='暂无记录')
+            L('.ac-member').click()
+            assert not L('.ac-week').count()
+            page.keyboard.press('Escape')
+            L('[aria-label="人员状态"]').select_option(index=0)
+            L('.ac-all summary').click()
             L('[data-segment="长期未使用"]').click()
             assert L('[data-case]').count()==1
             L('[data-inspect="A-111"]').click()
@@ -1603,6 +1623,20 @@ def run(browser, role, width):
             L('[aria-label="搜索核对结果"]').fill('')
             assert L('[data-alert-jump]:visible').count()==4
             capture('alerts-live')
+            tabs.last.click()
+            assert L('.ac-member').count()==len(data['teamDirectory']) and not L('[data-account-alerts]').is_visible()
+            assert '苏晴' not in L('.ac-content').inner_text()
+            L('[aria-label="搜索监控人员"]').fill('linqing')
+            L('.ac-member').click()
+            assert L('.ac-measures strong').all_text_contents()==['2','1','1']
+            colors=L('.ac-week [role=img]').last.locator('i').evaluate_all('items => items.map(i => getComputedStyle(i).backgroundColor)')
+            assert len(set(colors))==2
+            assert 'REQ-121' in L('.ac-profile').inner_text() and 'REQ-120' not in L('.ac-profile').inner_text()
+            capture('person-live')
+            L('[data-accounts]').click()
+            assert '林青' in L('#member-detail').inner_text()
+            navigate('[data-page="alerts"]')
+            tabs.first.click()
             L('.ac-modes button').last.click()
             page.evaluate("document.documentElement.classList.add('apple-dark')")
             tabs.nth(2).click()

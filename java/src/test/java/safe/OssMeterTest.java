@@ -7,6 +7,7 @@ import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.sqlite.Function;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OssMeterTest {
@@ -51,13 +52,20 @@ class OssMeterTest {
             db.update("insert into log values('k2','a','r8',86401,13,'GetObject',200,?)",internal);
             db.update("insert into log values('k2','a','r9',19,500,'GetObject',200,?)",internal);
             db.update("insert into log values('k','a','r10',21,500,'GetObject',200,'custom.invalid')");
-            String weekly=OssMeter.weeklyQuery(java.util.Map.of(RamArchive.hash("k"),0L,RamArchive.hash("k2"),20L),0);
-            var days=db.queryForList(weekly.substring(weekly.indexOf('|')+1));
-            assertEquals(2,days.size());
-            for(var day:days){
-                boolean first=((Number)day.get("day_index")).intValue()==0;
-                assertEquals(first?110:13,((Number)day.get("internal_bytes")).longValue());
-                assertEquals(first?100:0,((Number)day.get("public_bytes")).longValue());
+            db.update("update log set access_id='fixture0'||access_id");
+            db.update("insert into log values('fixture0k2','a','r11',86400,7,'GetObject',200,?)",internal);
+            var keys=Map.of("fixture0k",0L,"fixture0k2",20L);
+            for(boolean indexed:List.of(true,false)){
+                for(int i=0;i<2;i++){
+                    String weekly=OssMeter.weeklyQuery(keys,0,i*86400L,(i+1)*86400L,indexed);
+                    assertEquals(indexed,weekly.contains("access_id:\"fixture0k\""));
+                    if(!indexed)assertFalse(weekly.contains("fixture0"));
+                    assertTrue(weekly.contains(RamArchive.hash("fixture0k")));
+                    var day=db.queryForMap(weekly.substring(weekly.indexOf('|')+1));
+                    assertEquals(i,((Number)day.get("day_index")).intValue());
+                    assertEquals(i==0?110:20,((Number)day.get("internal_bytes")).longValue());
+                    assertEquals(i==0?100:0,((Number)day.get("public_bytes")).longValue());
+                }
             }
         }
     }
@@ -76,7 +84,26 @@ class OssMeterTest {
         assertFalse(OssMeter.belongs(item,"a",null));
         item.put("company",true);
         assertFalse(OssMeter.belongs(item,null,1));
-        assertThrows(Ledger.Problem.class,()->OssMeter.weeklyQuery(java.util.Map.of("raw",0L),0));
+        assertThrows(Ledger.Problem.class,()->OssMeter.weeklyQuery(Map.of("raw\" OR *",0L),0,0,86400,true));
+        assertEquals("",OssMeter.weeklyQuery(Map.of("fixture0k",86400L),0,0,86400,true));
+    }
+    @Test void incompleteDaysSplitWithoutDoubleCountingOrPublishingPartialResults()throws Exception{
+        long[] internal=new long[7],internet=new long[7];
+        var row=Map.of("day_index","0","internal_bytes","7","public_bytes","8");
+        var ranges=new java.util.ArrayList<String>();
+        assertTrue(OssMeter.sumWindow((lo,hi)->{
+            ranges.add(lo+"-"+hi);
+            if(hi-lo>3600)throw new OssMeter.Incomplete();
+            return List.of(row);
+        },0,7200,0,internal,internet));
+        assertEquals(List.of("0-7200","0-3600","3600-7200"),ranges);
+        assertEquals(14,internal[0]);
+        assertEquals(16,internet[0]);
+        assertThrows(OssMeter.Incomplete.class,()->OssMeter.sumWindow((a,b)->{
+            throw new OssMeter.Incomplete();
+        },0,7200,0,internal,internet));
+        assertThrows(Ledger.Problem.class,()->OssMeter.sumWindow((a,b)->List.of(row),86400,90000,1,internal,internet));
+        assertThrows(Ledger.Problem.class,()->OssMeter.sumWindow((a,b)->List.of(row,row),0,3600,0,internal,internet));
     }
     @Test void retriesLateLogsRotationAndBatchIsolation()throws Exception{
         try(var ds=new SingleConnectionDataSource("jdbc:sqlite::memory:",true)){

@@ -33,6 +33,38 @@ class WatchTest {
         }
         assertTrue(ledger.securityGroupAlerts(()->"cto").rows().isEmpty());
     }
+    @Test void manualRefreshUsesOnlyInventoryAndIngress()throws Exception{
+        var ram=new TestRam(json,false,".",0,false){
+            void verifyOperator(){operatorArn="acs:ram::123:role/test";}
+            com.fasterxml.jackson.databind.JsonNode call(Op op,String...args){
+                var out=json.createObjectNode();
+                switch(op){
+                    case DescribeRegions -> out.putObject("Regions").putArray("Region").addObject().put("RegionId","cn-test");
+                    case DescribeSecurityGroups -> out.putObject("SecurityGroups").putArray("SecurityGroup").addObject().put("SecurityGroupId","sg-1");
+                    case DescribeSecurityGroupAttribute -> {
+                        assertTrue(Arrays.asList(args).containsAll(List.of("sg-1","cn-test","ingress")));
+                        out.put("SecurityGroupId","sg-1").putObject("Permissions").putArray("Permission").addObject()
+                            .put("IpProtocol","TCP").put("PortRange","22/22").put("SourceCidrIp","0.0.0.0/0").put("Policy","Accept");
+                    }
+                    default -> fail("Unexpected cloud operation "+op);
+                }
+                return out;
+            }
+        };
+        var ledger=new Ledger(null,json,null,null,ram){@Override boolean live(){return true;}};
+        try{
+            var status=ledger.refreshSecurityGroups(()->"cto");
+            assertTrue(status.running());
+            for(int n=0;n<200&&ledger.securityGroupAlerts(()->"cto").status().running();n++)Thread.sleep(10);
+            var report=ledger.securityGroupAlerts(()->"cto");
+            assertFalse(report.status().failed());
+            assertTrue(report.gaps().isEmpty());
+            assertEquals(1,report.groups());
+            assertEquals(1,report.status().count());
+            assertTrue(report.rows().getFirst().red());
+        }finally{ledger.stopAccountScan();}
+    }
+
     @Test void descriptions()throws Exception{
         var report=json.createObjectNode();
         var source=report.putArray("sources").addObject().put("group","private-name").put("complete",true);

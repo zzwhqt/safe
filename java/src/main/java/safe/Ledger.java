@@ -316,7 +316,7 @@ public class Ledger {
     @GetMapping("/api/workspace/version")
     Map<String,Object> workspaceVersion(Principal p){
         var result=new HashMap<String,Object>();
-        if(live()&&!test.corporate)result.put("descriptionVersion",descriptions.revision);
+        if(live())result.put("descriptionVersion",descriptions.revision);
         result.put("version",version());
         if(live()&&"cto".equals(p.getName())){
             result.put("executionVersion",executionVersion());
@@ -373,7 +373,7 @@ public class Ledger {
             return result;
         }
         if(person>=0)result.put("myApplications",applications(id));
-        if(live()&&!test.corporate)result.put("descriptionVersion",descriptions.revision);
+        if(live())result.put("descriptionVersion",descriptions.revision);
         result.put("version",version());
         if(live()&&cto){
             result.put("executions",ExecutionLog.recent(this));
@@ -397,7 +397,7 @@ public class Ledger {
             test.workspaceStatus(result);
             if(person>=0||cto)result.put("targets",test.targets(db).values().stream().map(a->{
                 if(!cto&&RAM.get(a.get("id").asText())!=person)a.putArray("policies");
-                else if(live()&&!test.corporate)descriptions.attach(a,"uid-"+a.path("uid").asText());
+                else if(live())descriptions.attach(a,"uid-"+a.path("uid").asText());
                 a.remove("uid");
                 return a;
             }).toList());
@@ -479,7 +479,7 @@ public class Ledger {
             }
             result.put("groupDirectory",groups.values());
             var programs=ProgramKeys.visible(this,id);
-            if(!test.corporate)for(var key:programs)
+            for(var key:programs)
                 if(!key.has("targetKey")&&Set.of("Active","Inactive").contains(key.path("keyState").asText()))
                     descriptions.attach(key,"program-"+key.path("id").asText());
             for(var key:programs)if(key.has("project")&&!key.has("batch")){
@@ -629,19 +629,19 @@ public class Ledger {
     public void scanAccounts(){
         if(live()){
             accountAlerts.start();
-            if(!test.corporate)securityGroups.start(this);
+            securityGroups.start(this);
         }
     }
     @jakarta.annotation.PreDestroy
     void stopAccountScan(){accountAlerts.stop();securityGroups.stop();descriptions.stop();}
     @GetMapping("/api/ram/security-group-alerts")
     SecurityGroupWatch.Report securityGroupAlerts(Principal p){
-        allow(live()&&"cto".equals(p.getName())&&!test.corporate);
+        allow(live()&&"cto".equals(p.getName()));
         return securityGroups.report();
     }
     @PostMapping("/api/ram/security-group-alerts")
     SecurityGroupWatch.Status refreshSecurityGroups(Principal p){
-        allow(live()&&"cto".equals(p.getName())&&!test.corporate);
+        allow(live()&&"cto".equals(p.getName()));
         return securityGroups.start(this);
     }
     @GetMapping("/api/ram/account-alerts")
@@ -685,13 +685,15 @@ public class Ledger {
             allow(name.isBlank()&&archive.company==null);
             var report=CloudTeams.details(this,p.getName(),uid,false);
             GrantRegistry.external(this,p.getName(),uid,report);
-            if(!test.corporate)report.put("permissionDescription",descriptions.describe(report));
+            report.put("permissionDescription",descriptions.describe(report));
             return report;
         }
         if(name.isBlank()){
             var report=archive.details(p.getName(),uid);
-            if(archive.company==null)GrantRegistry.external(this,p.getName(),uid,report);
-            if(archive.company==null&&!test.corporate)report.put("permissionDescription",descriptions.describe(report));
+            if(archive.company==null){
+                GrantRegistry.external(this,p.getName(),uid,report);
+                report.put("permissionDescription",descriptions.describe(report));
+            }
             return report;
         }
         return archive.preview(p.getName(),uid,name);
@@ -701,7 +703,7 @@ public class Ledger {
     ObjectNode reconcile(Principal p,@RequestParam String account){
         allow(live()&&("cto".equals(p.getName())||PEOPLE.contains(p.getName())));
         var report=new RamAudit(this).read(p.getName(),account);
-        if(!test.corporate&&!report.path("unconfigured").asBoolean())
+        if(!report.path("unconfigured").asBoolean())
             report.put("permissionDescription",descriptions.describe(report));
         return report;
     }

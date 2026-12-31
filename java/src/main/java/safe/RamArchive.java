@@ -215,7 +215,7 @@ final class RamArchive {
         }
         l.db.update("insert into java_events(actor,action,target,at,snapshot) values(?,?,?,?,?)",
             actor,"archiveRam",namespace()+"/"+uid,Instant.now().toString(),item.toString());
-        if(company==null&&!ram.corporate&&org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
+        if(company==null&&org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive())
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                 new org.springframework.transaction.support.TransactionSynchronization(){
                     @Override public void afterCommit(){l.accountAlerts.afterRegistration();}
@@ -235,7 +235,7 @@ final class RamArchive {
         result.put("archivedRam",items.stream()
             .filter(x->cto||actor.equals(x.path("member").asText())||visible.contains(x.path("root").asInt()))
             .map(x->{
-                if(!l.test.corporate&&!x.path("company").asBoolean())l.descriptions.attach(x,"uid-"+x.path("uid").asText());
+                if(!x.path("company").asBoolean())l.descriptions.attach(x,"uid-"+x.path("uid").asText());
                 return x.put("canApply",!x.path("company").asBoolean()&&canApply(x,actor));
             }).toList());
         result.put("importedChanges",l.list(FAMILY).stream().filter(r->cto||actor.equals(r.path("applicant").asText())).toList());

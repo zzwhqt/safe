@@ -104,7 +104,7 @@ class AccountAlerts {
             }catch(Problem ex){
                 warning=report==null?"账号权限未核实":"资源组授权未核实";
             }
-            if(!ledger.test.corporate&&(imported||target!=null)){
+            if(imported||target!=null){
                 String ref=target!=null&&target.ref().startsWith("program-")?target.ref():"uid-"+uid;
                 descriptions.observe(ref,report);
             }

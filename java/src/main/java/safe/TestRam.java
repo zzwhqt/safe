@@ -777,7 +777,7 @@ class TestRam {
                         org.slf4j.LoggerFactory.getLogger(TestRam.class).error("审批已提交，执行记录未清除，暂停后续写入",e);
                     }
                 }
-                if(task!=null&&!corporate&&verified&&status==STATUS_COMMITTED
+                if(task!=null&&verified&&status==STATUS_COMMITTED
                     &&!family.equals("session")&&!family.equals(GrantRegistry.INHERIT))ledger.accountAlerts.afterRegistration();
             }
         };

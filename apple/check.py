@@ -1167,6 +1167,9 @@ def run(browser, role, width):
                     dict(Effect='Allow',Action='fixture:Read'+str(i),Resource='*')])) for i,p in enumerate(catalog)])
             }.get(path,{}))
         if path.startswith('/apple/'):
+            if path=='/apple/alerts-lab.js' and (data.get('corporate') or url.port!=8443 or role!='cto'):
+                errors.append('演练模块越过测试站边界')
+                return route.abort()
             f=dist/(path[7:] or 'index.html')
             if f.parent==dist and f.is_file():
                 return route.fulfill(path=f)
@@ -1278,6 +1281,22 @@ def run(browser, role, width):
                 assert not L('[data-account-alerts]').count()
             elif view=='alerts':
                 account_alert_flow(page,capture,inventory,navigate)
+                assert L('.ac-tabs button').all_text_contents()==['账号核对','安全组','行为监控']
+                assert not L('.ac-modes,[data-case]').count()
+                L('[data-security-tab]').click()
+                L('.ac-security article').first.wait_for()
+                assert '0.0.0.0/0' in L('.ac-security').inner_text()
+                assert '演练' not in L('#app').inner_text()
+                capture('company-groups')
+                L('.ac-tabs button').last.click()
+                L('[aria-label="搜索监控人员"]').fill('linqing')
+                L('.ac-people .ac-member').click()
+                L('[data-chart="downloads"] [role=slider]').wait_for()
+                assert '权限描述' in L('.ac-profile').inner_text()
+                assert '演练' not in L('.ac-profile').inner_text()
+                capture('company-person')
+                page.keyboard.press('Escape')
+                L('.ac-tabs button').first.click()
             elif view=='access':
                 assert L('.apple-identity strong').inner_text()=='技术负责人'
                 assert L('.apple-identity small').inner_text()=='CTO'
@@ -1490,6 +1509,10 @@ def run(browser, role, width):
             L('[data-account-alerts] [role=status]').filter(has_text='未连接').wait_for()
             assert '未连接' in L('[data-account-alerts]').inner_text() and inventory['calls']==calls
             assert not L('.ac-modes').count()
+            assert not L('[data-case]').count() and L('.ac-tabs button').count()==3
+            L('[data-security-tab]').click()
+            L('.ac-security [role=status]').filter(has_text='未连接').wait_for()
+            assert L('.ac-security .head button').is_disabled()
             data['connected']=True
             data['corporate']=False
             data['archivedRam'].append(dict(uid='43',name='readonly-account',member='guyun',
